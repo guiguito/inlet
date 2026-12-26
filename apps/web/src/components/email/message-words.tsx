@@ -7,7 +7,7 @@ import { peopleKey, usePeople } from './parts';
 
 export const inWords = (code: string) => code.replaceAll('_', ' ').replace(/^./, (first) => first.toUpperCase());
 
-export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', test: 'Test message', diagnostic: 'Diagnostic message' };
+export const KIND_WORDS: Record<string, string> = { transactional: 'Message', confirmation: 'Confirmation message', welcome: 'Welcome message', already_subscribed: 'Already subscribed', test: 'Test message', diagnostic: 'Diagnostic message', campaign: 'Campaign', issue: 'Issue of a newsletter' };
 type Tone = 'good' | 'warn' | 'bad' | 'paused' | 'waiting';
 export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; explains: string }> = {
   pending: { words: 'Held', tone: 'paused', explains: 'It waits for a person.' },
@@ -24,7 +24,7 @@ export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; e
 export const stateWords = (state: string) => MESSAGE_STATES[state as MessageState]?.words ?? inWords(state);
 const WHY: Record<string, string> = {
   canceled: 'by your team', connection_deleted: 'its connection was deleted', address_changed: 'the address changed', content_invalid: 'its content could not be made', rejected: 'refused by the provider', retries_exhausted: 'every attempt failed', authentication: 'refused for its authentication',
-   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer',
+   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer', dropped: 'dropped by your team', asked_again: 'a newer one took its place', not_waiting: 'nobody had an answer to give any more',
 };
 export const whyWords = (reason: string) => WHY[reason] ?? inWords(reason).toLowerCase();
 export const EVENT_WORDS: Record<string, string> = {
@@ -52,6 +52,10 @@ export const WAITS: Record<string, string> = {
   turn: 'other messages go first',
   warmup: 'the warm-up plan has no more room today',
   person: 'a person has to release it',
+  sending: 'its campaign is paused or held',
+  wave: 'its wave has not been released',
+  winner: 'the version that wins the test of its campaign is not chosen yet',
+  quiet_hours: 'it is night where its recipient is',
 };
 export const waitText = (waiting: NonNullable<LoggedMessage['waitingFor']>) => waiting.reason === 'schedule' && waiting.until ? `it leaves on ${formatDateTime(waiting.until)}` : `${WAITS[waiting.reason] ?? 'it waits'}${waiting.until ? `, until ${formatDateTime(waiting.until)}` : ''}`;
 

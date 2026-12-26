@@ -47,6 +47,11 @@ export async function stageBulk(ctx: AppContext, databaseId: string, senderDomai
   const { stream = 'marketing', prefix = 'p', sendingId = 'cmp_1', state = 'queued' } = options;
   const database = await databaseRow(ctx, databaseId);
   const [list] = await ctx.db.select().from(emailLists).where(eq(emailLists.emailDatabaseId, databaseId)).limit(1);
+  // What the queue asks before each attempt (EM-228): a sending that nobody holds, and whose waves are all released.
+  await ctx.db.execute(sql`
+    insert into email_sendings (id, email_database_id, kind, name, state, draft, stream, list_id, started_at, audience_size, staged_at)
+    values (${sendingId}, ${databaseId}, 'campaign', 'Spring', 'sending', '{}', ${stream}::inlet_email_stream, ${stream === 'marketing' ? list!.id : null}, now(), 0, now())
+    on conflict (id) do nothing`);
   // The hash is made as `addressHash` makes it, so that suppressions and links find it.
   await ctx.db.execute(sql`
     insert into email_contacts (id, email_database_id, address, address_normalized, address_hash, first_name, source)

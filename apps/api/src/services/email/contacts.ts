@@ -20,16 +20,19 @@ import {
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttributeKeys, emailConfirmations, emailContacts, emailContactTags, emailLists, emailOptOuts, emailSubscriptions, emailSuppressions, type EmailContactRow, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailAttributeKeys, emailConfirmations, emailContacts, emailContactTags, emailCustomEvents, emailLists, emailOptOuts, emailSubscriptions, emailSuppressions, type EmailContactRow, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError, ApiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
+import { forgetAudience } from './audience.js';
 import { chooseTracking, requestProof, type Proof } from './consent.js';
-import { announce, contactsWritten, contactTransaction, countDay, lockAddress } from './contacts-transaction.js';
+import { announce, contactsWritten, contactTransaction, countDay, lockAddress, noted } from './contacts-transaction.js';
+import { markWelcomed, wouldBeWelcomed } from './list-welcome.js';
 import { findList } from './lists.js';
-import { assertConfirmations, wouldBeAsked } from './sending-to-many.js';
+import { assertAsked, wouldBeAsked, type AskedOfMany } from './sending-to-many.js';
 import { personLeaves, subscribe, subscriptionChanged, takeBackOptOuts, takeOff, type SubscriptionState } from './subscriptions.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { followContact, forgetRecipient } from './states.js';
 import { addressHash, optOutsOf, putInForce, readAddress } from './suppressions.js';
 import { personOf } from './webhook-events.js';
@@ -89,11 +92,18 @@ export const contactPatchSchema = z
 
 type Changes = Omit<z.infer<typeof contactPatchSchema>, 'address'>;
 
-/** `confirm`: one of a sending to many that asks each person to confirm (EM-024). */
-export type WrittenBy = { proof: Proof; many: boolean; confirm?: boolean };
+/** `confirm`, `welcome`: one of a sending to many that asks each person to confirm, or welcomes those it subscribes (EM-024). */
+export type WrittenBy = { proof: Proof; many: boolean; confirm?: boolean; welcome?: boolean };
 export type SubscriptionAnswer = { listId: string; listKey: string; state: SubscriptionState | null; error?: { code: ErrorCode; message: string } };
 export type ContactOutcome = 'created' | 'updated' | 'unchanged';
 export type WrittenContact = { outcome: ContactOutcome; contactId: string; subscriptions: SubscriptionAnswer[] };
+
+/** EM-153: what a call about one contact answers, with how many of the messages it caused wait for a person. */
+type Told<T> = T & { automaticMessagesHeld: number };
+async function forOne<T extends object>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<Told<T>> {
+  const { answer, automaticMessagesHeld } = await noted(ctx, work);
+  return { ...answer, automaticMessagesHeld };
+}
 
 // --- Which contact ----------------------------------------------------------
 
@@ -158,10 +168,10 @@ export async function writeContact(tx: Db, ctx: AppContext, database: EmailDatab
 }
 
 /** EM-021, EM-023: changes one contact named by its ID, its address included. */
-export async function patchContact(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contactId: string, patch: z.infer<typeof contactPatchSchema>): Promise<WrittenContact> {
+export async function patchContact(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contactId: string, patch: z.infer<typeof contactPatchSchema>): Promise<Told<WrittenContact>> {
   const { address: given, ...changes } = patch;
   const next = given === undefined ? undefined : readAddress(given);
-  return contactTransaction(ctx, async (tx) => {
+  return forOne(ctx, async (tx) => {
     if (next) await lockAddress(tx, addressHash(database, next));
     const found = await lockContacts(tx, database.id, { id: contactId, key: next?.key, userId: changes.userId });
     const contact = found.find((row) => row.id === contactId);
@@ -173,10 +183,15 @@ export async function patchContact(ctx: AppContext, database: EmailDatabaseRow, 
 }
 
 /** One contact at a time, by a user or a key. */
-export const upsertContact = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: z.infer<typeof contactUpsertSchema>): Promise<WrittenContact> =>
-  contactTransaction(ctx, (tx) => writeContact(tx, ctx, database, input, { proof: requestProof(principal), many: false }));
+export const upsertContact = (ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: z.infer<typeof contactUpsertSchema>): Promise<Told<WrittenContact>> =>
+  forOne(ctx, (tx) => writeContact(tx, ctx, database, input, { proof: requestProof(principal), many: false }));
 
 // --- Its changes ------------------------------------------------------------
+
+/** EM-251: under an ID they no longer have, the clicks copied to the linked analytics database would be found by no withdrawal. They go now. */
+const loseUserId = async (tx: Db, { emailDatabaseId, userId, trackingChoice }: EmailContactRow): Promise<void> => {
+  if (userId !== null && trackingChoice === 'granted') await queueClickRemoval(tx, emailDatabaseId, userId);
+};
 
 async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRow, next: NormalizedAddress | undefined, changes: Changes, by: WrittenBy, holder: EmailContactRow | undefined): Promise<WrittenContact> {
   let contact = before;
@@ -189,6 +204,7 @@ async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRo
       throw conflict('user_id_taken', 'userId', `That user ID belongs to the contact ${holder.id}. To take it from them, send \`moveUserId: true\`.`, [holder.id]);
     }
     await tx.update(emailContacts).set({ userId: null, updatedAt: new Date() }).where(eq(emailContacts.id, holder.id));
+    await loseUserId(tx, holder);
   }
   if (changes.attributes) {
     const attributes = await mergedAttributes(tx, database.id, contact.attributes, changes.attributes);
@@ -196,6 +212,8 @@ async function change(tx: Db, database: EmailDatabaseRow, before: EmailContactRo
   }
   // Capitals are no change of address, and EM-011 keeps them as last given for this contact.
   if (next && next.key === contact.addressNormalized && next.address !== contact.address) set.address = next.address;
+
+  if (set.userId !== undefined) await loseUserId(tx, before);
 
   let changed = Object.keys(set).length > 0;
   if (changed) [contact] = (await tx.update(emailContacts).set({ ...set, updatedAt: new Date() }).where(eq(emailContacts.id, contact.id)).returning()) as [EmailContactRow];
@@ -225,7 +243,7 @@ type SubscriptionRequest = z.infer<typeof subscriptionRequestSchema>;
 
 /** EM-031 to EM-033: one line of `subscriptions`, or the request of the route that changes one. */
 async function changeSubscription(tx: Db, database: EmailDatabaseRow, contact: EmailContactRow, request: SubscriptionRequest & { list: string }, by: WrittenBy): Promise<{ changed: boolean; subscription: SubscriptionAnswer }> {
-  const { many, confirm = false } = by;
+  const { many, confirm = false, welcome = false } = by;
   const list = await findList(tx, database.id, request.list).catch((error: unknown) => {
     if (many && error instanceof ApiError) return error;
     throw error;
@@ -237,7 +255,7 @@ async function changeSubscription(tx: Db, database: EmailDatabaseRow, contact: E
   try {
     if (request.state === 'unsubscribed') await personLeaves(tx, { database, contact, list, proof, many });
     else if (request.state === 'removed') await takeOff(tx, { database, contact, list, proof, many });
-    else await subscribe(tx, { database, contact, list, proof, consent: request.consent, askAgain: request.askAgain, many, confirm });
+    else await subscribe(tx, { database, contact, list, proof, consent: request.consent, askAgain: request.askAgain, many, confirm, welcome });
   } catch (error) {
     // EM-024: refused for this list, and the contact is written. Past a key's ceiling it is not, or the
     // subscription would wait for a message that never left (EM-079).
@@ -249,9 +267,9 @@ async function changeSubscription(tx: Db, database: EmailDatabaseRow, contact: E
 }
 
 /** The route that names a list and one contact, who exists already. */
-export async function setSubscription(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, listId: string, who: ContactRef, request: SubscriptionRequest): Promise<{ contactId: string; subscription: SubscriptionAnswer }> {
-  return contactTransaction(ctx, async (tx) => {
-    const [contact] = await lockContacts(tx, database.id, refOf(who));
+export async function setSubscription(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, listId: string, who: ContactRef, request: SubscriptionRequest): Promise<Told<{ contactId: string; subscription: SubscriptionAnswer }>> {
+  return forOne(ctx, async (tx) => {
+    const contact = await holdContact(tx, database.id, who);
     if (!contact) throw contactNotFound();
     const { subscription } = await changeSubscription(tx, database, contact, { ...request, list: listId }, { proof: requestProof(principal), many: false });
     return { contactId: contact.id, subscription };
@@ -261,6 +279,11 @@ export async function setSubscription(ctx: AppContext, database: EmailDatabaseRo
 /** Exactly one of the three. */
 export type ContactRef = { contactId?: string | undefined; address?: string | undefined; userId?: string | undefined };
 const refOf = (who: ContactRef) => (who.contactId !== undefined ? { id: who.contactId } : who.address !== undefined ? { key: readAddress(who.address).key } : { userId: who.userId! });
+
+/** The contact a request names, held until the transaction ends. */
+export async function holdContact(tx: Db, databaseId: string, who: ContactRef): Promise<EmailContactRow | null> {
+  return (await lockContacts(tx, databaseId, refOf(who)))[0] ?? null;
+}
 
 /** POST /contacts/find: by address, user ID or ID, all in the body. */
 export async function findContact(ctx: AppContext, database: EmailDatabaseRow, who: ContactRef): Promise<string> {
@@ -362,12 +385,14 @@ async function moveAddress(tx: Db, database: EmailDatabaseRow, before: EmailCont
 
   const { reason } = await optOutsOf(tx, database.id, hash);
   const toConfirm = await tx
-    .select({ list: emailLists })
+    .select({ list: emailLists, state: emailSubscriptions.state })
     .from(emailSubscriptions)
     .innerJoin(emailLists, eq(emailLists.id, emailSubscriptions.listId))
     .where(and(eq(emailSubscriptions.contactId, contact.id), inArray(emailSubscriptions.state, ['subscribed', 'pending']), eq(emailLists.doubleOptIn, true)))
     .orderBy(emailLists.id);
-  for (const { list } of toConfirm) {
+  for (const { list, state } of toConfirm) {
+    // EM-465: confirming another address is not joining.
+    if (state === 'subscribed') await markWelcomed(tx, contact.id, list.id);
     await subscriptionChanged(tx, { database, contact, list, to: 'pending', proof });
     if (reason === null || reason === 'unsubscribed_all') await requestConfirmation(tx, { database, contact, list, proof, returning: false });
   }
@@ -380,25 +405,34 @@ export const CONTACT_BATCH_MAX = 1_000;
 
 export type BatchItem = { index: number } & ((WrittenContact & { error?: undefined }) | { outcome: 'refused'; error: { code: ErrorCode; message: string; details?: ErrorDetail[] } });
 
-/** What a batch may ask besides: that each person who joins a list without a stated consent is asked to confirm (EM-024, EM-151). */
-export type BatchConfirmations = { sendConfirmations?: boolean | undefined; confirmRecipientCount?: number | undefined };
+/** What a batch may ask besides: that each person who joins a list without a stated consent is asked to confirm, and that those who join are welcomed (EM-024, EM-151). */
+export type BatchAsks = AskedOfMany & { confirmRecipientCount?: number | undefined };
 
 /**
  * EM-016, EM-024: each contact succeeds or fails alone, in the order given, so the last word on an
  * address wins. By itself it sends nothing, starts nothing and changes no address.
  */
-export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contacts: readonly unknown[], { sendConfirmations: confirm = false, confirmRecipientCount }: BatchConfirmations = {}): Promise<{ results: BatchItem[]; counts: Record<ContactOutcome | 'refused', number> }> {
+export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contacts: readonly unknown[], { sendConfirmations: confirm = false, sendWelcome: welcome = false, confirmRecipientCount }: BatchAsks = {}): Promise<{ results: BatchItem[]; counts: Record<ContactOutcome | 'refused', number>; automaticMessagesHeld: number }> {
   const results: BatchItem[] = [];
+  let automaticMessagesHeld = 0;
   const counts = { created: 0, updated: 0, unchanged: 0, refused: 0 };
   const proof = requestProof(principal);
   const read = contacts.map((raw) => contactUpsertSchema.safeParse(raw));
-  if (confirm) assertConfirmations(ctx, database, principal, confirmRecipientCount, (await wouldBeAsked(ctx.db, database, await joining(ctx, database, read.flatMap(({ data }) => data ?? [])))).length);
+  if (confirm || welcome) {
+    const requests = await joining(ctx, database, read.flatMap(({ data }) => data ?? []));
+    const asked = confirm ? await wouldBeAsked(ctx.db, database, requests.filter(({ agreed }) => !agreed)) : [];
+    // Those who are asked are welcomed once they confirm.
+    const welcomed = welcome ? await wouldBeWelcomed(ctx.db, database, requests.filter(({ agreed }) => agreed || !confirm)) : [];
+    assertAsked(ctx, database, principal, { sendConfirmations: confirm, sendWelcome: welcome }, confirmRecipientCount, new Set([...asked, ...welcomed]).size, asked.length);
+  }
   for (const [index, parsed] of read.entries()) {
     try {
       if (!parsed.success) {
         throw apiError('validation_failed', 'This contact is not valid.', parsed.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code, message: issue.message })));
       }
-      results.push({ index, ...(await contactTransaction(ctx, (tx) => writeContact(tx, ctx, database, parsed.data, { proof, many: true, confirm }))) });
+      const { answer, automaticMessagesHeld: held } = await noted(ctx, (tx) => writeContact(tx, ctx, database, parsed.data, { proof, many: true, confirm, welcome }));
+      automaticMessagesHeld += held;
+      results.push({ index, ...answer });
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       results.push({ index, outcome: 'refused', error: error.toBody().error });
@@ -406,22 +440,22 @@ export async function upsertContacts(ctx: AppContext, database: EmailDatabaseRow
     counts[results.at(-1)!.outcome] += 1;
   }
   if (counts.created + counts.updated > 0) {
-    await contactTransaction(ctx, (tx) => recordEmailActivity(tx, { databaseId: database.id, kind: 'contacts_batch', principal, details: { ...counts, ...(confirm ? { confirmations: confirmRecipientCount } : {}) } }));
+    await contactTransaction(ctx, (tx) => recordEmailActivity(tx, { databaseId: database.id, kind: 'contacts_batch', principal, details: { ...counts, ...(confirm || welcome ? { [confirm ? 'confirmations' : 'welcomes']: confirmRecipientCount } : {}) } }));
     await contactsWritten(ctx, counts.created + counts.updated);
   }
-  return { results, counts };
+  return { results, counts, automaticMessagesHeld };
 }
 
-/** Who of a batch asks to join a list without a stated consent, by address. */
-async function joining(ctx: AppContext, database: EmailDatabaseRow, contacts: z.infer<typeof contactUpsertSchema>[]): Promise<{ key: string; listId: string }[]> {
+/** Who of a batch asks to join a list, by address. `agreed`: where they did is stated. */
+async function joining(ctx: AppContext, database: EmailDatabaseRow, contacts: z.infer<typeof contactUpsertSchema>[]): Promise<{ key: string; listId: string; agreed: boolean }[]> {
   const lists = await ctx.db.select({ id: emailLists.id, key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id));
   const byUser = contacts.flatMap(({ address: given, userId }) => (given === undefined && typeof userId === 'string' ? [userId] : []));
   const known = byUser.length === 0 ? [] : await ctx.db.select({ userId: emailContacts.userId, key: emailContacts.addressNormalized }).from(emailContacts).where(and(eq(emailContacts.emailDatabaseId, database.id), inArray(emailContacts.userId, byUser)));
   return contacts.flatMap(({ address: given, userId, subscriptions = [] }) => {
     const key = given === undefined ? known.find((contact) => contact.userId === userId)?.key : normalizeAddress(given)?.key;
     return key === undefined ? [] : subscriptions.flatMap(({ list: ref, state, consent }) => {
-      const list = state === 'subscribed' && consent === undefined ? lists.find((one) => one.id === ref || one.key === ref) : undefined;
-      return list ? [{ key, listId: list.id }] : [];
+      const list = state === 'subscribed' ? lists.find((one) => one.id === ref || one.key === ref) : undefined;
+      return list ? [{ key, listId: list.id, agreed: consent !== undefined }] : [];
     });
   });
 }
@@ -429,8 +463,9 @@ async function joining(ctx: AppContext, database: EmailDatabaseRow, contacts: z.
 // --- Deletion ---------------------------------------------------------------
 
 /**
- * EM-021: the contact, its subscriptions, consent and tags go; its messages stay in the counts without
+ * EM-021: the contact, its subscriptions, consent, tags and custom events go; its messages stay in the counts without
  * its address, what they said or what the provider said of it; what had not left is skipped. Its
+ * place in the audience of a sending stays too, and is nobody's (`forgetAudience`). Its
  * suppressions and opt-outs remain, so an address that left cannot be brought back by an import.
  */
 export async function deleteContact(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, contactId: string): Promise<void> {
@@ -448,6 +483,9 @@ export async function removeContact(tx: Db, contact: EmailContactRow, erased = f
   await forgetRecipient(tx, contact.id);
   const subscribed = await tx.select({ listId: emailSubscriptions.listId }).from(emailSubscriptions).where(and(eq(emailSubscriptions.contactId, contact.id), eq(emailSubscriptions.state, 'subscribed')));
   for (const { listId } of subscribed) countDay(tx, listId, 'removed');
+  await forgetAudience(tx, contact.id);
+  // No foreign key does it. Whoever reports one holds the contact, so none comes after.
+  await tx.delete(emailCustomEvents).where(eq(emailCustomEvents.contactId, contact.id));
   await tx.delete(emailContacts).where(eq(emailContacts.id, contact.id));
   if (!erased) announce(tx, contact.emailDatabaseId, { event: 'contact.deleted', occurredAt: new Date(), person: personOf(contact), data: {} });
 }

@@ -157,6 +157,8 @@ export const ERROR_STATUS = {
   invalid_email_address: 400,
   /** EM-012: another contact holds the user ID; the message names it. */
   user_id_taken: 409,
+  /** EM-630: an event about somebody who is no contact, and that did not ask to create one. */
+  contact_not_found: 404,
   /** EM-023: the new address, or the two identities given, belong to two contacts. */
   contact_conflict: 409,
   /** EM-023: an upsert would change an address without `changeAddress: true`. */

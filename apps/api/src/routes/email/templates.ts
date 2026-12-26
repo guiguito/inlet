@@ -53,6 +53,7 @@ const fields = {
   name: nameSchema.optional(),
   key: keySchema.optional().describe('What a backend names it by. Unique in the email database.'),
   description: z.string().overwrite((text) => sanitizeText(text).trim()).max(1_000).optional(),
+  newsletterId: z.string().min(1).max(64).nullable().optional().describe('EM-420: the newsletter it is for, of a template for newsletters. Null: any of them.'),
   content: contentBodySchema.optional().describe('Every language: what is left out is removed.'),
   values: valuesSchema.optional(),
   tracking: z
@@ -67,6 +68,7 @@ const summaryShape = {
   name: z.string(),
   description: z.string(),
   purpose: purposeSchema,
+  newsletterId: z.string().nullable().describe('EM-420.'),
   languages: z.array(z.string()),
   revision: z.int().describe('EM-405: send it back with a save or a publication.'),
   publishedVersion: z.int().nullable().describe('What a request that names the template uses; null before the first publication.'),
@@ -145,15 +147,20 @@ export function emailTemplateRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Create a template',
           description:
-            'EM-420 to EM-423. Creator or Admin. A draft, which nothing sends until it is published. Give a `name` and a `purpose`, which does not change afterwards, or a `starter`, whose name, purpose, key and content are used where you give none. A key is made from the name when left out. `name_conflict` when the key is taken. With `fromMessageId` (EM-422), the content a request gave for one message, in each of its languages, and the names and types of the values it reads; their examples are empty, never what the recipient was sent. `sending_state_conflict` when that content is not kept.',
+            'EM-420 to EM-423. Creator or Admin. A draft, which nothing sends until it is published. Give a `name` and a `purpose`, which does not change afterwards, or a `starter`, whose name, purpose, key and content are used where you give none. A key is made from the name when left out. `name_conflict` when the key is taken. With `fromMessageId` (EM-422), the content a request gave for one message, in each of its languages, and the names and types of the values it reads; their examples are empty, never what the recipient was sent. `sending_state_conflict` when that content is not kept. With `fromSendingId`, the content of an issue or a campaign.',
           params: databaseIdParam,
           querystring: bodyAsSchema,
           body: z
             .object({
               ...fields, purpose: purposeSchema.optional(), starter: z.enum(STARTERS.map(({ id }) => id) as [string, ...string[]]).optional(),
               fromMessageId: z.string().max(64).optional().describe('A transactional message that was sent with `content`, in place of `content`, `values` and `starter`.'),
+              fromSendingId: z.string().max(64).optional().describe('EM-422: an issue or a campaign, whose content as it is written now is copied, in place of `content` and `starter`.'),
             })
             .superRefine((body, context) => {
+              if (body.fromSendingId !== undefined) {
+                for (const path of ['content', 'values', 'starter', 'fromMessageId'] as const) if (body[path] !== undefined) context.addIssue({ code: 'custom', path: [path], message: 'fromSendingId gives it: leave this out.' });
+                if (body.purpose === 'transactional') context.addIssue({ code: 'custom', path: ['purpose'], message: 'What was written for many is not transactional.' });
+              }
               if (body.fromMessageId === undefined) return;
               for (const path of ['content', 'values', 'starter'] as const) if (body[path] !== undefined) context.addIssue({ code: 'custom', path: [path], message: 'fromMessageId gives it: leave this out.' });
               if (body.purpose !== undefined && body.purpose !== 'transactional') context.addIssue({ code: 'custom', path: ['purpose'], message: 'A template made from a message is transactional.' });

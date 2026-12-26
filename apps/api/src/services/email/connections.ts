@@ -1,9 +1,9 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailContentVersions, emailDatabases, emailDomains, emailMessages, emailSenders, emailStreamAssignments, emailTemplates, emailTemplateVersions, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailConnections, emailContentVersions, emailDatabases, emailDomains, emailMessages, emailSenders, emailSendings, emailStreamAssignments, emailTemplates, emailTemplateVersions, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { secretHint, SecretUnreadableError } from '../../lib/secrets.js';
 import type { Principal } from '../access.js';
@@ -363,7 +363,7 @@ export const streamView = (row: typeof emailStreamAssignments.$inferSelect) => (
 
 /**
  * EM-201: the connection and the default sender of one stream. Refused while a sender the stream uses has
- * no verified domain there: its default one, those of its published templates, and those of messages still
+ * no verified domain there: its default one, those of its published templates and of what is scheduled, and those of messages still
  * waiting. It changes what has not been attempted, and nothing else.
  */
 export async function assignStream(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, stream: Stream, input: { connectionId?: string | undefined; defaultSenderId?: string | undefined }) {
@@ -395,7 +395,7 @@ export async function assignStream(ctx: AppContext, database: EmailDatabaseRow, 
   return streamView(row);
 }
 
-/** The senders a stream uses beside its default one. Release 11 adds scheduled sendings, Release 12 active flows. */
+/** The senders a stream uses beside its default one: of published templates, of what is scheduled, held or not staged yet, and of messages that wait. Release 12 adds active flows. */
 async function othersUsing(tx: Db, databaseId: string, stream: Stream): Promise<{ who: string; domain: string }[]> {
   const purposes = stream === 'transactional' ? (['transactional'] as const) : [];
   const templates = purposes.length === 0 ? [] : await tx
@@ -404,12 +404,21 @@ async function othersUsing(tx: Db, databaseId: string, stream: Stream): Promise<
     .innerJoin(emailTemplateVersions, and(eq(emailTemplateVersions.templateId, emailTemplates.id), eq(emailTemplateVersions.number, emailTemplates.publishedVersion)))
     .innerJoin(emailContentVersions, eq(emailContentVersions.id, emailTemplateVersions.contentVersionId))
     .where(and(eq(emailTemplates.emailDatabaseId, databaseId), inArray(emailTemplates.purpose, [...purposes])));
+  const scheduled = await tx
+    .select({ name: emailSendings.name, sender: emailContentVersions.sender })
+    .from(emailSendings)
+    .innerJoin(emailContentVersions, eq(emailContentVersions.id, emailSendings.contentVersionId))
+    .where(and(eq(emailSendings.emailDatabaseId, databaseId), eq(emailSendings.stream, stream),
+      // Once all its messages are made, those that wait tell it.
+      or(inArray(emailSendings.state, ['scheduled', 'held']), and(inArray(emailSendings.state, ['sending', 'paused']), isNull(emailSendings.stagedAt)))));
+  const domainOf = (sender: { address: string }) => normalizeAddress(sender.address)?.key.split('@').at(-1) ?? '';
   const waiting = await tx
     .selectDistinct({ domain: emailMessages.senderDomain })
     .from(emailMessages)
     .where(and(eq(emailMessages.emailDatabaseId, databaseId), inArray(emailMessages.state, ['pending', 'queued']), eq(emailMessages.stream, stream), sql`${emailMessages.connectionId} is null`));
   return [
-    ...templates.map(({ name, sender }) => ({ who: `the published template ${name} (${sender.address})`, domain: normalizeAddress(sender.address)?.key.split('@').at(-1) ?? '' })),
+    ...templates.map(({ name, sender }) => ({ who: `the published template ${name} (${sender.address})`, domain: domainOf(sender) })),
+    ...scheduled.map(({ name, sender }) => ({ who: `${name}, which is scheduled, held or on its way (${sender.address})`, domain: domainOf(sender) })),
     ...waiting.map(({ domain }) => ({ who: 'messages that wait to leave', domain })),
   ];
 }

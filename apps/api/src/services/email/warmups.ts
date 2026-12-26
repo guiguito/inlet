@@ -45,6 +45,17 @@ async function waitingFor(db: Db, plan: EmailWarmupRow, domain: Of['domain'], ot
   });
 }
 
+/**
+ * EM-266: that day for one issue or campaign, as the page of the plan says it. Null: receipts take the whole of each day.
+ * ponytail: it counts all that waits for the domain, 40 ms for 100,000 messages, and is asked only while the day is full; keep it for some seconds if that is ever too much.
+ */
+export async function finishesOn(db: Db, databaseId: string, connectionId: string, domainName: string, sendingId: string): Promise<string | null> {
+  const [found] = await joined(db).where(and(eq(emailWarmups.emailDatabaseId, databaseId), eq(emailDomains.connectionId, connectionId), eq(emailDomains.name, domainName), ne(emailWarmups.state, 'ended')));
+  if (!found) return null;
+  const waiting = await waitingFor(db, found.plan, found.domain, await transactionalPerDay(db, found.plan, found.domain));
+  return waiting.find((one) => one.sendingId === sendingId)?.finishesOn ?? null;
+}
+
 type Of = { plan: EmailWarmupRow; domain: { name: string; connectionId: string; timezone: string } };
 
 async function view(db: Db, { plan, domain }: Of) {

@@ -1,22 +1,24 @@
-import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailSegments, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
+import { emailContacts, emailDatabases, emailSegments, emailSendings, type EmailDatabaseRow, type EmailSegmentRow } from '../../db/schema.js';
 import { apiError, ApiError } from '../../lib/errors.js';
 import { withTags } from './contacts-read.js';
+import type { Principal } from '../access.js';
 import { lockEmailDatabase } from './databases.js';
 import { boundedRead, checkSegment, segmentNotFound, segmentSql, trackedRules } from './segment-sql.js';
+import { assertMaySendToMany } from './sending-to-many.js';
+import { same, usingSendings } from './sendings.js';
 
 /** Saved segments (EM-060, EM-068) and what one selects now (EM-067, EM-064). */
 
 type SegmentInput = { name: string; description?: string | undefined; definition: unknown };
 
-/**
- * EM-068's one question: how many scheduled or held sendings and flows use this segment. Nothing does
- * yet: Release 11 adds the count of its issues and campaigns here, Release 12 that of its flows.
- */
-export const segmentUseCounters: ((db: Db, databaseId: string, segmentId: string) => Promise<number>)[] = [];
+/** EM-068's one question: how many sendings and flows use this segment, by what they froze. Release 12 adds the count of its flows. */
+export const segmentUseCounters: ((db: Db, databaseId: string, segmentId: string) => Promise<number>)[] = [
+  (db, databaseId, segmentId) => db.$count(emailSendings, usingSendings(databaseId, sql`${segmentId} = any(segment_ids)`)),
+];
 
 async function find(db: Db, databaseId: string, segmentId: string, lock = false): Promise<EmailSegmentRow> {
   const query = db.select().from(emailSegments).where(and(eq(emailSegments.id, segmentId), eq(emailSegments.emailDatabaseId, databaseId)));
@@ -25,14 +27,19 @@ async function find(db: Db, databaseId: string, segmentId: string, lock = false)
   return segment;
 }
 
+/** EM-068: the issues and campaigns whose people a change of this segment changes: nobody is drawn yet, and what they froze names it. */
+const waitingUses = (db: Db, databaseId: string, segmentId: string) =>
+  db.select({ id: emailSendings.id, kind: sql<'issue' | 'campaign'>`${emailSendings.kind}`, name: emailSendings.name }).from(emailSendings).where(and(usingSendings(databaseId, sql`${segmentId} = any(segment_ids)`), isNull(emailSendings.audienceSize))).orderBy(asc(emailSendings.scheduledAt), asc(emailSendings.id));
+
 /** `problems`: why it cannot be used any more, such as a list that has gone. It stays so until a person corrects it (EM-037). */
 async function present(ctx: AppContext, db: Db, database: EmailDatabaseRow, { emailDatabaseId: _, ...segment }: EmailSegmentRow) {
+  const usedBy = await waitingUses(db, database.id, segment.id);
   try {
     await checkSegment(db, ctx.env.limits, database, segment.definition);
-    return { ...segment, problems: [] };
+    return { ...segment, usedBy, problems: [] };
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
-    return { ...segment, problems: (error.details ?? []).map(({ path, message }) => ({ path: path ?? '', message })) };
+    return { ...segment, usedBy, problems: (error.details ?? []).map(({ path, message }) => ({ path: path ?? '', message })) };
   }
 }
 
@@ -66,16 +73,25 @@ export async function duplicateSegment(ctx: AppContext, database: EmailDatabaseR
   return createSegment(ctx, database, { name: `${name.slice(0, 190)} (copy)`, description, definition });
 }
 
-export async function updateSegment(ctx: AppContext, database: EmailDatabaseRow, segmentId: string, patch: { [K in keyof SegmentInput]?: SegmentInput[K] | undefined }) {
+export async function updateSegment(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, segmentId: string, patch: { [K in keyof SegmentInput]?: SegmentInput[K] | undefined }) {
   const { name, description } = patch;
-  const definition = patch.definition === undefined ? undefined : await checkSegment(ctx.db, ctx.env.limits, database, patch.definition);
-  const [segment] = await ctx.db
-    .update(emailSegments)
-    .set({ ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }), ...(definition === undefined ? {} : { definition }), updatedAt: new Date() })
-    .where(and(eq(emailSegments.id, segmentId), eq(emailSegments.emailDatabaseId, database.id)))
-    .returning();
-  if (!segment) throw segmentNotFound();
-  return present(ctx, ctx.db, database, segment);
+  return ctx.db.transaction(async (tx) => {
+    // As whatever schedules one that uses it, and the switch of key sending: each finds what the other did.
+    await lockEmailDatabase(tx, database.id, 'no key update');
+    const [now] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, database.id));
+    const before = await find(tx, database.id, segmentId, true);
+    const definition = patch.definition === undefined ? undefined : await checkSegment(tx, ctx.env.limits, now!, patch.definition);
+    // EM-068: who receives what waits for its time is chosen by whoever may send it.
+    if (definition !== undefined && !same(definition, before.definition) && (await waitingUses(tx, database.id, segmentId)).length > 0) {
+      assertMaySendToMany(ctx, now!, principal, 'change the rules of a segment that a scheduled issue or campaign uses', `?tab=people&panel=segments&open=${segmentId}`);
+    }
+    const [segment] = await tx
+      .update(emailSegments)
+      .set({ ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }), ...(definition === undefined ? {} : { definition }), updatedAt: new Date() })
+      .where(eq(emailSegments.id, segmentId))
+      .returning();
+    return present(ctx, tx, now!, segment!);
+  });
 }
 
 export async function deleteSegment(ctx: AppContext, database: EmailDatabaseRow, segmentId: string): Promise<void> {

@@ -1,9 +1,9 @@
-import { and, eq, sql, type SQL } from 'drizzle-orm';
-import { instantOf, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
+import { and, eq, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { instantOrDay, readSegment, tagKey, type SegmentDefinition, type SegmentProblem, type SegmentRule } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailAttributeKeys, emailContacts, emailLists, emailSegments, type EmailDatabaseRow } from '../../db/schema.js';
-import { daysInMonths, type OperatorLimits } from '../../env.js';
+import { emailAttributeKeys, emailContacts, emailEventNames, emailLists, emailSegments, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
+import { daysInMonths, leastDaysInMonths, type OperatorLimits } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import { effectiveEmailRetention } from './databases.js';
 
@@ -49,7 +49,7 @@ function text(value: SQL, rule: { operator: string; value?: unknown }): SQL {
 }
 
 function time(value: SQL, rule: { operator: string; value?: unknown; days?: unknown }, at: At): SQL {
-  const given = () => sql`${instantOf(rule.value as string)!.toISOString()}::timestamptz`;
+  const given = () => sql`${instantOrDay(rule.value as string)!.toISOString()}::timestamptz`;
   switch (rule.operator) {
     case 'before': return sql`${value} < ${given()}`;
     case 'after': return sql`${value} > ${given()}`;
@@ -66,7 +66,7 @@ function word(value: SQL, rule: { operator: 'equals' | 'not_equals' | 'one_of'; 
 }
 
 const NUMBERS = { greater: '>', greater_or_equal: '>=', less: '<', less_or_equal: '<=' } as const;
-/** What `instantOf` reads, as a pattern: PostgreSQL would also take `now` and `yesterday`. The one time it cannot hold, an offset past 15:59, matches nothing. */
+/** What `instantOrDay` reads, as a pattern: PostgreSQL would also take `now` and `yesterday`. The one time it cannot hold, an offset past 15:59, matches nothing. */
 const INSTANT = String.raw`^\d{4}-\d\d-\d\d([Tt]([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?([Zz]|[+-]\d\d:\d\d))?$`;
 
 function attributeRule(rule: Rule<'attribute'>, at: At): SQL {
@@ -122,14 +122,17 @@ const MARKETING = sql`('issue', 'campaign', 'flow')`;
 const narrowed = (table: SQL, { list, sending }: Engagement): SQL =>
   sql`${list === undefined ? sql`` : sql` and ${table}.list_id = ${list}`}${sending === undefined ? sql`` : sql` and ${table}.sending_id = ${sending}`}`;
 
-/** From the recipients, which retention leaves (EM-142). A sending without a list is a service campaign or flow, not marketing. */
+/**
+ * From the recipients, which retention leaves (EM-142). A sending without a list is a service campaign or flow, not marketing:
+ * it counts where a rule names it, or "received none" of it would hold for those who did.
+ */
 const received = (rule: Engagement, at: At): SQL => sql`exists (
   select 1 from email_recipients r
-  where r.contact_id = ${emailContacts.id} and r.sending_kind in ${MARKETING} and r.list_id is not null${narrowed(sql`r`, rule)}${rule.days === undefined ? sql`` : sql` and r.received_at >= ${ago(rule.days, at)}::timestamptz`})`;
+  where r.contact_id = ${emailContacts.id} and r.sending_kind in ${MARKETING}${rule.sending === undefined ? sql` and r.list_id is not null` : sql``}${narrowed(sql`r`, rule)}${rule.days === undefined ? sql`` : sql` and r.received_at >= ${ago(rule.days, at)}::timestamptz`})`;
 
 const message = (rule: Engagement, at: At, more: SQL): SQL => sql`exists (
   select 1 from email_messages m
-  where m.contact_id = ${emailContacts.id} and m.email_database_id = ${at.databaseId} and m.stream = 'marketing' and m.sending_kind in ${MARKETING} and not m.on_test_connection${narrowed(sql`m`, rule)} and ${more})`;
+  where m.contact_id = ${emailContacts.id} and m.email_database_id = ${at.databaseId}${rule.sending === undefined ? sql` and m.stream = 'marketing'` : sql``} and m.sending_kind in ${MARKETING} and not m.on_test_connection${narrowed(sql`m`, rule)} and ${more})`;
 
 /**
  * Whether an opening or a click of this contact can be known: they accept individual tracking, and in
@@ -155,6 +158,14 @@ function engagementRule(rule: Engagement, at: At): SQL {
   }
 }
 
+// --- Custom events (EM-631) ---------------------------------------------------
+
+function eventRule({ name, operator, days, times }: Rule<'event'>, at: At): SQL {
+  const performed = sql`exists (
+    select 1 from email_custom_events e where e.contact_id = ${emailContacts.id} and e.email_database_id = ${at.databaseId} and e.name = ${name} and e.occurred_at >= ${ago(days, at)}::timestamptz and e.occurred_at <= ${at.now.toISOString()}::timestamptz offset ${times - 1})`;
+  return operator === 'performed' ? performed : sql`not ${performed}`;
+}
+
 // --- The registry -----------------------------------------------------------
 
 /** One entry for each field of `segmentRuleSchema`: Release 12 adds its signal rules there and here, and what they need checked in `checkSegment`. */
@@ -175,6 +186,7 @@ const FIELDS: { [F in SegmentRule['field']]: (rule: Rule<F>, at: At) => SQL } = 
   createdAt: (rule, at) => time(sql`${emailContacts.createdAt}`, rule, at),
   subscribedAt: (rule, at) => subscription(rule.list, sql` and s.state = 'subscribed' and ${time(sql`s.since`, rule, at)}`),
   engagement: engagementRule,
+  event: eventRule,
 };
 
 const ruleSql = (rule: SegmentRule, at: At): SQL => (FIELDS[rule.field] as (rule: SegmentRule, at: At) => SQL)(rule, at);
@@ -195,13 +207,12 @@ export function trackedRules(definition: SegmentDefinition, at: At): { path: str
 const segmentInvalid = (problems: SegmentProblem[]) =>
   apiError('segment_invalid', `This segment cannot be used: ${problems[0]!.message}`, problems.map(({ path, message: words }) => ({ path, code: 'segment_invalid', message: words })));
 
-/** Whether an issue, a campaign or a flow has this ID. Release 11 gives them a table and changes this function alone. */
-async function sendingExists(db: Db, databaseId: string, sendingId: string): Promise<boolean> {
-  const found = await db.execute(sql`
-    select 1 where exists (select 1 from email_counters where email_database_id = ${databaseId} and sending_id = ${sendingId} and sending_kind in ${MARKETING})
-      or exists (select 1 from email_messages where sending_id = ${sendingId} and email_database_id = ${databaseId} and sending_kind in ${MARKETING})
-      or exists (select 1 from email_recipients r join email_contacts c on c.id = r.contact_id where r.sending_id = ${sendingId} and c.email_database_id = ${databaseId} and r.sending_kind in ${MARKETING})`);
-  return found.rows.length > 0;
+/**
+ * The issue or campaign of this database that has this ID, once it has begun: "received none" of one that has not would
+ * hold for everyone. Release 12 adds its flows.
+ */
+async function begunSending(db: Db, databaseId: string, sendingId: string): Promise<{ listId: string | null } | undefined> {
+  return (await db.select({ listId: emailSendings.listId }).from(emailSendings).where(and(eq(emailSendings.id, sendingId), eq(emailSendings.emailDatabaseId, databaseId), isNotNull(emailSendings.audienceSize))))[0];
 }
 
 /**
@@ -217,7 +228,10 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
   const uses = (field: SegmentRule['field'][]) => rules.some(({ rule }) => field.includes(rule.field));
   const lists = uses(['list', 'subscribedAt', 'engagement']) ? await db.select({ id: emailLists.id, key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id)) : [];
   const attributes = new Map(uses(['attribute']) ? (await db.select({ key: emailAttributeKeys.key, types: emailAttributeKeys.observedTypes }).from(emailAttributeKeys).where(eq(emailAttributeKeys.emailDatabaseId, database.id))).map(({ key, types }) => [key, types]) : []);
-  const kept = daysInMonths(effectiveEmailRetention(database, limits).messageMonths);
+  const events = new Set(uses(['event']) ? (await db.select({ name: emailEventNames.name }).from(emailEventNames).where(eq(emailEventNames.emailDatabaseId, database.id))).map(({ name }) => name) : []);
+  const { messageMonths, customEventMonths } = effectiveEmailRetention(database, limits);
+  const kept = daysInMonths(messageMonths);
+  const eventsKept = leastDaysInMonths(customEventMonths);
   const problems: SegmentProblem[] = [];
   for (const { rule, path } of rules) {
     if (rule.field === 'attribute') {
@@ -233,8 +247,17 @@ export async function checkSegment(db: Db, limits: OperatorLimits, database: Ema
       if (list) rule.list = list.id;
       else problems.push({ path: `${path}.list`, message: `The list ${rule.list} does not exist in this email database.` });
     }
+    if (rule.field === 'event') {
+      if (!events.has(rule.name)) problems.push({ path: `${path}.name`, message: `No event named ${rule.name} was ever reported here. See the event names of this database.` });
+      if (rule.days > eventsKept) problems.push({ path: `${path}.days`, message: `Custom events are kept ${eventsKept} days here. Ask for at most ${eventsKept} days.` });
+    }
     if (rule.field !== 'engagement') continue;
-    if (rule.sending !== undefined && !(await sendingExists(db, database.id, rule.sending))) problems.push({ path: `${path}.sending`, message: `No issue, campaign or flow ${rule.sending} has been sent from this email database.` });
+    if (rule.sending !== undefined) {
+      const sending = await begunSending(db, database.id, rule.sending);
+      if (!sending) problems.push({ path: `${path}.sending`, message: `No issue or campaign ${rule.sending} has been sent from this email database.` });
+      // Nobody received it under another list, so its negation would hold for everyone.
+      else if (rule.list !== undefined && sending.listId !== rule.list) problems.push({ path: `${path}.list`, message: `${rule.sending} was not sent to this list. Name the sending alone.` });
+    }
     if (rule.operator !== 'received' && rule.operator !== 'not_received' && rule.days! > kept) problems.push({ path: `${path}.days`, message: `Messages are kept ${kept} days here, and with them what people opened and clicked. Ask for at most ${kept} days.` });
   }
   if (problems.length > 0) throw segmentInvalid(problems);

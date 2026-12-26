@@ -16,8 +16,8 @@ import { addressHash } from './suppressions.js';
 export type WebhookEvent = {
   event: WebhookEventName;
   occurredAt: Date;
-  /** Whom it is about. `userId` left out is read from the contact. */
-  person: { contactId: string | null; address: string | null; addressKey: string | null; userId?: string | null };
+  /** Whom it is about. `userId` left out is read from the contact. None for an issue or a campaign, whose data name nobody. */
+  person?: { contactId: string | null; address: string | null; addressKey: string | null; userId?: string | null };
   /** What an endpoint may be limited to; left out where the event has no such thing, and the limit then does not apply. */
   listId?: string | null;
   stream?: string;
@@ -51,12 +51,12 @@ export async function queueWebhookEvents(tx: Db, databaseId: string, events: rea
   const wanted = events.map((event) => ({ event, to: endpoints.filter((endpoint) => wants(endpoint, event)) })).filter(({ to }) => to.length > 0);
   if (wanted.length === 0) return;
 
-  const unread = [...new Set(wanted.flatMap(({ event: { person } }) => (person.userId === undefined && person.contactId !== null ? [person.contactId] : [])))];
+  const unread = [...new Set(wanted.flatMap(({ event: { person } }) => (person?.userId === undefined && person?.contactId ? [person.contactId] : [])))];
   const userIds = new Map(unread.length === 0 ? [] : (await tx.select({ id: emailContacts.id, userId: emailContacts.userId }).from(emailContacts).where(inArray(emailContacts.id, unread))).map((row) => [row.id, row.userId]));
   const rows = wanted.flatMap(({ event: { event, occurredAt, person, data }, to }) => {
-    const { contactId, address, addressKey } = person;
-    const userId = person.userId ?? (contactId === null ? null : (userIds.get(contactId) ?? null));
-    const row = { event, occurred_at: occurredAt.toISOString(), contact_id: contactId, address_hash: addressKey === null ? null : addressHash(endpoints[0]!, { key: addressKey }), data: { contactId, address, userId, ...data } };
+    const { contactId, address, addressKey } = person ?? { contactId: null, address: null, addressKey: null };
+    const userId = person?.userId ?? (contactId === null ? null : (userIds.get(contactId) ?? null));
+    const row = { event, occurred_at: occurredAt.toISOString(), contact_id: contactId, address_hash: addressKey === null ? null : addressHash(endpoints[0]!, { key: addressKey }), data: person ? { contactId, address, userId, ...data } : data };
     return to.map((endpoint) => ({ id: newId('webhookDelivery', 16), endpoint_id: endpoint.id, ...row }));
   });
   await tx.execute(sql`
@@ -87,7 +87,7 @@ export async function forgetUntoldClicks(tx: Db, { addressHash: hash, formerAddr
 
 // --- People ------------------------------------------------------------------
 
-export const personOf = (contact: Pick<EmailContactRow, 'id' | 'address' | 'addressNormalized' | 'userId'>): WebhookEvent['person'] => ({ contactId: contact.id, address: contact.address, addressKey: contact.addressNormalized, userId: contact.userId });
+export const personOf = (contact: Pick<EmailContactRow, 'id' | 'address' | 'addressNormalized' | 'userId'>): NonNullable<WebhookEvent['person']> => ({ contactId: contact.id, address: contact.address, addressKey: contact.addressNormalized, userId: contact.userId });
 
 /** Of a change of a subscription. An address that takes back what it had left (EM-057) ends nothing: it was on no list. */
 export function subscriptionEvent({ contact, list, from, to, proof, viaListId }: Omit<SubscriptionChange, 'many' | 'database'>): WebhookEvent | null {

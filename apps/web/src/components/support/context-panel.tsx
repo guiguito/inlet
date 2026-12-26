@@ -5,6 +5,7 @@ import { TriangleAlertIcon } from 'lucide-react';
 import { profileHref } from '@/lib/analytics-profiles';
 import { inboxApi, isSessionError, useSessionState, type ContextParts, type CrashLink, type FoundBy, type PartName, type SupportConversation } from '@/lib/support-inbox';
 import { stateWords } from '@/components/email/message-words';
+import { noSubject } from '@/lib/email-messages';
 import { errorText, usePlace } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { Badge } from '@/components/ui/badge';
@@ -454,7 +455,7 @@ export function EmailOf({ part }: { part: ContextParts['email'] }) {
                 {(message) => (
                   <>
                     <p dir="auto" className="line-clamp-2 break-words text-left text-xs">
-                      {message.subject === null ? 'Its content was deleted' : quoted(message.subject)}
+                      {message.subject === null ? noSubject(message) : quoted(message.subject)}
                     </p>
                     <p className={`numeric ${SMALL}`} title={formatDateTime(message.at)}>
                       {stateWords(message.state)}, {formatRelative(message.at)}

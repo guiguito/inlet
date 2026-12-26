@@ -18,6 +18,7 @@ import {
   analyticsEventCategories,
   analyticsEventNames,
   analyticsEventParams,
+  emailDatabases,
   type AnalyticsDatabaseRow,
 } from '../db/schema.js';
 import type { OperatorLimits } from '../env.js';
@@ -81,7 +82,7 @@ export type IngestAnswer = { accepted: number; duplicates: number; rejected: Ing
 
 export type IngestInput = {
   database: AnalyticsDatabaseRow;
-  /** Stored on each event; '' for a signed-in user's test event. */
+  /** Stored on each event; '' for a signed-in user's test event, and the email database for what happened to its messages. */
   credentialId: string;
   /** Whose rate limits the batch counts against: the credential, or the user of a test event. */
   rateKey: string;
@@ -89,9 +90,15 @@ export type IngestInput = {
   events: unknown[];
   /** The request's country (AN-033), asked at most once per batch and only when an event needs it. */
   country: () => string | null;
+  /** AN-049: Inlet's own copy of what happened to email, which has the reserved names to itself and no rate limit. */
+  source?: 'email';
   /** Injected by tests; the received time (AN-014). */
   receivedMs?: number;
 };
+
+/** AN-049: reserved in an analytics database that an email database is linked to. Other names that begin with `email_` stay the integrator's. */
+export const EMAIL_EVENT_NAMES = ['email_sent', 'email_delivered', 'email_clicked', 'email_bounced', 'email_complained', 'email_unsubscribed'] as const;
+const RESERVED = new Set<string>(EMAIL_EVENT_NAMES);
 
 type Kind = 'device' | 'server' | 'test';
 type ParamType = 'string' | 'number' | 'boolean';
@@ -364,7 +371,7 @@ export async function ingestAnalyticsBatch(ctx: AppContext, input: IngestInput):
   const receivedMs = input.receivedMs ?? Date.now();
   const database = input.database;
   const limits = ctx.env.limits;
-  const limited = !ctx.env.INLET_DISABLE_RATE_LIMITS;
+  const limited = !ctx.env.INLET_DISABLE_RATE_LIMITS && input.source !== 'email';
 
   // DECISIONS 31.3.3: rows a previous process buffered may still be landing.
   if (store.readyAt !== undefined && receivedMs - store.readyAt < analyticsIngestTimings.warmupMs) {
@@ -414,6 +421,17 @@ export async function ingestAnalyticsBatch(ctx: AppContext, input: IngestInput):
     const qualifying = event.platform !== 'server' || kind === 'server';
     candidates.push({ index, event, warnings, effectiveMs, day, installationId, kind, qualifying });
   });
+
+  // AN-049: asked only when one of the names comes, so that no other batch pays for it.
+  if (input.source !== 'email' && candidates.some(({ event }) => RESERVED.has(event.name))) {
+    const [linked] = await ctx.db.select({ id: emailDatabases.id }).from(emailDatabases).where(eq(emailDatabases.analyticsDatabaseId, database.id)).limit(1);
+    if (linked) {
+      candidates = candidates.filter(({ index, event }) => {
+        if (RESERVED.has(event.name)) reject(index, 'invalid_event', 'name');
+        return !RESERVED.has(event.name);
+      });
+    }
+  }
 
   // AN-020: per installation over five minutes, only the excess, one by one.
   if (limited) {

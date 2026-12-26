@@ -84,7 +84,9 @@ for (const look of [
       await page.getByRole('tab', { name: 'Keys and agents' }).click();
       const sending = page.getByRole('switch', { name: 'Let keys and agents send to many people' });
       await expect(sending).not.toBeChecked();
+      // What it lets happen is said first.
       await sending.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Let keys send' }).click();
       await expect(sending).toBeChecked();
       await page.getByLabel('People an hour, automatic messages').fill('250');
       await page.getByRole('button', { name: 'Save' }).click();
@@ -127,7 +129,7 @@ for (const look of [
       await page.getByRole('tab', { name: 'General' }).click();
       await page.getByRole('button', { name: 'Delete' }).click();
       const confirm = page.getByRole('dialog');
-      await expect(confirm.getByText('This deletes 0 contacts, 0 of them subscribed, and 0 messages.')).toBeVisible();
+      await expect(confirm.getByText('This deletes 0 contacts, 0 of them subscribed, 0 newsletters and 0 messages.')).toBeVisible();
       await expect(confirm.getByText(/suppressions and opt-outs go too/)).toBeVisible();
       const download = page.waitForEvent('download');
       await confirm.getByRole('link', { name: 'the suppressions and opt-outs' }).click();

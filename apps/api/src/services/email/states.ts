@@ -1,8 +1,10 @@
-import { asc, getTableColumns, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
-import { emailConfirmationsSent, emailMessageEvents, emailMessages, type EmailMessageRow } from '../../db/schema.js';
+import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
+import { COPIED_TYPES } from './analytics-link.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
+import { goalsSinceAcceptance, holdEndingGoals } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
 import { tellOutcomes } from './webhook-events.js';
@@ -21,22 +23,24 @@ export type MessageState = EmailMessageRow['state'];
 
 /**
  * EM-220's table. An event is proof that a message left, wherever its state had got to, so from
- * `queued` after an attempt, `sending`, `unknown` and `failed` it leads to what it proves. From `queued`
- * and `sending` a critical message refused before its second attempt goes back to `unknown`.
+ * `queued` after an attempt, `sending`, `unknown` and `failed` it leads to what it proves, and so it does from `skipped` and `canceled` when it had been
+ * attempted before: put off or refused once, and withdrawn before it went again. From `queued`
+ * and `sending` a critical message refused before its second attempt goes back to `unknown`. A welcome message a key
+ * asked for goes back from `queued` to `pending` when key sending is turned off (EM-153).
  */
 const NEXT: Record<MessageState, readonly MessageState[]> = {
   pending: ['queued', 'skipped', 'canceled', 'unknown'],
-  queued: ['sending', 'skipped', 'canceled', 'unknown', 'accepted', 'delivered', 'bounced', 'failed'],
+  queued: ['pending', 'sending', 'skipped', 'canceled', 'unknown', 'accepted', 'delivered', 'bounced', 'failed'],
   sending: ['accepted', 'failed', 'queued', 'unknown', 'skipped', 'canceled', 'delivered', 'bounced'],
   accepted: ['delivered', 'bounced', 'failed'],
   delivered: ['bounced'],
   // One that said nothing, once the message is known to have arrived.
   bounced: ['delivered'],
   failed: ['queued', 'delivered', 'bounced'],
-  // `sending`: a batch repeated under its key passes through `queued` in one statement (EM-224).
-  unknown: ['accepted', 'delivered', 'bounced', 'failed', 'queued', 'sending'],
-  skipped: [],
-  canceled: [],
+  // `sending`: a batch repeated under its key passes through `queued` in one statement (EM-224). `pending`: of a restored sending that a person says had not left (`restored-sendings.ts`).
+  unknown: ['accepted', 'delivered', 'bounced', 'failed', 'queued', 'sending', 'pending'],
+  skipped: ['accepted', 'delivered', 'bounced'],
+  canceled: ['accepted', 'delivered', 'bounced'],
 };
 
 // --- Reading and writing ----------------------------------------------------
@@ -58,7 +62,7 @@ export type MessagePatch = Partial<
     EmailMessageRow,
     | 'state' | 'stateReason' | 'diagnostic' | 'notBefore' | 'waitReason' | 'connectionId' | 'onTestConnection' | 'attempts' | 'firstAttemptAt' | 'lastAttemptAt' | 'leaseExpiresAt' | 'batchId' | 'batchPosition' | 'sendAlone' | 'repeatedAt'
     | 'providerMessageId' | 'trackedIndividually' | 'acceptedAt' | 'deliveredAt' | 'bouncedAt' | 'bounceClass' | 'complainedAt' | 'firstOpenedAt' | 'firstClickedAt' | 'lastOpenedAt' | 'lastClickedAt' | 'unsubscribedAt' | 'unsubscribeReason' | 'goalReachedAt' | 'language' | 'subject'
-    | 'address' | 'addressNormalized' | 'recipientDomain'
+    | 'address' | 'addressNormalized' | 'recipientDomain' | 'wave' | 'variant'
   >
 >;
 export type MessageChange = { before: MessageFacts; patch: MessagePatch };
@@ -76,13 +80,13 @@ const mayHaveLeft = ({ repeatedAt }: Pick<MessageFacts, 'repeatedAt'>): boolean 
 
 /**
  * What holds for every change, whoever decides it. A message that may have left is not said to be skipped
- * or canceled, which mean that nobody received it and would leave its events unread: it stays in doubt. And
+ * or canceled, which mean that nobody received it and would leave its events unread: it stays in doubt, and says when it is the cap that kept it from going again. And
  * a provider's words are not kept for a recipient who was deleted, since they often quote the address (EM-057). They are cut to a
  * length, perhaps through a character of two halves, and half of one is refused by PostgreSQL with the state of the message.
  */
 const truthful = (before: MessageFacts, patch: MessagePatch): MessagePatch => ({
   ...patch,
-  ...((patch.state === 'skipped' || patch.state === 'canceled') && mayHaveLeft(before) ? { state: 'unknown' as const, stateReason: null } : {}),
+  ...((patch.state === 'skipped' || patch.state === 'canceled') && mayHaveLeft(before) ? { state: 'unknown' as const, stateReason: patch.stateReason === 'frequency_cap' ? patch.stateReason : null } : {}),
   ...(patch.diagnostic ? { diagnostic: before.addressRemoved ? null : sanitizeText(patch.diagnostic) } : {}),
 });
 
@@ -96,10 +100,12 @@ const truthful = (before: MessageFacts, patch: MessagePatch): MessagePatch => ({
  */
 export async function writeMessages(tx: Db, changes: readonly MessageChange[], also: readonly Tally[] = []): Promise<MessageFacts[]> {
   const at = new Date();
+  const reached = await goalsSinceAcceptance(tx, changes);
   const written = changes
     .filter(({ patch }) => Object.keys(patch).length > 0)
     .map(({ before, patch: decided }) => {
-      const patch = truthful(before, decided);
+      const goalReachedAt = reached.get(before.id);
+      const patch = truthful(before, goalReachedAt ? { ...decided, goalReachedAt } : decided);
       const moves = patch.state !== undefined && patch.state !== before.state;
       if (moves && !NEXT[before.state].includes(patch.state!)) throw new Error(`A message cannot go from ${before.state} to ${patch.state}.`);
       const change: Partial<EmailMessageRow> = moves ? { stateReason: null, stateAt: at, ...patch } : patch;
@@ -125,8 +131,30 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   const said = written.filter(({ before, after }) => before.bounceClass === 'undetermined' && after.bouncedAt === null).map(({ before }) => before.id);
   if (said.length > 0) await tx.execute(sql`update email_message_events set type = 'informational', bounce_class = null, copied_to_event_store = false where message_id = any(${sql.param(said)}::text[]) and type = 'bounced' and bounce_class = 'undetermined'`);
   await tellOutcomes(tx, written);
+  await rememberRecipients(tx, written);
   await moveCounters(tx, written, also);
   return written.map(({ after }) => after);
+}
+
+/** What an issue or a campaign sends: it leaves a contact in `email_recipients`, and obeys the state of its sending. */
+export const LASTING = ['issue', 'campaign'] as const satisfies readonly MessageFacts['sendingKind'][];
+
+/** EM-142, EM-202: that a contact received an issue or a campaign, from its acceptance on. An exclusion reads it, whatever becomes of the message. */
+async function rememberRecipients(tx: Db, written: readonly { before: MessageFacts; after: MessageFacts }[]): Promise<void> {
+  const rows = written.flatMap(({ before, after }) =>
+    before.acceptedAt === null && after.acceptedAt !== null && !after.onTestConnection && after.contactId !== null && after.sendingId !== null && (LASTING as readonly string[]).includes(after.sendingKind)
+      ? [{ contactId: after.contactId, sendingId: after.sendingId, sendingKind: after.sendingKind, listId: after.listId, receivedAt: after.acceptedAt }]
+      : []);
+  if (rows.length > 0) await tx.insert(emailRecipients).values(rows).onConflictDoNothing();
+}
+
+/** Before `lockMessages`, for whoever may write an acceptance: `rememberRecipients` refers to the contacts, which are held before messages, or it and a deletion would wait for each other. So are the sendings whose goal is ending. */
+export async function holdRecipients(tx: Db, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await tx.execute(sql`
+    select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${sql.param([...ids])}::text[]) and sending_kind in (${sql.join(LASTING.map((kind) => sql`${kind}`), sql`, `)}))
+    order by id for key share`);
+  await holdEndingGoals(tx, sql`select sending_id from email_messages where id = any(${sql.param([...ids])}::text[])`);
 }
 
 /** Locks, decides and writes. `decide` answers what changes, or null for nothing. */
@@ -138,18 +166,51 @@ export async function changeMessages(tx: Db, ids: readonly string[], decide: (me
   }));
 }
 
-/** The one insert of a message (`queueMessage`), with what it counts for. The caller holds the database. */
-export async function createMessage(tx: Db, values: typeof emailMessages.$inferInsert): Promise<void> {
-  const [row] = await tx.insert(emailMessages).values(values).returning(FACTS);
-  await moveCounters(tx, [{ before: null, after: row! }]);
-  if (!row!.storeContent && LEFT.has(row!.state)) await removeContent(tx, [row!.id]);
+type NewRow = typeof emailMessages.$inferInsert;
+
+/**
+ * Rows with the same columns, as one parameter. Drizzle writes each value and each default of a thousand rows as text and parameters of their own: 90 ms
+ * of the event loop for each batch, which every request then waited for, and most of the time that staging took (DECISIONS 39.20).
+ */
+async function insertMany(tx: Db, values: readonly NewRow[]): Promise<MessageFacts[]> {
+  const columns = getTableColumns(emailMessages);
+  const used = Object.keys(values[0]!) as (keyof NewRow)[];
+  const names = sql.join(used.map((key) => sql.identifier(columns[key].name)), sql`, `);
+  const typed = sql.join(used.map((key) => sql`${sql.identifier(columns[key].name)} ${sql.raw(columns[key].getSQLType())}`), sql`, `);
+  const rows = JSON.stringify(values.map((row) => Object.fromEntries(used.map((key) => [columns[key].name, row[key]]))));
+  await tx.execute(sql`insert into email_messages (${names}) select ${names} from jsonb_to_recordset(${rows}::jsonb) as r (${typed})`);
+  return tx.select(FACTS).from(emailMessages).where(sql`${emailMessages.id} = any(${sql.param(values.map((row) => row.id))}::text[])`);
 }
+
+/** The one insert of messages (`queueMessage`, `staging.ts`), with what they count for. The caller holds the database. */
+export async function createMessages(tx: Db, values: readonly NewRow[]): Promise<void> {
+  if (values.length === 0) return;
+  const rows = values.length === 1 ? await tx.insert(emailMessages).values([...values]).returning(FACTS) : await insertMany(tx, values);
+  await moveCounters(tx, rows.map((after) => ({ before: null, after })));
+  await removeContent(tx, rows.filter((row) => !row.storeContent && LEFT.has(row.state)).map((row) => row.id));
+}
+export const createMessage = (tx: Db, values: NewRow): Promise<void> => createMessages(tx, [values]);
 
 /** EM-078, EM-141: what the messages said, their attachments and the subject. */
 export async function removeContent(tx: Db, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   await tx.execute(sql`with gone as (delete from email_attachments where message_id = any(${sql.param([...ids])}::text[]) returning storage_key) insert into storage_purge_queue (storage_key) select storage_key from gone`);
   await tx.execute(sql`update email_messages set inline_content = null, values = null, subject = null, content_removed_at = now() where id = any(${sql.param([...ids])}::text[]) and content_removed_at is null`);
+}
+
+/**
+ * EM-217: every message of a sending that goes back to being written, as if none had been made: its counters too. The
+ * caller holds the sending and knows that none has left.
+ */
+export async function forgetMessagesOf(tx: Db, sending: string): Promise<void> {
+  for (;;) {
+    const rows = await tx.select(FACTS).from(emailMessages).where(eq(emailMessages.sendingId, sending)).orderBy(asc(emailMessages.id)).limit(1_000).for('update');
+    if (rows.length === 0) return;
+    const gone = sql`${sql.param(rows.map((row) => row.id))}::text[]`;
+    await tx.execute(sql`delete from email_message_events where message_id = any(${gone})`);
+    await tx.execute(sql`delete from email_messages where id = any(${gone})`);
+    await moveCounters(tx, rows.map((before) => ({ before, after: null })));
+  }
 }
 
 // --- The queue ---------------------------------------------------------------
@@ -165,18 +226,21 @@ export type ClaimFilter = {
   pausedDomains: readonly string[];
   /** EM-215: when given, the only domains it may leave from. */
   onlyDomains?: readonly string[] | undefined;
+  /** Issues and campaigns that are paused, held or being stopped (EM-228, EM-229). */
+  heldSendings: readonly string[];
 };
 
 /** Has left the queue for a worker and was not attempted: it may still be canceled, skipped or given back. */
 const notAttempted = (message: Pick<MessageFacts, 'state' | 'batchId'>): boolean => message.state === 'sending' && message.batchId === null;
 
 /** Exported for the plan check of `email-schema.test.ts`. */
-export const dueSql = ({ databaseId, connectionId: connection, priority, assigned, pausedDomains, onlyDomains }: ClaimFilter) => sql`
+export const dueSql = ({ databaseId, connectionId: connection, priority, assigned, pausedDomains, onlyDomains, heldSendings }: ClaimFilter) => sql`
   select id from email_messages
   where state = 'queued' and email_database_id = ${databaseId} and priority = ${priority} and not_before <= now()
     and ${assigned ? sql`(connection_id is null or connection_id = ${connection})` : sql`connection_id = ${connection}`}
     ${pausedDomains.length > 0 ? sql`and not sender_domain = any(${sql.param([...pausedDomains])}::text[])` : sql``}
     ${onlyDomains ? sql`and sender_domain = any(${sql.param([...onlyDomains])}::text[])` : sql``}
+    ${heldSendings.length > 0 ? sql`and (sending_id is null or sending_id <> all(${sql.param([...heldSendings])}::text[]))` : sql``}
   order by not_before, place`;
 
 /**
@@ -184,7 +248,7 @@ export const dueSql = ({ databaseId, connectionId: connection, priority, assigne
  * locked`, so that two workers never take one. Nothing was attempted yet: `recordAttempt` follows, and
  * when it does not come before the lease ends, the message goes back (EM-224).
  *
- * ponytail: messages of a paused domain are read past each time, a hundred thousand of them in some tens of
+ * ponytail: messages of a paused domain or sending are read past each time, a hundred thousand of them in some tens of
  * milliseconds. Where nothing else is due, `delivery.ts` looks for marketing and service messages less often for it.
  */
 export async function claimMessages(tx: Db, filter: ClaimFilter, limit: number, leaseUntil: Date): Promise<EmailMessageRow[]> {
@@ -283,7 +347,7 @@ const BOUNCE_RANK = { undetermined: 0, soft: 1, hard: 2 } as const;
  */
 export function afterEvent(message: MessageFacts, evidence: Evidence, now = new Date()): MessagePatch | null {
   const { state: current, attempts: tried } = message;
-  if (current === 'pending' || current === 'canceled' || current === 'skipped' || ((current === 'queued' || current === 'sending') && tried === 0)) return null;
+  if (current === 'pending' || (tried === 0 && ['queued', 'sending', 'canceled', 'skipped'].includes(current))) return null;
   const at = eventTime(message, evidence.at, now);
   const patch: MessagePatch = {};
   const become = (next: MessageState, reason: string | null = null) => {
@@ -366,9 +430,13 @@ export const addsOutcome = (patch: MessagePatch | null): boolean =>
 
 export type MessageEvent = Pick<typeof emailMessageEvents.$inferInsert, 'emailDatabaseId' | 'messageId' | 'type' | 'occurredAt' | 'bounceClass' | 'diagnostic' | 'providerEventId' | 'contentVersionId' | 'linkId' | 'language' | 'variant' | 'machine' | 'count' | 'onTestConnection'>;
 
-/** The history of messages (hub 9.1). Each is copied to the event store from here (EM-107). */
+/** The history of messages (hub 9.1). Each is copied to the event store from here (EM-107), and to the linked analytics database those it is told of (EM-106). */
 export async function recordMessageEvents(tx: Db, events: readonly MessageEvent[]): Promise<void> {
-  if (events.length > 0) await tx.insert(emailMessageEvents).values([...events]);
+  if (events.length === 0) return;
+  const told = events.filter(({ messageId, type, machine }) => messageId && type in COPIED_TYPES && !machine);
+  const linked = new Set(told.length === 0 ? [] : (await tx.select({ id: emailDatabases.id }).from(emailDatabases).where(and(inArray(emailDatabases.id, [...new Set(told.map(({ emailDatabaseId }) => emailDatabaseId))]), isNotNull(emailDatabases.analyticsDatabaseId)))).map(({ id: one }) => one));
+  const waits = new Set(told.filter(({ emailDatabaseId }) => linked.has(emailDatabaseId)));
+  await tx.insert(emailMessageEvents).values(events.map((event) => ({ ...event, copiedToAnalytics: waits.has(event) ? false : null })));
 }
 
 // --- People ------------------------------------------------------------------

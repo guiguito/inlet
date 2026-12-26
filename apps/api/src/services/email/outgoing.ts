@@ -8,7 +8,7 @@ import { sha256 } from '../../lib/crypto.js';
 import { Lru } from '../../lib/lru.js';
 import { IMAGE_POSITION } from './content.js';
 import type { OutgoingMessage } from './providers/contract.js';
-import { confirmSecret, linkPath, trackedPath, writeLinkToken, type LinkPurpose } from './public-tokens.js';
+import { confirmSecret, linkPath, trackedPath, writeLinkToken, writeWebToken, type LinkPurpose } from './public-tokens.js';
 import { addressHash, grouped } from './suppressions.js';
 
 /**
@@ -19,20 +19,29 @@ import { addressHash, grouped } from './suppressions.js';
 
 // --- Content ----------------------------------------------------------------
 
-type Version = Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage' | 'sender' | 'trackClicks' | 'trackOpens'> & { /** IDs by variant, language and position (`placeOf`). */ links: Map<string, string> };
+type Version = Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage' | 'sender' | 'senderNames' | 'trackClicks' | 'trackOpens'> & { /** IDs by variant, language and position (`placeOf`). */ links: Map<string, string> };
 const placeOf = (variant: string | null, language: string, position: number): string => `${variant ?? ''} ${language} ${position}`;
-/** Immutable, so never stale. A handful: a compiled content may be a megabyte. */
+/** Never written again but by an erasure (EM-146), which empties it. A handful: a compiled content may be a megabyte. */
 const versions = new Lru<string, Version>(32);
+/** Raised with it, so that what was being read then is not kept. */
+let rewritten = 0;
+
+/** Called once an erasure that wrote one again has committed. ponytail: of this process alone; another server on the database follows at its restart. */
+export function forgetContentVersions(): void {
+  rewritten += 1;
+  versions.clear();
+}
 
 async function contentVersion(db: Db, id: string): Promise<Version | null> {
   const known = versions.get(id);
   if (known) return known;
-  const { compiled, defaultLanguage, sender, trackClicks, trackOpens } = getTableColumns(emailContentVersions);
-  const [row] = await db.select({ compiled, defaultLanguage, sender, trackClicks, trackOpens }).from(emailContentVersions).where(eq(emailContentVersions.id, id));
+  const seen = rewritten;
+  const { compiled, defaultLanguage, sender, senderNames, trackClicks, trackOpens } = getTableColumns(emailContentVersions);
+  const [row] = await db.select({ compiled, defaultLanguage, sender, senderNames, trackClicks, trackOpens }).from(emailContentVersions).where(eq(emailContentVersions.id, id));
   if (!row) return null;
   const counted = row.trackClicks === 'off' && row.trackOpens === 'off' ? [] : await db.select().from(emailLinks).where(eq(emailLinks.contentVersionId, id));
   const version = { ...row, links: new Map(counted.map((link) => [placeOf(link.variant, link.language, link.position), link.id])) };
-  versions.set(id, version);
+  if (seen === rewritten) versions.set(id, version);
   return version;
 }
 
@@ -44,15 +53,26 @@ export type MessageContent = {
 };
 type ContentOf = Pick<EmailMessageRow, 'contentVersionId' | 'inlineContent' | 'variant' | 'language'>;
 
-/** The edition a message is rendered from (EM-451), or null when its content was deleted. */
+/**
+ * The edition a reader of this language gets (EM-451) in this version of a test. One that only the other version has is
+ * theirs, whatever wins (EM-617), so the answer names the version it is of.
+ */
+export function editionFor({ compiled, defaultLanguage }: Pick<EmailContentVersionRow, 'compiled' | 'defaultLanguage'>, variant: string | null, language: string | null): { variant: string; template: CompiledTemplate } | null {
+  const wanted = variant ?? '';
+  if (!Object.hasOwn(compiled, wanted)) return null;
+  const found = resolveLanguage(language ?? defaultLanguage, Object.values(compiled).flatMap((editions) => Object.keys(editions)), defaultLanguage);
+  const of = [wanted, ...Object.keys(compiled)].find((one) => Object.hasOwn(compiled[one]!, found));
+  return of === undefined ? null : { variant: of, template: compiled[of]![found]! };
+}
+
+/** The edition a message is rendered from, or null when its content was deleted. */
 export async function messageContent(db: Db, message: ContentOf): Promise<MessageContent | null> {
   if (message.inlineContent) return message.inlineContent;
   const version = message.contentVersionId ? await contentVersion(db, message.contentVersionId) : null;
-  const editions = version?.compiled[message.variant ?? ''];
-  if (!version || !editions) return null;
-  const template = editions[resolveLanguage(message.language ?? version.defaultLanguage, Object.keys(editions), version.defaultLanguage)];
-  if (!template) return null;
-  return { template, sender: version.sender, ...(version.links.size > 0 ? { counted: { clicks: version.trackClicks, opens: version.trackOpens, linkAt: (position) => version.links.get(placeOf(message.variant, template.language, position)) } } : {}) };
+  const edition = version && editionFor(version, message.variant, message.language);
+  if (!edition) return null;
+  const { template, variant } = edition;
+  return { template, sender: { ...version.sender, name: version.senderNames?.[variant] ?? version.sender.name }, ...(version.links.size > 0 ? { counted: { clicks: version.trackClicks, opens: version.trackOpens, linkAt: (position) => version.links.get(placeOf(variant, template.language, position)) } } : {}) };
 }
 
 // --- Links -------------------------------------------------------------------
@@ -65,22 +85,23 @@ export const inertLinks = (): Record<string, string> =>
 const withoutActing = (text: string, values: TemplateValues): string =>
   Object.entries(inertLinks()).reduce((shown, [tag, inert]) => (typeof values[tag] === 'string' && values[tag] !== '' ? shown.replaceAll(values[tag], inert) : shown), text);
 
-type Addressed = Pick<EmailMessageRow, 'id' | 'contactId' | 'addressNormalized' | 'listId' | 'sendingId' | 'sendingKind' | 'values'>;
+type Addressed = Pick<EmailMessageRow, 'id' | 'contactId' | 'addressNormalized' | 'listId' | 'sendingId' | 'sendingKind' | 'values' | 'contentVersionId' | 'variant'>;
 
 /**
  * Inlet's own links in one message. An unsubscribe and a preference link act on their own (EM-042), and in
  * a test they work and change nothing (EM-442). The link of a confirmation holds a secret, which is written
- * here and nowhere else (EM-035).
+ * here and nowhere else (EM-035). The page of a message acts for nobody.
  */
-function ownLinks(database: EmailDatabaseRow, message: Addressed, base: string): Record<string, string> {
+function ownLinks(database: EmailDatabaseRow, message: Addressed, language: string, base: string): Record<string, string> {
   const test = message.sendingKind === 'test';
   const subject = { contactId: message.contactId, addressHash: addressHash(database, { key: message.addressNormalized! }), listId: message.listId, sendingId: message.sendingId, messageId: message.id, test };
-  const link = (purpose: LinkPurpose) => `${base}${linkPath(purpose, writeLinkToken(database, purpose, subject))}`;
+  const link = (purpose: Exclude<LinkPurpose, 'web'>) => `${base}${linkPath(purpose, writeLinkToken(database, purpose, subject))}`;
   return {
     unsubscribe_url: link('unsubscribe'),
     preferences_url: link('preferences'),
+    web_version_url: `${base}${linkPath('web', writeWebToken(database, message.contentVersionId === null ? { messageId: message.id } : { contentVersionId: message.contentVersionId, variant: message.variant, language, listId: message.listId }))}`,
     ...(message.sendingKind === 'confirmation' ? { confirm_url: `${base}/e/c/${confirmSecret(database, message.id)}` } : {}),
-    ...(test ? { confirm_url: link('confirm'), web_version_url: 'https://preview.invalid/web_version' } : {}),
+    ...(test ? { confirm_url: link('confirm') } : {}),
   };
 }
 
@@ -124,7 +145,7 @@ export function renderOutgoing(
 ): { ok: true; outgoing: Outgoing } | { ok: false; diagnostic: string } {
   if (message.address === null || message.addressNormalized === null) return { ok: false, diagnostic: 'The address was deleted.' };
   const { template, sender } = content;
-  const links = ownLinks(database, message, linkBase);
+  const links = ownLinks(database, message, template.language, linkBase);
   const values: TemplateValues = { ...links, ...message.values, email: message.address };
   const { clicks, opens } = by.counting ?? countingOf(database, message, content, by.granted);
   const tracked = (kind: 'link' | 'image', position: number, mode: Counting['clicks']): string | undefined => {

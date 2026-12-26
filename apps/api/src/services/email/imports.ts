@@ -16,8 +16,9 @@ import { writeContact } from './contacts.js';
 import { lockEmailDatabase } from './databases.js';
 import { detectSeparator, NotUtf8, readCsv, readUtf8, type CsvRecord, type Separator } from './import-csv.js';
 import { LineRefused, planImport, proposeColumns, readContactLine, readSuppressionLine, type ImportCounts, type ImportPlan, type ImportStart, type LineProblem } from './import-map.js';
+import { wouldBeWelcomed, type JoinRequest } from './list-welcome.js';
 import { cleanFilename } from './media.js';
-import { assertConfirmations, wouldBeAsked } from './sending-to-many.js';
+import { assertAsked, wouldBeAsked } from './sending-to-many.js';
 import { leaveByLink, personLeaves, recordLeftEverything, subscribe, subscriptionChanged } from './subscriptions.js';
 import { addressHash, optOutsOf, readAddress, readCursor, suppressAddress, writeCursor } from './suppressions.js';
 
@@ -206,7 +207,7 @@ export async function startImport(ctx: AppContext, database: EmailDatabaseRow, p
     throw apiError('validation_failed', 'The first line holds an address, so it is a contact and not the names of the columns. Send `header: false`, with `columns`.', [{ path: 'header', code: 'invalid', message: 'Send header: false.' }]);
   }
   const { plan, listId } = planImport(row.kind, start, file.columns, file.lists);
-  if (plan.sendConfirmations) assertConfirmations(ctx, database, principal, start.confirmRecipientCount, await countAsked(ctx, database, row, plan, listId));
+  if (plan.sendConfirmations || plan.sendWelcome) assertAsked(ctx, database, principal, plan, start.confirmRecipientCount, await countReceiving(ctx, database, row, plan, listId));
   const [started] = await ctx.db
     .update(emailImports)
     .set({ state: 'running', mapping: plan, listId, statedConsent: start.consent ?? null })
@@ -217,16 +218,17 @@ export async function startImport(ctx: AppContext, database: EmailDatabaseRow, p
 }
 
 /**
- * EM-151: how many people an import would ask to confirm, read from the whole file.
+ * EM-151: how many people an import would ask to confirm, or welcome, read from the whole file.
  * ponytail: it holds the addresses it has counted, a hundred megabytes for a million of them, while a person waits.
  */
-async function countAsked(ctx: AppContext, database: EmailDatabaseRow, row: EmailImportRow, plan: ImportPlan, listId: string | null): Promise<number> {
+async function countReceiving(ctx: AppContext, database: EmailDatabaseRow, row: EmailImportRow, plan: ImportPlan, listId: string | null): Promise<number> {
   const object = await ctx.storage.get(row.fileKey!);
   if (!object) throw notFound();
-  const asked = new Set<string>();
-  let waiting: { key: string; listId: string }[] = [];
+  const receiving = new Set<string>();
+  const wouldReceive = plan.sendWelcome ? wouldBeWelcomed : wouldBeAsked;
+  let waiting: JoinRequest[] = [];
   const look = async () => {
-    for (const key of await wouldBeAsked(ctx.db, database, waiting)) asked.add(key);
+    for (const key of await wouldReceive(ctx.db, database, waiting)) receiving.add(key);
     waiting = [];
   };
   let names: string[] | null = null;
@@ -247,14 +249,16 @@ async function countAsked(ctx: AppContext, database: EmailDatabaseRow, row: Emai
         throw error;
       }
       const key = normalizeAddress(line.input.address ?? '')?.key;
-      if (key !== undefined && line.suppressions.length === 0) waiting.push(...line.subscriptions.flatMap((one) => (one.state === 'subscribed' ? [{ key, listId: one.listId }] : [])));
+      // EM-041: a pause that the file brings stops a welcome, and not a confirmation.
+      const paused = plan.sendWelcome === true && line.pausedUntil !== null && line.pausedUntil > now;
+      if (key !== undefined && line.suppressions.length === 0 && !paused) waiting.push(...line.subscriptions.flatMap((one) => (one.state === 'subscribed' ? [{ key, listId: one.listId, agreed: true, alone: one.alone === true }] : [])));
       if (waiting.length >= 1_000) await look();
     }
     await look();
   } finally {
     object.stream.destroy();
   }
-  return asked.size;
+  return receiving.size;
 }
 
 // --- The worker -------------------------------------------------------------
@@ -431,7 +435,7 @@ async function writeContactLine(ctx: AppContext, tx: Db, run: Run, cells: string
     await unlessTheyLeft(async () => {
       if (state === 'unsubscribed') return personLeaves(tx, change);
       if (state === 'subscribed') {
-        await subscribe(tx, { ...change, alone, ...(row.mapping!.sendConfirmations ? { confirm: true } : { consent: row.statedConsent! }) });
+        await subscribe(tx, { ...change, alone, ...(row.mapping!.sendConfirmations ? { confirm: true } : { consent: row.statedConsent!, welcome: row.mapping!.sendWelcome === true }) });
         return true;
       }
       // Asked elsewhere and not answered: nobody is asked again, and who answered here has answered.

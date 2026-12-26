@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { profileHref } from '@/lib/analytics-profiles';
 import { emailApi, type ContactDetail, type TimelineEntry } from '@/lib/email';
+import { noSubject } from '@/lib/email-messages';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
@@ -305,7 +306,7 @@ function MessagesCard({ contactId }: { contactId: string }) {
           <ul className="divide-y text-sm">
             {rows.map((message) => (
               <li key={message.id} className="space-y-0.5 py-2.5 first:pt-0 last:pb-0">
-                <MessageLink id={message.id}>{message.subject ?? 'Content deleted'}</MessageLink>
+                <MessageLink id={message.id}>{message.subject ?? unwritten(message)}</MessageLink>
                 <p className="numeric flex flex-wrap items-center gap-x-2 text-[13px] text-muted-foreground">
                   <span>
                     {stateWords(message.state)}
@@ -339,7 +340,7 @@ function TimelineCard({ contactId }: { contactId: string }) {
     <Card data-testid="contact-timeline">
       <CardHeader>
         <CardTitle>Timeline</CardTitle>
-        <CardDescription>Messages, what became of them, and what they chose. Newest first.</CardDescription>
+        <CardDescription>Messages, what became of them, what they chose, and what your app reported. Newest first.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {timeline.isLoading ? (
@@ -366,14 +367,26 @@ function TimelineCard({ contactId }: { contactId: string }) {
   );
 }
 
-function describeEntry({ kind, details }: TimelineEntry, subjects: Map<unknown, unknown>): ReactNode {
+/** A row without a subject is known by its issue or campaign. */
+const unwritten = (message: Parameters<typeof noSubject>[0] & { sendingName: string | null }) => (message.sendingName ? `${message.sendingName}. ${noSubject(message)}` : noSubject(message));
+
+function describeEntry(entry: TimelineEntry, subjects: Map<unknown, unknown>): ReactNode {
   const muted = (text: ReactNode) => <span className="text-muted-foreground">{text}</span>;
+  if (entry.kind === 'custom_event') {
+    const { name, params } = entry.details;
+    return (
+      <>
+        <span className="font-mono text-[13px]">{name}</span> {muted(Object.entries(params).map(([key, value]) => `${key}: ${String(value)}`).join(', '))}
+      </>
+    );
+  }
+  const { kind, details } = entry;
   const code = (value: unknown) => String(value ?? '');
   const source = SOURCE_WORDS[details.source as keyof typeof SOURCE_WORDS];
   if (kind === 'message') {
     return (
       <>
-        <MessageLink id={code(details.messageId)}>{details.subject ?? 'A message whose content is deleted'}</MessageLink>{' '}
+        <MessageLink id={code(details.messageId)}>{details.subject ?? unwritten({ state: code(details.state), storeContent: details.storeContent !== false, contentRemovedAt: (details.contentRemovedAt as string | null) ?? null, sendingName: (details.sendingName as string | null) ?? null })}</MessageLink>{' '}
         {muted(`${KIND_WORDS[code(details.sendingKind)] ?? 'Message'}. ${stateWords(code(details.state))}${details.stateReason ? `, ${whyWords(code(details.stateReason))}` : ''}.`)}
       </>
     );

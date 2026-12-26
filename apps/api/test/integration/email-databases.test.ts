@@ -101,11 +101,12 @@ describe('email databases', () => {
         timezone: 'UTC',
         defaultLanguage: 'en',
         tracking: { clicks: 'total', opens: 'off' },
-        retention: { messageMonths: 13, contentDays: 30, eventDays: 90 },
-        retentionBounds: { messageMonths: { min: 1, max: 60 }, contentDays: { min: 0, max: 365 }, eventDays: { min: 30, max: 395 } },
+        retention: { messageMonths: 13, contentDays: 30, eventDays: 90, customEventMonths: 13 },
+        retentionBounds: { messageMonths: { min: 1, max: 60 }, contentDays: { min: 0, max: 365 }, eventDays: { min: 30, max: 395 }, customEventMonths: { min: 1, max: 60 } },
         keySending: false,
         keyLimits: { addressesPerDay: 10_000, criticalAddressesPerDay: 2_000, automaticPerHour: 100, automaticPerDay: 500 },
         keyLimitMaximums: { addressesPerDay: 1_000_000, criticalAddressesPerDay: 1_000_000, automaticPerHour: 100_000, automaticPerDay: 1_000_000 },
+        analyticsDatabaseId: null,
         hold: null,
         createdAt: expect.any(String),
         updatedAt: expect.any(String),
@@ -190,7 +191,7 @@ describe('email databases', () => {
       const activity = await activityOf(id);
       expect(activity.map((entry) => entry.kind)).toEqual(['key_limits_changed', 'key_sending_changed', 'retention_changed', 'tracking_changed']);
       expect(activity[0]!.actor).toMatchObject({ kind: 'user', name: 'Test Admin' });
-      expect(activity[2]!.details).toEqual({ before: { messageMonths: 13, contentDays: 30, eventDays: 90 }, after: { messageMonths: 24, contentDays: 0, eventDays: 90 } });
+      expect(activity[2]!.details).toEqual({ before: { messageMonths: 13, contentDays: 30, eventDays: 90, customEventMonths: 13 }, after: { messageMonths: 24, contentDays: 0, eventDays: 90, customEventMonths: 13 } });
 
       // What a client read and sends back is no change.
       expect((await patch(id, expected)).statusCode).toBe(200);
@@ -287,6 +288,8 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}/activity`],
         ['GET', `/v1/email-databases/${id}/hold`],
         ['POST', `/v1/email-databases/${id}/hold/release`, { label: 'x' }],
+        ['GET', `/v1/email-databases/${id}/analytics-link`],
+        ['PUT', `/v1/email-databases/${id}/analytics-link`, { analyticsDatabaseId: null }],
         ['GET', `/v1/email-databases/${id}/deletion-impact`],
         ['DELETE', `/v1/email-databases/${id}`],
         ['GET', `/v1/email-databases/${id}/members`],
@@ -302,6 +305,41 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/content/render`, { content: { en: { subject: 's', markdown: 'x' } } }],
         ['POST', `/v1/email-databases/${id}/content/convert`, { markdown: 'x' }],
         ['GET', `/v1/email-databases/${id}/content/reference`],
+        ['POST', `/v1/email-databases/${id}/events`, { contact: { address: 'a@example.com' }, name: 'order_paid' }],
+        ['GET', `/v1/email-databases/${id}/event-names`],
+        ['GET', `/v1/email-databases/${id}/campaigns`],
+        ['POST', `/v1/email-databases/${id}/campaigns`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/campaigns/cmp_1`],
+        ['PATCH', `/v1/email-databases/${id}/campaigns/cmp_1`, { revision: 0 }],
+        ['DELETE', `/v1/email-databases/${id}/campaigns/cmp_1`],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/audience`, {}],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/duplicate`],
+        ['POST', `/v1/email-databases/${id}/campaigns/cmp_1/archive`, {}],
+        ['GET', `/v1/email-databases/${id}/newsletters`],
+        ['POST', `/v1/email-databases/${id}/newsletters`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/newsletters/free-slug?name=x`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1`],
+        ['PATCH', `/v1/email-databases/${id}/newsletters/nwl_1`, { revision: 0 }],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/deletion-impact`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/report`],
+        ['POST', `/v1/email-databases/${id}/newsletters/nwl_1/preview`, { what: 'subscribe' }],
+        ['DELETE', `/v1/email-databases/${id}/newsletters/nwl_1?confirm=x`],
+        ['GET', `/v1/email-databases/${id}/newsletters/nwl_1/issues`],
+        ['POST', `/v1/email-databases/${id}/newsletters/nwl_1/issues`, { name: 'x' }],
+        ['GET', `/v1/email-databases/${id}/issues/iss_1`],
+        ['PATCH', `/v1/email-databases/${id}/issues/iss_1`, { revision: 0 }],
+        ['DELETE', `/v1/email-databases/${id}/issues/iss_1`],
+        ['POST', `/v1/email-databases/${id}/issues/iss_1/duplicate`],
+        ['POST', `/v1/email-databases/${id}/issues/iss_1/publish-web`, { revision: 0 }],
+        ['GET', `/v1/email-databases/${id}/issues/iss_1/web-page`],
+        ['PATCH', `/v1/email-databases/${id}/issues/iss_1/web-page`, { revision: 0, title: 'x' }],
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/test`, { to: ['a@example.com'] }],
+        ['PUT', `/v1/email-databases/${id}/sendings/cmp_1/schedule`, { local: '2030-01-01T09:00', timezone: 'UTC' }],
+        ['DELETE', `/v1/email-databases/${id}/sendings/cmp_1/schedule`],
+        ...['preflight', 'send', 'update-scheduled', 'confirm', 'pause', 'resume', 'stop', 'hold', 'retry-failures'].map((act): [Method, string, unknown] => ['POST', `/v1/email-databases/${id}/sendings/cmp_1/${act}`, {}]),
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/release`, { people: 1, wave: 1 }],
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/choose-variant`, { winner: 'a' }],
+        ['POST', `/v1/email-databases/${id}/sendings/cmp_1/follow-up`, { what: 'capped' }],
         ['GET', `/v1/email-databases/${id}/templates`],
         ['POST', `/v1/email-databases/${id}/templates`, { name: 'x', purpose: 'campaign' }],
         ['GET', `/v1/email-databases/${id}/templates/tpl_1`],
@@ -342,6 +380,12 @@ describe('email databases', () => {
         ['GET', `/v1/email-databases/${id}/lists/lst_1/confirmation`],
         ['PUT', `/v1/email-databases/${id}/lists/lst_1/confirmation`, { revision: 0, content: null }],
         ['POST', `/v1/email-databases/${id}/lists/lst_1/confirmation/publish`, { revision: 0 }],
+        ['GET', `/v1/email-databases/${id}/lists/lst_1/welcome`],
+        ['PUT', `/v1/email-databases/${id}/lists/lst_1/welcome`, { revision: 0, content: null }],
+        ['POST', `/v1/email-databases/${id}/lists/lst_1/welcome/publish`, { revision: 0 }],
+        ['GET', `/v1/email-databases/${id}/held`],
+        ['POST', `/v1/email-databases/${id}/held/release`, { all: true, confirmRecipientCount: 0 }],
+        ['POST', `/v1/email-databases/${id}/held/drop`, { all: true, confirmRecipientCount: 0 }],
         ['POST', `/v1/email-databases/${id}/suppressions`, { address: 'a@example.com' }],
         ['POST', `/v1/email-databases/${id}/suppressions/search`, {}],
         ['POST', `/v1/email-databases/${id}/suppressions/remove`, { address: 'a@example.com', reason: 'manual' }],
@@ -408,7 +452,7 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/messages/msg_1/cancel`],
         ['POST', `/v1/email-databases/${id}/messages/msg_1/resend`],
         ['GET', `/v1/email-databases/${id}/labels`],
-        ...['overview', 'reports/transactional', 'reports/transactional/tpl_1', 'reports/transactional/tpl_1/hours', 'reports/transactional/tpl_1/time-to-click', 'history/sendings', 'history/recipient-domains', 'deliverability', 'limits', 'warmups', 'warmups/wup_1'].map((path): [Method, string] => ['GET', `/v1/email-databases/${id}/${path}`]),
+        ...['overview', 'reports/transactional', 'reports/transactional/tpl_1', 'reports/transactional/tpl_1/hours', 'reports/transactional/tpl_1/time-to-click', 'history/sendings', 'history/recipient-domains', 'calendar?from=2027-03-01&to=2027-03-31', 'deliverability', 'limits', 'warmups', 'warmups/wup_1'].map((path): [Method, string] => ['GET', `/v1/email-databases/${id}/${path}`]),
         ['PATCH', `/v1/email-databases/${id}/limits`, { guard: { bouncePercent: 1 } }],
         ['POST', `/v1/email-databases/${id}/warmups`, { domainId: 'edm_1', firstVolume: 50, targetVolume: 100, days: 5 }],
         ['PATCH', `/v1/email-databases/${id}/warmups/wup_1`, { state: 'paused' }],
@@ -418,7 +462,7 @@ describe('email databases', () => {
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);
@@ -544,6 +588,9 @@ describe('email databases', () => {
       await stage('msg_3', 'issue', 'iss_1', 'sending');
       await stage('msg_4', 'issue', 'iss_2', 'delivered');
       await stage('msg_5', 'transactional', 'tpl_1', 'queued');
+      // One that is sent, one that is held while what it released still leaves, one that is over and one paused: two go on.
+      for (const [sending, state] of [['cmp_1', 'sending'], ['cmp_3', 'held'], ['cmp_2', 'sent'], ['cmp_4', 'paused'], ['cmp_5', 'held']]) await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft) values (${sending}, ${id}, 'campaign', 'x', ${state}::inlet_email_sending_state, '{}')`);
+      await stage('msg_6', 'campaign', 'cmp_3', 'queued');
       expect((await asAdmin(h, 'GET', `/v1/email-databases/${id}/deletion-impact`)).json().sendingsInProgress).toBe(2);
       for (const url of [`/v1/email-databases/${id}`, `/v1/projects/${projectId}`]) {
         const refused = await asAdmin(h, 'DELETE', url);
@@ -552,6 +599,7 @@ describe('email databases', () => {
       // Nothing of the refused deletion stays: no removal, no purge.
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([]);
       await h.ctx.db.execute(sql`update email_messages set state = 'canceled' where sending_kind in ('campaign', 'issue')`);
+      await h.ctx.db.execute(sql`update email_sendings set state = 'paused' where state = 'sending'`);
       expect((await asAdmin(h, 'DELETE', `/v1/email-databases/${id}`)).statusCode).toBe(200);
     });
 
@@ -568,7 +616,7 @@ describe('email databases', () => {
       await h.ctx.db.insert(notificationDeliveries).values({ feedbackDatabaseId: id });
       // The seed covers the schema: a table a later piece adds is added to `fillEmailDatabase`.
       const full = await emailRowCounts(h.ctx.db);
-      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures'].includes(table));
+      const unfilled = Object.keys(full).filter((table) => full[table]! <= before[table]! && !['email_database_removals', 'email_pending_erasures', 'email_click_removals', 'email_analytics_copies'].includes(table));
       expect(unfilled).toEqual([]);
       const [{ key } = { key: 0 }] = await h.ctx.db.select({ key: emailDatabases.key }).from(emailDatabases).where(eq(emailDatabases.id, id));
 
@@ -581,8 +629,8 @@ describe('email databases', () => {
       expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey).sort()).toEqual([...storageKeys].sort());
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([expect.objectContaining({ emailDatabaseId: id, databaseKey: key })]);
 
-      // The four large tables are the worker's, and the log of webhooks that of its own pass.
-      expect(await runEmailRemovals(h.ctx)).toBe(4);
+      // The five large tables are the worker's, and the log of webhooks that of its own pass.
+      expect(await runEmailRemovals(h.ctx)).toBe(5);
       expect(await forgetOldDeliveries(h.ctx)).toBe(1);
       expect(await emailRowCounts(h.ctx.db)).toEqual({ ...before, email_database_removals: 1 });
       // The record stays while the event store may hold a copy, and for a day without one.

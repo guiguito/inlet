@@ -53,7 +53,7 @@ type Answer = { sent: Sent } | { refused: { id: string; reason: string } };
 
 export const SCHEDULE_DAYS = 30;
 /** A clock a little behind asks for a time that has just passed. */
-const CLOCK_DRIFT_MS = 5 * 60_000;
+export const CLOCK_DRIFT_MS = 5 * 60_000;
 
 // --- How fast one caller may send (EM-079) ----------------------------------------
 
@@ -64,15 +64,16 @@ export function forgetSendRates(): void {
   perHour.clear();
 }
 
-export function assertSendRate(ctx: AppContext, by: Principal | ReturnType<typeof actorOf>): void {
+/** `what`: messages and events have the same limits, each its own count, so that a busy backend's events never hold up a receipt. */
+export function assertSendRate(ctx: AppContext, by: Principal | ReturnType<typeof actorOf>, what: 'messages' | 'events' = 'messages'): void {
   if (ctx.env.INLET_DISABLE_RATE_LIMITS) return;
   // Of the caller, over every email database it writes to: a key may create another one.
   const { userId, credentialId } = 'kind' in by ? actorOf(by) : by;
-  const key = `${credentialId ?? userId}`;
+  const key = `${what} ${credentialId ?? userId}`;
   const now = Date.now();
   const { emailSendPerKeyMinute: minute, emailSendPerKeyHour: hour } = ctx.env.limits;
   const wait = Math.max(perMinute.waitMs(key, 1, minute, now), perHour.waitMs(key, 1, hour, now));
-  if (wait > 0) throw new ApiError('rate_limit_exceeded', `At most ${minute.toLocaleString('en-US')} messages a minute and ${hour.toLocaleString('en-US')} an hour.`, undefined, { retryAfterSeconds: Math.ceil(wait / 1000) });
+  if (wait > 0) throw new ApiError('rate_limit_exceeded', `At most ${minute.toLocaleString('en-US')} ${what} a minute and ${hour.toLocaleString('en-US')} an hour.`, undefined, { retryAfterSeconds: Math.ceil(wait / 1000) });
   perMinute.add(key, 1, now);
   perHour.add(key, 1, now);
 }
@@ -97,8 +98,8 @@ export async function chooseSender(db: Db, databaseId: string, senderId: string 
   return sender;
 }
 
-/** The sender a template was published with, which its content holds by address: the default one may be another since. Null when it is gone. */
-async function senderAt(db: Db, databaseId: string, address: string): Promise<string | null> {
+/** The sender a template or a sending was frozen with, which its content holds by address: the default one may be another since. Null when it is gone. */
+export async function senderAt(db: Db, databaseId: string, address: string): Promise<string | null> {
   const [sender] = await db.select({ id: emailSenders.id }).from(emailSenders).where(and(eq(emailSenders.emailDatabaseId, databaseId), eq(emailSenders.fromAddress, address))).orderBy(emailSenders.createdAt).limit(1);
   return sender?.id ?? null;
 }
@@ -142,7 +143,7 @@ function unusedOf({ editions, declared }: Prepared, given: GivenValues): string[
 }
 
 /** What the content reads and no more (EM-222). The address and Inlet's links are added when it leaves. */
-export const keepRead = (template: CompiledTemplate, values: Record<string, TagValue>): TemplateValues =>
+export const keepRead = (template: Pick<CompiledTemplate, 'reads'>, values: Record<string, TagValue>): TemplateValues =>
   Object.fromEntries(template.reads.filter((name) => name !== 'email' && values[name] !== undefined && values[name] !== null).map((name) => [name, values[name]]));
 
 const ofType = (type: EmailTemplateContent['values'][number]['type'], value: string | number | boolean): boolean => (type === 'instant' ? typeof value === 'string' && isRfc3339(value) : typeof value === type);

@@ -704,7 +704,7 @@ describe('the context of a conversation', () => {
       const found = await email(proven.id);
       expect(found).toEqual({
         part: 'email', claimed: [],
-        databases: [{ id: letters, name: 'Letters', contact: { id: hers, address: 'zoe@example.com' }, messages: messages.slice(0, 5).map((id, n) => ({ id, subject: n === 0 ? null : `Letter ${5 - n}`, state: 'delivered', at: expect.any(String) })), suppressed: false, by: [user('verified')] }],
+        databases: [{ id: letters, name: 'Letters', contact: { id: hers, address: 'zoe@example.com' }, messages: messages.slice(0, 5).map((id, n) => ({ id, subject: n === 0 ? null : `Letter ${5 - n}`, state: 'delivered', storeContent: true, contentRemovedAt: null, at: expect.any(String) })), suppressed: false, by: [user('verified')] }],
       });
       // Of no other: an address the backend vouches for, one they typed, an ID they claim.
       const seen = async (id: string) => {

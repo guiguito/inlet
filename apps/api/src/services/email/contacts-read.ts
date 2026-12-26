@@ -190,7 +190,7 @@ export async function emailOfPerson(ctx: AppContext, principal: Principal, proje
       continue;
     }
     const messages = await ctx.db
-      .select({ id: m.id, subject: m.subject, state: m.state, at: m.createdAt })
+      .select({ id: m.id, subject: m.subject, state: m.state, storeContent: m.storeContent, contentRemovedAt: m.contentRemovedAt, at: m.createdAt })
       .from(m)
       .where(and(eq(m.emailDatabaseId, database.id), contact ? eq(m.contactId, contact.id) : eq(m.addressNormalized, key)))
       // By a sum, as `linkedSubmissions`: by the column, PostgreSQL may read the log back from the latest message of anybody.
@@ -205,12 +205,12 @@ export async function emailOfPerson(ctx: AppContext, principal: Principal, proje
 
 export type TimelineEntry = {
   at: Date;
-  /** Flow steps and custom events join them with Releases 11 and 12. */
-  kind: 'message' | 'event' | 'subscription' | 'tracking';
+  /** `event`: of a message. `custom_event`: one a backend reported (EM-630). Flow steps join them with Release 12. */
+  kind: 'message' | 'event' | 'subscription' | 'tracking' | 'custom_event';
   details: Record<string, unknown>;
 };
 
-/** EM-020: messages, what happened to them, and what the contact agreed to, newest first. */
+/** EM-020: messages, what happened to them, what the contact agreed to, and what they did, newest first. */
 export async function contactTimeline(ctx: AppContext, databaseId: string, contactId: string, page: { cursor?: string | undefined; limit: number }): Promise<{ timeline: TimelineEntry[]; nextCursor: string | null }> {
   await contactRow(ctx.db, databaseId, contactId);
   const after = readCursor(page.cursor, 2);
@@ -221,7 +221,8 @@ export async function contactTimeline(ctx: AppContext, databaseId: string, conta
     select at::text as at, key, kind, details from (
       ${newest(sql`
         select created_at, id collate "C", 'message',
-          jsonb_build_object('messageId', id, 'sendingKind', sending_kind, 'stream', stream, 'subject', subject, 'state', state, 'stateReason', state_reason)
+          jsonb_build_object('messageId', id, 'sendingKind', sending_kind, 'stream', stream, 'subject', subject, 'state', state, 'stateReason', state_reason, 'storeContent', store_content, 'contentRemovedAt', content_removed_at,
+            'sendingName', (select s.name from email_sendings s where s.id = email_messages.sending_id))
         from email_messages where contact_id = ${contactId} and email_database_id = ${databaseId}`)}
       union all ${newest(sql`
         select e.occurred_at, e.id::text collate "C", 'event',
@@ -233,6 +234,9 @@ export async function contactTimeline(ctx: AppContext, databaseId: string, conta
           jsonb_build_object('listId', c.list_id, 'listName', l.name, 'state', c.state, 'source', c.source, 'placement', c.placement, 'reason', c.reason, 'messageId', c.message_id)
         from email_consent_records c left join email_lists l on l.id = c.list_id
         where c.contact_id = ${contactId}`)}
+      union all ${newest(sql`
+        select occurred_at, id::text collate "C", 'custom_event', jsonb_build_object('eventId', event_id, 'name', name, 'params', params)
+        from email_custom_events where contact_id = ${contactId} and email_database_id = ${databaseId}`)}
     ) as entries order by at desc, key desc limit ${limit}`);
   const shown = found.rows.slice(0, page.limit);
   const last = shown.at(-1);

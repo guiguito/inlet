@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { blocksToMarkdown, MERGE_TAGS, type Edition } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
@@ -7,10 +7,12 @@ import {
   emailAttributeKeys,
   emailConsentRecords,
   emailContacts,
+  emailCustomEvents,
   emailLists,
   emailMessageEvents,
   emailMessages,
   emailRecipients,
+  emailSendings,
   emailSubscriptions,
   emailSuppressions,
   emailTemplates,
@@ -25,11 +27,13 @@ import { attributeCell, consentCell, neutralCell, tagsCell, userIdCell } from '.
 import type { RangeInput } from './days.js';
 import { INLINE, readReport, REPORT_FIGURES, reportLines, type ReportKind, type ReportLine } from './reports.js';
 import { boundedRead } from './segment-sql.js';
+import { listIssues } from './issues.js';
+import { findSending } from './sending-states.js';
 import { grouped, readCursor, writeCursor } from './suppressions.js';
 
 /**
  * Exports (EM-143, EM-005): contacts with their subscriptions and consent, suppressions with the
- * opt-outs, the messages of a sending, templates, and all that is held of one contact. Read a page at a
+ * opt-outs, the messages of a sending, everybody an issue or a campaign was for, templates, the issues of a newsletter, and all that is held of one contact. Read a page at a
  * time by a key that never changes, so memory does not grow with the database and nothing is locked:
  * what changes during an export is in it as it was when its page was read.
  *
@@ -37,10 +41,10 @@ import { grouped, readCursor, writeCursor } from './suppressions.js';
  * `import-cells.ts`).
  */
 
-export const EXPORTS = ['contacts', 'suppressions', 'messages', 'templates', 'report'] as const;
+export const EXPORTS = ['contacts', 'suppressions', 'messages', 'people', 'templates', 'issues', 'report'] as const;
 export type ExportWhat = (typeof EXPORTS)[number];
 /** `sending` with the rest: which report, and of when. */
-export type ExportFilter = ContactFilter & RangeInput & { sending?: string | undefined; kind?: ReportKind | undefined; test?: boolean | undefined };
+export type ExportFilter = ContactFilter & RangeInput & { sending?: string | undefined; newsletter?: string | undefined; kind?: ReportKind | undefined; test?: boolean | undefined };
 
 type Page<T> = { items: T[]; next: string | null };
 /** `read` a page; and in CSV, the columns and what an item has in each, a line or several. */
@@ -248,7 +252,45 @@ function messagesExport(ctx: AppContext, database: EmailDatabaseRow, sending: st
   };
 }
 
+// --- The people of a sending (EM-671) ------------------------------------------------
+
+type ExportedPerson = Record<(typeof PERSON)[number], unknown>;
+const PERSON = ['place', 'contactId', 'address', 'userId', 'language', 'variant', 'wave', 'state', 'stateReason', 'acceptedAt', 'deliveredAt', 'bouncedAt', 'bounceClass', 'complainedAt', 'firstOpenedAt', 'firstClickedAt', 'unsubscribedAt', 'goalReachedAt'] as const;
+
+/**
+ * Everybody who was drawn, in the order of leaving, with what became of their message: its state, or `held_out`, `deleted` for a contact who is gone, and, once retention has taken the message, `received` for whom
+ * it had left to, and null for the others. Those refused at the draw are counted in the report (`leftOut`), and were never of it.
+ */
+function peopleExport(ctx: AppContext, database: EmailDatabaseRow, sending: string | undefined): Export<ExportedPerson> {
+  if (sending === undefined) throw apiError('validation_failed', 'Name the issue or the campaign whose people these are in `sending`.', [{ path: 'sending', code: 'required', message: 'sending is required.' }]);
+  return {
+    read: async (cursor, limit) => {
+      const after = cursor === undefined ? 0 : Number(cursor);
+      if (!Number.isSafeInteger(after) || after < 0) throw apiError('validation_failed', 'The cursor is not one a previous page gave.', [{ path: 'cursor', code: 'invalid', message: 'Pass the nextCursor of the previous page.' }]);
+      await findSending(ctx.db, database.id, sending);
+      const { rows } = await ctx.db.execute<ExportedPerson & { place: number }>(sql`
+        select a.place, c.id as "contactId", coalesce(m.address, c.address) as address, c.user_id as "userId", coalesce(m.language, a.language) as language, coalesce(m.variant, a.variant) as variant, m.wave,
+          case when a.held_out then 'held_out' when c.id is null then 'deleted' when m.id is not null then m.state::text when r.contact_id is not null then 'received' when a.place > s.staged_place then 'pending' end as state, m.state_reason as "stateReason",
+          ${sql.join([['acceptedAt', sql`coalesce(m.accepted_at, r.received_at)`], ['deliveredAt', sql`m.delivered_at`], ['bouncedAt', sql`m.bounced_at`], ['complainedAt', sql`m.complained_at`], ['firstOpenedAt', sql`m.first_opened_at`], ['firstClickedAt', sql`m.first_clicked_at`], ['unsubscribedAt', sql`m.unsubscribed_at`],
+            ['goalReachedAt', sql`case when m.id is null then a.goal_reached_at else m.goal_reached_at end`]].map(([name, at]) => sql`to_char(${at as SQL} at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as ${sql.identifier(name as string)}`), sql`, `)}, m.bounce_class as "bounceClass"
+        from email_audience a join email_sendings s on s.id = a.sending_id left join email_contacts c on c.id = a.contact_id
+          left join email_messages m on m.sending_id = a.sending_id and m.contact_id = a.contact_id and m.sending_kind in ('issue', 'campaign')
+          left join email_recipients r on r.contact_id = a.contact_id and r.sending_id = a.sending_id and r.step = ''
+        where a.sending_id = ${sending} and a.place > ${after} order by a.place limit ${limit + 1}`);
+      const items = rows.slice(0, limit);
+      return { items, next: rows.length > limit ? String(items.at(-1)!.place) : null };
+    },
+    header: async () => [...PERSON],
+    lines: (person) => [PERSON.map((name) => cellOf(person[name]))],
+  };
+}
+
 // --- Templates ----------------------------------------------------------------
+
+const EDITION = ['format', 'subject', 'preheader', 'body', 'plainText'] as const;
+const editionCells = (edition: Edition) => [
+  edition.format === 'blocks' ? 'markdown' : edition.format, edition.subject, edition.preheader, edition.format === 'blocks' ? blocksToMarkdown(edition.blocks) : edition.format === 'html' ? edition.html : edition.text, 'plainText' in edition ? edition.plainText : null,
+];
 
 /** The draft and what is published, whole in JSON, a line for each language in CSV. */
 function templatesExport(ctx: AppContext, database: EmailDatabaseRow) {
@@ -266,17 +308,42 @@ function templatesExport(ctx: AppContext, database: EmailDatabaseRow) {
       next: rows.length > limit ? shown.at(-1)!.template.key : null,
     };
   };
-  const body = (edition: Edition) => (edition.format === 'blocks' ? blocksToMarkdown(edition.blocks) : edition.format === 'html' ? edition.html : edition.text);
   const definition: Export<Awaited<ReturnType<typeof read>>['items'][number]> = {
     // A body may weigh 512 KB, in each of its languages.
     read: (cursor, limit) => read(cursor, Math.min(limit, 20)),
-    header: async () => ['key', 'name', 'description', 'purpose', 'version', 'language', 'format', 'subject', 'preheader', 'body', 'plainText'],
+    header: async () => ['key', 'name', 'description', 'purpose', 'version', 'language', ...EDITION],
     lines: (template) =>
       (['draft', 'published'] as const).flatMap((version) =>
         Object.entries(template[version]?.content ?? {}).map(([language, edition]) => [
-          template.key, template.name, template.description, template.purpose, version === 'draft' ? 'draft' : String(template.publishedVersion), language, edition.format === 'blocks' ? 'markdown' : edition.format, edition.subject, edition.preheader, body(edition), 'plainText' in edition ? edition.plainText : null,
+          template.key, template.name, template.description, template.purpose, version === 'draft' ? 'draft' : String(template.publishedVersion), language, ...editionCells(edition),
         ]),
       ),
+  };
+  return definition;
+}
+
+// --- The issues of a newsletter ---------------------------------------------------
+
+/** Newest first, without those deleted once sent, each with its figures and what was sent, or is written while it is a draft; a line for each language in CSV. */
+function issuesExport(ctx: AppContext, database: EmailDatabaseRow, newsletter: string | undefined) {
+  if (newsletter === undefined) throw apiError('validation_failed', 'Name the newsletter whose issues these are in `newsletter`.', [{ path: 'newsletter', code: 'required', message: 'newsletter is required.' }]);
+  const read = async (cursor: string | undefined, limit: number) => {
+    const { issues, nextCursor } = await listIssues(ctx, database, newsletter, { archived: false }, { cursor, limit });
+    const rows = await ctx.db.select({ id: emailSendings.id, draft: emailSendings.draft, version: emailSendings.version }).from(emailSendings).where(inArray(emailSendings.id, issues.map(({ id }) => id)));
+    const written = new Map(rows.map(({ id, draft, version }) => [id, (version ?? draft).content]));
+    return {
+      items: issues.map(({ id, key, name, state, schedule, startedAt, finishedAt, issue, createdAt, figures }) => ({
+        id, key, title: name, slug: issue?.slug ?? null, state, public: issue?.public ?? false, scheduledAt: schedule?.at ?? null, startedAt, finishedAt, publishedAt: issue?.publishedAt ?? null, createdAt, figures, content: written.get(id) ?? {},
+      })),
+      next: nextCursor,
+    };
+  };
+  const definition: Export<Awaited<ReturnType<typeof read>>['items'][number]> = {
+    // As heavy as templates.
+    read: (cursor, limit) => read(cursor, Math.min(limit, 20)),
+    header: async () => ['id', 'key', 'title', 'slug', 'state', 'public', 'scheduledAt', 'startedAt', 'finishedAt', 'publishedAt', 'createdAt', 'language', ...EDITION],
+    lines: ({ id, key, title, slug, state, public: open, scheduledAt, startedAt, finishedAt, publishedAt, createdAt, content }) =>
+      Object.entries(content).map(([language, edition]) => [id, key, title, slug, state, String(open), iso(scheduledAt), iso(startedAt), iso(finishedAt), iso(publishedAt), iso(createdAt), language, ...editionCells(edition)]),
   };
   return definition;
 }
@@ -286,7 +353,7 @@ function templatesExport(ctx: AppContext, database: EmailDatabaseRow) {
 /** EM-143: the figures of a report, a line for the whole and one for each day, language, recipient domain, link and so on. */
 function reportExport(ctx: AppContext, database: EmailDatabaseRow, { kind, sending, ...range }: Pick<ExportFilter, 'kind' | 'sending' | 'test' | keyof RangeInput>): Export<ReportLine> {
   const missing = kind === undefined ? 'kind' : sending === undefined ? 'sending' : null;
-  if (missing !== null) throw apiError('validation_failed', 'Name the report: its `kind`, and in `sending` the ID of a template or a list, or a label.', [{ path: missing, code: 'required', message: `${missing} is required.` }]);
+  if (missing !== null) throw apiError('validation_failed', 'Name the report: its `kind`, and in `sending` the ID of a template, a list, an issue or a campaign, or a label.', [{ path: missing, code: 'required', message: `${missing} is required.` }]);
   return {
     read: async (cursor, limit) => {
       const from = cursor === undefined ? 0 : Number(cursor);
@@ -304,17 +371,19 @@ function reportExport(ctx: AppContext, database: EmailDatabaseRow, { kind, sendi
 const PAGE = 500;
 
 const OF_REPORTS = ['kind', 'sending', 'preset', 'from', 'to', 'test'] as const satisfies readonly (keyof ExportFilter)[];
-const NARROWED_BY: Partial<Record<ExportWhat, readonly string[]>> = { messages: ['sending'], report: OF_REPORTS };
+const NARROWED_BY: Partial<Record<ExportWhat, readonly string[]>> = { messages: ['sending'], people: ['sending'], issues: ['newsletter'], report: OF_REPORTS };
 
 function exportOf(ctx: AppContext, database: EmailDatabaseRow, what: ExportWhat, filter: ExportFilter): Export<unknown> {
   // Ignored, one would give more than was asked for.
-  const misplaced = Object.keys(filter).find((key) => filter[key as keyof ExportFilter] !== undefined && (what === 'contacts' ? (OF_REPORTS as readonly string[]).includes(key) : !NARROWED_BY[what]?.includes(key)));
-  if (misplaced !== undefined) throw apiError('validation_failed', `\`${misplaced}\` does not narrow an export of ${what}. The filters of a search are for \`contacts\`, \`sending\` for \`messages\`, and that with \`kind\` and a range for \`report\`.`, [{ path: misplaced, code: 'invalid', message: 'Leave it out.' }]);
+  const misplaced = Object.keys(filter).find((key) => filter[key as keyof ExportFilter] !== undefined && (what === 'contacts' ? key === 'newsletter' || (OF_REPORTS as readonly string[]).includes(key) : !NARROWED_BY[what]?.includes(key)));
+  if (misplaced !== undefined) throw apiError('validation_failed', `\`${misplaced}\` does not narrow an export of ${what}. The filters of a search are for \`contacts\`, \`sending\` for \`messages\` and \`people\`, \`newsletter\` for \`issues\`, and \`sending\` with \`kind\` and a range for \`report\`.`, [{ path: misplaced, code: 'invalid', message: 'Leave it out.' }]);
   switch (what) {
     case 'contacts': return contactsExport(ctx, database, filter) as Export<unknown>;
     case 'suppressions': return suppressionsExport(ctx, database) as Export<unknown>;
     case 'messages': return messagesExport(ctx, database, filter.sending) as Export<unknown>;
+    case 'people': return peopleExport(ctx, database, filter.sending) as Export<unknown>;
     case 'templates': return templatesExport(ctx, database) as Export<unknown>;
+    case 'issues': return issuesExport(ctx, database, filter.newsletter) as Export<unknown>;
     case 'report': return reportExport(ctx, database, filter) as Export<unknown>;
   }
 }
@@ -369,7 +438,7 @@ export async function* jsonText(head: Record<string, unknown>, lists: Record<str
 
 /**
  * EM-143: everything held of one contact, to answer a request for access: its fields, its lists, each
- * consent, its suppressions and those lifted since, what it received, and its messages with their events,
+ * consent, its suppressions and those lifted since, what it received, what a backend reported of it, and its messages with their events,
  * their attachments' names and the values they were written with. Not the links that act for the person
  * (EM-092): whoever is sent this document could use them. Nor the values of a message that holds a secret,
  * which the log does not show either while it waits (EM-078).
@@ -408,8 +477,22 @@ export async function exportContact(ctx: AppContext, database: EmailDatabaseRow,
       cursor = page.next;
     }
   };
+  const customEvents = async function* () {
+    const e = emailCustomEvents;
+    for (let after: { at: string; id: string } | undefined; ; ) {
+      const rows = await db
+        .select({ id: e.id, at: sql<string>`${e.occurredAt}::text`, event: { eventId: e.eventId, name: e.name, params: e.params, occurredAt: e.occurredAt } })
+        .from(e)
+        .where(and(eq(e.contactId, contactId), eq(e.emailDatabaseId, database.id), after && sql`(${e.occurredAt}, ${e.id}) > (${after.at}::timestamptz, ${after.id}::uuid)`))
+        .orderBy(asc(e.occurredAt), asc(e.id))
+        .limit(PAGE);
+      yield rows.map(({ event }) => event);
+      if (rows.length < PAGE) return;
+      after = rows.at(-1);
+    }
+  };
   const { consent, ...fields } = contact!;
-  return jsonText({ emailDatabaseId: database.id, exportedAt: new Date(), contact: { ...fields, suppressions: history }, consent: consent.map(presentConsent), received }, { messages: messages() });
+  return jsonText({ emailDatabaseId: database.id, exportedAt: new Date(), contact: { ...fields, suppressions: history }, consent: consent.map(presentConsent), received }, { messages: messages(), customEvents: customEvents() });
 }
 
 const withoutActing = (values: Record<string, unknown> | null) => values && Object.fromEntries(Object.entries(values).filter(([tag]) => MERGE_TAGS[tag]?.link !== true));

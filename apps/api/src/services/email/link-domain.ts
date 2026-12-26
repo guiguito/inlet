@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { formatList } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { emailDatabases, emailIncidents, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
@@ -20,8 +21,9 @@ import { grouped } from './suppressions.js';
  * domain, and work once it is back. A batch sent again keeps the host it was first sent with (EM-222).
  */
 
-/** What the proxy must bring here from a link domain, with every method. Release 11 adds the pages of newsletters. */
-export const LINK_PATHS = ['/e/', '/m/'] as const;
+/** What the proxy must bring here from a link domain, with every method: links and pages of messages, their files, and newsletters. */
+export const LINK_PATHS = ['/e/', '/m/', '/n/'] as const;
+const PATHS = formatList(LINK_PATHS, 'en');
 export const CHALLENGE_PATH = '/e/host/';
 /** Tests point `originOf` at a server of their own. */
 export const linkDomainChecks = { originOf: (domain: string): string => `https://${domain}`, timeoutMs: 8_000, againMs: 20_000 };
@@ -60,7 +62,7 @@ async function problemOf(ctx: AppContext, domain: string): Promise<string | null
     if (/CERT|SSL|TLS|ALTNAME|VERIFY/.test(code)) return `${domain} has no certificate a browser accepts (${code}). The proxy must have one for this name.`;
     return `${domain} could not be reached over HTTPS${code ? ` (${code})` : ''}.`;
   }
-  if (response.status >= 300 && response.status < 400) return `${domain} answers with a redirect. The proxy must bring ${LINK_PATHS.join(' and ')} to Inlet itself.`;
+  if (response.status >= 300 && response.status < 400) return `${domain} answers with a redirect. The proxy must bring ${PATHS} to Inlet itself.`;
   let answer: { host?: unknown; proof?: unknown } = {};
   try {
     answer = (JSON.parse(text) as typeof answer | null) ?? {};
@@ -68,7 +70,7 @@ async function problemOf(ctx: AppContext, domain: string): Promise<string | null
     // Not Inlet's answer.
   }
   const { host, proof } = answer;
-  if (response.status !== 200 || typeof host !== 'string' || typeof proof !== 'string' || !isProof(ctx, nonce, host, proof)) return `Something other than this deployment answers at ${domain} (HTTP ${response.status}). The proxy must bring ${LINK_PATHS.join(' and ')} to Inlet, without a sign-in or a bot check.`;
+  if (response.status !== 200 || typeof host !== 'string' || typeof proof !== 'string' || !isProof(ctx, nonce, host, proof)) return `Something other than this deployment answers at ${domain} (HTTP ${response.status}). The proxy must bring ${PATHS} to Inlet, without a sign-in or a bot check.`;
   if (host !== domain) return `${domain} leads here, but the proxy says that the request was for ${host}. It must pass on the Host header, or the interface would answer on ${domain} too.`;
   return null;
 }

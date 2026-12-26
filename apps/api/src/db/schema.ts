@@ -24,12 +24,12 @@ import {
   type FormDefinition,
   type StoredAnswers,
 } from '@inlet/shared';
-import { emailDatabases, emailIncidents } from './schema-email.js';
+import { emailActivity, emailDatabases, emailIncidents } from './schema-email.js';
 import { supportActivity, supportConversations, supportDatabases } from './schema-support.js';
-import { cornerRadiusEnum, deliveryStatusEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
+import { cornerRadiusEnum, deliveryStatusEnum, embeddingEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 export * from './schema-enums.js';
-/** Email (Release 10): every table of it. */
+/** Email (Releases 10 and 11): every table of it. */
 export * from './schema-email.js';
 /** Customer Support (Release 13): every table of it. */
 export * from './schema-support.js';
@@ -50,7 +50,6 @@ export const credentialTypeEnum = pgEnum('inlet_credential_type', ['publishable'
 export const intentStatusEnum = pgEnum('inlet_intent_status', ['active', 'finalized']);
 export const purgeStatusEnum = pgEnum('inlet_purge_status', ['pending', 'failed']);
 export const colorSchemeEnum = pgEnum('inlet_color_scheme', ['light', 'dark', 'system']);
-export const embeddingEnum = pgEnum('inlet_embedding', ['anywhere', 'listed', 'nowhere']);
 export const slackContentEnum = pgEnum('inlet_slack_content', SLACK_CONTENT_LEVELS);
 /**
  * Foundations FD-006: what a delivery announces. One queue, one renderer per kind.
@@ -80,6 +79,12 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'support_unassigned',
   'support_proposals_waiting',
   'support_held',
+  // Email EM-123: what became of an issue or a campaign, and automatic messages held for a person (EM-153).
+  'email_sending_finished',
+  'email_sending_paused',
+  'email_sending_held',
+  'email_sending_failed',
+  'email_automatic_held',
 ]);
 
 /** CR-026. */
@@ -617,8 +622,10 @@ export const notificationDeliveries = pgTable(
     crashGroupId: text('crash_group_id').references(() => crashGroups.id, { onDelete: 'cascade' }),
     /** AN-192: the source of an `analytics_data_health` delivery; it goes with its incident. */
     analyticsIncidentId: integer('analytics_incident_id').references(() => analyticsIncidents.id, { onDelete: 'cascade' }),
-    /** Email EM-123: the source of an `email_*` delivery; it goes with its incident. */
+    /** Email EM-123: the source of an `email_*` delivery about a condition that lasts; it goes with its incident. */
     emailIncidentId: text('email_incident_id').references(() => emailIncidents.id, { onDelete: 'cascade' }),
+    /** Email EM-123: the source of `email_sending_finished` and `email_sending_failed`, which are over at once; it goes with its activity. */
+    emailActivityId: integer('email_activity_id').references(() => emailActivity.id, { onDelete: 'cascade' }),
     /**
      * AN-191, EM-123: the delivery announces the incident's end rather than its opening. Stored because the message is rendered at send time, when an opening
      * delivery held back by a Slack outage may meet an incident already resolved. The column keeps the name it had for
@@ -647,6 +654,8 @@ export const notificationDeliveries = pgTable(
     // For what a message of a person asks (SU-130), and for the deletion of either. No kind is named: the migration that adds them cannot use one.
     index('notification_deliveries_support_conversation_idx').on(table.supportConversationId).where(sql`${table.supportConversationId} is not null`),
     index('notification_deliveries_support_activity_idx').on(table.supportActivityId).where(sql`${table.supportActivityId} is not null`),
+    // For the cascade: a database's activity goes row by row.
+    index('notification_deliveries_email_activity_idx').on(table.emailActivityId).where(sql`${table.emailActivityId} is not null`),
   ],
 );
 
@@ -1096,6 +1105,8 @@ export const analyticsPendingErasures = pgTable(
     kind: erasureKindEnum('kind').notNull(),
     erasedId: text('erased_id').notNull(),
     installationIds: uuid('installation_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** Null: whatever sent them. Otherwise only the events that carry this credential: what an email database copied for somebody erased meanwhile (Email EM-106), and not what the same ID sent since. */
+    credentialId: text('credential_id'),
     /** The erasure's time, from ingest's received-time clock (AN-184: "received before"). */
     createdAt,
     /**

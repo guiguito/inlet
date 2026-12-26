@@ -73,6 +73,7 @@ export const checksSchema = z
         z.object({
           status: z.enum(['warning', 'failure']),
           language: z.string(),
+          variant: z.literal('b').optional(),
           path: z.string().optional(),
           line: z.int().optional(),
           column: z.int().optional(),
@@ -106,7 +107,7 @@ const renderBody = z
     version: z.int().min(1).max(2_147_483_647).optional().describe('With `templateId`: a published version, shown exactly as it is sent. Left out: the draft.'),
     ...using,
     brand: brandDraftSchema.optional().describe('In place of `brandId`: a look that is not saved yet, in the shape of `POST …/brands`.'),
-    listId: z.string().max(64).optional().describe('With `kind: confirmation`: the list it is for, whose name and sender it shows.'),
+    listId: z.string().max(64).optional().describe('With `kind` `confirmation`, or `marketing` for its welcome message: the list it is for, whose name and sender it shows.'),
     language: languageSchema.optional().describe('The edition to show. Left out: the one the contact would receive.'),
     contactId: z.string().max(64).optional().describe('Fill the tags with this contact’s fields.'),
     contact: z
@@ -129,7 +130,7 @@ const renderBody = z
     if (body.version !== undefined && (body.senderId ?? body.brandId ?? body.brand) !== undefined) wrong('version', 'A version is shown with the sender and the brand it was published with.');
     if (body.templateId !== undefined && body.kind !== undefined) wrong('kind', 'The purpose of the template decides the kind.');
     if (body.brandId !== undefined && body.brand !== undefined) wrong('brand', 'Send either brandId or brand.');
-    if (body.listId !== undefined && body.kind !== 'confirmation') wrong('listId', 'Only a confirmation is for a list.');
+    if (body.listId !== undefined && body.kind !== 'confirmation' && body.kind !== 'marketing') wrong('listId', 'Only a confirmation or a marketing message is for a list.');
     if (body.contactId !== undefined && body.contact !== undefined) wrong('contact', 'Send either contactId or contact.');
   });
 
@@ -212,6 +213,8 @@ export function emailContentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           ...asked,
           ...(draft ? { brand: await draftBrand(ctx, database, draft) } : {}),
           ...(list ? { listSenderId: list.senderId, listName: listWords(database, list, asked.language ?? database.defaultLanguage).name } : {}),
+          // A welcome message leaves as its list writes; a confirmation, from the address of its stream in the list's name.
+          ...(list && kind === 'marketing' && asked.senderId === undefined ? { senderId: list.senderId } : {}),
         };
         if (templateId === undefined) return previewContent(ctx, database, { ...rest, kind, source: { content: content! }, given: values });
         const template = await findTemplate(ctx.db, database.id, templateId);

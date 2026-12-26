@@ -111,7 +111,7 @@ describe('the list (SU-154)', () => {
     const email = await listed();
     expect(mine(email)).toEqual(ALWAYS);
     expect(email.filter(isEmailTool).length).toBeGreaterThan(50);
-    expect(await prompts()).toEqual(['audit_email_deliverability']);
+    expect(await prompts()).toEqual(['audit_email_deliverability', 'draft_newsletter_issue', 'plan_email_campaign', 'review_newsletter_performance']);
   });
 
   it('hides nothing of the one type that cannot be read, or of both without the projects', async () => {

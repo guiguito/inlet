@@ -13,7 +13,7 @@ import { emailIncidents } from '../../db/schema.js';
  * (EM-122), so a refusal that names a recipient is not passed here.
  */
 
-export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'webhook';
+export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending_paused' | 'sending_held';
 type Condition = { databaseId: string; kind: IncidentKind; subject: string };
 
 /** EM-123: the kind each is announced as, and switched off by. */
@@ -23,8 +23,14 @@ export const ANNOUNCED_AS: Record<IncidentKind, EmailNotificationKind> = {
   domain: 'email_domain_problem',
   guard: 'email_transactional_guard',
   key_ceiling: 'email_key_ceiling',
+  automatic_held: 'email_automatic_held',
   webhook: 'email_webhook_disabled',
+  sending_paused: 'email_sending_paused',
+  sending_held: 'email_sending_held',
 };
+
+/** Those whose end is told at once: a domain is looked at again later each time it comes back (`refusedForAuthentication`), which counts its incidents, and each pause or hold of a sending is one that somebody has to end. */
+const ENDS_AT_ONCE: ReadonlySet<IncidentKind> = new Set(['domain', 'sending_paused', 'sending_held']);
 
 /**
  * FD-006, FR-158: queued with what it announces, while notifications are on and this kind is not switched off.
@@ -78,8 +84,7 @@ async function closed(tx: Db, condition: Condition, endedBy?: string): Promise<b
     .set({ closedAt: new Date(), ...(endedBy ? { figures: sql`${emailIncidents.figures} || jsonb_build_object('endedBy', ${endedBy}::text)` } : {}) })
     .where(and(eq(emailIncidents.emailDatabaseId, databaseId), eq(emailIncidents.kind, kind), eq(emailIncidents.subject, subject), isNull(emailIncidents.closedAt)))
     .returning({ id: emailIncidents.id });
-  // A domain is looked at again later each time it comes back (`refusedForAuthentication`), which counts its incidents.
-  if (row) await announceIncident(tx, condition, row.id, true, endedBy === undefined && kind !== 'domain');
+  if (row) await announceIncident(tx, condition, row.id, true, endedBy === undefined && !ENDS_AT_ONCE.has(kind));
   return row !== undefined;
 }
 
@@ -143,6 +148,9 @@ export async function forgetDomainTrouble(tx: Db, domain: DomainNamed, about: re
 export const keyNearCeiling = (tx: Db, key: { databaseId: string; credentialId: string }, figures: { purpose: 'message' | 'critical'; reached: number; ceiling: number }): Promise<boolean> =>
   opened(tx, { databaseId: key.databaseId, kind: 'key_ceiling', subject: `${key.credentialId} ${figures.purpose}` }, { credentialId: key.credentialId, ...figures });
 
+/** `email_automatic_held` (EM-153): automatic messages wait for a person. Told once: it is closed when none waits any more, and nobody is told of that (`forgetIncidents`). */
+export const automaticHeld = (tx: Db, databaseId: string, limits: { perHour?: number; perDay?: number }): Promise<boolean> => opened(tx, { databaseId, kind: 'automatic_held', subject: 'automatic' }, limits);
+
 /** The ceilings of EM-079 are counted by UTC day. */
 export async function closeKeyCeilings(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
@@ -167,3 +175,40 @@ export type GuardFigures = { measure: 'bounces' | 'complaints'; count: number; m
 export const guardCrossed = (tx: Db, databaseId: string, figures: GuardFigures): Promise<boolean> => opened(tx, { databaseId, kind: 'guard', subject: `transactional ${figures.measure}` }, figures);
 
 export const guardBack = (tx: Db, databaseId: string, measure: GuardFigures['measure']): Promise<boolean> => closed(tx, { databaseId, kind: 'guard', subject: `transactional ${measure}` });
+
+// --- Issues and campaigns -------------------------------------------------------------
+
+/** Called by `sendingMoved` alone, in the transaction that moved it. The name is that of the moment, and `reason` the cause: held for another one, it is news again. */
+type SendingNamed = { databaseId: string; sendingId: string; name: string; what: string };
+const OF_SENDINGS = ['sending_paused', 'sending_held'] as const satisfies readonly IncidentKind[];
+
+/** `email_sending_paused`: by the guard (EM-263). A person who pauses one knows. */
+export async function sendingPaused(tx: Db, sending: SendingNamed, figures: { measure: GuardFigures['measure']; count: number; of: number; limitPercent: number; sent: number; people: number }): Promise<boolean> {
+  await settleSending(tx, sending, 'sending_paused');
+  return opened(tx, { databaseId: sending.databaseId, kind: 'sending_paused', subject: sending.sendingId }, { sending: sending.name, what: sending.what, ...figures });
+}
+
+/** `email_sending_held`, with what it waits for (EM-217). Answers whether it is news. */
+export async function sendingHeld(tx: Db, sending: SendingNamed, { reason, ...figures }: { reason: string | null; confirmed?: number; recipients?: number; message: string | null; openedBy: string | null; credentialId: string | null }): Promise<boolean> {
+  const [open] = await tx.select({ code: sql<string | null>`${emailIncidents.figures} ->> 'code'` }).from(emailIncidents).where(and(eq(emailIncidents.emailDatabaseId, sending.databaseId), eq(emailIncidents.kind, 'sending_held'), eq(emailIncidents.subject, sending.sendingId), isNull(emailIncidents.closedAt)));
+  if (open?.code === reason) return false;
+  await settleSending(tx, sending);
+  return opened(tx, { databaseId: sending.databaseId, kind: 'sending_held', subject: sending.sendingId }, { sending: sending.name, what: sending.what, code: reason, ...figures });
+}
+
+/** It sends again, or waits for its time. */
+export async function sendingGoesOn(tx: Db, { databaseId, sendingId }: SendingNamed, endedBy?: string): Promise<void> {
+  for (const kind of OF_SENDINGS) await closed(tx, { databaseId, kind, subject: sendingId }, endedBy);
+}
+
+/** Over without going on: it was stopped or made a draft again, is deleted, or waits for another reason (all but `but`). Nobody is told. */
+export const settleSending = (tx: Db, { databaseId, sendingId }: Pick<SendingNamed, 'databaseId' | 'sendingId'>, but?: IncidentKind): Promise<void> =>
+  forget(tx, and(eq(emailIncidents.emailDatabaseId, databaseId), inArray(emailIncidents.kind, OF_SENDINGS.filter((kind) => kind !== but)), eq(emailIncidents.subject, sendingId)));
+
+/** `email_sending_finished` and `email_sending_failed`: over at once, so they are told from the entry of the activity (FD-006). */
+export async function announceEntry(tx: Db, databaseId: string, kind: EmailNotificationKind, activityId: number): Promise<void> {
+  await tx.execute(sql`
+    insert into notification_deliveries (kind, email_activity_id, feedback_database_id)
+    select ${kind}::inlet_delivery_kind, ${activityId}, feedback_database_id from slack_notifications
+    where feedback_database_id = ${databaseId} and enabled and webhook_url is not null and not ${kind} = any(muted_kinds)`);
+}

@@ -5,6 +5,7 @@ import { ArrowLeftIcon, DownloadIcon, XIcon } from 'lucide-react';
 import { tagKey } from '@inlet/shared/email';
 import { ApiError, type EmailDatabase, type Member } from '@/lib/api';
 import { emailApi, type ContactFilter, type ConsentRecord, type EmailSource, type SuppressionReason } from '@/lib/email';
+import { sendingsApi } from '@/lib/email-sendings';
 import { SETTLED } from '@/components/unsaved';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -78,13 +79,41 @@ export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer,
   };
 }
 
+/** A number that changed is under the pointer of whoever just pressed: for a second, a second press does nothing. */
+export function useRest(): [boolean, () => void] {
+  const [resting, setResting] = useState(false);
+  return [resting, () => (setResting(true), void window.setTimeout(() => setResting(false), 1_000))];
+}
+
 /**
  * What a person has written over what is stored. A field they did not touch follows what is stored, so that a colleague's change shows, and
  * a save sends only what they changed (8.1).
  */
 export function useEdits<T extends object>(stored: T) {
   const [edits, setEdits] = useState<Partial<T>>({});
-  return { draft: { ...stored, ...edits } as T, edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })), reset: () => setEdits({}) };
+  const sent = useRef<Partial<T> | null>(null);
+  return {
+    draft: { ...stored, ...edits } as T,
+    edit: (patch: Partial<T>) => setEdits((before) => ({ ...before, ...patch })),
+    /** As a save leaves with what is on screen. */
+    sending: () => void (sent.current = edits),
+    /** Once it is kept: what was typed since `sending` stays, and is not saved. A form that does not say when its save leaves lets go of everything. */
+    reset: () => {
+      const kept = sent.current;
+      sent.current = null;
+      setEdits((before) => (kept === null ? {} : (Object.fromEntries(Object.entries(before).filter(([field, value]) => value !== kept[field as keyof T])) as Partial<T>)));
+    },
+  };
+}
+
+/** Several forms stand on one page, and one question is enough for all of them. */
+export type Unsaved = (form: string, dirty: boolean) => void;
+export function useUnsaved(): [boolean, Unsaved] {
+  const [forms, setForms] = useState<Record<string, boolean>>({});
+  return [Object.values(forms).some(Boolean), (form, dirty) => setForms((before) => (before[form] === dirty ? before : { ...before, [form]: dirty }))];
+}
+export function useDirty(unsaved: Unsaved, form: string, dirty: boolean) {
+  useEffect(() => unsaved(form, dirty), [form, dirty]);
 }
 /** The fields of `draft` that are not as they are stored. */
 export const editsOf = <T extends object>(draft: T, stored: T) => Object.fromEntries(Object.entries(draft).filter(([field, value]) => value !== stored[field as keyof T])) as Partial<T>;
@@ -93,6 +122,14 @@ export function useLists() {
   const { database } = usePeople();
   return useQuery({ queryKey: peopleKey(database.id, 'lists'), queryFn: () => emailApi.lists(database.id) });
 }
+/** EM-024, EM-465: whether joining one of these brings a welcome message, of the list itself or of one that it brings. */
+export function useWelcomes(ids: readonly string[]): boolean {
+  const lists = useLists().data ?? [];
+  const joined = new Set(ids.flatMap((id) => [id, ...(lists.find((list) => list.id === id)?.alsoSubscribeTo ?? [])]));
+  return lists.some(({ id, welcomeOn }) => welcomeOn && joined.has(id));
+}
+/** EM-631: every name ever reported, with its parameters. */
+export const useEventNames = (databaseId: string) => useQuery({ queryKey: peopleKey(databaseId, 'event-names'), queryFn: () => sendingsApi.eventNames(databaseId) });
 export function useSegments() {
   const { database } = usePeople();
   return useQuery({ queryKey: peopleKey(database.id, 'segments'), queryFn: () => emailApi.segments(database.id) });
@@ -159,9 +196,9 @@ export function ViewHeader({ back, backTo, title, meta, actions, takesFocus = fa
   }, []);
   return (
     <div className="space-y-1">
-      <Button variant="ghost" size="sm" className="-ml-2" onClick={() => go(backTo ?? { open: null, to: null, on: null })}>
-        <ArrowLeftIcon />
-        {back}
+      <Button variant="ghost" size="sm" className="-ml-2 max-w-full" onClick={() => go(backTo ?? { open: null, to: null, on: null })}>
+        <ArrowLeftIcon className="shrink-0" />
+        <span className="truncate">{back}</span>
       </Button>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
@@ -235,6 +272,11 @@ const SHAPE = 'The request does not match the expected shape.';
 export function errorText(error: unknown, fallback = 'That did not complete. Check your connection and try again.'): string {
   if (!(error instanceof ApiError)) return fallback;
   switch (error.code) {
+    case 'stale_revision':
+      return 'Somebody saved this while you had it open, so nothing was changed. Look at how it is now, then press again.';
+    case 'email_limit_reached':
+      // A program reads which setting it is; a person, who can change it.
+      return / \(INLET_\w+\)/.test(error.message) ? `${error.message.replace(/ \(INLET_\w+\)/, '')} Whoever runs this Inlet server can allow more.` : error.message;
     case 'contact_unsubscribed':
       return 'This person left, and only they can come back.';
     case 'recipient_suppressed':

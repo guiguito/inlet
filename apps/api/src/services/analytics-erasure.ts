@@ -332,10 +332,10 @@ async function deleteStep(ctx: AppContext, tx: Db, store: EventStore, databaseKe
   const activeIds = active.map((row) => row.id);
   const hasUser = active.some((row) => row.kind === 'user');
 
-  // 2. The events received before each erasure's time; later ones are kept (AN-184).
+  // 2. The events received before each erasure's time; later ones are kept (AN-184). Of one credential, when it is about that: what is derived is deleted whole and derived again from the others.
   const p = new SqlParams();
   const key = p.add(databaseKey, 'UInt32');
-  const before = active.map((row) => `((${target.erased(p, [row.id])} OR ${target.user(p, [row.id])}) AND ${target.before(p, row.id)})`).join(' OR ');
+  const before = active.map((row) => `((${target.erased(p, [row.id])} OR ${target.user(p, [row.id])}) AND ${target.before(p, row.id)}${row.credentialId === null ? '' : ` AND credential_id = ${p.add(row.credentialId, 'String')}`})`).join(' OR ');
   const [left] = await store.query<{ n: string }>(`SELECT count() AS n FROM events WHERE database_key = ${key} AND (${before})`, p.values);
   if (Number(left?.n ?? 0) > 0) {
     await store.command(`DELETE FROM events WHERE database_key = ${key} AND (${before})`, p.values, SUBMIT_SETTINGS);

@@ -1,14 +1,16 @@
-import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { newId, sanitizeText } from '@inlet/shared';
 import { languageSchema } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailDatabases, emailLists, emailSenders, type EmailDatabaseRow, type EmailListRow } from '../../db/schema.js';
+import { emailDatabases, emailLists, emailNewsletters, emailSenders, emailSendings, type EmailDatabaseRow, type EmailListRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { contactTransaction } from './contacts-transaction.js';
+import { switchWelcome } from './list-welcome.js';
+import { usingSendings } from './sendings.js';
 
 /** Lists (EM-030, EM-036, EM-037): what a contact can agree to receive, in the words of each language. */
 
@@ -32,6 +34,8 @@ export const listCreateSchema = listPatchSchema.extend({
   public: z.boolean().default(false).describe('Shown in the preference centre, where anyone can join it.'),
   doubleOptIn: z.boolean().default(true).describe('Ask for a confirmation by message.'),
 });
+/** EM-465: of a list there is, since it is sent in the name of its sender. */
+export const listChangeSchema = listPatchSchema.extend({ welcomeOn: z.boolean().optional().describe('EM-465: whether whoever joins from now on receives the welcome message. It has to be one that can be sent (`content_invalid`), and a key switches it on only while key sending is on.') });
 type ListPatch = z.infer<typeof listPatchSchema>;
 
 const listNotFound = () => apiError('not_found', 'That list does not exist in this email database.');
@@ -43,15 +47,17 @@ export async function findList(db: Db, databaseId: string, idOrKey: string): Pro
   return list;
 }
 
-export type ListWithCounts = EmailListRow & { counts: { subscribed: number; pending: number; unsubscribed: number } };
+export type ListWithCounts = EmailListRow & { /** EM-030: the one it belongs to, and goes with. */ newsletterId: string | null; counts: { subscribed: number; pending: number; unsubscribed: number } };
 
 /** In the order they were created. `id` reads one of them. */
 export async function readLists(db: Db, databaseId: string, id?: string): Promise<ListWithCounts[]> {
-  const lists = await db
-    .select()
+  const rows = await db
+    .select({ list: emailLists, newsletterId: emailNewsletters.id })
     .from(emailLists)
+    .leftJoin(emailNewsletters, eq(emailNewsletters.listId, emailLists.id))
     .where(and(eq(emailLists.emailDatabaseId, databaseId), id === undefined ? undefined : eq(emailLists.id, id)))
     .orderBy(asc(emailLists.createdAt), asc(emailLists.id));
+  const lists = rows.map(({ list, newsletterId }) => ({ ...list, newsletterId }));
   const found =
     lists.length === 0
       ? []
@@ -110,18 +116,22 @@ async function lockLists(tx: Db, databaseId: string): Promise<void> {
 }
 
 export async function createList(ctx: AppContext, database: EmailDatabaseRow, input: z.infer<typeof listCreateSchema>): Promise<ListWithCounts> {
-  const { key: wanted, ...rest } = input;
   return ctx.db.transaction(async (tx) => {
     await lockLists(tx, database.id);
-    const keys = new Set((await tx.select({ key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id))).map((row) => row.key));
-    const max = ctx.env.limits.emailListsMax;
-    if (keys.size >= max) throw apiError('email_limit_reached', `This email database holds ${max} lists, the most this deployment allows (INLET_EMAIL_LISTS_MAX).`);
-    if (wanted !== undefined && keys.has(wanted)) throw apiError('name_conflict', `Another list has the key ${wanted}.`, [{ path: 'key', code: 'name_conflict', message: 'Choose another key.' }]);
-    const set = await checked(tx, database, rest, null);
-    const id = newId('emailList');
-    await tx.insert(emailLists).values({ ...set, id, emailDatabaseId: database.id, name: input.name, key: wanted ?? freeKey(input.name, keys) });
-    return readList(tx, database.id, id);
+    return readList(tx, database.id, await insertList(ctx, tx, database, input));
   });
+}
+
+/** A list, by whoever holds the database: on its own, or with its newsletter (EM-030). Answers its ID. */
+export async function insertList(ctx: AppContext, tx: Db, database: EmailDatabaseRow, { key: wanted, ...rest }: z.infer<typeof listCreateSchema>): Promise<string> {
+  const keys = new Set((await tx.select({ key: emailLists.key }).from(emailLists).where(eq(emailLists.emailDatabaseId, database.id))).map((row) => row.key));
+  const max = ctx.env.limits.emailListsMax;
+  if (keys.size >= max) throw apiError('email_limit_reached', `This email database holds ${max} lists, the most this deployment allows (INLET_EMAIL_LISTS_MAX).`);
+  if (wanted !== undefined && keys.has(wanted)) throw apiError('name_conflict', `Another list has the key ${wanted}.`, [{ path: 'key', code: 'name_conflict', message: 'Choose another key.' }]);
+  const set = await checked(tx, database, rest, null);
+  const id = newId('emailList');
+  await tx.insert(emailLists).values({ ...set, id, emailDatabaseId: database.id, name: rest.name, key: wanted ?? freeKey(rest.name, keys) });
+  return id;
 }
 
 function freeKey(name: string, taken: Set<string>): string {
@@ -131,10 +141,16 @@ function freeKey(name: string, taken: Set<string>): string {
   return key;
 }
 
-export async function updateList(ctx: AppContext, database: EmailDatabaseRow, listId: string, patch: ListPatch): Promise<ListWithCounts> {
+export async function updateList(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, listId: string, { welcomeOn, ...patch }: z.infer<typeof listChangeSchema>): Promise<ListWithCounts> {
   return ctx.db.transaction(async (tx) => {
     await lockLists(tx, database.id);
     const set = await checked(tx, database, patch, listId);
+    await assertNotItsNewsletters(tx, database.id, listId, set);
+    if (welcomeOn !== undefined) {
+      // With the sender it is given in the same request.
+      await switchWelcome(ctx, tx, database, principal, { ...(await readList(tx, database.id, listId)), ...set } as EmailListRow, welcomeOn);
+      set.welcomeOn = welcomeOn;
+    }
     const updated = await tx
       .update(emailLists)
       .set({ ...set, updatedAt: new Date() })
@@ -145,16 +161,26 @@ export async function updateList(ctx: AppContext, database: EmailDatabaseRow, li
   });
 }
 
-/**
- * EM-037's one question: how many issues, campaigns and flows depend on this list. Release 11 gives
- * them a table and a state, and changes this function alone, as `emailSendingsInProgress`; until then
- * it reads the messages they staged.
- */
-export async function listUses(db: Db, databaseId: string, listId: string): Promise<number> {
-  const waiting = (state: string) => sql`select sending_id from email_messages where state = ${sql.raw(`'${state}'`)} and email_database_id = ${databaseId} and list_id = ${listId} and sending_kind in ('issue', 'campaign', 'flow')`;
-  const found = await db.execute<{ n: number }>(sql`select count(distinct sending_id)::int as n from (${waiting('pending')} union ${waiting('queued')} union ${waiting('sending')}) as uses`);
-  return found.rows[0]!.n;
+async function newsletterOf(tx: Db, listId: string): Promise<{ id: string; name: string } | undefined> {
+  return (await tx.select({ id: emailNewsletters.id, name: emailNewsletters.name }).from(emailNewsletters).where(eq(emailNewsletters.listId, listId)))[0];
 }
+
+/** What the list of a newsletter has of it, so that a confirmation, an unsubscribe page and an issue say the same: changed there, and written here with it. */
+const ITS_NEWSLETTERS = ['name', 'description', 'senderId'] as const;
+async function assertNotItsNewsletters(tx: Db, databaseId: string, listId: string, set: Partial<typeof emailLists.$inferInsert>): Promise<void> {
+  if (!ITS_NEWSLETTERS.some((field) => set[field] !== undefined)) return;
+  const newsletter = await newsletterOf(tx, listId);
+  if (!newsletter) return;
+  const list = await readList(tx, databaseId, listId);
+  const refused = ITS_NEWSLETTERS.filter((field) => set[field] !== undefined && set[field] !== list[field]);
+  if (refused.length > 0) throw apiError('validation_failed', `This is the list of the newsletter "${newsletter.name}", which gives it its name, its description and its sender. Change them there.`, refused.map((path) => ({ path, code: 'of_newsletter', message: 'Change it on the newsletter.' })));
+}
+
+/** EM-037's one question: how many issues and campaigns depend on this list: as theirs, as one they leave out, or in a rule or a segment of their audience. Release 12 adds its flows. */
+export const listUses = (db: Db, databaseId: string, listId: string): Promise<number> =>
+  db.$count(emailSendings, usingSendings(databaseId, sql`(list_id = ${listId} or version #> '{audience,exclude,lists}' ? ${listId} or ${namesList(sql`version #> '{audience,rules}'`, listId)}
+    or exists (select 1 from email_segments g where g.id = any(segment_ids) and ${namesList(sql`g.definition`, listId)}))`));
+const namesList = (definition: SQL, listId: string): SQL => sql`coalesce(jsonb_path_exists(${definition}, '$.groups[*].rules[*] ? (@.list == $list)', jsonb_build_object('list', ${listId}::text)), false)`;
 
 /**
  * EM-037: refused while something depends on it, and unless its exact name is repeated. Its
@@ -164,14 +190,21 @@ export async function deleteList(ctx: AppContext, database: EmailDatabaseRow, pr
   await contactTransaction(ctx, async (tx) => {
     await lockLists(tx, database.id);
     const list = await readList(tx, database.id, listId);
+    const newsletter = await newsletterOf(tx, listId);
+    if (newsletter) throw apiError('list_in_use', `This is the list of the newsletter "${newsletter.name}", and goes with it. Delete the newsletter.`);
     if (confirm.trim() !== list.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the list as `confirm` to delete it.');
     const uses = await listUses(tx, database.id, listId);
     if (uses > 0) throw apiError('list_in_use', `${uses === 1 ? 'A sending uses' : `${uses} sendings use`} this list. Stop ${uses === 1 ? 'it' : 'them'}, then delete the list.`);
-    await tx
-      .update(emailLists)
-      .set({ alsoSubscribeTo: sql`array_remove(${emailLists.alsoSubscribeTo}, ${listId})` })
-      .where(and(eq(emailLists.emailDatabaseId, database.id), ne(emailLists.id, listId), sql`${listId} = any(${emailLists.alsoSubscribeTo})`));
-    await tx.delete(emailLists).where(eq(emailLists.id, listId));
+    await removeList(tx, database.id, listId);
     await recordEmailActivity(tx, { databaseId: database.id, kind: 'list_deleted', principal, subjectId: listId, details: { name: list.name, ...list.counts } });
   });
+}
+
+/** The row, what names it in the other lists, and its subscriptions. The caller holds the database and has asked what uses it. */
+export async function removeList(tx: Db, databaseId: string, listId: string): Promise<void> {
+  await tx
+    .update(emailLists)
+    .set({ alsoSubscribeTo: sql`array_remove(${emailLists.alsoSubscribeTo}, ${listId})` })
+    .where(and(eq(emailLists.emailDatabaseId, databaseId), ne(emailLists.id, listId), sql`${listId} = any(${emailLists.alsoSubscribeTo})`));
+  await tx.delete(emailLists).where(eq(emailLists.id, listId));
 }

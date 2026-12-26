@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { segmentDefinitionSchema } from '@inlet/shared/email';
-import { emailContacts, emailImports, emailMessages, emailOptOuts, emailSegments, erasures } from '../../src/db/schema.js';
+import { segmentDefinitionSchema, sendingDraftSchema } from '@inlet/shared/email';
+import { emailContacts, emailImports, emailMessages, emailOptOuts, emailSegments, emailSendings, erasures } from '../../src/db/schema.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { resolveDueBatches } from '../../src/services/email/doubtful.js';
 import { eraseEvents, EventStoreCopy, forgetErased } from '../../src/services/email/event-store.js';
@@ -9,9 +9,11 @@ import { runImports } from '../../src/services/email/imports.js';
 import { resendMessage } from '../../src/services/email/messages.js';
 import { suppressAddress } from '../../src/services/email/suppressions.js';
 import { sendTest } from '../../src/services/email/test-messages.js';
+import { trackedLink } from '../../src/services/email/tracked-links.js';
 import { flushTracking } from '../../src/services/email/tracking.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { asAdmin, createCredential, createProject, errorCode, withKey } from '../setup/api.js';
+import { campaigns } from '../setup/campaigns.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { BATCHES_WITH_KEYS, every, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { findPerson } from '../setup/find-person.js';
@@ -19,6 +21,7 @@ import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { fakeEvents } from '../setup/mail-events.js';
 import { connectFake, databaseRow, deliver, marketingVersion, messagesOf, stageBulk } from '../setup/mail.js';
 import { linkOf, press } from '../setup/public.js';
+import { addPeople } from '../setup/sendings.js';
 
 /** The project's erasure in email databases (Email PRD EM-145, EM-146, Foundations FD-033, the criterion of hub section 12). */
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -115,13 +118,15 @@ describe('erasing a person from email databases', () => {
     const segment = await ok('POST', '/segments', { name: 'A few', definition: { groups: [{ match: 'any', rules: [{ field: 'address', operator: 'one_of', value: [now, 'zoe@example.com'] }, { field: 'address', operator: 'equals', value: now }] }] } });
     await h.ctx.db.execute(sql`insert into email_incidents (id, email_database_id, kind, figures) values ('inc_x', ${id}, 'connection', ${JSON.stringify({ message: `Refused: ${now} is not verified` })}::jsonb)`);
     await h.ctx.db.execute(sql`insert into email_activity (email_database_id, kind, subject_id, details) values (${id}, 'contacts_bulk', ${contact.id}, ${JSON.stringify({ filter: now })}::jsonb)`);
+    await ok('POST', '/events', { contact: { contactId: contact.id }, name: 'order_paid', eventId: `order-of-${user}`, params: { receipt_to: now } });
+    await h.ctx.db.execute(sql`insert into email_audience (sending_id, contact_id, place, held_out) values ('cmp_1', ${contact.id}, 1, true)`);
     await new EventStoreCopy(h.ctx).tick();
 
     const needles = [old, now, encodeURIComponent(now), Buffer.from(now.toLowerCase()).toString('base64').replace(/=+$/, ''), user, contact.id, name];
     // The import of the former address made her a contact again: two people, one of whom has it now.
     const before = await findPerson(h, needles);
     const tables = new Set(before.map((row) => row.split(':')[0]));
-    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
+    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_audience', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
       expect([...tables]).toContain(table);
     }
     const figures = await counters();
@@ -144,6 +149,8 @@ describe('erasing a person from email databases', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(await findPerson(h, needles)).toEqual([]);
+    // Who a sending was for is still so many, and one of them is nobody.
+    expect((await h.ctx.db.execute(sql`select contact_id as who, place, held_out from email_audience`)).rows).toEqual([{ who: expect.stringMatching(/^gone_[0-9a-f-]{36}$/), place: 1, held_out: true }]);
 
     // Nothing moved but the message that waited, which is now skipped.
     const total = (text: string, name: string) => (JSON.parse(text) as Record<string, unknown>[]).filter((row) => row.dimension === 'total').reduce((sum, row) => sum + Number(row[name]), 0);
@@ -178,13 +185,157 @@ describe('erasing a person from email databases', () => {
     expect((await ok('GET', '/activity')).activity).toContainEqual(expect.objectContaining({ kind: 'contact_deleted', details: { contacts: 1, erased: true } }));
   }, 60_000);
 
+  it('an erased person is in no new table, and an import cannot subscribe them again', async () => {
+    const [ada, user] = ['Ada.Lovelace@example.com', 'user-of-ada-77'];
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    const [contact] = await addPeople(h.ctx, id, 1, { prefix: 'other', lists: [c.listId] });
+    const { contact: hers } = await ok('POST', '/contacts', { address: ada, userId: user, subscriptions: [{ list: c.listId, state: 'subscribed', consent: 'Asked by phone' }] });
+    const PAID = { source: 'custom', event: 'order_paid', param: { key: 'receipt_to', operator: 'equals', value: ada } };
+    const rules = { groups: [{ rules: [{ field: 'address', operator: 'not_equals', value: ada }] }] };
+    /** Every setting that may name her: a rule, the value of a goal, a name; in what is written, in the version, and in what was kept once it was over. */
+    const written = { name: `For ${ada}`, audience: { rules }, goal: PAID, holdoutPercent: 0 };
+    // Its deliveries name the sending: one that arrived, and one that waits.
+    await ok('POST', '/webhooks', { name: 'CRM', url: 'https://hooks.example.com/crm', events: ['sending.finished', 'sending.paused', 'sending.held', 'sending.failed'] });
+    const { id: open } = await c.write({ ...written, audience: { tags: [] } });
+    await c.ok('POST', `/sendings/${open}/send`, { confirmRecipientCount: 2 });
+    await c.leave();
+    const { id: waiting } = await c.write(written);
+    await c.ok('PUT', `/sendings/${waiting}/schedule`, { local: '2090-01-01T09:00', confirmRecipientCount: 1 });
+    const { id: held } = await c.write({ ...written, holdoutPercent: 50, audience: { tags: [] } });
+    await c.ok('POST', `/sendings/${held}/send`, { confirmRecipientCount: 1 });
+    await c.leave();
+    await h.ctx.db.execute(sql`update email_sendings set goal_figures = '{"reached": 0}' where id = ${held}`);
+    for (const event of ['order_paid', 'order_seen', 'order_lost']) await ok('POST', '/events', { contact: { userId: user }, name: event, eventId: `${event}-of-${user}`, params: { receipt_to: ada } });
+    await h.ctx.db.execute(sql`update email_webhook_deliveries set response_text = ${`Got For ${ada}`}`);
+    const needles = [ada, user, hers.id];
+    const tables = () => findPerson(h, needles).then((rows) => [...new Set(rows.map((row) => row.split(':')[0]!))]);
+    expect(await tables()).toEqual(expect.arrayContaining(['email_sendings', 'email_audience', 'email_custom_events', 'email_recipients', 'email_webhook_deliveries']));
+    const before = await counters();
+
+    const looked = (await preview('address', ada)).databases[0].counts;
+    expect(looked).toMatchObject({ contacts: 1, customEvents: 3 });
+    expect((await erase('address', ada)).databases[0].deleted).toEqual(looked);
+    await runPurgeBatch(h.ctx);
+    expect((await tables()).filter((table) => table !== 'email_pending_erasures')).toEqual([]);
+    expect(await counters()).toBe(before);
+    expect((await h.ctx.db.execute<{ name: string }>(sql`select distinct data ->> 'name' as name from email_webhook_deliveries`)).rows).toEqual([{ name: 'For [erased]' }]);
+    // The rule holds for whom it held, and never for more; the goal is one that nobody reaches any more.
+    const [row] = (await h.ctx.db.select().from(emailSendings).where(eq(emailSendings.id, waiting)));
+    expect(row).toMatchObject({ name: 'For [erased]', draft: { audience: { rules: { groups: [{ rules: [{ field: 'address', operator: 'exists' }] }] } }, goal: { param: { value: '[erased]' } } } });
+    const { newsletter: _, list: __, ...version } = row!.version!;
+    expect(version).toEqual(row!.draft);
+    expect(await c.read(waiting)).toMatchObject({ state: 'scheduled', changesNotInVersion: false });
+    expect(sendingDraftSchema.safeParse(row!.draft).error).toBeUndefined();
+    // Nor does an export of its people name her.
+    for (const what of ['people', 'messages']) expect((await call('GET', `/export/${what}?sending=${open}`)).body).not.toMatch(/lovelace|user-of-ada/i);
+
+    // She had left the list: her address comes back with an import, and not on the list.
+    await ok('POST', '/contacts', { address: 'bea@example.com', subscriptions: [{ list: c.listId, state: 'unsubscribed' }] });
+    await erase('address', 'bea@example.com');
+    const back = await ok('POST', '/imports?kind=contacts', { csv: 'email\nbea@example.com\n' });
+    await ok('POST', `/imports/${back.id}/start`, { list: c.listId, consent: 'A fair' });
+    await runImports(h.ctx);
+    expect((await ok('POST', '/contacts/find', { address: 'bea@example.com' })).subscriptions).toMatchObject([{ state: 'unsubscribed' }]);
+    expect(contact).toBeDefined();
+  }, 30_000);
+
+  it('takes an address out of the key of a campaign and the web address of an issue, which were made of the name', async () => {
+    const ada = 'ada.o-neil@example.com';
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    await addPeople(h.ctx, id, 1, { lists: [c.listId] });
+    await ok('POST', '/contacts', { address: ada });
+    await ok('POST', '/webhooks', { name: 'CRM', url: 'https://hooks.example.com/crm', events: ['sending.finished'] });
+    const sent = await c.write({ name: `Offer for ${ada}`, content: { en: { format: 'text', subject: 'Hello', preheader: '', text: 'See [the shop](https://shop.example/a?b=1). {{unsubscribe_url}}' } } });
+    const second = await c.write({ name: `Offer for ${ada}` });
+    // Cut at the end of the longest key, in the middle of the address.
+    const cut = await c.write({ name: `A long name of a campaign that is written for ${ada}` });
+    const other = await c.write({ name: `Offer for x${ada}` });
+    // As long, and ending in the same word as the address begins with.
+    const word = await c.write({ name: 'A long name of a campaign that is written to ada-o-neil' });
+    expect(word.key).toMatch(/^.{55,}$/);
+    const renamed = await c.write({ name: `Only ${ada}` });
+    await c.ok('PATCH', `/campaigns/${renamed.id}`, { revision: renamed.revision, name: 'Another name' });
+    const n = await c.ok('POST', '/newsletters', { name: 'Notes', timezone: 'Europe/Paris' });
+    const issue = await c.ok('POST', `/newsletters/${n.id}/issues`, { name: `Dear ${ada}` });
+    expect([sent.key, second.key, cut.key, renamed.key, issue.issue.slug]).toEqual(['offer-for-ada-o-neil-example-com', 'offer-for-ada-o-neil-example-com-2', 'a-long-name-of-a-campaign-that-is-written-for-ada-o-neil', 'only-ada-o-neil-example-com', 'dear-ada-o-neil-example-com']);
+    await c.ok('POST', `/sendings/${sent.id}/send`, { confirmRecipientCount: 1 });
+    await c.leave();
+    await erase('address', ada);
+    const keys = async (one: { id: string }) => (await h.ctx.db.select({ key: emailSendings.key, slug: emailSendings.slug }).from(emailSendings).where(eq(emailSendings.id, one.id)))[0];
+    expect(await Promise.all([sent, second, cut, renamed, issue, other].map(keys))).toEqual([
+      { key: 'offer-for-erased', slug: null }, { key: 'offer-for-erased-2', slug: null }, { key: 'a-long-name-of-a-campaign-that-is-written-for-erased', slug: null }, { key: 'only-erased', slug: null }, { key: null, slug: 'dear-erased' }, { key: other.key, slug: null },
+    ]);
+    expect(await keys(word)).toEqual({ key: word.key, slug: null });
+    expect(await findPerson(h, ['ada-o-neil-e'])).toEqual([expect.stringContaining('email_sendings')]);
+    const { rows } = await h.ctx.db.execute<{ key: string }>(sql`select distinct data ->> 'key' as key from email_webhook_deliveries`);
+    expect(rows).toEqual([{ key: 'offer-for-erased' }]);
+    expect((await h.ctx.db.execute(sql`select distinct link_params ->> 'utm_campaign' as utm from email_content_versions where sending_id = ${sent.id}`)).rows).toEqual([{ utm: 'offer-for-erased' }]);
+    expect((await h.ctx.db.execute(sql`select count(*)::int as n from email_links where url like '%utm_campaign=offer-for-erased'`)).rows).toEqual([{ n: 1 }]);
+  });
+
+  it('a campaign under way sends, and its links lead, without the address from then on', async () => {
+    const ada = 'ada1@example.com';
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    await addPeople(h.ctx, id, 4, { lists: [c.listId] });
+    const text = { en: { format: 'text', subject: 'Hello', preheader: '', text: 'See [the shop](https://shop.example/a). {{unsubscribe_url}}' } };
+    const start = async (more: object) => {
+      const { id: one } = await c.write({ name: `Offer for ${ada}`, content: text, plan: { steps: [{ people: 2 }, { rest: true }], release: 'by_hand' }, ...more });
+      await c.ok('POST', `/sendings/${one}/send`, { confirmRecipientCount: 4 });
+      await c.leave();
+      await c.ok('POST', `/sendings/${one}/release`, { people: 2, wave: 1, confirmRecipientCount: 2 }).catch(() => undefined);
+      await c.leave();
+      return one as string;
+    };
+    const plain = await start({ tracking: { clicks: 'off', opens: 'off' } });
+    const tracked = await start({});
+    const link = (await h.ctx.db.execute<{ id: string }>(sql`select l.id from email_links l join email_content_versions v on v.id = l.content_version_id where v.sending_id = ${tracked} and l.tracked`)).rows[0]!.id;
+    const leads = async () => (await trackedLink(h.ctx, link))!.url;
+    const sent = () => fake.accepted.map((message) => /utm_campaign=([a-z0-9-]+)/.exec(JSON.stringify(message))?.[1]).filter(Boolean);
+    expect([sent(), await leads()]).toEqual([['offer-for-ada1-example-com', 'offer-for-ada1-example-com'], expect.stringMatching(/utm_campaign=offer-for-ada1-example-com-2$/)]);
+    fake.accepted.length = 0;
+    await erase('address', ada);
+    expect(await leads()).toMatch(/utm_campaign=offer-for-erased-2$/);
+    await c.ok('POST', `/sendings/${plain}/release`, { people: 2, wave: 2, confirmRecipientCount: 2 });
+    await c.leave();
+    expect(sent()).toEqual(['offer-for-erased', 'offer-for-erased']);
+  });
+
+  it('holds the issues and campaigns it changes, and the connections, before any message, as the queue does', async () => {
+    const c = await campaigns(h);
+    id = c.id;
+    projectId = c.projectId;
+    await addPeople(h.ctx, id, 2, { lists: [c.listId] });
+    const { id: campaign } = await c.write({ goal: { source: 'custom', event: 'order_paid', param: { key: 'to', operator: 'equals', value: 'p1@example.com' } } });
+    await c.ok('POST', `/sendings/${campaign}/send`, { confirmRecipientCount: 2 });
+    await c.leave();
+    await h.ctx.db.execute(sql`update email_connections set suppressions_problem = 'p2@example.com could not be read' where id = ${c.connectionId}`);
+    for (const [table, row, address] of [['email_sendings', campaign, 'p1@example.com'], ['email_connections', c.connectionId, 'p2@example.com']] as const) {
+      const queue = await h.handle.pool.connect();
+      await queue.query('begin');
+      await queue.query(`select 1 from ${table} where id = $1 for no key update`, [row]);
+      const erased = erase('address', address);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await queue.query('select 1 from email_messages where sending_id = $1 for update nowait', [campaign]);
+      await queue.query('commit');
+      queue.release();
+      await erased;
+    }
+    expect(await findPerson(h, ['p1@example.com', 'p2@example.com'])).toEqual([]);
+  });
+
   it('takes the messages of an address that never was a contact, and finds the contact of a user ID (EM-145)', async () => {
     await send('walkin@example.com');
     await send('Walkin@example.com');
     await ok('POST', '/suppressions', { address: 'bob@example.com', note: 'Not xwalkin@example.com, walkin@example.com.au or a+walkin@example.com, but walkin@example.com.' });
     await deliver(h.ctx);
     const looked = await preview('address', 'walkin@example.com');
-    expect(looked).toMatchObject({ userIds: [], databases: [{ counts: { contacts: 0, messages: 2, suppressions: 0, webhookDeliveries: 0, importFiles: 0 } }] });
+    expect(looked).toMatchObject({ userIds: [], databases: [{ counts: { contacts: 0, messages: 2, suppressions: 0, webhookDeliveries: 0, importFiles: 0, customEvents: 0 } }] });
     expect((await erase('address', 'walkin@example.com')).databases[0].deleted).toMatchObject({ contacts: 0, messages: 2 });
     expect((await ok('POST', '/suppressions/search', {})).suppressions[0].note).toBe('Not xwalkin@example.com, walkin@example.com.au or a+walkin@example.com, but [erased].');
     expect((await findPerson(h, ['walkin@example.com'])).filter((row) => !row.startsWith('email_suppressions'))).toEqual([]);

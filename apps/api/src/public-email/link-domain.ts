@@ -10,6 +10,9 @@ const bare = (host: string): string => host.toLowerCase().replace(/:\d+$/, '').r
 /** The host as the proxy tells it and as it arrived, since either may be the one a reader sees. */
 const hostsOf = (request: FastifyRequest): string[] => [bare(request.host), bare(request.headers.host ?? '')];
 
+/** The link domains among them, for what answers only for the email databases that have it (`newsletterAt`). Any other name is the deployment's own to whoever asks, so a forged one shows no more than that does. */
+export const linkHostsOf = (request: FastifyRequest, linkDomains: readonly string[]): string[] => (linkDomains.length === 0 ? [] : hostsOf(request).filter((host) => linkDomains.includes(host)));
+
 /** On the root, before any route is known, so that a path nobody serves and the files of the interface are refused as well. */
 export function onlyLinksOnLinkDomains(app: FastifyInstance, linkDomains: readonly string[]): void {
   if (linkDomains.length === 0) return;

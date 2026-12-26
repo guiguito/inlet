@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { GUARD, WARMUP } from '@inlet/shared/email';
+import { clockSchema, FREQUENCY_CAP, GUARD, WARMUP } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import { requireEmailDatabase } from '../../services/access.js';
 import { limitsView, readDeliverability, updateLimits } from '../../services/email/reputation.js';
@@ -13,7 +13,12 @@ import { reputationSchema } from './reports.js';
 
 const n = z.number();
 const percents = z.object({ bouncePercent: n.describe('Of accepted messages, hard bounces.'), complaintPercent: n.describe('Of delivered messages.') });
+const capSchema = z.object({ messages: z.int().min(1).max(FREQUENCY_CAP.messagesMax), days: z.int().min(1).max(FREQUENCY_CAP.daysMax) });
+const nightSchema = z.object({ from: clockSchema, to: clockSchema }).describe('On the clocks of the contact’s timezone, or of the email database’s when the contact has none. They may cross midnight.');
 const limitsSchema = z.object({
+  frequencyCap: capSchema.nullable().describe('EM-620: at most so many marketing messages to one person in so many days, counting campaigns, and the issues of the newsletters that choose it. A campaign skips whoever is over it (`frequency_cap`). Null: none.'),
+  quietHours: nightSchema.nullable().describe('EM-621: when marketing messages wait, until the end, and are never dropped. An issue does when its newsletter chooses it. Null: none.'),
+  proposed: z.object({ frequencyCap: capSchema, quietHours: nightSchema }).describe('What to propose when they are switched on.'),
   guard: percents
     .extend({ defaults: percents, maximums: percents, minimums: z.object({ bounces: z.int(), complaints: z.int() }).describe('Fewer than these never cross it, whatever the rate.'), windowDays: z.int() })
     .describe('EM-260, EM-261. It watches the transactional stream over seven days: it says when a limit is passed, and never stops it.'),
@@ -29,7 +34,7 @@ const deliverabilitySchema = z.object({
   ledger: z
     .array(
       z.object({
-        sendingKind: z.string(), sendingId: z.string().nullable().describe('Null for the transactional stream, which is one line.'), lastDay: z.string(), effect: z.enum(['none', 'watch', 'harmful']), accepted: n,
+        sendingKind: z.string(), sendingId: z.string().nullable().describe('Null for the transactional stream, which is one line.'), sendingName: z.string().nullable().describe('Of an issue or a campaign. Null once it is deleted.'), lastDay: z.string(), effect: z.enum(['none', 'watch', 'harmful']), accepted: n,
         rates: z.object({ delivery: n.nullable(), hardBounce: n.nullable(), complaint: n.nullable(), unsubscribe: n.nullable() }),
       }),
     )
@@ -91,8 +96,12 @@ export function emailDeliverabilityRoutes(ctx: AppContext): FastifyPluginAsyncZo
       `${base}/limits`,
       {
         schema: {
-          tags, summary: 'Change the sending limits', description: 'EM-260. Admin. Send what changes. An API key may only make them stricter (`insufficient_scope` otherwise).', params: databaseIdParam,
-          body: z.object({ guard: z.object({ bouncePercent: percent(GUARD.bounces.maxPercent), complaintPercent: percent(GUARD.complaints.maxPercent) }).refine((guard) => Object.values(guard).some((value) => value !== undefined), 'Send a limit.') }),
+          tags, summary: 'Change the sending limits', description: 'EM-260, EM-620, EM-621. Admin. Send what changes, `null` to switch the cap or quiet hours off. An API key may only make them stricter (`insufficient_scope` otherwise): a lower share for the guard; no more messages in no fewer days for the cap; a night that holds the whole of the present one; and switching either on. Messages must be kept for as long as the cap looks back (`setting_out_of_bounds`). What already waits for the morning leaves when it was going to.', params: databaseIdParam,
+          body: z.object({
+            frequencyCap: capSchema.nullable().optional(),
+            quietHours: nightSchema.refine(({ from, to }) => from !== to, { path: ['to'], message: 'Give another end than the beginning, or null for no quiet hours.' }).nullable().optional(),
+            guard: z.object({ bouncePercent: percent(GUARD.bounces.maxPercent), complaintPercent: percent(GUARD.complaints.maxPercent) }).refine((guard) => Object.values(guard).some((value) => value !== undefined), 'Send a limit.').optional(),
+          }).refine((body) => Object.values(body).some((value) => value !== undefined), 'Send what changes.'),
           response: { 200: limitsSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },

@@ -42,8 +42,10 @@ ENV NODE_ENV=production \
     INLET_WEB_DIST=/app/apps/web/dist
 
 # sharp needs libvips' runtime dependencies for its prebuilt binary.
+# The fonts are for the sharing images of newsletters (Email EM-469): every script Inlet speaks but Chinese,
+# Japanese and Korean, whose fonts (fonts-noto-cjk) add some 90 MB. fontconfig is how they are found.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates fontconfig fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/node_modules node_modules

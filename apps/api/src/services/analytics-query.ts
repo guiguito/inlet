@@ -374,7 +374,7 @@ export async function oldestKeptDay(store: ReadStore, database: AnalyticsDatabas
 // --- The erasure skip and deleted names (AN-184, AN-056) ------------------------------------------
 
 type SkipData = {
-  erasures: { installationIds: string[]; userId: string | null; at: string }[];
+  erasures: { installationIds: string[]; userId: string | null; at: string; credentialId: string | null }[];
   deletedNameIds: number[];
 };
 
@@ -411,7 +411,7 @@ export class ReadSkip {
         ...(erasure.installationIds.length > 0 ? [`installation_id IN ${p.add(erasure.installationIds, 'Array(UUID)')}`] : []),
         ...(erasure.userId !== null ? [`user_id = ${p.add(erasure.userId, 'String')}`] : []),
       ];
-      if (who.length > 0) parts.push(`NOT ((${who.join(' OR ')}) AND received_time < ${p.add(erasure.at, "DateTime64(3, 'UTC')")})`);
+      if (who.length > 0) parts.push(`NOT ((${who.join(' OR ')}) AND received_time < ${p.add(erasure.at, "DateTime64(3, 'UTC')")}${erasure.credentialId === null ? '' : ` AND credential_id = ${p.add(erasure.credentialId, 'String')}`})`);
     }
     if (this.data.deletedNameIds.length > 0) parts.push(`event_name_id NOT IN ${p.add(this.data.deletedNameIds, 'Array(UInt32)')}`);
     return parts.length > 0 ? parts.join(' AND ') : '1';
@@ -439,7 +439,7 @@ const skips = new Map<number, Promise<SkipData>>();
 
 async function loadSkip(db: Db, databaseKey: number): Promise<SkipData> {
   const erasures = await db
-    .select({ kind: analyticsPendingErasures.kind, erasedId: analyticsPendingErasures.erasedId, installationIds: analyticsPendingErasures.installationIds, createdAt: analyticsPendingErasures.createdAt })
+    .select({ kind: analyticsPendingErasures.kind, erasedId: analyticsPendingErasures.erasedId, installationIds: analyticsPendingErasures.installationIds, createdAt: analyticsPendingErasures.createdAt, credentialId: analyticsPendingErasures.credentialId })
     .from(analyticsPendingErasures)
     // Once the worker has deleted an erasure's rows (piece 10), the event store's own
     // lightweight-delete mask hides them and the rollups are rebuilt, so reads return to the
@@ -456,6 +456,7 @@ async function loadSkip(db: Db, databaseKey: number): Promise<SkipData> {
         installationIds: ids.map((id) => normalizeUuid(id)).filter((id): id is string => id !== null),
         userId: row.kind === 'user' ? row.erasedId : null,
         at: eventStoreTime(row.createdAt.getTime()),
+        credentialId: row.credentialId,
       };
     }),
     deletedNameIds: deleted.map((row) => Number(row.id)),
@@ -790,9 +791,13 @@ export function clientGoneSignal(reply: FastifyReply): AbortSignal {
  * an outage answers `analytics_unavailable` at once rather than after the slot wait. `signal`
  * (from `clientGoneSignal`) stops the wait and cancels the running statement when it fires.
  */
-export async function runAnalyticsQuery<T>(
+export const runAnalyticsQuery = <T>(ctx: AppContext, principal: Principal, kind: QueryKind, work: (store: ReadStore, settings: QuerySettings) => Promise<T>, signal?: AbortSignal): Promise<T> =>
+  runAnalyticsQueryAs(ctx, queryCaller(principal), kind, work, signal);
+
+/** The same for a worker of Inlet's: by its own name, one at a time, and like a credential never in the slot that is kept for people. */
+export async function runAnalyticsQueryAs<T>(
   ctx: AppContext,
-  principal: Principal,
+  caller: QueryCaller,
   kind: QueryKind,
   work: (store: ReadStore, settings: QuerySettings) => Promise<T>,
   signal?: AbortSignal,
@@ -800,7 +805,7 @@ export async function runAnalyticsQuery<T>(
   const store = requireEventStore(ctx.eventStore);
   slotCapacity = ctx.env.limits.analyticsQuerySlots;
   const bound: ReadStore = { query: (sql, params, settings) => store.query(sql, params, settings, signal) };
-  return querySlots.run(queryCaller(principal), kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
+  return querySlots.run(caller, kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
 }
 
 /** The most a read beside the slots may take, in the event store too: a server that does not see the connection close stops by itself. */

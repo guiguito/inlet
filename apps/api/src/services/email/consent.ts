@@ -4,6 +4,7 @@ import { emailConsentRecords, emailContacts, type EmailContactRow } from '../../
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { forgetTracking } from './states.js';
 import { forgetUntoldClicks } from './webhook-events.js';
 
@@ -17,6 +18,10 @@ export type Proof = {
   source: EmailSource;
   /** Who made the request. Both null when the person acted: what follows is then theirs, not a key's (EM-153). */
   actor: { userId: string | null; credentialId: string | null };
+  /** EM-463: the words of the box for tracking that came ticked with a request to subscribe. A confirmation keeps them, and its page asks again beside them. */
+  trackingWording?: string | null | undefined;
+  /** EM-480: the issue whose page led to the form, for its figures. A confirmation keeps it; a consent record does not. */
+  issueId?: string | null | undefined;
 } & Partial<Pick<ConsentRow, 'placement' | 'wordingVersion' | 'wording' | 'language' | 'pageAddress' | 'requestedAt' | 'reason' | 'messageId' | 'importId'>>;
 
 /** The proof of a request by a user or a key. `stated`: where the person agreed, in the caller's words (EM-033). */
@@ -25,7 +30,7 @@ export function requestProof(principal: Principal, stated?: string): Proof {
 }
 
 export async function recordConsent(tx: Db, record: Pick<ConsentRow, 'contactId' | 'listId' | 'viaListId' | 'state'>, proof: Proof): Promise<void> {
-  const { actor, pageAddress, ...rest } = proof;
+  const { actor, pageAddress, trackingWording: _, issueId: __, ...rest } = proof;
   await tx.insert(emailConsentRecords).values({
     ...record,
     ...rest,
@@ -54,10 +59,11 @@ export async function chooseTracking(tx: Db, contact: EmailContactRow, choice: '
 
 /**
  * EM-251: what a withdrawal deletes, in its transaction: the individual opens and clicks of the contact's messages
- * and their events, and the news of a click that no webhook has taken yet. Their copies in the event store go with a record that the worker of the copy reads.
+ * and their events, and the news of a click that no webhook has taken yet. Their copies in the event store and in the linked analytics database go with records that the workers of the copies read.
  */
 async function forgetIndividualTracking(tx: Db, contact: EmailContactRow): Promise<void> {
   await forgetTracking(tx, contact.id);
   await forgetUntoldClicks(tx, contact);
+  if (contact.userId !== null) await queueClickRemoval(tx, contact.emailDatabaseId, contact.userId);
   await tx.execute(sql`insert into email_pending_erasures (email_database_key, kind, subject, created_at) select key, 'withdrawal', ${contact.id}, clock_timestamp() from email_databases where id = ${contact.emailDatabaseId}`);
 }

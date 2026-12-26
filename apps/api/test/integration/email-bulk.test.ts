@@ -49,7 +49,7 @@ describe('email bulk actions', () => {
   it('states the exact number first, changes nothing without it, and refuses another (EM-022)', async () => {
     await fill(3);
     const body = { filter: { tag: 'old' }, action: { do: 'add_tags', tags: ['New', 'new'] } };
-    expect(await bulk(body)).toEqual({ contacts: 3, recipients: null, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], nextCursor: null });
+    expect(await bulk(body)).toEqual({ contacts: 3, recipients: null, started: false, changed: 0, unchanged: 0, refused: 0, refusals: [], automaticMessagesHeld: 0, nextCursor: null });
     expect((await people.search({ tag: 'new' })).total).toBe(0);
     const refused = await call('POST', '/contacts/bulk', { ...body, confirmContactCount: 2 });
     expect(refused.statusCode).toBe(409);

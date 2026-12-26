@@ -307,7 +307,7 @@ export function NotifyPanel({
           <CardHeader>
             <CardTitle>What is announced</CardTitle>
             <CardDescription>
-              When something goes wrong, and again when it is over. Never a message, a contact or an unsubscribe, and
+              When a sending is over, and when something goes wrong, and again when that ends. Never a message, a contact or an unsubscribe, and
               never an address.
             </CardDescription>
           </CardHeader>
@@ -468,6 +468,26 @@ const EMAIL_KINDS: Record<EmailNotificationKind, { label: string; note: string }
   email_webhook_disabled: {
     label: 'A webhook is disabled',
     note: 'Your program did not answer for three days, and its events wait.',
+  },
+  email_sending_finished: {
+    label: 'An issue or a campaign was sent',
+    note: 'To how many people, and what became of it.',
+  },
+  email_sending_paused: {
+    label: 'An issue or a campaign is paused by its guard',
+    note: 'Too many of its messages bounced or were reported as spam. The rest wait for you.',
+  },
+  email_sending_held: {
+    label: 'An issue or a campaign waits for somebody',
+    note: 'Its audience grew, a check failed at its time, no news of its messages comes back, key sending was turned off, its next wave was put on hold, or a backup brought it back.',
+  },
+  email_sending_failed: {
+    label: 'An issue or a campaign failed',
+    note: 'None of its messages could be sent.',
+  },
+  email_automatic_held: {
+    label: 'Automatic messages wait for somebody',
+    note: 'API keys caused more of them than they may in an hour or a day, or key sending was turned off before they left. You send them or drop them under Keys and agents.',
   },
 };
 

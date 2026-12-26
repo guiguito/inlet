@@ -13,7 +13,7 @@ import { eventsBack } from './notices.js';
 import { capabilitiesOf, clientOf, errorName } from './provider-clients.js';
 import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent } from './providers/contract.js';
 import { withoutLinkTokens } from './public-tokens.js';
-import { addsOutcome, afterEvent, eventTime, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
+import { addsOutcome, afterEvent, eventTime, holdRecipients, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
 import { leaveByLink } from './subscriptions.js';
 import { addressHash, lockHolders, suppressAddress } from './suppressions.js';
 
@@ -273,6 +273,7 @@ async function applyToMessages(tx: Db, databaseId: string, events: readonly Matc
 
 async function apply(tx: Db, databaseId: string, events: readonly Matched[]): Promise<void> {
   await lockEmailDatabase(tx, databaseId);
+  await holdRecipients(tx, events.map(({ message }) => message.id));
   const first = await takeOnce(tx, events);
   if (first.length > 0) await applyToMessages(tx, databaseId, first);
 }
@@ -287,6 +288,7 @@ async function applyToPerson(ctx: AppContext, one: Matched): Promise<void> {
     const hash = address && addressHash(database, address);
     if (hash) await lockAddress(tx, hash);
     const holders = hash ? await lockHolders(tx, database.id, hash, message.contactId ?? undefined) : [];
+    await holdRecipients(tx, [message.id]);
     if ((await takeOnce(tx, [one])).length === 0) return;
     const { added, now } = await applyToMessages(tx, database.id, [one]);
     // What it repeats was acted on, and may have been lifted since.

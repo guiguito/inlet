@@ -29,7 +29,7 @@ export function ConnectionsPanel() {
   const connections = useConnections();
   const forms = useProviders();
   if (!canEdit) return <EmptyState title="Connections are for those who send" description="A connection is an account at a mail provider. A Creator or an Admin of this email database can see them. The state of your domains and of your reputation is open to you." />;
-  if (connections.error) return <Failed error={connections.error} retry={connections.refetch} />;
+  if (!connections.data && connections.error) return <Failed error={connections.error} retry={connections.refetch} />;
   if (!connections.data) return <Skeleton className="h-64" />;
   const named = (provider: string) => forms.data?.providers.find((form) => form.provider === provider)?.name;
   const real = connections.data.filter(({ test }) => !test).length;
@@ -93,7 +93,7 @@ function Streams({ connections }: { connections: Connection[] }) {
   // In the address, so that the first steps lead to the choice itself.
   const { open: over, params, go } = usePlace();
   const changing = isAdmin ? STREAMS.find((stream) => over === `stream-${stream}`) : undefined;
-  if (streams.error || senders.error) return <Failed error={streams.error ?? senders.error} retry={() => Promise.all([streams.refetch(), senders.refetch()])} />;
+  if ((!streams.data && streams.error) || (!senders.data && senders.error)) return <Failed error={streams.error ?? senders.error} retry={() => Promise.all([streams.refetch(), senders.refetch()])} />;
   if (!streams.data || !senders.data) return <Skeleton className="h-48" />;
   const connection = (id: string) => connections.find((one) => one.id === id);
   const sender = (id: string) => senders.data.find((one) => one.id === id);

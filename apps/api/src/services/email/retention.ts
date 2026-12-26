@@ -45,15 +45,24 @@ async function forgetContent(db: Db, databaseId: string, kept: EmailRetention): 
   });
 }
 
-/** EM-140. By the log's index: a message is created before its last attempt, so what is due is among the oldest. */
+/**
+ * EM-140. By the log's index: a message is created before its last attempt, so what is due is among the oldest. Those of an issue or a
+ * campaign that is not over stay, however long it is paused or held: they alone say whom it reached, and so that it may not begin again (EM-217). So do those of a goal that is still open, which are what it is read from.
+ */
 export const messagesDue = (databaseId: string, { messageMonths }: Pick<EmailRetention, 'messageMonths'>): SQL => sql`
   select m.id from email_messages m
   where m.email_database_id = ${databaseId} and m.created_at < now() - make_interval(months => ${messageMonths}) and ${age} < now() - make_interval(months => ${messageMonths}) and ${over}
+    and not exists (select 1 from email_sendings s where s.id = m.sending_id and (s.finished_at is null or (s.goal_until is not null and s.goal_figures is null)))
   order by m.created_at, m.id limit ${BATCH}`;
 
+/** The contacts come before their messages, as for a deletion and an erasure, since what they received is written to them; and one that moved meanwhile is left for the next pass. */
 async function forgetMessages(db: Db, databaseId: string, kept: EmailRetention): Promise<number> {
   return db.transaction(async (tx) => {
-    const { rows } = await tx.execute<{ id: string }>(sql`${messagesDue(databaseId, kept)} for update of m skip locked`);
+    const { rows: due } = await tx.execute<{ id: string }>(messagesDue(databaseId, kept));
+    if (due.length === 0) return 0;
+    const chosen = sql`${sql.param(due.map(({ id }) => id))}::text[]`;
+    await tx.execute(sql`select 1 from email_contacts where id in (select contact_id from email_messages where id = any(${chosen}) and sending_kind in ('issue', 'campaign', 'flow')) order by id for key share`);
+    const { rows } = await tx.execute<{ id: string }>(sql`select m.id from email_messages m where m.id = any(${chosen}) and ${over} order by m.id for update of m skip locked`);
     if (rows.length === 0) return 0;
     const ids = sql`${sql.param(rows.map(({ id }) => id))}::text[]`;
     // EM-142: that a contact received it outlives the message. Whoever staged the audience may have written it already.
@@ -61,7 +70,7 @@ async function forgetMessages(db: Db, databaseId: string, kept: EmailRetention):
       insert into email_recipients (contact_id, sending_id, step, sending_kind, list_id, received_at)
       select c.id, m.sending_id, coalesce(m.step, ''), m.sending_kind, m.list_id, m.accepted_at from email_messages m join email_contacts c on c.id = m.contact_id
       where m.id = any(${ids}) and m.sending_kind in ('issue', 'campaign', 'flow') and m.sending_id is not null and m.accepted_at is not null and not m.on_test_connection
-      order by c.id, m.sending_id for key share of c on conflict do nothing`);
+      order by c.id, m.sending_id on conflict do nothing`);
     await removeContent(tx, rows.map(({ id }) => id));
     await tx.execute(sql`delete from email_message_events where message_id = any(${ids})`);
     await tx.execute(sql`delete from email_messages where id = any(${ids})`);
@@ -78,6 +87,13 @@ async function forgetEvents(db: Db, databaseId: string, { eventDays }: EmailRete
   return (await db.execute(sql`delete from email_message_events where email_database_id = ${databaseId} and recorded_at <= ${rows[0]!.upTo}::timestamptz`)).rowCount ?? 0;
 }
 
+/** EM-631: from when each was reported, so one told late is kept as long as the others. */
+async function forgetCustomEvents(db: Db, databaseId: string, { customEventMonths }: EmailRetention): Promise<number> {
+  return (await db.execute(sql`
+    delete from email_custom_events where id in (
+      select id from email_custom_events where email_database_id = ${databaseId} and recorded_at < now() - make_interval(months => ${customEventMonths}) order by recorded_at limit ${ROWS})`)).rowCount ?? 0;
+}
+
 /** Not by their outcome: one whose messages were all settled by events keeps none. What `resolve_at` still names is in doubt, and stays. */
 async function forgetBatches(db: Db, databaseId: string): Promise<number> {
   return (await db.execute(sql`
@@ -87,8 +103,10 @@ async function forgetBatches(db: Db, databaseId: string): Promise<number> {
 
 const steps: Step[] = [
   { most: BATCH, run: forgetContent },
-  { most: BATCH, run: forgetMessages },
+  // As long as some go: those that somebody holds are passed over, and are not looked for beyond the batch.
+  { most: 1, run: forgetMessages },
   { most: ROWS, run: forgetEvents },
+  { most: ROWS, run: forgetCustomEvents },
   { most: ROWS, run: forgetBatches },
 ];
 
@@ -96,7 +114,7 @@ const steps: Step[] = [
  * The months that every email database is past, whole: a file deleted, in place of millions of rows. It needs the table for an
  * instant, and gives up when it is not free at once, so that no event waits behind it: it is tried again a minute later.
  */
-export async function dropEventMonths(ctx: AppContext, databases: readonly EmailRetention[]): Promise<string[]> {
+export async function dropEventMonths(ctx: AppContext, databases: readonly Pick<EmailRetention, 'eventDays'>[]): Promise<string[]> {
   // Without an email database, the longest any could ask for.
   const days = Math.max(...(databases.length > 0 ? databases.map(({ eventDays }) => eventDays) : [ctx.env.limits.emailEventDaysMax]));
   const { rows } = await ctx.db.execute<{ name: string }>(sql`

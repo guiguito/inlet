@@ -6,12 +6,12 @@
 export const WEBHOOK_EVENTS = [
   'contact.created', 'contact.deleted', 'subscription.pending', 'subscription.confirmed', 'subscription.ended', 'contact.suppressed',
   'message.accepted', 'message.delivered', 'message.bounced', 'message.complained', 'message.clicked', 'message.failed',
+  'sending.finished', 'sending.paused', 'sending.held', 'sending.failed',
 ] as const;
 export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
 
 /** Of EM-131, and nothing causes them yet. Refused by name, so that nobody waits for an event that cannot come. */
 export const LATER_WEBHOOK_EVENTS: Readonly<Record<string, string>> = {
-  'sending.finished': 'newsletters and campaigns', 'sending.paused': 'newsletters and campaigns', 'sending.held': 'newsletters and campaigns', 'sending.failed': 'newsletters and campaigns',
   'flow.completed': 'flows',
 };
 

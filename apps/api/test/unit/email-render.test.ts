@@ -1,7 +1,8 @@
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5';
 import { describe, expect, it } from 'vitest';
 import { contrastRatio } from '@inlet/shared';
-import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { alreadySubscribedEdition, compileContent, editionSchema, markdownToBlocks, renderArticle, renderForWeb, renderTemplate, RENDERER_VERSION, type Block, type TemplateValues } from '@inlet/shared/email';
+import { articleOf } from '../../../../packages/shared/src/email/web.js';
 import { brand, compile, context, edition, LINKS, problems, render, sender, text } from './email-fixtures.js';
 
 /** Every element of a message as a browser sees it. */
@@ -427,5 +428,251 @@ describe('speed', () => {
     const rate = Math.round(count / ((performance.now() - started) / 1_000));
     console.log(`email rendering: ${rate} messages/s of ${Math.round(bytes / count / 1_000)} KB on one core`);
     expect(rate).toBeGreaterThan(1_000);
+  });
+});
+
+describe('EM-606: parameters of links', () => {
+  const linkParams = { utm_source: 'inlet', utm_medium: 'email', utm_campaign: 'spring' };
+  const UTM = 'utm_source=inlet&utm_medium=email&utm_campaign=spring';
+  const utm = UTM.replaceAll('&', '&amp;');
+
+  it('link parameters in HTML, text and Markdown links, not in `{untracked}` ones', () => {
+    const { blocks } = markdownToBlocks('[a](https://a.example/?x=1#top) [b](https://a.example/b){untracked} [c](https://a.example/{{first_name}}?n={{first_name | "you?#"}}#z) [d](https://a.example/?utm_source=own) [e](mailto:a@a.example) [f]({{unsubscribe_url}})\n\n[CTA: Go -> https://a.example/go]\n\n:::html\n<a href="https://a.example/raw?x=1&amp;y=2">r</a> <a data-untracked href="https://a.example/quiet">q</a>\n:::');
+    const value = edition({ blocks });
+    const { html, text } = render(value, { first_name: 'Ada' }, { kind: 'marketing', linkParams });
+    for (const [address, params] of [
+      [`https://a.example/?x=1&${UTM}#top`, true], ['https://a.example/b', false], [`https://a.example/Ada?n=Ada&${UTM}#z`, true], ['https://a.example/?utm_source=own', false],
+      [`https://a.example/go?${UTM}`, true], [`https://a.example/raw?x=1&y=2&${UTM}`, true], ['https://a.example/quiet', false],
+    ] as const) {
+      expect(hrefs(html!), address).toContain(address);
+      expect(text, address).toContain(address);
+      expect(address.includes(UTM)).toBe(params);
+    }
+    expect(hrefs(html!)).toEqual(expect.arrayContaining(['mailto:a@a.example', LINKS.unsubscribe_url]));
+    // A tracked address leads where the message would have.
+    expect(compile(value, { kind: 'marketing', linkParams }).links.filter((one) => one.trackable).map((one) => one.address)).toEqual([
+      `https://a.example/?x=1&${UTM}#top`, 'https://a.example/?utm_source=own', `https://a.example/go?${UTM}`, `https://a.example/raw?x=1&y=2&${UTM}`,
+    ]);
+  });
+
+  it('in the html and text formats, and in a plain part written by hand', () => {
+    const value = edition({ format: 'html', html: `<a href='https://a.example/it"s?x=1&y=2'>a</a> <img src="https://a.example/i.png" alt=""> <a href="https://a.example/it's#z">b</a>`, plainText: 'See https://a.example/p.' });
+    const { html, text } = render(value, {}, { linkParams });
+    expect(hrefs(html!)).toEqual([`https://a.example/it"s?x=1&y=2&${UTM}`, `https://a.example/it's?${UTM}#z`]);
+    expect(html).toContain('src="https://a.example/i.png"');
+    expect(html).toContain(utm);
+    expect(text).toBe(`See https://a.example/p?${UTM}.`);
+    expect(render(edition({ format: 'text', text: '(https://a.example/{{first_name}})' }), { first_name: 'A' }, { linkParams }).text).toContain(`(https://a.example/A?${UTM})`);
+  });
+
+  it('changes nothing without them', () => {
+    expect(compile(text('[a](https://a.example)'), { linkParams: undefined })).toEqual(compile(text('[a](https://a.example)')));
+  });
+});
+
+describe('EM-469: a message as a page', () => {
+  const web = (value: Parameters<typeof compile>[0], listName?: string, over = {}) => {
+    const result = renderForWeb(compile(value, { kind: 'marketing', ...over }), listName);
+    if (!result.ok) throw new Error(JSON.stringify(result.problems));
+    return result.message;
+  };
+
+  it('view in browser shows no name, no condition and no link of the reader’s', () => {
+    const { blocks } = markdownToBlocks([
+      'Hello {{first_name | "you"}}{{last_name}} of {{list_name}}, from {{sender_name}}.',
+      '{% if tag == "vip" %}For VIP{% else %}For all{% endif %} {% if attr.plan != "pro" %}Upgrade{% endif %} {% if not list == "beta" %}Join{% else %}Joined{% endif %} {% if attr.a %}A{% elif sender_name == "Harbour Notes" %}Ours{% endif %}',
+      'Read [**on** the web]({{web_version_url}}) or [the site](https://a.example) and [mine]({{attr.url}}). {{preferences_url}}',
+      '[CTA: Leave -> {{unsubscribe_url}}]',
+    ].join('\n\n'));
+    const { subject, preheader, html, text } = web(edition({ subject: '{{first_name}} news', preheader: 'For {{email}}', blocks }), 'Weekly');
+    expect([subject, preheader]).toEqual(['news', 'For']);
+    const shown = textOf(parse(html!));
+    for (const part of [shown, text]) {
+      for (const one of ['Hello you of Weekly, from Harbour Notes.', 'For all', 'Joined', 'Ours', 'the site', 'mine', '1 Quay Street']) expect(part).toContain(one);
+      for (const one of ['For VIP', 'Upgrade', 'Join ', 'You receive this email', 'Unsubscribe', 'Email preferences']) expect(part).not.toContain(one);
+      expect(part).not.toMatch(/[\uFDD0\uFDD1]/);
+    }
+    expect(shown).not.toMatch(/on the web|Leave/);
+    expect(hrefs(html!).filter((one) => one !== undefined)).toEqual(['https://a.example']);
+    expect(html).toMatch(/<\/body>\n<\/html>\n$/);
+  });
+
+  it('keeps the rest of a document of the team’s own, however its links are written', () => {
+    const { html, text } = web(edition({ format: 'html', html: '<body><p>1 <A class="x>y" HREF=\'{{unsubscribe_url}}\' title=t>gone <b>too</b></A > 2 <a href="https://a.example">kept</a> <map><area href="{{preferences_url}}" alt=""></map> 3 <a href="{{web_version_url}}">never closed {{postal_address}}</p></body>' }));
+    expect(html).toMatch(/^<body><p>1  2 <a {2,}href="https:\/\/a\.example">kept<\/a> <map><area {2,}alt=""><\/map> 3 <a {2,}>never closed 1 Quay Street/);
+    expect(html).toMatch(/<\/p><\/body>$/);
+    expect(`${html}${text}`).not.toMatch(/[\uFDD0\uFDD1]/);
+  });
+
+  it('keeps a picture that stands in a link of one recipient, without the link', () => {
+    const { html } = web(edition({ format: 'html', html: '<p><a href="{{web_version_url}}">See <b>it</b> <img src="https://a.example/hero.png" alt="The \'quay\'"> here</a> after</p>' }));
+    expect(html!.replace(/ {2,}/g, ' ')).toBe('<p><img src="https://a.example/hero.png" alt="The \'quay\'"> after</p>');
+    const block = web(edition({ blocks: markdownToBlocks('[CTA: Leave -> {{unsubscribe_url}}]').blocks.concat({ type: 'image', src: 'https://a.example/b.png', alt: 'Boats', href: '{{web_version_url}}' }) }));
+    expect(elements(block.html!).filter((one) => one.tagName === 'img').map((one) => attr(one, 'src'))).toEqual(['https://a.example/b.png']);
+    expect(hrefs(block.html!).filter(Boolean)).toEqual([]);
+    expect(block.text).toContain('Boats');
+  });
+
+  it('takes no anchor for one that stands inside an attribute, a style, a title or a comment', () => {
+    const kept = [
+      '<img alt="<a x" src="https://a.example/1.png">', '<p title="</a>">one</p>', '<!-- <a href="https://a.example"> </a> -->', '<b title=\'a > "</a>"\'>two</b>',
+    ];
+    const { html } = web(edition({ format: 'html', html: `<title><a></title><style>a{content:"</a>"}</style>${kept.join('')}<a title="</a>" href="{{unsubscribe_url}}">gone <i title="</a>">too</i></a>${kept.join('')}` }));
+    expect(html!.replace(/ {2,}/g, ' ')).toBe(`<title>&lt;a></title><style>a{content:"</a>"}</style>${kept.join('')}${kept.join('')}`);
+  });
+
+  it('in the text format, without the lines of the footer that are for its reader', () => {
+    const { html, text } = web(edition({ format: 'text', text: 'Hello {{first_name | "you"}}' }), 'Weekly');
+    expect(html).toBeNull();
+    expect(text).toBe('Hello you\n\n-- \nHarbour Notes\n1 Quay Street\n56000 Vannes\n');
+  });
+
+  it.each(['[a]({{web_version_url}}) ', '{{unsubscribe_url}} {{list_name}} ', '[{{web_version_url}}](https://a.example)'])('takes time proportional to the length of a body of "%s"', (one) => {
+    const template = compile(text(one.repeat(8_000)), { kind: 'marketing' });
+    const before = performance.now();
+    expect(renderForWeb(template, 'Weekly').ok).toBe(true);
+    expect(performance.now() - before).toBeLessThan(1_000);
+  });
+});
+
+describe('EM-468, EM-469: an issue as an article', () => {
+  const article = (value: Parameters<typeof compile>[0]) => {
+    const compiled = compileContent(edition(value), context({ kind: 'marketing' }));
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.problems));
+    return renderArticle(compiled, 'Weekly');
+  };
+
+  it('is the body alone: no layout, no footer, no second title, and nothing of one reader', () => {
+    const { blocks } = markdownToBlocks('# Tides\n\nHello {{first_name | "you"}}. {% if tag == "vip" %}For VIP{% else %}For all{% endif %}\n\n[CTA: Leave -> {{unsubscribe_url}}]\n\n[CTA: Read -> https://a.example/{{first_name}}]');
+    const { subject, description, html, text } = article({ subject: '{{first_name}} news', preheader: 'The {{company}} sea', blocks });
+    expect([subject, description]).toEqual(['news', 'The  sea']);
+    expect(html).toMatch(/^<h2 style="[^"]+">Tides<\/h2>\n<p/);
+    expect(html).toContain('href="https://a.example/"');
+    for (const part of [html, text]) {
+      expect(part).toContain('Hello you. For all');
+      expect(part).not.toMatch(/Leave|VIP|Harbour Notes|Quay Street|<!|\{|[\uFDD0\uFDD1]/);
+    }
+  });
+
+  it('of a document of the team’s own keeps the words, the pictures and the links, and nothing that would lay out the page', () => {
+    const { html } = article({ format: 'html', html: `<!doctype html><html><head><title>T</title><style>body{display:none}</style></head><body style="background:#000">
+<div style="display:none">Preheader</div><!--[if mso]><p>Outlook</p><![endif]--><table class="x" id="reader"><tr><td style="position:fixed" width="600"><h1>Tides &amp; &lt;boats&gt;</h1><p>One<p dir="rtl">Two</td></tr></table>
+<img src="https://a.example/p.gif" width="1" height="1" alt=""><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"></section><a href="{{unsubscribe_url}}" href="javascript:alert(1)">Leave</a><a href="https://a.example/?a=1&amp;b=2" class="b">Go</a>` });
+    expect(html.replace(/\n/g, '')).toBe('<table><tr><td><h2>Tides &amp; &lt;boats&gt;</h2><p>One</p><p dir="rtl">Two</p></td></tr></table><img src="https://a.example/&quot;q.png" alt="A &quot;b&quot;" width="300"><a href="https://a.example/?a=1&amp;b=2">Go</a>');
+  });
+
+  const HIDE = 'style="display:none"';
+  const words = (body: string, doctype = '<!doctype html>') => article({ format: 'html', html: `${doctype}${body}` }).text;
+
+  it.each([
+    ['a paragraph by the next one', `<p ${HIDE}>pre<p>Visible one</p><p>Visible two</p>`],
+    ['a paragraph by a block', `<p ${HIDE}>pre<div>Visible one</div><p>Visible two</p>`],
+    ['a paragraph by a heading, a list and a rule', `<p ${HIDE}>pre<h2>Visible</h2>one<p ${HIDE}>pre<ul><li>Visible</ul><p ${HIDE}>pre<hr>two`],
+    ['a paragraph by a table, where there is a doctype', `<p ${HIDE}>pre<table><tr><td>Visible one Visible two</table>`],
+    ['a paragraph by the end of its parent', `<div><p ${HIDE}>pre</div>Visible one Visible two`],
+    ['a cell by the next one', `<table><tr><td ${HIDE}>pre<td>Visible one<th ${HIDE}>pre<td>Visible two</table>`],
+    ['a cell by the next row and by the end of its table', `<table><tr><td ${HIDE}>pre<tr><td>Visible one<tr><td ${HIDE}>pre</table>Visible two`],
+    ['a row by the next one and by the next part', `<table><tbody><tr ${HIDE}><td>pre<tr><td>Visible one<tr ${HIDE}><td>pre<tfoot><tr><td>Visible two</table>`],
+    ['an item by the next one and by the end of its list', `<ul><li ${HIDE}>pre<li>Visible one<li ${HIDE}>pre</ul>Visible two`],
+    ['a term by its description', `<dl><dt ${HIDE}>pre<dd>Visible one</dl>Visible two`],
+    ['a span by the end of its paragraph', `<p><span ${HIDE}>pre</p><p>Visible one Visible two</p>`],
+    ['a bold word by its own end, across a paragraph', `<b ${HIDE}><p>pre</b>Visible one</p>Visible two`],
+    ['a head by the first element of the body', '<html><head><title>pre</title><p>Visible one Visible two</p></html>'],
+    ['what stands in a cell by the end of the cell', `<table><tr><td><b ${HIDE}>pre</td><td>Visible one</td></tr></table>Visible two`],
+  ])('ends what is hidden where HTML does: %s', (_, body) => {
+    expect(words(body)).toMatch(/^Visible one Visible two$/);
+  });
+
+  it.each([
+    ['the same element inside', `<div ${HIDE}>pre<div>SECRET</div>SECRET</div>`],
+    ['a paragraph inside', `<div ${HIDE}><p>pre<p>SECRET</p>SECRET</div>`],
+    ['a list inside an item', `<ul><li ${HIDE}>pre<ul><li>SECRET<li>SECRET</ul>SECRET</li></ul>`],
+    ['a table inside a cell', `<table><tr><td ${HIDE}>pre<table><tr><td>SECRET<td>SECRET<tr><td>SECRET</table>SECRET</td></tr></table>`],
+    ['hidden in hidden', `<div ${HIDE}><p ${HIDE}>pre<p>SECRET</div>`],
+    ['the end of a paragraph outside a cell', `<p><table><tr><td ${HIDE}>pre</p>SECRET</td></tr></table>`],
+    ['the end of an item outside a list', `<ul><li>x<ul ${HIDE}><p>pre</p></li>SECRET</ul></ul>`.replace('x', '')],
+    ['the end of a bold word around it', `<b><div ${HIDE}>pre</b>SECRET</div>`],
+    ['the end of a span around it', `<span><div ${HIDE}>pre</span>SECRET</div></span>`],
+    ['a bold word that goes on in the next paragraph', `<p><b ${HIDE}>pre</p><p>SECRET</b></p>`],
+    ['a paragraph around a table, without a doctype', `<p ${HIDE}>pre<table><tr><td>SECRET</table>SECRET</p>`],
+    ['a bold word in a hidden one, across an item', `<ul><li><b ${HIDE}>pre<b></li></b><li>SECRET</b></ul>`],
+    ['what a row ends, and an end tag of it after', `<table><tr><td>${''}</td></tr><div ${HIDE}><tr><td><span ${HIDE}>pre</div>SECRET</span></td></tr></table>`],
+    ['a link in a paragraph, and a heading in a hidden one', `<p ${HIDE}><a><h2 ${HIDE}>pre<h2>SECRET</h2></h2></a>`],
+    ['the attribute that hides', '<div hidden>SECRET</div>'],
+    ['elements deeper than anybody writes', `<div ${HIDE}>${'<div>'.repeat(5_000)}${'</div>'.repeat(4_999)}SECRET</div></div>`],
+  ])('shows nothing hidden because of it: %s', (_, body) => {
+    const { html, text } = article({ format: 'html', html: `${body.includes('<p style="display:none">pre<table>') ? '' : '<!doctype html>'}${body}<p>After</p>` });
+    expect(`${html}${text}`).not.toMatch(/SECRET|pre/);
+    if (!body.includes('<div><div>')) expect(text).toBe('After');
+  });
+
+  it('hides whatever a browser hides, in twenty thousand documents that leave tags out', () => {
+    const TAGS = ['p', 'div', 'span', 'b', 'a', 'ul', 'li', 'table', 'tr', 'td', 'th', 'tbody', 'caption', 'colgroup', 'col', 'h2', 'center', 'blockquote', 'dl', 'dt', 'dd'];
+    let seed = 7;
+    // Mulberry32. The products of a plain one pass what a number holds, and it soon repeats itself.
+    const random = (n: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+      return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * n);
+    };
+    const documents = new Set<string>();
+    let [shownByBoth, shownByBrowser] = [0, 0];
+    for (let run = 0; run < 20_000; run += 1) {
+      let words = 0;
+      const body = Array.from({ length: 4 + random(30) }, () => {
+        const tag = TAGS[random(TAGS.length)]!;
+        return [`<${tag}>`, `<${tag} ${HIDE}>`, `</${tag}>`, `w${(words += 1)}. `, `w${(words += 1)}. `][random(5)]!;
+      }).join('');
+      const html = `${random(2) ? '<!doctype html>' : ''}${body}`;
+      documents.add(html);
+      const visible = (node: Tree.Node): string => ('tagName' in node && attr(node, 'style') !== undefined ? '' : 'value' in node ? node.value : 'childNodes' in node ? node.childNodes.map(visible).join('') : '');
+      const browser = new Set(visible(parse(html)).match(/w\d+/g));
+      const own = articleOf(html, false).text.match(/w\d+/g) ?? [];
+      expect(own.filter((word) => !browser.has(word)), html).toEqual([]);
+      shownByBrowser += browser.size;
+      shownByBoth += own.length;
+    }
+    expect(documents.size).toBeGreaterThan(19_500);
+    // What it leaves out beside is of documents that nobody writes.
+    expect(shownByBoth / shownByBrowser).toBeGreaterThan(0.9);
+  });
+
+  it('leaves out a picture that is there to be counted, whichever way it is made small', () => {
+    const pixel = (more: string) => `<img src="https://count.example/p" alt="" ${more}>`;
+    const small = ['width="1"', 'style="width:1px;height:1px"', 'style="border:0; HEIGHT : 0 !important"', 'style="max-width:1px"', 'style="width:0.5px"'].map(pixel);
+    const kept = ['style="width:100%"', 'style="width:10px;height:12px"', 'style="border-width:1px"', 'style="line-height:1px;width:1.5em"'].map(pixel);
+    expect(article({ format: 'html', html: [...small, ...kept].join('') }).html.match(/<img/g)).toHaveLength(kept.length);
+  });
+
+  it('has a middle between two blocks, never under a heading, when it is long enough', () => {
+    const paragraph = 'word '.repeat(60).trim();
+    expect(article({ blocks: [{ type: 'text', text: 'Short.' }, { type: 'text', text: 'Too.' }] }).middle).toBeNull();
+    const { html, middle } = article({ blocks: [{ type: 'text', text: paragraph }, { type: 'text', text: paragraph }, { type: 'heading', level: 2, text: 'Then' }, { type: 'text', text: paragraph }, { type: 'text', text: paragraph }] });
+    expect(html.slice(middle!)).toMatch(/^\s*<h2/);
+    // Rather where a section begins than between a paragraph and its list.
+    const listed = article({ blocks: [{ type: 'text', text: paragraph }, { type: 'text', text: paragraph }, { type: 'list', ordered: false, items: [{ text: paragraph }] }, { type: 'heading', level: 2, text: 'Then' }, { type: 'text', text: paragraph }] });
+    expect(listed.html.slice(listed.middle!)).toMatch(/^\s*<h2/);
+  });
+
+  it('of plain text is its paragraphs, escaped', () => {
+    expect(article({ format: 'text', text: 'Hello {{first_name | "you"}} <b>\n\nBye & bye' }).html).toBe('<p class="text">Hello you &lt;b&gt;</p>\n<p class="text">Bye &amp; bye</p>');
+  });
+
+  it('takes time proportional to its length, however deep or broken', () => {
+    for (const one of ['<div>', '<b>', '</p>', '<div></p>', '<a href="{{unsubscribe_url}}">', '<p>']) {
+      const compiled = compileContent(edition({ format: 'html', html: one.repeat(Math.min(100_000, Math.floor(500_000 / one.length))) }), context({ kind: 'marketing' }));
+      if (!compiled.ok) throw new Error('refused');
+      const before = performance.now();
+      renderArticle(compiled);
+      expect(performance.now() - before, one).toBeLessThan(1_500);
+    }
+    // Hidden words that go on, without end.
+    const goingOn = `<p><b ${HIDE}>`.replace(HIDE, 'hidden').repeat(18_000);
+    for (const [name, html] of [['end tags of nothing', `${goingOn}${'</u>'.repeat(60_000)}`], ['cells', `${goingOn}<table>${'<tr><td>x</td>'.repeat(15_000)}`], ['cells that hold them', `${`<table><tr><td>${'<p><b hidden>'.repeat(100)}`.repeat(300)}${'</td>'.repeat(60_000)}`]] as const) {
+      const before = performance.now();
+      expect(articleOf(html, false).text, name).toBe('');
+      expect(performance.now() - before, name).toBeLessThan(1_500);
+    }
   });
 });

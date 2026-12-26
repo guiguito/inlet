@@ -3,6 +3,7 @@ import { isRfc3339 } from '../analytics-core.js';
 import { sanitizeText } from '../text.js';
 import { domainToAscii, normalizeAddress } from './address.js';
 import { attributeKeySchema, languageSchema, tagSchema, timezoneSchema } from './contact.js';
+import { customEventNameSchema } from './custom-events.js';
 
 /**
  * What a segment is made of (EM-060 to EM-064): rules joined by all or any, in groups joined by all or
@@ -11,13 +12,13 @@ import { attributeKeySchema, languageSchema, tagSchema, timezoneSchema } from '.
  * sendings, retention) is checked by the server.
  */
 
-export const SEGMENT_LIMITS = { groups: 5, rules: 10, values: 100, valueLength: 500, days: 3_650 } as const;
+export const SEGMENT_LIMITS = { groups: 5, rules: 10, values: 100, valueLength: 500, days: 3_650, times: 1_000 } as const;
 
 const CONTACT_SOURCES = ['user', 'key', 'import', 'bulk', 'public_page'] as const;
 const SUBSCRIPTION_STATES = ['pending', 'subscribed', 'unsubscribed'] as const;
 
 /** An RFC 3339 instant, or a day, which begins at midnight UTC: what a condition in a content takes too. */
-export const instantOf = (text: string): Date | null => {
+export const instantOrDay = (text: string): Date | null => {
   const full = isRfc3339(text) ? text : `${text}T00:00:00Z`;
   return isRfc3339(full) ? new Date(full) : null;
 };
@@ -28,7 +29,7 @@ const namePart = written.overwrite((value) => value.replace(/[\u0000-\u001F\u007
 const wholeName = namePart.overwrite((value) => value.trim());
 /** That of an attribute, stored as it was given: a space at its ends would make `not_equals` hold for everyone. */
 const wholeText = written.refine((value) => value === value.trim(), 'Remove the space before or after this value. To find one, use contains.');
-const instant = z.string('Give an RFC 3339 time or a day.').refine((value) => instantOf(value) !== null, 'Give an RFC 3339 time such as 2026-12-24T09:00:00Z, or a day such as 2026-12-24.');
+const instant = z.string('Give an RFC 3339 time or a day.').refine((value) => instantOrDay(value) !== null, 'Give an RFC 3339 time such as 2026-12-24T09:00:00Z, or a day such as 2026-12-24.');
 const days = z.int('Say within how many days: a whole number.').min(1, 'At least 1 day.').max(SEGMENT_LIMITS.days, `At most ${SEGMENT_LIMITS.days} days.`);
 const reference = z.string().min(1).max(100);
 
@@ -61,7 +62,7 @@ const attribute = { key: attributeKeySchema };
 const list = { list: reference };
 const scope = { list: reference.optional(), sending: reference.optional() };
 
-export const SEGMENT_FIELDS = ['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement'] as const;
+export const SEGMENT_FIELDS = ['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement', 'event'] as const;
 
 export const segmentRuleSchema = z.discriminatedUnion(
   'field',
@@ -100,6 +101,8 @@ export const segmentRuleSchema = z.discriminatedUnion(
       ],
       operators,
     ),
+    // EM-631, with days as engagement has them: events are deleted with time.
+    z.strictObject({ field: z.literal('event'), name: customEventNameSchema, operator: z.enum(['performed', 'not_performed']), days, times: z.int().min(1, 'At least once.').max(SEGMENT_LIMITS.times, `At most ${SEGMENT_LIMITS.times.toLocaleString('en-US')} times.`).default(1) }),
   ],
   { error: (issue) => (issue.code === 'invalid_union' ? `This is not a field of a segment. The fields are ${SEGMENT_FIELDS.join(', ')}.` : undefined) },
 );
@@ -134,4 +137,5 @@ export const SEGMENT_REFERENCE = `\`{match: "all"|"any", groups: [{match: "all"|
 - subscribedAt, with \`list\`, and createdAt: before, after, within_last, more_than_ago.
 - source: equals, not_equals, one_of with user, key, import, bulk or public_page. trackingChoice: the same with unknown, granted or refused. userId: exists, not_exists.
 - engagement, about marketing messages: received, not_received, with optional \`days\`; clicked, not_clicked, opened, not_opened, reached_goal, with \`days\`. Optional \`list\` and \`sending\` narrow it. Opens and clicks are known only of people who accepted individual tracking.
+- event, what your backend reported, with its \`name\` and \`days\`: performed, not_performed. \`times\`: so many times at least, 1 when left out; not_performed is fewer.
 A missing value makes a rule false, except not_equals, not_contains and not_exists.`;

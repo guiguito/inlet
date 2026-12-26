@@ -417,7 +417,7 @@ describe('analytics databases', () => {
       const result = await h.ctx.db.execute(sql`
         select conrelid::regclass::text as tbl from pg_constraint
         where contype = 'f' and confrelid = 'analytics_databases'::regclass order by 1`);
-      expect(result.rows.map((row) => row.tbl)).toEqual(['analytics_cohorts', 'analytics_database_memberships', 'analytics_funnels', 'analytics_incidents', 'invitations']);
+      expect(result.rows.map((row) => row.tbl)).toEqual(['analytics_cohorts', 'analytics_database_memberships', 'analytics_funnels', 'analytics_incidents', 'email_databases', 'invitations']);
     });
 
     it('stops event-name IDs at the event store’s UInt32, instead of wrapping to another name', async () => {

@@ -27,7 +27,7 @@ const mediaShape = {
 const mediaSchema = z.object(mediaShape);
 const usedSchema = z.object({
   ...mediaShape,
-  usedIn: z.array(z.object({ kind: z.enum(['template', 'brand', 'list']), id: z.string(), name: z.string(), where: z.string().describe('Such as `draft`, `published version 3` or `logo`.') })),
+  usedIn: z.array(z.object({ kind: z.enum(['template', 'brand', 'list', 'issue', 'campaign']), id: z.string(), name: z.string(), where: z.string().describe('Such as `draft`, `published version 3` or `logo`.') })),
   sent: z.boolean().describe('Shown by something that sent messages. Content given with the request of a single message is not searched.'),
   warning: z.string().nullable().describe('What deleting it does to messages already sent; null when none shows it.'),
 });

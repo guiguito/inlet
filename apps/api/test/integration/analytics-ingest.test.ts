@@ -4,11 +4,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { EventStore } from '../../src/db/clickhouse.js';
-import { analyticsDatabases, analyticsDroppedCounts, analyticsEventCategories, analyticsEventNames, analyticsEventParams } from '../../src/db/schema.js';
+import { analyticsDatabases, analyticsDroppedCounts, analyticsEventCategories, analyticsEventNames, analyticsEventParams, emailDatabases } from '../../src/db/schema.js';
 import { serverInstallationId, testInstallationId } from '../../src/services/analytics-derive.js';
 import {
   analyticsIngestTimings,
   flushAnalyticsCounters,
+  ingestAnalyticsBatch,
   invalidateAnalyticsCatalog,
   raiseAcceptanceFloor,
   removeFromLiveFeed,
@@ -993,6 +994,22 @@ describe('analytics ingest with the rate limits on (AN-020, FD-030)', () => {
       expect(row).toMatchObject({ rateLimitExceeded: 60, accepted: 150 });
     } finally {
       limits.analyticsPerKeyFiveMinutes = before;
+    }
+  });
+
+  it('limits no copy of what happened to email, and gives it the names it reserves (AN-049)', async () => {
+    const [database] = await h.ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.id, db.id));
+    const limits = h.ctx.env.limits;
+    const before = { analyticsPerKeyFiveMinutes: limits.analyticsPerKeyFiveMinutes, analyticsPerInstallationFiveMinutes: limits.analyticsPerInstallationFiveMinutes };
+    Object.assign(limits, { analyticsPerKeyFiveMinutes: 1, analyticsPerInstallationFiveMinutes: 1 });
+    await h.ctx.db.insert(emailDatabases).values({ id: 'eml_x', projectId: db.projectId, name: 'Harbour', timezone: 'UTC', defaultLanguage: 'en', signingSecret: 's', messageRetentionMonths: 13, contentRetentionDays: 30, eventRetentionDays: 90, analyticsDatabaseId: db.id });
+    try {
+      const events = Array.from({ length: 5 }, () => event({ name: 'email_sent', installationId: undefined, userId: 'u1', platform: 'server' }));
+      const batch = { database: database!, credentialId: 'eml_x', rateKey: 'eml_x', sentAt: new Date().toISOString(), events: events.map(({ installationId: _, ...one }) => one), country: () => null };
+      expect(await ingestAnalyticsBatch(h.ctx, { ...batch, source: 'email' })).toMatchObject({ accepted: 5, rejected: [] });
+      expect(await ingestAnalyticsBatch(h.ctx, { ...batch, rateKey: 'other', events: batch.events.slice(0, 1) })).toMatchObject({ accepted: 0, rejected: [{ code: 'invalid_event', field: 'name' }] });
+    } finally {
+      Object.assign(limits, before);
     }
   });
 });

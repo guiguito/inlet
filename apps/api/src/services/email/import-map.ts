@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { sanitizeText, type ErrorCode } from '@inlet/shared';
-import { attributeKeySchema, attributeValueSchema, contactNameSchema, IMPORT_STATUSES, instantOf, KNOWN_STATUSES, languageSchema, statusKey, tagSchema, tagsSchema, timezoneSchema, type ImportStatus, type Scalar } from '@inlet/shared/email';
+import { attributeKeySchema, attributeValueSchema, contactNameSchema, IMPORT_STATUSES, instantOrDay, KNOWN_STATUSES, languageSchema, statusKey, tagSchema, tagsSchema, timezoneSchema, type ImportStatus, type Scalar } from '@inlet/shared/email';
 import type { EmailListRow, EmailSuppressionRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Proof } from './consent.js';
@@ -44,7 +44,8 @@ export const importStartSchema = z.object({
   tags: tagsSchema.default([]).describe('Added to every contact of the file, so that it can be found again.'),
   trackingConsent: stated.optional().describe('Where the people of the `tracking` column agreed to be tracked individually (EM-251).'),
   sendConfirmations: z.boolean().optional().describe('EM-024: in place of `consent`, ask each person the file would subscribe to confirm by message. A sending to many: state its number in `confirmRecipientCount`.'),
-  confirmRecipientCount: z.int().min(0).optional().describe('EM-151: how many people would receive a confirmation now. Left out or wrong, `recipient_count_mismatch` gives the number, and nothing is started.'),
+  sendWelcome: z.boolean().optional().describe('EM-024, with a `consent`: send those the file subscribes the welcome message of their lists, where it is on. A sending to many too.'),
+  confirmRecipientCount: z.int().min(0).optional().describe('EM-151: how many people would receive a message now. Left out or wrong, `recipient_count_mismatch` gives the number, and nothing is started.'),
 });
 export type ImportStart = z.infer<typeof importStartSchema>;
 
@@ -57,6 +58,8 @@ export type ImportPlan = {
   trackingConsent: string | null;
   /** EM-024: people the file subscribes are asked to confirm. */
   sendConfirmations?: boolean;
+  /** Those it subscribes are welcomed. */
+  sendWelcome?: boolean;
 };
 export type ImportCounts = { created: number; updated: number; unchanged: number; refused: number; leftAlone: number };
 
@@ -92,7 +95,7 @@ export function planImport(kind: 'contacts' | 'suppressions', start: ImportStart
   }
   if (kind === 'suppressions' && columns.some((one) => !SUPPRESSION_COLUMNS.includes(one.to))) throw invalid('columns', `The columns of a file of suppressions are ${SUPPRESSION_COLUMNS.join(', ')}.`);
 
-  if (kind === 'suppressions' && start.sendConfirmations) throw invalid('sendConfirmations', 'A file of suppressions subscribes nobody.');
+  if (kind === 'suppressions' && (start.sendConfirmations || start.sendWelcome)) throw invalid(start.sendConfirmations ? 'sendConfirmations' : 'sendWelcome', 'A file of suppressions subscribes nobody.');
 
   const listId = start.list === undefined ? null : findList(start.list, 'list');
   // Of the two, `list` would subscribe those whose own column says that they left.
@@ -121,9 +124,11 @@ export function planImport(kind: 'contacts' | 'suppressions', start: ImportStart
     } else if (consentNeeded && start.consent === undefined) {
       throw invalid('consent', 'This import may subscribe people. Say in `consent` where they agreed, such as "Sign-up form of example.com, 2024 to 2026". It is kept as the proof on each of them. Or ask each of them to confirm, with `sendConfirmations`.');
     }
+    if (start.sendWelcome && start.sendConfirmations) throw invalid('sendWelcome', 'Those who are asked to confirm are welcomed once they have. Leave `sendWelcome` out.');
+    if (start.sendWelcome && !consentNeeded) throw invalid('sendWelcome', 'This import subscribes nobody. Name a `list`, or a column about one.');
     if (has('tracking') && start.trackingConsent === undefined) throw invalid('trackingConsent', 'Say in `trackingConsent` where these people answered about individual tracking.');
   }
-  return { listId, plan: { header: start.header, columns, statuses, reason: start.reason, tags: start.tags, trackingConsent: start.trackingConsent ?? null, ...(start.sendConfirmations ? { sendConfirmations: true } : {}) } };
+  return { listId, plan: { header: start.header, columns, statuses, reason: start.reason, tags: start.tags, trackingConsent: start.trackingConsent ?? null, ...(start.sendConfirmations ? { sendConfirmations: true } : {}), ...(start.sendWelcome ? { sendWelcome: true } : {}) } };
 }
 
 // --- The proposal -----------------------------------------------------------
@@ -195,7 +200,7 @@ function typeOf(values: string[]): (typeof ATTRIBUTE_TYPES)[number] {
   if (values.length === 0) return 'text';
   if (values.every((value) => readNumber(value) !== null)) return 'number';
   if (values.every((value) => /^(true|false)$/i.test(value))) return 'boolean';
-  return values.every((value) => instantOf(value) !== null) ? 'instant' : 'text';
+  return values.every((value) => instantOrDay(value) !== null) ? 'instant' : 'text';
 }
 
 // --- One line ---------------------------------------------------------------
@@ -224,7 +229,7 @@ export class LineRefused extends Error {
 function proofOf(consent: string | null, cell: ConsentCell | null): Partial<Proof> {
   if (!cell) return { placement: consent };
   const before = [cell.placement, cell.source, cell.at].filter(Boolean).join(', ');
-  const at = cell.requestedAt ? instantOf(cell.requestedAt) : null;
+  const at = cell.requestedAt ? instantOrDay(cell.requestedAt) : null;
   return {
     placement: before ? [...(consent === null ? [] : [consent]), `Before: ${before}`].join('. ') : consent,
     ...(cell.wording ? { wording: cell.wording } : {}),
@@ -237,7 +242,7 @@ function proofOf(consent: string | null, cell: ConsentCell | null): Partial<Proo
 }
 
 const pastOnly = (cell: string, now: Date): Date | null => {
-  const at = instantOf(cell.trim());
+  const at = instantOrDay(cell.trim());
   return at !== null && at <= now ? at : null;
 };
 
@@ -330,7 +335,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
           suppressions.add(word);
         }
         break;
-      case 'marketingPausedUntil': pausedUntil = instantOf(cell.trim()); break;
+      case 'marketingPausedUntil': pausedUntil = instantOrDay(cell.trim()); break;
       case 'createdAt': createdAt = pastOnly(cell, now); break;
       case 'note': break;
     }
@@ -359,7 +364,7 @@ export function readContactLine(plan: ImportPlan, listId: string | null, consent
   return { input: input.data, subscriptions, tracking: tracking && { choice: tracking, proof: proofOf(plan.trackingConsent!, trackingProof) }, suppressions: [...suppressions], pausedUntil: pausedUntil !== null && pausedUntil > now ? pausedUntil : null, createdAt, left };
 }
 
-const readInstant = (cell: string): string | null => (instantOf(cell) === null ? null : cell.length === 10 ? `${cell}T00:00:00Z` : cell);
+const readInstant = (cell: string): string | null => (instantOrDay(cell) === null ? null : cell.length === 10 ? `${cell}T00:00:00Z` : cell);
 
 /** A line of suppressions and opt-outs (EM-056): a reason, or `unsubscribed` from the list it names. */
 export function readSuppressionLine(plan: ImportPlan, listId: string | null, lists: Pick<EmailListRow, 'id' | 'key'>[], names: string[], cells: string[], now: Date): SuppressionLine {

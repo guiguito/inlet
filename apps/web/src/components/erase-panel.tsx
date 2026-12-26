@@ -35,6 +35,7 @@ const UNITS: Record<string, [string, string?]> = {
   suppressions: ['suppression'],
   webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
   importFiles: ['imported file'],
+  customEvents: ['custom event'],
   conversations: ['conversation'],
   claimedConversations: ['conversation that only claims the ID', 'conversations that only claim the ID'],
   installationConversations: ['conversation from before they signed in', 'conversations from before they signed in'],

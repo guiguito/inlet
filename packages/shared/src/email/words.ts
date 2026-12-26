@@ -38,6 +38,44 @@ export interface Words {
     website: string;
     sentWithInlet: string;
   };
+  /** EM-461 to EM-463: the subscribe page and the embed, where the team has no words of its own. */
+  subscribePage: {
+    /** `{list}`. */
+    headline: string;
+    email: string;
+    firstName: string;
+    button: string;
+    /** `{list}`, with every list that joining brings (EM-036): beside the button, and the wording of the consent record. */
+    consent: string;
+    /** `{sender}`. Beside a box that starts empty. */
+    trackingConsent: string;
+    /** `{count}`, which stands apart so that no language has to agree with it. */
+    readers: string;
+    latestIssues: string;
+    /** After the form, where the list asks nobody to confirm: whoever left it is asked all the same. */
+    thanksTitle: string;
+    thanksBody: string;
+    invalidAddress: string;
+    /** Beside the field that only programs fill, for whoever sees the page without its style. */
+    leaveEmpty: string;
+  };
+  /** EM-466 to EM-468: an issue on the web. The title of its cards is the headline of the subscribe page, and their button its button. */
+  readerPage: {
+    /** `{time}`: "5 minutes". */
+    readingTime: string;
+    /** `{date}`. */
+    corrected: string;
+    /** To a signed-in member, above an issue that nobody else can open (EM-467). */
+    preview: string;
+    /** The name of a list of languages, for a screen reader. */
+    otherLanguages: string;
+    cardText: string;
+    share: string;
+    copyLink: string;
+    copied: string;
+    byEmail: string;
+    moreIssues: string;
+  };
   /** The message of EM-464, until the team writes its own. */
   confirmationMessage: {
     /** `{list}`. */
@@ -69,6 +107,13 @@ export interface Words {
     /** `{list}`. */
     body: string;
     button: string;
+  };
+  /** EM-465: marketing, so its footer says who writes and how to leave. */
+  welcomeMessage: {
+    /** `{list}`. */
+    subject: string;
+    /** `{list}`. */
+    body: string;
   };
   preferencesPage: {
     title: string;

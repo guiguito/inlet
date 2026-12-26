@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { CopyIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { readSegment, SEGMENT_LIMITS, type AttributeType, type SegmentProblem } from '@inlet/shared/email';
+import { CUSTOM_EVENT_NAME_PATTERN, readSegment, SEGMENT_LIMITS, type AttributeType, type SegmentProblem } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { emailApi, type Segment } from '@/lib/email';
 import { languageName, pluralize, toLocalInput } from '@/lib/format';
@@ -17,8 +17,10 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { ContactLink, errorText, Failed, Field, focusNext, fullName, peopleKey, SuppressionBadge, useAct, useLists, usePeople, usePlace, useRefresh, useTags, ViewHeader } from './parts';
-import { definitionOf, FIELD_GROUPS, FIELDS, formOfDefinition, inPageWords, isDays, isPresence, isTracked, lines, newGroup, newRule, operatorsOf, operatorWords, withOperator, withType, type FieldName, type GroupForm, type Operator, type RuleForm, type SegmentForm } from './segment-form';
+import { ContactLink, errorText, Failed, Field, focusNext, fullName, peopleKey, SuppressionBadge, useAct, useEventNames, useLists, usePeople, usePlace, useRefresh, useTags, ViewHeader } from './parts';
+import { SendingNames } from './held';
+import { sendingsText, useSendingNames } from './sending-parts';
+import { definitionOf, FIELD_GROUPS, FIELDS, formOfDefinition, inPageWords, isDays, isPresence, isTimed, isTracked, lines, newGroup, newRule, operatorsOf, operatorWords, withOperator, withType, type FieldName, type GroupForm, type Operator, type RuleForm, type SegmentForm } from './segment-form';
 
 export function SegmentPage({ segmentId }: { segmentId: string | null }) {
   const { database, canEdit } = usePeople();
@@ -58,11 +60,11 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
   // As it was read or last saved here. What a colleague saves meanwhile is found when this one is saved.
   const [saved, setSaved] = useState(opened);
   const [theirs, setTheirs] = useState<Segment | null>(null);
+  const [users, setUsers] = useState(opened?.usedBy ?? []);
   const [name, setName] = useState(saved?.name ?? '');
   const [description, setDescription] = useState(saved?.description ?? '');
   const [form, setForm] = useState<SegmentForm>(() => (saved ? formOfDefinition(saved.definition) : { match: 'all', groups: [newGroup()] }));
   const [first] = useState(() => JSON.stringify(definitionOf(form)));
-  const addGroup = useRef<HTMLButtonElement>(null);
   const [refused, setRefused] = useState<{ definition: string; problems: SegmentProblem[] } | null>(null);
   const [pressed, setPressed] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -92,6 +94,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
   const show = (segment: Segment) => {
     setSaved(segment);
     setTheirs(null);
+    setUsers(segment.usedBy);
     setName(segment.name);
     setDescription(segment.description);
     setForm(formOfDefinition(segment.definition));
@@ -100,12 +103,16 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
     mutationFn: async () => {
       const body = { name: name.trim(), description: description.trim(), definition: JSON.parse(definition) as unknown };
       if (!saved) return emailApi.createSegment(database.id, body);
-      if (newRules && !theirs) {
+      if (newRules) {
         const now = await emailApi.segment(database.id, saved.id);
-        if (JSON.stringify(now.definition) !== JSON.stringify(saved.definition)) {
+        // EM-068: who the scheduled ones are for changes with it, so they are named before, also those scheduled since this page was read.
+        const unsaid = now.usedBy.some(({ id }) => !users.some((one) => one.id === id));
+        setUsers(now.usedBy);
+        if (!theirs && JSON.stringify(now.definition) !== JSON.stringify(saved.definition)) {
           setTheirs(now);
           return null;
         }
+        if (unsaid) return null;
       }
       return emailApi.changeSegment(database.id, saved.id, { ...(body.name === saved.name ? {} : { name: body.name }), ...(body.description === saved.description ? {} : { description: body.description }), ...(newRules ? { definition: body.definition } : {}) });
     },
@@ -136,8 +143,6 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
       void refresh();
     },
   });
-
-  const setGroup = (id: number, change: (group: GroupForm) => GroupForm) => setForm({ ...form, groups: form.groups.map((group) => (group.id === id ? change(group) : group)) });
 
   return (
     <div className="space-y-5" data-testid="segment-editor">
@@ -178,27 +183,7 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
               </CardContent>
             </Card>
           ) : null}
-          {form.groups.length > 1 ? <Match value={form.match} onChange={(match) => setForm({ ...form, match })} what="groups" /> : null}
-          {form.groups.map((group, g) => (
-            <GroupCard
-              key={group.id}
-              group={group}
-              place={g}
-              alone={form.groups.length === 1}
-              problems={problems}
-              judged={read.ok && !invalid && preview.data?.tracking ? preview.data.tracking.rules : []}
-              onChange={(change) => setGroup(group.id, change)}
-              onRemove={() => (setForm({ ...form, groups: form.groups.filter((one) => one.id !== group.id) }), focusNext(addGroup))}
-            />
-          ))}
-          <div className="flex flex-wrap gap-2">
-            {form.groups.length < SEGMENT_LIMITS.groups ? (
-              <Button ref={addGroup} type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, groups: [...form.groups, { ...newGroup(), rules: [addedRule()] }] })}>
-                <PlusIcon />
-                Add a group of rules
-              </Button>
-            ) : null}
-          </div>
+          <SegmentRules form={form} onChange={setForm} problems={problems} judged={read.ok && !invalid && preview.data?.tracking ? preview.data.tracking.rules : []} />
           {canEdit ? (
             <div className="space-y-2 border-t pt-4">
               <Problem>
@@ -216,6 +201,14 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
                   <Button type="button" variant="outline" size="sm" onClick={() => show(theirs)}>
                     Read theirs
                   </Button>
+                </div>
+              ) : null}
+              {newRules && users.length > 0 ? (
+                <div role="alert" className="space-y-1 rounded-md border border-warning/60 bg-warning/10 px-3 py-2 text-[13px]" data-testid="segment-users">
+                  <p>
+                    {sendingsText(users.length)} that {users.length === 1 ? 'waits for its time uses' : 'wait for their time use'} this segment. Saving these rules changes who receives {users.length === 1 ? 'it' : 'them'}. Up to ten more people than were confirmed, or a tenth more if that is a larger number, are written to without asking. Beyond that, it is held until somebody confirms.
+                  </p>
+                  <SendingNames sendings={users} />
                 </div>
               ) : null}
               <div className="flex flex-wrap items-center gap-3">
@@ -246,6 +239,36 @@ function SegmentEditor({ opened }: { opened: Segment | null }) {
         </ConfirmDialog>
       ) : null}
     </div>
+  );
+}
+
+/** The rules themselves, of a saved segment or of one sending (EM-601). */
+export function SegmentRules({ form, onChange, problems, judged = [] }: { form: SegmentForm; onChange: (form: SegmentForm) => void; problems: SegmentProblem[]; judged?: { path: string; contacts: number }[] }) {
+  const addGroup = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      {form.groups.length > 1 ? <Match value={form.match} onChange={(match) => onChange({ ...form, match })} what="groups" /> : null}
+      {form.groups.map((group, g) => (
+        <GroupCard
+          key={group.id}
+          group={group}
+          place={g}
+          alone={form.groups.length === 1}
+          problems={problems}
+          judged={judged}
+          onChange={(change) => onChange({ ...form, groups: form.groups.map((one) => (one.id === group.id ? change(one) : one)) })}
+          onRemove={() => (onChange({ ...form, groups: form.groups.filter((one) => one.id !== group.id) }), focusNext(addGroup))}
+        />
+      ))}
+      <div className="flex flex-wrap gap-2">
+        {form.groups.length < SEGMENT_LIMITS.groups ? (
+          <Button ref={addGroup} type="button" variant="outline" size="sm" onClick={() => onChange({ ...form, groups: [...form.groups, { ...newGroup(), rules: [addedRule()] }] })}>
+            <PlusIcon />
+            Add a group of rules
+          </Button>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -368,7 +391,7 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
     <div role="group" aria-label={label} className="space-y-2 rounded-md border p-3" data-testid="segment-rule">
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
-        <div className="w-full sm:w-48">
+        <div className="w-full sm:w-56">
           <select
             className={select}
             aria-label="Field"
@@ -437,15 +460,9 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
             ))}
           </select>
         </div>
+        {rule.field === 'event' ? <EventName rule={rule} onChange={(key) => onChange({ ...rule, key, touched: true })} /> : null}
         <RuleValue rule={rule} onChange={(patch) => onChange({ ...rule, ...patch, touched: true })} />
-        {rule.field === 'engagement' ? (
-          <div className="min-w-32 flex-1 sm:max-w-56">
-            <select className={select} aria-label="Sent under" value={rule.list} onChange={(event) => onChange({ ...rule, list: event.target.value })}>
-              <option value="">on any list</option>
-              {listOptions}
-            </select>
-          </div>
-        ) : null}
+        {rule.field === 'engagement' ? <OfWhich rule={rule} listOptions={listOptions} onChange={(patch) => onChange({ ...rule, ...patch, touched: true })} /> : null}
         </div>
         {remove}
       </div>
@@ -455,9 +472,63 @@ function RuleRow({ rule, label, problems, judged, onChange, onRemove }: { rule: 
           {judged === undefined ? 'Known only of people who accept individual tracking and received a message that could tell.' : `This rule can judge ${pluralize(judged, 'contact')}. It is false for everyone else.`}
         </p>
       ) : null}
+      {rule.field === 'event' ? <Unreported name={rule.key.trim()} /> : null}
       {words.map((message) => (
         <Problem key={message}>{message}</Problem>
       ))}
+    </div>
+  );
+}
+
+/** EM-631: the names reported so far are offered, and another may be written. */
+function EventName({ rule, onChange }: { rule: RuleForm; onChange: (name: string) => void }) {
+  const names = useEventNames(usePeople().database.id);
+  const id = useId();
+  return (
+    <div className="min-w-32 flex-1 sm:max-w-56">
+      <Input list={id} className="font-mono text-[13px]" aria-label="Event" placeholder="order_paid" spellCheck={false} autoComplete="off" maxLength={64} value={rule.key} onChange={(event) => onChange(event.target.value)} />
+      <datalist id={id}>
+        {(names.data ?? []).map(({ name }) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+    </div>
+  );
+}
+function Unreported({ name }: { name: string }) {
+  const names = useEventNames(usePeople().database.id);
+  if (!names.data || !CUSTOM_EVENT_NAME_PATTERN.test(name) || names.data.some((one) => one.name === name)) return null;
+  return <p className="text-[13px]">No event of this name was ever reported. Check the spelling, or have your backend report it.</p>;
+}
+
+/** EM-064: marketing messages of any list, of one, or one issue or campaign. */
+function OfWhich({ rule, listOptions, onChange }: { rule: RuleForm; listOptions: ReactNode; onChange: (patch: Pick<RuleForm, 'list' | 'sending'>) => void }) {
+  const sendings = useSendingNames();
+  // The server refuses one that has not begun: "received none" of it would hold for everyone.
+  const known = sendings.data?.sendings.filter(({ startedAt }) => startedAt !== null);
+  const LIST = 'lst_';
+  return (
+    <div className="flex min-w-32 flex-1 items-center gap-2 text-sm sm:max-w-64">
+      of
+      <select
+        className="select-native w-full min-w-0"
+        aria-label="Of which messages"
+        value={rule.sending || rule.list}
+        onChange={({ target: { value } }) => onChange(value === '' || value.startsWith(LIST) ? { list: value, sending: '' } : { list: '', sending: value })}
+      >
+        <option value="">any list</option>
+        <optgroup label="Of one list">{listOptions}</optgroup>
+        {rule.sending && !known?.some(({ id }) => id === rule.sending) ? <option value={rule.sending}>{known ? 'An earlier issue or campaign' : 'Loading'}</option> : null}
+        {known && known.length > 0 ? (
+          <optgroup label="One issue or campaign, the newest">
+            {known.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        ) : null}
+      </select>
     </div>
   );
 }
@@ -475,7 +546,7 @@ function RuleValue({ rule, onChange }: { rule: RuleForm; onChange: (patch: Parti
       </>
     );
     // What was opened or clicked goes with the messages; who received what is kept (EM-064).
-    if (isTracked(operator)) return <span className="flex h-9 items-center gap-2 text-sm">in the last {days}</span>;
+    if (isTimed(operator)) return <span className="flex h-9 items-center gap-2 text-sm">in the last {days}</span>;
     return (
       <span className="flex h-9 items-center gap-2 text-sm">
         <select className="select-native" aria-label="When" value={rule.days === '' ? 'ever' : 'days'} onChange={(event) => onChange({ days: event.target.value === 'ever' ? '' : '30' })}>
@@ -483,6 +554,17 @@ function RuleValue({ rule, onChange }: { rule: RuleForm; onChange: (patch: Parti
           <option value="days">in the last</option>
         </select>
         {rule.days === '' ? null : days}
+      </span>
+    );
+  }
+  if (rule.field === 'event') {
+    return (
+      <span className="flex min-h-9 flex-wrap items-center gap-2 text-sm">
+        at least
+        <Input className="numeric w-20" type="number" min={1} max={SEGMENT_LIMITS.times} aria-label="At least so many times" value={rule.text} onChange={(event) => onChange({ text: event.target.value })} />
+        {rule.text.trim() === '1' ? 'time' : 'times'} in the last
+        <Input className="numeric w-20" type="number" min={1} max={SEGMENT_LIMITS.days} aria-label="Days" value={rule.days} onChange={(event) => onChange({ days: event.target.value })} />
+        days
       </span>
     );
   }

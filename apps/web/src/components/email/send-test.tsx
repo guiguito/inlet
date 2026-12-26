@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { Content, MessageKind } from '@inlet/shared/email';
-import { messagesApi, type ValueGiven } from '@/lib/email-messages';
+import { messagesApi, type TestAsk, type ValueGiven } from '@/lib/email-messages';
 import { pluralize } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -14,14 +14,19 @@ import { Field, useAct, usePeople, usePlace, useRefresh } from './parts';
 const MOST = 5;
 
 /** EM-442: what is on screen, to one's own mailbox first. Nothing has to be published, nor even saved. */
-export function SendTestDialog({ content, kind, language, reader, values, onClose }: { content: Content; kind: MessageKind; language: string; reader: Reader; values: Record<string, ValueGiven>; onClose: () => void }) {
+type Ask = Pick<TestAsk, 'to' | 'language' | 'contactId'>;
+/** `via`: another way to the same answer, for a message whose sender and links are its own. */
+export function SendTestDialog({ content, kind, language, reader, values, via, onClose }: { content: Content; kind: MessageKind; language: string; reader: Reader; values: Record<string, ValueGiven>; via?: (ask: Ask) => ReturnType<typeof messagesApi.test>; onClose: () => void }) {
   const { database, members, userId } = usePeople();
   const { to } = usePlace();
   const refresh = useRefresh();
   const [typed, setTyped] = useState(() => members.find((member) => member.userId === userId)?.email ?? '');
   const addresses = [...new Set(typed.split(/[\s,;]+/).filter(Boolean))];
   const send = useAct({
-    mutationFn: () => messagesApi.test(database.id, { to: addresses, content, kind, language, values, ...(reader.kind === 'contact' ? { contactId: reader.id } : {}) }),
+    mutationFn: () => {
+      const ask: Ask = { to: addresses, language, ...(reader.kind === 'contact' ? { contactId: reader.id } : {}) };
+      return via ? via(ask) : messagesApi.test(database.id, { ...ask, content, kind, values });
+    },
     onSuccess: () => void refresh(),
   });
   return (

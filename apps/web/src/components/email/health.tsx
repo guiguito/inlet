@@ -1,24 +1,30 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLinkIcon } from 'lucide-react';
-import type { LedgerEffect, ReputationLevel } from '@inlet/shared/email';
+import type { HeldReason, LedgerEffect, ReputationLevel } from '@inlet/shared/email';
+import { ApiError } from '@/lib/api';
 import { deliveryApi, type Deliverability, type GuardMeasure, type Incident, type Reputation } from '@/lib/email-delivery';
+import { messagesApi } from '@/lib/email-messages';
+import { isIssue } from '@/lib/email-sendings';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
+import { TrendChart, type ChartAnswer } from '@/components/trend-chart';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { dayText, DeliveryLink, percentText, State, useDomains } from './delivery-parts';
-import { Failed, peopleKey, usePeople, usePlace } from './parts';
+import { errorText, Failed, peopleKey, usePeople, usePlace } from './parts';
+import { HELD_WORDS, SendingLink } from './sending-parts';
 import { SetupSteps } from './setup-steps';
 
 /** EM-270 to EM-272: whether receivers welcome this mail, what lowered that, and what to do. */
 export function HealthPanel() {
   const { database } = usePeople();
   const health = useQuery({ queryKey: peopleKey(database.id, 'deliverability'), queryFn: () => deliveryApi.deliverability(database.id), refetchInterval: 60_000 });
-  if (health.error) return <Failed error={health.error} retry={health.refetch} />;
+  if (!health.data && health.error) return <Failed error={health.error} retry={health.refetch} />;
   if (!health.data) return <Skeleton className="h-64" />;
   const { overall, domains, days, minimumMessages, guard, ledger, incidents, notSeen } = health.data;
   const open = incidents.filter(({ closedAt }) => closedAt === null);
@@ -85,6 +91,7 @@ export function HealthPanel() {
       </div>
       {domains.length > 0 ? <ByDomain domains={domains} minimum={minimumMessages} /> : null}
       <Ledger ledger={ledger} days={days} />
+      <DomainTrend />
       {/* Before anything was sent, that nothing went wrong says nothing. */}
       {ledger.length > 0 || past.length > 0 ? <PastIncidents incidents={past} days={days} /> : null}
     </div>
@@ -218,7 +225,7 @@ function ByDomain({ domains, minimum }: { domains: Deliverability['domains']; mi
 // --- The ledger ---------------------------------------------------------------------
 
 const EFFECTS: Record<LedgerEffect, { tone: 'good' | 'warn' | 'bad'; words: string }> = { none: { tone: 'good', words: 'None' }, watch: { tone: 'warn', words: 'To watch' }, harmful: { tone: 'bad', words: 'Harmful' } };
-const SENDINGS: Record<string, string> = { transactional: 'Transactional messages', confirmation: 'Confirmations', issue: 'A newsletter issue', campaign: 'A campaign', flow: 'A flow' };
+const SENDINGS: Record<string, string> = { transactional: 'Transactional messages', confirmation: 'Confirmations', welcome: 'Welcome messages of a list', already_subscribed: 'Answers to those already subscribed', issue: 'A newsletter issue', campaign: 'A campaign', flow: 'A flow' };
 
 /** EM-271. */
 function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: number }) {
@@ -250,7 +257,7 @@ function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: numb
           <TableBody>
             {ledger.map((line) => (
               <TableRow key={`${line.sendingKind} ${line.sendingId}`}>
-                <TableCell className="min-w-48 font-medium">{SENDINGS[line.sendingKind] ?? line.sendingKind}</TableCell>
+                <TableCell className="min-w-48 break-words font-medium">{line.sendingId && line.sendingName ? <SendingLink id={line.sendingId} className="underline-offset-4 hover:underline">{line.sendingName}</SendingLink> : (SENDINGS[line.sendingKind] ?? 'Other messages')}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <State tone={EFFECTS[line.effect].tone}>{EFFECTS[line.effect].words}</State>
                 </TableCell>
@@ -269,6 +276,79 @@ function Ledger({ ledger, days }: { ledger: Deliverability['ledger']; days: numb
   );
 }
 
+// --- Recipient domains over time (EM-105) ------------------------------------------------
+
+const MEASURES = [['accepted', 'Taken by the provider'], ['delivered', 'Delivered'], ['bouncedHard', 'Refused for good'], ['complained', 'Reported as spam']] as const;
+const DOMAINS_SHOWN = 5;
+const WEEK_MS = 7 * 86_400_000;
+const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10);
+
+/** Which mailbox provider changed its mind, and when. Numbers of what was reported in each week: a share would divide the complaints of one week by the messages of another. */
+function DomainTrend() {
+  const { database } = usePeople();
+  const [measure, setMeasure] = useState<(typeof MEASURES)[number][0]>('delivered');
+  const id = useId();
+  const trend = useQuery({ queryKey: peopleKey(database.id, 'domain-trend'), queryFn: () => messagesApi.domainTrend(database.id) });
+  const data = trend.data;
+  const off = trend.error instanceof ApiError && trend.error.code === 'analytics_not_enabled';
+  const answer = (): ChartAnswer => {
+    const { range, domains, history } = data!;
+    const first = Date.parse(`${range.from}T00:00:00Z`);
+    // Weeks begin on Monday.
+    const weeks: string[] = [];
+    for (let at = first - ((new Date(first).getUTCDay() + 6) % 7) * 86_400_000; at <= Date.parse(`${range.to}T00:00:00Z`); at += WEEK_MS) weeks.push(isoDay(at));
+    const since = history.since?.slice(0, 10) ?? range.from;
+    return {
+      range, interval: 'week', timezone: range.timezone, keptFrom: null,
+      series: domains.slice(0, DOMAINS_SHOWN).map(({ domain, points }) => ({
+        label: domain, event: domain, metric: 'events', covered: null, notice: null,
+        points: weeks.map((day) => {
+          const end = isoDay(Date.parse(`${day}T00:00:00Z`) + WEEK_MS - 86_400_000);
+          return { start: day, label: dayText(day), value: end < since ? null : (points.find((one) => one.day === day)?.[measure] ?? 0), incomplete: day < range.from || end >= range.to || (day < since && end >= since) };
+        }),
+      })),
+    };
+  };
+  return (
+    <Card data-testid="domain-trend">
+      <CardHeader className="flex-row flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <CardTitle>By recipient domain, week by week</CardTitle>
+          <CardDescription>
+            The five domains with the most mail in the last 90 days, in weeks that begin on Monday. When one of them begins to refuse your mail, it shows here.
+          </CardDescription>
+        </div>
+        {data && data.domains.length > 0 ? (
+          <div className="grid gap-1.5">
+            <Label htmlFor={id}>Messages</Label>
+            <select id={id} className="select-native w-52" value={measure} onChange={(event) => setMeasure(event.target.value as typeof measure)}>
+              {MEASURES.map(([name, words]) => (
+                <option key={name} value={name}>
+                  {words}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+      </CardHeader>
+      <CardContent>
+        {off ? (
+          <p className="max-w-[84ch] text-[13px] text-muted-foreground">{errorText(trend.error)}</p>
+        ) : !data ? (
+          trend.error ? <Failed error={trend.error} retry={trend.refetch} /> : <Skeleton className="h-40" />
+        ) : data.domains.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nothing was reported by a provider in these days. What goes through the test connection does not count.</p>
+        ) : (
+          <>
+            <TrendChart answer={answer()} />
+            {data.history.behindSince ? <p className="mt-2 text-[13px] text-muted-foreground">What happened since {formatDateTime(data.history.behindSince)} is still to be counted here.</p> : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 // --- Incidents ---------------------------------------------------------------------------
 
 /** `meanwhile`: what it does while it lasts, which is not said of one that is over. */
@@ -277,7 +357,7 @@ const n = (value: unknown) => Number(value ?? 0).toLocaleString();
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
 /** What an incident says while it lasts. Piece by piece the same facts as the Slack message (EM-122), with the way to it. */
-function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId, toSettings, toSuppressions }: { canEdit: boolean; isAdmin: boolean; domainId: (connectionId: string, name: string) => string | undefined; toSettings: (panel: string) => ReactNode; toSuppressions: (reason: string) => ReactNode }): Told {
+function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId, toSettings, toHeld, toSuppressions }: { toHeld: ReactNode; canEdit: boolean; isAdmin: boolean; domainId: (connectionId: string, name: string) => string | undefined; toSettings: (panel: string) => ReactNode; toSuppressions: (reason: string) => ReactNode }): Told {
   const id = subject.split(' ')[0]!;
   // Nobody is sent to a page that is closed to them (7.2).
   const connection = canEdit ? (
@@ -291,6 +371,7 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       {domain ? 'Open the domain' : 'Open the domains'}
     </DeliveryLink>
   );
+  const sending = <SendingLink id={id}>Open the {isIssue(id) ? 'issue' : 'campaign'}</SendingLink>;
   switch (kind) {
     case 'connection':
       return { title: `${text(figures.connection)} does not send`, words: text(figures.message), meanwhile: figures.until ? `It goes on by itself on ${formatDateTime(text(figures.until))}, and its messages wait until then.` : 'What was accepted waits, and new requests are refused until it sends again.', way: connection };
@@ -322,10 +403,21 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       };
     case 'key_ceiling':
       return { title: 'An API key is near its limit of the day', words: `It wrote to ${n(figures.reached)} of the ${n(figures.ceiling)} different people it may.`, meanwhile: 'Past that its messages are refused until midnight UTC.', way: toSettings('keys') };
+    case 'automatic_held':
+      return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', way: toHeld };
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
+    case 'sending_paused':
+      return {
+        title: `${text(figures.sending)} was paused by the guard`,
+        words: `${n(figures.count)} of ${n(figures.of)} messages ${figures.measure === 'complaints' ? 'were reported as spam' : 'bounced for good'}, above the limit of ${String(figures.limitPercent)}%.`,
+        meanwhile: 'Nothing more of it leaves until somebody resumes it.',
+        way: sending,
+      };
+    case 'sending_held':
+      return { title: `${text(figures.sending)} waits for somebody`, words: figures.code === 'restored_from_backup' ? 'A backup brought it back, and it may have left since. Say whether it had.' : figures.code === 'audience_grew' ? `${n(figures.recipients)} people would receive it, and ${n(figures.confirmed)} were confirmed.` : text(figures.message) || (HELD_WORDS[text(figures.code) as HeldReason] ? `${HELD_WORDS[text(figures.code) as HeldReason]}.` : 'It sends nothing more by itself.'), way: sending };
     default:
-      return { title: kind, words: '' };
+      return { title: 'Something to look at', words: '' };
   }
 }
 
@@ -344,10 +436,15 @@ function IncidentList({ incidents }: { incidents: Incident[] }) {
       Open {panel === 'keys' ? 'Keys and agents' : 'Webhooks'}
     </Link>
   );
+  const toHeld = (
+    <Link className="font-medium underline underline-offset-4" to={to({ tab: 'settings', panel: 'keys' })}>
+      {canEdit ? 'Send them or drop them' : 'See what waits'}
+    </Link>
+  );
   return (
     <ul className="divide-y border-t text-sm">
       {incidents.map((incident) => {
-        const { title, words, meanwhile, way } = told(incident, { canEdit, isAdmin, domainId, toSettings, toSuppressions });
+        const { title, words, meanwhile, way } = told(incident, { canEdit, isAdmin, domainId, toSettings, toHeld, toSuppressions });
         const over = incident.closedAt !== null;
         return (
           <li key={incident.id} className="grid grid-cols-1 gap-x-6 gap-y-1 px-5 py-3.5 md:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">

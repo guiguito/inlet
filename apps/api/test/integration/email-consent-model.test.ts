@@ -95,6 +95,8 @@ class Model {
   leave(person: Person, list: string) {
     person.subs[list] = 'unsubscribed';
     this.add(person.at, list);
+    // A question about it that waits does not leave any more.
+    for (const one of this.sent) if (one.person === person && one.list === list) one.waits = false;
   }
   leaveAll(person: Person) {
     for (const list of Object.keys(person.subs)) this.leave(person, list);

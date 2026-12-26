@@ -4,6 +4,7 @@ import { desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { emailDatabases, emailTrackingModeEnum, type EmailDatabaseRow } from '../../db/schema.js';
 import { listAccessibleEmailDatabaseIds, requireEmailDatabase, requireProject } from '../../services/access.js';
+import { linkAnalytics, readAnalyticsLink } from '../../services/email/analytics-link.js';
 import { EMAIL_ACTIVITY_KINDS, listEmailActivity } from '../../services/email/activity.js';
 import {
   changesEmailSettings,
@@ -49,12 +50,14 @@ export const emailDatabaseSchema = z.object({
       messageMonths: z.int().describe('How long messages are kept.'),
       contentDays: z.int().describe('How long the content and values of a message are kept, from its last attempt; never longer than the message.'),
       eventDays: z.int().describe('How long the events behind them are kept in PostgreSQL.'),
+      customEventMonths: z.int().describe('EM-631: how long the events your backend reports are kept.'),
     })
     .describe('EM-140: in force, the stored values at the deployment’s current bounds.'),
-  retentionBounds: z.object({ messageMonths: bounds, contentDays: bounds, eventDays: bounds }).describe('FD-032: the bounds on this deployment.'),
+  retentionBounds: z.object({ messageMonths: bounds, contentDays: bounds, eventDays: bounds, customEventMonths: bounds }).describe('FD-032: the bounds on this deployment.'),
   keySending: z.boolean().describe('EM-150: whether an API key, and so MCP, may cause mail to many people.'),
   keyLimits: keyLimitsSchema.describe('In force: the database’s own, or the deployment’s default.'),
   keyLimitMaximums: keyLimitsSchema.describe('FD-032: the most an Admin may set on this deployment.'),
+  analyticsDatabaseId: z.string().nullable().describe('EM-106: the analytics database it is linked to. See GET …/analytics-link.'),
   hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: this email database was restored from a backup, and sends nothing until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -72,12 +75,30 @@ const holdSchema = z.object({
       stagedBefore: z.object({ transactional: z.int(), service: z.int(), marketing: z.int() }).describe('Messages that waited when the backup was taken. They may have left since.'),
       inDoubt: z.int().describe('Messages whose outcome was awaited. They stay `unknown`, and none is repeated.'),
       acceptedSince: z.int().describe('Messages accepted under the hold: they leave at the release.'),
+      sendings: z.int().describe('Issues and campaigns that wait, after the release, for a person to say whether each had left: `POST /sendings/{sendingId}/confirm` with `hadLeft`.'),
       webhooks: z.int().describe('Outbound webhooks that leave at the release, under the IDs they had: a receiver that has one already drops it.'),
     })
     .nullable(),
   suppressionLists: z.array(z.object({ connectionId: z.string(), name: z.string(), state: z.enum(['reading', 'read', 'failed']), readAt: time, problem: z.string().nullable() })).describe('The provider’s list of each real connection, read again since the hold began. The release waits for those that are `reading`.'),
+  sendings: z.array(z.object({
+    id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string(), scheduledAt: time, timezone: z.string().nullable().describe('The zone its time was set in.'), startedAt: time.describe('When it had begun, in the backup.'),
+    people: z.int().nullable().describe('How many it was for.'), hadLeft: z.boolean().nullable().describe('What somebody answered already, when the work was cut short.'),
+  })).describe('The first 50 of `waiting.sendings`. The release sends none of them, and answers for none.'),
   canRelease: z.boolean(),
   notice: z.string().nullable(),
+});
+
+const analyticsLinkSchema = z.object({
+  linked: z
+    .object({
+      analyticsDatabaseId: z.string(),
+      name: z.string().nullable().describe('Null when the caller may not open it.'),
+      since: z.date().describe('Events recorded from then on are copied, and none before.'),
+      waiting: z.object({ events: z.int(), since: time }).describe('Not copied yet. They wait while the event store is away, and nothing else does. A click rests fifteen seconds, in case a machine made it.'),
+      refused: z.array(z.object({ code: z.string().describe('`event_too_old`: older than that database accepts, when an outage ended. `event_name_limit`: it has no room for another event name. `event_blocked`: somebody blocked the name there. Otherwise as in the answer of analytics ingest.'), events: z.int(), lastAt: z.date() })).describe('Refused for good since it was linked.'),
+      openGoals: z.array(z.object({ id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string() })).describe('The issues and campaigns whose goal is still being read there: changing the link or taking it away ends it. The first 50.'),
+    })
+    .nullable(),
 });
 
 const createBodySchema = createDatabaseBodySchema.extend({
@@ -93,7 +114,7 @@ const updateBodySchema = z
     defaultLanguage: createBodySchema.shape.defaultLanguage,
     tracking: z.object({ clicks: trackingMode.optional(), opens: trackingMode.optional() }).optional().describe('A signed-in Admin only.'),
     retention: z
-      .object({ messageMonths: z.int().optional(), contentDays: z.int().optional(), eventDays: z.int().optional() })
+      .object({ messageMonths: z.int().optional(), contentDays: z.int().optional(), eventDays: z.int().optional(), customEventMonths: z.int().optional() })
       .optional()
       .describe('Within `retentionBounds`, else `setting_out_of_bounds`.'),
     keySending: z.boolean().optional().describe('A key may turn it off; only a signed-in Admin turns it on.'),
@@ -107,6 +128,7 @@ const updateBodySchema = z
 const deletionImpactSchema = z.object({
   contacts: z.int(),
   subscribedContacts: z.int().describe('Contacts subscribed to at least one list.'),
+  newsletters: z.int().describe('Their public pages answer 404 at once.'),
   messages: z.int().describe('Messages kept.'),
   sendingsInProgress: z.int().describe('EM-005: above 0, deletion is refused with `email_sending_in_progress`.'),
   unsubscribeLinksUntil: z
@@ -127,6 +149,7 @@ const activitySchema = z.object({
     .nullable()
     .describe('Null when Inlet itself acted.'),
   subjectId: z.string().nullable().describe('The ID of what was acted on.'),
+  sendingName: z.string().nullable().describe('When that is an issue or a campaign, its name now. Null once it is deleted.'),
   details: z.record(z.string(), z.unknown()).describe('Counts, and settings before and after. Never an address.'),
   createdAt: z.date(),
 });
@@ -157,6 +180,7 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       keySending: row.keySending,
       keyLimits: effectiveEmailKeyLimits(row, ctx.env.limits),
       keyLimitMaximums: emailKeyLimitMaximums(ctx.env.limits),
+      analyticsDatabaseId: row.analyticsDatabaseId,
       hold: isHeld(ctx, row) ? { label: ctx.env.INLET_EMAIL_HOLD, since: row.holdSince } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -237,6 +261,44 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, changesEmailSettings(request.body) ? 'admin' : 'creator');
         return present(await updateEmailDatabase(ctx, database.id, principal, request.body));
+      },
+    );
+
+    app.get(
+      '/email-databases/:databaseId/analytics-link',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Read the link to an analytics database',
+          description: 'EM-106. Viewer or above. Which analytics database what happens to the messages is copied to, how far the copy is, and what was refused there.',
+          params: databaseIdParam,
+          response: { 200: analyticsLinkSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return readAnalyticsLink(ctx, principal, database);
+      },
+    );
+
+    app.put(
+      '/email-databases/:databaseId/analytics-link',
+      {
+        schema: {
+          tags: ['Email databases'],
+          summary: 'Link an analytics database, or take the link away',
+          description:
+            'EM-106. A signed-in Admin of this email database and of the analytics database, which is of the same project; never a key. From then on, each message accepted, delivered, clicked, bounced, complained of or unsubscribed from, of a contact with a user ID, is also a background event of that user there: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained`, `email_unsubscribed`, of the category `email`. Those names are then refused from any other source. Clicks only of people who agreed to individual tracking, never openings, and nothing from before the link. Changing it or taking it away (null) deletes the clicks that were copied, and ends the goals on events of that database: their figures stay as they are.',
+          params: databaseIdParam,
+          body: z.strictObject({ analyticsDatabaseId: z.string().max(64).nullable() }),
+          response: { 200: analyticsLinkSchema, ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
+        return readAnalyticsLink(ctx, principal, await linkAnalytics(ctx, database, principal, request.body.analyticsDatabaseId));
       },
     );
 

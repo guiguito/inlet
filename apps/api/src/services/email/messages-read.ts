@@ -1,8 +1,8 @@
-import { and, asc, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import { languageDirection, normalizeAddress, renderTemplate } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailContacts, emailMessageEvents, emailMessages, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailConnections, emailContacts, emailMessageEvents, emailMessages, emailSendings, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { listAttachments } from './attachments.js';
 import { gateOf, pausedDomains } from './connection-state.js';
 import { contentInvalid } from './content.js';
@@ -14,8 +14,10 @@ import { messageNotFound } from './messages.js';
 import { isHeld } from './hold.js';
 import { inertLinks, messageContent } from './outgoing.js';
 import { bulkObstacles, capabilitiesOf } from './provider-clients.js';
+import { heldSendings } from './sending-states.js';
 import { readCursor, writeCursor } from './suppressions.js';
 import { warmupFull } from './warmup-gate.js';
+import { othersWaitSql } from './waves.js';
 
 /** The message log (EM-090 to EM-094). */
 
@@ -36,7 +38,7 @@ export type MessageFilter = {
 /** Everything but the content and the values, which are read by themselves (EM-094). */
 const COLUMNS = {
   id: emailMessages.id, address: emailMessages.address, addressRemoved: emailMessages.addressRemoved, recipientName: emailMessages.recipientName, contactId: emailMessages.contactId, sendingKind: emailMessages.sendingKind, sendingId: emailMessages.sendingId,
-  stream: emailMessages.stream, listId: emailMessages.listId, labels: emailMessages.labels, critical: emailMessages.critical, language: emailMessages.language, variant: emailMessages.variant, templateId: emailMessages.templateId, templateVersion: emailMessages.templateVersion,
+  stream: emailMessages.stream, listId: emailMessages.listId, labels: emailMessages.labels, critical: emailMessages.critical, language: emailMessages.language, variant: emailMessages.variant, place: emailMessages.place, templateId: emailMessages.templateId, templateVersion: emailMessages.templateVersion,
   subject: emailMessages.subject, storeContent: emailMessages.storeContent, contentRemovedAt: emailMessages.contentRemovedAt, senderId: emailMessages.senderId, senderDomain: emailMessages.senderDomain, resendOf: emailMessages.resendOf, connectionId: emailMessages.connectionId,
   onTestConnection: emailMessages.onTestConnection, state: emailMessages.state, stateReason: emailMessages.stateReason, stateAt: emailMessages.stateAt, waitReason: emailMessages.waitReason, notBefore: emailMessages.notBefore, scheduledAt: emailMessages.scheduledAt, diagnostic: emailMessages.diagnostic,
   attempts: emailMessages.attempts, lastAttemptAt: emailMessages.lastAttemptAt, providerMessageId: emailMessages.providerMessageId, acceptedAt: emailMessages.acceptedAt, deliveredAt: emailMessages.deliveredAt, bouncedAt: emailMessages.bouncedAt, bounceClass: emailMessages.bounceClass,
@@ -44,7 +46,7 @@ const COLUMNS = {
 };
 type LogRow = Pick<EmailMessageRow, keyof typeof COLUMNS>;
 
-export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person'; until: Date | null };
+export type WaitingFor = { reason: 'hold' | 'schedule' | 'retry' | 'warmup' | 'connection' | 'domain' | 'quota' | 'turn' | 'person' | 'sending' | 'wave' | 'winner' | 'quiet_hours'; until: Date | null };
 
 /** What the queue is waiting for, read once for a page of messages. */
 async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly LogRow[]): Promise<(row: LogRow) => WaitingFor | null> {
@@ -53,14 +55,20 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
   const connections = await ctx.db.select().from(emailConnections).where(eq(emailConnections.emailDatabaseId, database.id));
   const paused = new Map(await Promise.all(connections.map(async ({ id }) => [id, await pausedDomains(ctx.db, id)] as const)));
   const warming = new Map(await Promise.all(connections.map(async ({ id }) => [id, await warmupFull(ctx.db, id, database.timezone)] as const)));
+  const passedOver = new Set(await heldSendings(ctx.db, database.id));
+  const testing = new Map((await ctx.db.execute<{ id: string; size: number }>(sql`
+    select s.id, s.test_size as size from email_sendings s where s.id = any(${sql.param([...new Set(rows.flatMap(({ state, sendingId }) => (state === 'pending' && sendingId !== null ? [sendingId] : [])))])}::text[]) and ${othersWaitSql()}`)).rows.map(({ id, size }) => [id, size]));
   const now = new Date();
   const nextDay = dayStart(addDays(today(database, now.getTime()), 1), database.timezone);
   return (row) => {
     // Email Campaigns A.2: the latest of what holds it, and its page says which.
     if (isHeld(ctx, database) && (row.state === 'pending' || row.state === 'queued')) return { reason: 'hold', until: null };
-    if (row.state === 'pending') return { reason: 'person', until: null };
-    if (row.state !== 'queued') return null;
-    if (row.notBefore > now) return { reason: row.waitReason === 'retry' ? 'retry' : 'schedule', until: row.notBefore };
+    if (row.state !== 'pending' && row.state !== 'queued') return null;
+    // EM-229: its issue or campaign is paused, held or being stopped.
+    if (row.sendingId !== null && passedOver.has(row.sendingId)) return { reason: 'sending', until: null };
+    if (row.state === 'pending' && row.place > (testing.get(row.sendingId ?? '') ?? Infinity)) return { reason: 'winner', until: null };
+    if (row.state === 'pending') return { reason: row.sendingKind === 'issue' || row.sendingKind === 'campaign' ? 'wave' : 'person', until: null };
+    if (row.notBefore > now) return { reason: row.waitReason === 'retry' || row.waitReason === 'quiet_hours' ? row.waitReason : 'schedule', until: row.notBefore };
     const connection = connections.find(({ id }) => id === (row.connectionId ?? assignments.find(({ stream }) => stream === row.stream)?.connectionId));
     if (!connection || gateOf(connection) === 'closed') return { reason: 'connection', until: connection?.pausedUntil ?? null };
     const record = capabilitiesOf(connection);
@@ -77,7 +85,13 @@ async function waits(ctx: AppContext, database: EmailDatabaseRow, rows: readonly
   };
 }
 
-const view = (row: LogRow, waitingFor: WaitingFor | null) => {
+/** The names of the issues and campaigns that these messages are of. */
+async function sendingNames(db: Db, rows: readonly LogRow[]): Promise<Map<string, string>> {
+  const ids = [...new Set(rows.flatMap(({ sendingKind, sendingId }) => (sendingId !== null && (sendingKind === 'issue' || sendingKind === 'campaign') ? [sendingId] : [])))];
+  return new Map(ids.length === 0 ? [] : (await db.select({ id: emailSendings.id, name: emailSendings.name }).from(emailSendings).where(inArray(emailSendings.id, ids))).map(({ id, name }) => [id, name]));
+}
+
+const view = (row: LogRow, waitingFor: WaitingFor | null, names: Map<string, string>) => {
   const { waitReason, notBefore, address, addressRemoved, causedByUserId, causedByCredentialId, onTestConnection, stateReason, ...rest } = row;
   return {
     ...rest,
@@ -86,6 +100,7 @@ const view = (row: LogRow, waitingFor: WaitingFor | null) => {
     reason: stateReason,
     test: onTestConnection || row.sendingKind === 'test' || row.sendingKind === 'diagnostic',
     waitingFor,
+    sendingName: names.get(row.sendingId ?? '') ?? null,
     causedBy: causedByUserId ? { kind: 'user' as const, id: causedByUserId } : causedByCredentialId ? { kind: 'key' as const, id: causedByCredentialId } : null,
   };
 };
@@ -115,7 +130,8 @@ export async function searchMessages(ctx: AppContext, database: EmailDatabaseRow
   const shown = rows.slice(0, page.limit);
   const last = shown.at(-1);
   const waiting = await waits(ctx, database, shown.map(({ row }) => row));
-  return { messages: shown.map(({ row }) => view(row, waiting(row))), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
+  const names = await sendingNames(ctx.db, shown.map(({ row }) => row));
+  return { messages: shown.map(({ row }) => view(row, waiting(row), names)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
 }
 
 async function find(db: Db, databaseId: string, messageId: string): Promise<LogRow> {
@@ -128,7 +144,7 @@ async function find(db: Db, databaseId: string, messageId: string): Promise<LogR
 export async function readMessage(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {
   const row = await find(ctx.db, database.id, messageId);
   const [waiting, events, attachments] = await Promise.all([waits(ctx, database, [row]), messageEvents(ctx.db, database.id, messageId), listAttachments(ctx.db, messageId)]);
-  return { ...view(row, waiting(row)), attachments, events };
+  return { ...view(row, waiting(row), await sendingNames(ctx.db, [row])), attachments, events };
 }
 
 export async function readMessageEvents(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {
@@ -154,7 +170,9 @@ export async function readMessageContent(ctx: AppContext, database: EmailDatabas
   const [row] = await ctx.db.select().from(emailMessages).where(eq(emailMessages.id, messageId));
   const removed = { removedAt: row!.contentRemovedAt, notStored: !row!.storeContent, content: null };
   if (row!.contentRemovedAt !== null || !row!.storeContent) return removed;
-  const content = await messageContent(ctx.db, row!);
+  // EM-618: whoever waited gets the winner as their wave leaves.
+  const [chosen] = row!.state === 'pending' && row!.variant === null && row!.sendingId !== null ? await ctx.db.select({ winner: emailSendings.winner }).from(emailSendings).where(eq(emailSendings.id, row!.sendingId)) : [];
+  const content = await messageContent(ctx.db, { ...row!, variant: row!.variant ?? chosen?.winner ?? null });
   if (!content) return removed;
   const rendered = renderTemplate(content.template, { ...row!.values, ...inertLinks(), email: row!.address ?? undefined });
   if (!rendered.ok) throw contentInvalid('This message can no longer be shown.', rendered.problems);

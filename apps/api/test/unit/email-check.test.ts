@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkContent, confirmationContent, stampPlainText, type Content, type ContentCheckName, type ContentCheckOptions } from '@inlet/shared/email';
+import { checkContent, checkVariants, confirmationContent, stampPlainText, type Content, type ContentCheckName, type ContentCheckOptions } from '@inlet/shared/email';
 import { brand, edition, sender } from './email-fixtures.js';
 
 const options = (over: Partial<ContentCheckOptions> = {}): ContentCheckOptions => ({ kind: 'marketing', defaultLanguage: 'en', brand, sender, ...over });
@@ -112,5 +112,35 @@ describe('EM-440: the content rows', () => {
     const result = check(confirmationContent(), { kind: 'confirmation' });
     expect(result.checks.flatMap((one) => one.findings).filter((one) => !one.message.startsWith('There is no preheader'))).toEqual([]);
     expect(Object.keys(result.templates)).toHaveLength(18);
+  });
+});
+
+describe('EM-617: the two versions of a test', () => {
+  const variants = (a: Content, b: Content, over: Partial<ContentCheckOptions> = {}, senderNameB?: string) => checkVariants(a, { b, senderNameB }, options(over));
+  const found = (result: ReturnType<typeof variants>) => result.checks.flatMap(({ check: name, findings }) => findings.map((one) => [name, one.status, one.variant ?? '', one.language, one.message]));
+
+  it('names a language that one of them lacks, with its readers, who receive the other', () => {
+    const result = variants({ en: good(), fr: good() }, { en: good(), de: good(), es: good({ subject: '' }) }, { readers: { en: 40, 'fr-CA': 2, fr: 10, de: 1, it: 3 } });
+    expect(found(result)).toEqual([
+      ['languages', 'warning', '', 'it', '3 people read it, which has no complete edition: they receive the en one.'],
+      ['languages', 'warning', '', 'fr', 'Version B is not written in fr: 12 people receive version A and take no part in the test.'],
+      ['languages', 'warning', '', 'de', 'Version A is not written in de: 1 person receives version B and takes no part in the test.'],
+      ['languages', 'warning', 'b', 'es', 'The es edition has no subject, so it is not sent. Its readers receive the en one.'],
+    ]);
+    expect([result.sendable, Object.keys(result.templates.a), Object.keys(result.templates.b)]).toEqual([true, ['en', 'fr'], ['en', 'de']]);
+    // Without an audience nobody is counted, and B alone may lack the default language.
+    expect(found(variants({ en: good(), fr: good() }, { fr: good() }))).toEqual([['languages', 'warning', '', 'en', 'Version B is not written in en: its readers receive version A and take no part in the test.']]);
+    expect(variants({ fr: good() }, { en: good(), fr: good() }).sendable).toBe(false);
+  });
+
+  it('refuses a version B that is not written, that nobody could be compared on, or without the name it is about', () => {
+    expect(found(variants({ en: good() }, {})).filter(([, status]) => status === 'failure')).toEqual([['languages', 'failure', 'b', 'en', 'Version B is not written. Write what differs from version A, in one language at least.']]);
+    expect(variants({ en: good() }, { fr: good() }).sendable).toBe(false);
+    expect(found(variants({ en: good() }, { en: good() }, {}, ' '))).toEqual([['subject', 'failure', 'b', 'en', 'Version B has no sender name. Write the one to compare.']]);
+  });
+
+  it('says once what is wrong with both, and of B what is wrong with B', () => {
+    const bad = good({ preheader: '' });
+    expect(found(variants({ en: bad }, { en: { ...bad, subject: 'WINTER TIDES' } })).map(([name, , variant, , message]) => [name, variant, (message as string).slice(0, 22)])).toEqual([['subject', '', 'There is no preheader:'], ['subject', 'b', 'The subject is all cap']]);
   });
 });

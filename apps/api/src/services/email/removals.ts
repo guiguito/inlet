@@ -5,10 +5,10 @@ import type { Db } from '../../db/index.js';
 /**
  * The deletion of an email database's rows (EM-004, EM-006, Foundations FD-005).
  *
- * In the deleting transaction the database's row goes, and by cascade everything but the four
- * tables that grow with mail; `recordEmailRemoval` leaves behind what the workers need to finish:
+ * In the deleting transaction the database's row goes, and by cascade everything but the
+ * tables of `LARGE_TABLES`; `recordEmailRemoval` leaves behind what the workers need to finish:
  * the storage keys, in the purge queue every type uses, and the database, in
- * `email_database_removals`. `runEmailRemovals` then empties the four tables in batches.
+ * `email_database_removals`. `runEmailRemovals` then empties them in batches.
  */
 
 /** Below this a batch commits in well under a second and never holds back a claim or a report. */
@@ -26,6 +26,7 @@ export const LARGE_TABLES: LargeTable[] = [
   { table: sql`email_message_events`, key: sql`email_database_id, recorded_at, id`, order: sql`recorded_at` },
   { table: sql`email_send_batches`, key: sql`id`, order: sql`first_attempt_at` },
   { table: sql`email_provider_events`, key: sql`connection_id, event_id`, order: sql`received_at` },
+  { table: sql`email_custom_events`, key: sql`id`, order: sql`recorded_at` },
 ];
 
 /** The keys of one batch. In that order, or PostgreSQL may read a whole table of others' rows for each. */

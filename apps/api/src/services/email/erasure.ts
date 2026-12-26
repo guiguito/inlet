@@ -1,20 +1,23 @@
 import { domainToUnicode } from 'node:url';
 import { and, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
-import { normalizeAddress, type NormalizedAddress, type SegmentRule } from '@inlet/shared/email';
+import { normalizeAddress, slugOf, type NormalizedAddress, type SegmentDefinition, type SegmentRule, type SendingDraft } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailContacts, emailImports, emailSegments, emailSuppressions, type EmailContactRow, type EmailDatabaseRow, type EmailImportRow, type EmailTemplateContent } from '../../db/schema.js';
+import { emailContacts, emailCustomEvents, emailImports, emailSegments, emailSendings, emailSuppressions, type EmailContactRow, type EmailDatabaseRow, type EmailImportRow, type EmailTemplateContent } from '../../db/schema.js';
 import { enqueuePurge } from '../purge.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { removeContact } from './contacts.js';
-import { lockAddress } from './contacts-transaction.js';
+import { afterCommit, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { forgetInEventStore } from './event-store.js';
 import { readCsv, readUtf8 } from './import-csv.js';
+import { firstFree } from './issue-pages.js';
+import { forgetContentVersions } from './outgoing.js';
 import { processEvents } from './provider-events.js';
 import { forgetRecipient } from './states.js';
 import { addressHash, heldAddress } from './suppressions.js';
+import { forgetTrackedLinks } from './tracked-links.js';
 import { deliveriesAbout } from './webhook-events.js';
 
 /**
@@ -29,7 +32,7 @@ import { deliveriesAbout } from './webhook-events.js';
  */
 
 export type EmailErasureSubject = { kind: 'user'; id: string } | { kind: 'address'; address: NormalizedAddress };
-export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number };
+export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number; /** EM-631. */ customEvents: number };
 
 type Person = {
   contacts: EmailContactRow[];
@@ -148,7 +151,8 @@ export async function previewEmailErasure(ctx: AppContext, database: EmailDataba
   const { rows } = await ctx.db.execute<Omit<EmailErasureCounts, 'contacts' | 'importFiles'>>(sql`select
     (select count(*) from email_messages where ${messagesOf(database.id, person)})::int as messages,
     (select count(*) from email_suppressions where ${suppressionsOf(database.id, person)})::int as suppressions,
-    (select count(*) from email_webhook_deliveries where ${deliveriesOf(database.id, person)})::int as "webhookDeliveries"`);
+    (select count(*) from email_webhook_deliveries where ${deliveriesOf(database.id, person)})::int as "webhookDeliveries",
+    (select count(*) from email_custom_events where contact_id = any(${texts(contactIds(person))}))::int as "customEvents"`);
   const moved = subject.kind === 'address' && person.contacts.length > 0 && !person.contacts.some(({ addressNormalized }) => addressNormalized === subject.address.key);
   return {
     counts: { contacts: person.contacts.length, ...rows[0]!, importFiles: (await filesNaming(ctx, database, person, await filesOf(ctx.db, database.id))).length },
@@ -195,6 +199,10 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
   const ids = contactIds(person);
   const keys = [...person.keys, ...person.formerKeys];
 
+  // What the queue holds before messages (`recordAttempt`) is written before them here too.
+  const rekeyed = keys.length > 0 ? await forgetBeforeMessages(tx, databaseId, keys) : [];
+  const customEvents = await tx.$count(emailCustomEvents, inArray(emailCustomEvents.contactId, ids));
+
   for (const key of keys) await tx.execute(sql`update email_messages set reply_to = null where lower(reply_to) = ${key} and reply_to is not null and email_database_id = ${databaseId}`);
   // Their messages of any time, and those on their way: an attempt that has begun finds no address, and its batch is not repeated (EM-224).
   const messages = await forgetRecipient(tx, messagesOf(databaseId, person));
@@ -205,6 +213,7 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
   const removed = async (statement: SQL) => (await tx.execute(statement)).rowCount ?? 0;
   const suppressions = await removed(sql`delete from ${emailSuppressions} where ${suppressionsOf(databaseId, person)}`);
   const webhookDeliveries = await removed(sql`delete from email_webhook_deliveries where ${deliveriesOf(databaseId, person)}`);
+  if (keys.length > 0) await forgetInDeliveries(tx, databaseId, keys, rekeyed);
 
   // An import that runs finds its file gone at the next line, and writes nothing of the one it is at.
   const since = (await filesOf(tx, databaseId)).filter(({ id }) => !read.includes(id));
@@ -228,24 +237,116 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
       or exists (select 1 from unnest(${texts(person.userIds)}) as named (part) join email_messages m on m.id = k.message_id where m.address_removed and position(named.part in k.key) > 0))`);
   if (keys.length > 0) await forgetInTexts(tx, databaseId, keys);
   if (contacts.length > 0) await recordEmailActivity(tx, { databaseId, kind: 'contact_deleted', principal, details: { contacts: contacts.length, erased: true } });
-  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length };
+  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents };
 }
 
 const GONE = '[erased]';
 
+type Forget = (table: string, column: string, json?: boolean, inFilename?: boolean) => Promise<unknown>;
+const forgetIn = (tx: Db, databaseId: string, keys: readonly string[]): Forget => (table, column, json = false, inFilename = false) => {
+  const [name, field] = [sql.identifier(table), sql.identifier(column)];
+  const text = json ? sql`${field}::text` : sql`${field}`;
+  const without = sql`regexp_replace(${text}, ${addressPattern(keys, inFilename)}, ${GONE}, 'gi')`;
+  return tx.execute(sql`update ${name} set ${field} = ${json ? sql`${without}::jsonb` : without} where email_database_id = ${databaseId} and ${namesSql(text, keys, inFilename)}`);
+};
+
+/** The issues and campaigns, then the connections: the queue holds both when it takes messages. */
+async function forgetBeforeMessages(tx: Db, databaseId: string, keys: readonly string[]): Promise<Rekeyed[]> {
+  const rekeyed = await forgetInSendings(tx, databaseId, keys);
+  await forgetIn(tx, databaseId, keys)('email_connections', 'state_reasons', true);
+  await forgetIn(tx, databaseId, keys)('email_connections', 'suppressions_problem');
+  return rekeyed;
+}
+
+/** An issue or a campaign whose key or web address was made of a name that held the address, and what they are now. */
+type Rekeyed = { id: string; key: string | null; slug: string | null };
+
+/** The address as `slugOf` writes it in a key or a web address: whole, or, where the name was too long, cut at its end. `cut` holds something of the domain, since a word such as `news` alone ends many a name; `short` may end with the part before the `@`, for a name that held the address. */
+function slugPatterns(keys: readonly string[]): { whole: string; cut: string; short: string } {
+  const forms = [...new Set(keys.flatMap((key) => formsOf(key).slice(0, 2)))].map((form) => ({ form: slugOf(form, ''), local: slugOf(form.slice(0, form.lastIndexOf('@')), '') })).filter(({ form, local }) => form !== '' && local !== '');
+  const cutTo = (more: number) => `(^|-)(?:${forms.flatMap(({ form, local }) => Array.from({ length: Math.max(0, form.length - local.length - more) }, (_, i) => form.slice(0, form.length - 1 - i))).join('|') || ' '})(?=(?:-[0-9]+)?$)`;
+  // An address without a Latin letter is in none: neither has a space.
+  return { whole: `(^|-)(?:${forms.map(({ form }) => form).join('|') || ' '})(?=-|$)`, cut: cutTo(2), short: cutTo(0) };
+}
+/** Shorter ones were not cut: `freeKey` keeps 56 characters and `firstFree` some 62, without a dash at their end. */
+const CUT_FROM = { key: 55, slug: 60 };
+
+/**
+ * EM-146: the name, the rules of the audience and the value a goal asks for, in what is written and in the version, which stay equal where they were. What they say to everybody is the team's, as of a template.
+ *
+ * The key of a campaign and the web address of an issue were made of the name, so they are written again as it is, `offer-for-erased`; so is the `utm_campaign` that was made of either, in the links of what was frozen.
+ * A public address that somebody has shared answers 404 from then on, though EM-470 never changes one otherwise: a redirect would have to keep the old one, which names the person. The page is at its new address, in the archive and in the feed.
+ * A letter or two that a cut left of the address stay, since they name nobody.
+ */
+async function forgetInSendings(tx: Db, databaseId: string, keys: readonly string[]): Promise<Rekeyed[]> {
+  const s = emailSendings;
+  const named = sql`concat_ws(' ', ${s.name}, ${sql.join([s.draft, s.version].flatMap((held) => ['name', 'audience', 'goal'].map((part) => sql`(${held} -> ${part}::text)::text`)), sql`, `)})`;
+  const { whole, cut, short } = slugPatterns(keys);
+  const madeOf = (['key', 'slug'] as const).map((column) => sql`${s[column]} ~ ${whole} or (length(${s[column]}) >= ${CUT_FROM[column]} and ${s[column]} ~ ${cut})`);
+  const found = await tx.select({ id: s.id, name: s.name, draft: s.draft, version: s.version, key: s.key, slug: s.slug, newsletterId: s.newsletterId }).from(s)
+    .where(and(eq(s.emailDatabaseId, databaseId), sql`(${namesSql(named, keys)} or ${sql.join(madeOf, sql` or `)})`)).orderBy(s.id).for('no key update');
+  if (found.length === 0) return [];
+  const naming = new RegExp(addressPattern(keys), 'gi');
+  const others = await namedByOthers(tx, databaseId, keys);
+  const without = <T extends SendingDraft>(held: T): T => {
+    const { name, audience, goal } = held;
+    return {
+      ...held, name: name.replace(naming, GONE), audience: audience.rules ? { ...audience, rules: rulesWithout(audience.rules, keys, others) } : audience,
+      goal: typeof goal?.param?.value === 'string' ? { ...goal, param: { ...goal.param, value: goal.param.value.replace(naming, GONE) } } : goal,
+    };
+  };
+  const rekeyed: Rekeyed[] = [];
+  /** The one it has, or the first free one without the address: of the email database for a key, and of the newsletter for a web address. */
+  const again = async (column: 'key' | 'slug', held: string | null, named: boolean, inNewsletter: string | null): Promise<string | null> => {
+    if (held === null) return null;
+    const next = held.replace(new RegExp(whole, 'g'), '$1erased');
+    const stem = next === held && held.length >= CUT_FROM[column] ? held.replace(new RegExp(named ? short : cut), '$1erased') : next;
+    if (stem === held) return held;
+    const taken = await tx.select({ one: s[column] }).from(s).where(and(eq(s.emailDatabaseId, databaseId), inNewsletter === null ? undefined : eq(s.newsletterId, inNewsletter), isNotNull(s[column])));
+    return firstFree(stem, new Set(taken.map(({ one }) => one!)));
+  };
+  for (const { id, name, draft, version, key, slug, newsletterId } of found) {
+    const nameless = name.replace(naming, GONE);
+    const made = { key: await again('key', key, nameless !== name, null), slug: await again('slug', slug, nameless !== name, newsletterId) };
+    await tx.update(s).set({ name: nameless, draft: without(draft), version: version && without(version), ...made }).where(eq(s.id, id));
+    if (made.key === key && made.slug === slug) continue;
+    rekeyed.push({ id, ...made });
+    await forgetInLinks(tx, id, (key ?? slug)!, (made.key ?? made.slug)!);
+  }
+  return rekeyed;
+}
+
+/** EM-606: the `utm_campaign` made of the key, in what was frozen of an issue or a campaign and in the links it leads to. A batch that nobody answered for and that holds one of them is not repeated: it would not be the same (EM-224). */
+async function forgetInLinks(tx: Db, sendingId: string, from: string, to: string): Promise<void> {
+  const without = (text: SQL) => sql`regexp_replace(${text}, ${`utm_campaign=${from}(?![a-z0-9-])`}, ${`utm_campaign=${to}`}, 'g')`;
+  const ours = sql`select id from email_content_versions where sending_id = ${sendingId} and link_params ->> 'utm_campaign' = ${from}`;
+  await tx.execute(sql`update email_links set url = ${without(sql`url`)} where content_version_id in (${ours})`);
+  await tx.execute(sql`update email_content_versions set compiled = ${without(sql`compiled::text`)}::jsonb, link_params = jsonb_set(link_params, '{utm_campaign}', to_jsonb(${to}::text)) where id in (${ours})`);
+  // Both are kept in memory, and one under way goes on sending from there.
+  afterCommit(tx, () => (forgetContentVersions(), forgetTrackedLinks()));
+}
+
+/** Those about an issue or a campaign are about nobody and stay, with its name, which one that waits would take along. */
+async function forgetInDeliveries(tx: Db, databaseId: string, keys: readonly string[], rekeyed: readonly Rekeyed[]): Promise<void> {
+  for (const { id, key } of rekeyed) {
+    if (key !== null) await tx.execute(sql`update email_webhook_deliveries d set data = jsonb_set(d.data, '{key}', to_jsonb(${key}::text)) from email_webhook_endpoints e where e.id = d.endpoint_id and e.email_database_id = ${databaseId} and d.event like 'sending.%' and d.data ->> 'sendingId' = ${id}`);
+  }
+  const without = (text: SQL) => sql`regexp_replace(${text}, ${addressPattern(keys)}, ${GONE}, 'gi')`;
+  await tx.execute(sql`update email_webhook_deliveries d set data = ${without(sql`d.data::text`)}::jsonb, response_text = ${without(sql`d.response_text`)} from email_webhook_endpoints e
+    where e.id = d.endpoint_id and e.email_database_id = ${databaseId} and d.event like 'sending.%' and ${namesSql(sql`concat_ws(' ', d.data::text, d.response_text)`, keys)}`);
+}
+
+/** Whether the address of somebody else holds one of these, which "does not contain" left out as well. */
+const namedByOthers = async (tx: Db, databaseId: string, keys: readonly string[]): Promise<boolean> =>
+  (await tx.execute(sql`select 1 from email_contacts c where c.email_database_id = ${databaseId} and c.address_normalized <> all(${texts(keys)}) and exists (select 1 from unnest(${texts(keys)}) as named (part) where position(named.part in c.address_normalized) > 0) limit 1`)).rows.length > 0;
+const rulesWithout = (definition: SegmentDefinition, keys: readonly string[], others: boolean): SegmentDefinition => ({ ...definition, groups: definition.groups.map((group) => ({ ...group, rules: group.rules.map((rule) => ruleWithout(rule, keys, others)) })) });
+
 /** Where a person or a provider may have written the address in words, and the rules of segments that name it. */
 async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]): Promise<void> {
-  const forget = (table: string, column: string, json = false, inFilename = false) => {
-    const [name, field] = [sql.identifier(table), sql.identifier(column)];
-    const text = json ? sql`${field}::text` : sql`${field}`;
-    const without = sql`regexp_replace(${text}, ${addressPattern(keys, inFilename)}, ${GONE}, 'gi')`;
-    return tx.execute(sql`update ${name} set ${field} = ${json ? sql`${without}::jsonb` : without} where email_database_id = ${databaseId} and ${namesSql(text, keys, inFilename)}`);
-  };
+  const forget = forgetIn(tx, databaseId, keys);
   await forget('email_suppressions', 'note');
   await forget('email_activity', 'details', true);
   await forget('email_incidents', 'figures', true);
-  await forget('email_connections', 'state_reasons', true);
-  await forget('email_connections', 'suppressions_problem');
   for (const column of ['reason', 'pause_reason', 'bulk_pause_reason']) await forget('email_domains', column);
   await forget('email_imports', 'filename', false, true);
   await forget('email_segments', 'name');
@@ -256,11 +357,9 @@ async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]
 
   const segments = await tx.select().from(emailSegments).where(and(eq(emailSegments.emailDatabaseId, databaseId), namesSql(sql`${emailSegments.definition}::text`, keys))).orderBy(emailSegments.id).for('update');
   if (segments.length === 0) return;
-  // Of somebody else, longer and with this one in it, which "does not contain" left out as well.
-  const within = await tx.execute(sql`select 1 from email_contacts c where c.email_database_id = ${databaseId} and exists (select 1 from unnest(${texts(keys)}) as named (part) where position(named.part in c.address_normalized) > 0) limit 1`);
+  const others = await namedByOthers(tx, databaseId, keys);
   for (const { id, definition } of segments) {
-    const groups = definition.groups.map((group) => ({ ...group, rules: group.rules.map((rule) => ruleWithout(rule, keys, within.rows.length > 0)) }));
-    await tx.update(emailSegments).set({ definition: { ...definition, groups } }).where(eq(emailSegments.id, id));
+    await tx.update(emailSegments).set({ definition: rulesWithout(definition, keys, others) }).where(eq(emailSegments.id, id));
   }
 }
 

@@ -45,7 +45,7 @@ export function WebhooksPanel() {
   const webhooks = useWebhooks();
   useWayBack();
   if (!isAdmin) return <NotYours />;
-  if (webhooks.error) return <Failed error={webhooks.error} retry={webhooks.refetch} />;
+  if (!webhooks.data && webhooks.error) return <Failed error={webhooks.error} retry={webhooks.refetch} />;
   if (!webhooks.data) return <Skeleton className="h-48" />;
   const { webhooks: all, allowedOrigins, canStoreSecrets } = webhooks.data;
   const full = all.length >= WEBHOOK_LIMITS.endpoints;
@@ -128,7 +128,7 @@ export function WebhookPage({ webhookId, secret, onSecret }: { webhookId: string
         <AskBeforeLeaving key="form" when={dirty} lost="What you wrote about this webhook is not saved." />
       )}
       {secret ? <Secret secret={secret} onStored={stored} /> : null}
-      {webhooks.error ? (
+      {!webhooks.data && webhooks.error ? (
         <Failed error={webhooks.error} retry={webhooks.refetch} />
       ) : !webhooks.data ? (
         <Skeleton className="h-64" />
@@ -251,6 +251,10 @@ const EVENT_WORDS: Record<WebhookEventName, string> = {
   'message.complained': 'A message is reported as spam',
   'message.clicked': 'Somebody who agreed to it clicks',
   'message.failed': 'A message is given up',
+  'sending.finished': 'An issue or a campaign is over',
+  'sending.paused': 'An issue or a campaign is paused',
+  'sending.held': 'An issue or a campaign waits for somebody',
+  'sending.failed': 'An issue or a campaign fails',
 };
 
 type Form = { name: string; url: string; all: boolean; events: string[]; listIds: string[]; streams: Stream[]; labels: string };
