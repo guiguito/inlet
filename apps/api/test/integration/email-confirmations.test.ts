@@ -70,6 +70,25 @@ describe('email confirmations', () => {
   /** Moves what is recorded of confirmations into the past. */
   const later = (ms: number) => h.ctx.db.execute(sql`update email_messages set created_at = created_at - make_interval(secs => ${ms / 1000}), first_attempt_at = first_attempt_at - make_interval(secs => ${ms / 1000})`);
 
+  it('a question that has not left goes when the team records that they left, the list or everything', async () => {
+    await connectFake(h.ctx, id);
+    await joins('ada@example.com');
+    await joins('bob@example.com');
+    await joins('cleo@example.com');
+    expect((await call('POST', '/contacts', { address: 'ada@example.com', subscriptions: [{ list: 'product-updates', state: 'unsubscribed' }] })).statusCode).toBeLessThan(300);
+    const bob = await contactRow('bob@example.com');
+    await contactTransaction(h.ctx, (tx) => leaveEverything(tx, database, bob, PERSON));
+    await deliver(h.ctx);
+    expect(fake.accepted.map(({ to }) => to.address)).toEqual(['cleo@example.com']);
+    expect((await confirmations()).map(({ state, stateReason }) => [state, stateReason]).toSorted()).toEqual([['accepted', null], ['canceled', 'not_subscribed'], ['canceled', 'not_subscribed']]);
+    // Asked to come back, which leaves them unsubscribed meanwhile, and recorded once more.
+    await joins('ada@example.com', { subscriptions: [{ list: 'product-updates', askAgain: true }] });
+    expect((await confirmations()).filter(({ state }) => state === 'queued')).toHaveLength(1);
+    await call('POST', '/contacts', { address: 'ada@example.com', subscriptions: [{ list: 'product-updates', state: 'unsubscribed' }] });
+    await deliver(h.ctx);
+    expect(fake.accepted).toHaveLength(1);
+  });
+
   it('asks a person by a message whose link confirms on a press, once, and opening it changes nothing (EM-035)', async () => {
     await connectFake(h.ctx, id);
     expect((await joins('Ada@example.com', { firstName: 'Ada', language: 'fr-CA' })).json().subscriptions).toMatchObject([{ state: 'pending' }]);

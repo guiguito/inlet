@@ -15,6 +15,7 @@ import { recordConsent, type Proof } from './consent.js';
 import { announce, countDay, lockAddress } from './contacts-transaction.js';
 import { welcomeListener } from './list-welcome.js';
 import { conversionListener } from './page-figures.js';
+import { cancelConfirmations } from './states.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
 import { addressHash, endSuppression, lockHolders, optOutsOf, putInForce, SUPPRESSION_REASONS, writeSuppression } from './suppressions.js';
 import { subscriptionEvent } from './webhook-events.js';
@@ -75,6 +76,8 @@ export async function subscriptionChanged(tx: Db, change: Omit<SubscriptionChang
   const { database, contact, list, to, proof, viaListId = null, many = false, welcome = false, since = new Date() } = change;
   if (to === 'unsubscribed') {
     await tx.insert(emailOptOuts).values({ emailDatabaseId: database.id, addressHash: contact.addressHash, subject: list.id, source: proof.source }).onConflictDoNothing();
+    // A question that has not left yet would ask them to come back, though nothing changes below for whoever had left already.
+    await cancelConfirmations(tx, contact.id, list.id, 'not_subscribed');
   }
   const from = await stateOf(tx, contact.id, list.id);
   if (from === to) return false;
