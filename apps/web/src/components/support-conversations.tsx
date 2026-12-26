@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SupportState } from '@inlet/shared/support-core';
 import { request, type CrashGroupDetail, type CurrentUser } from '@/lib/api';
 import { isSessionError } from '@/lib/support-inbox';
-import { CLAIMED, STATE_WORDS } from '@/components/support/parts';
+import { CLAIMED, STATE_WORDS, subjectOf } from '@/components/support/parts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -75,7 +75,7 @@ export function SupportConversations({ projectId, framed = true, late = false, .
         {(all ? items : items.slice(0, SHOWN)).map((one) => (
           <li key={one.id} className="min-w-0 space-y-0.5">
             <Link to={`/support-databases/${one.supportDatabaseId}?tab=inbox&conversation=${one.id}`} dir="auto" title={one.subject} className="line-clamp-2 wrap-anywhere text-left font-medium underline underline-offset-4">
-              {SEEN.test(one.subject) ? one.subject : 'No subject'}
+              {subjectOf(one.subject)}
             </Link>
             <p className="numeric wrap-anywhere text-xs text-muted-foreground">
               Conversation {one.number} in <bdi>{one.supportDatabaseName}</bdi>, <span className="font-medium text-foreground">{STATE_WORDS[one.state]}</span>. {one.assignee ? <>Assigned to <bdi>{one.assignee}</bdi></> : 'Unassigned'}
@@ -95,8 +95,6 @@ export function SupportConversations({ projectId, framed = true, late = false, .
   );
 }
 
-/** A character that somebody can see: a subject of others alone would leave a link of nothing. */
-const SEEN = /[^\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const KINDS: Record<Kind, string> = { user: 'user ID', installation: 'installation ID', session: 'session ID', address: 'address' };
 /** SU-104, in the words of the panel of the inbox. */
 const PROOFS: [Proof, string][] = [

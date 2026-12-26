@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { askAgain, crashWord, useLinking, useStayed } from './link-dialog';
-import { CLAIMED, STATE_WORDS, capital, crashWords, quoted } from './parts';
+import { CLAIMED, STATE_WORDS, capital, crashTitle, crashWords, isSeen, quoted, subjectOf } from './parts';
 
 /**
  * What else Inlet knows of the person (Customer Support SU-072, SU-100 to SU-103): each part of it, and how it stands in the
@@ -279,7 +279,7 @@ export function Crashes({ part, links, ...rest }: Linkable & { part: ContextPart
           return (
             <>
               <Link to={crashHref(crash)} dir="auto" title={crash.title} className={LINK}>
-                {crash.title}
+                {crashTitle(crash.title)}
               </Link>
               <p className={`numeric ${SMALL}`}>
                 {crashState(state, resolvedIn)}, {pluralize(crash.reports, 'report')}, the last <span title={formatDateTime(crash.lastReceivedAt)}>{formatRelative(crash.lastReceivedAt)}</span>
@@ -304,7 +304,7 @@ export function LinkedCrashes({ links, ...rest }: Linkable & { links: CrashLink[
           {link.readable ? (
             <>
               <Link to={crashHref(link)} dir="auto" title={link.title} className={LINK}>
-                {link.title}
+                {crashTitle(link.title)}
               </Link>
               <p className={SMALL}>{crashState(link.state, link.resolvedIn)}</p>
               <By>{link.crashDatabaseName}</By>
@@ -331,7 +331,7 @@ export function OtherConversations({ part }: { part: ContextParts['conversations
         {(other) => (
           <>
             <Link to={to({ conversation: other.id, about: null })} dir="auto" className={LINK}>
-              {other.subject || 'No subject'}
+              {subjectOf(other.subject)}
             </Link>
             <p className={`numeric ${SMALL}`}>
               Conversation {other.number}, <span className="font-medium text-foreground">{STATE_WORDS[other.state]}</span>, <span title={formatDateTime(other.lastEntryAt)}>{formatRelative(other.lastEntryAt)}</span>
@@ -352,7 +352,7 @@ export function Submissions({ part }: { part: ContextParts['submissions'] }) {
         {(one) => (
           <>
             <Link to={`/databases/${one.feedbackDatabaseId}/submissions/${one.submissionId}`} dir="auto" className={LINK}>
-              {one.firstTextAnswer || 'A submission without text'}
+              {one.firstTextAnswer !== null && isSeen(one.firstTextAnswer) ? one.firstTextAnswer : 'A submission without text'}
             </Link>
             <p className={`numeric ${SMALL}`} title={formatDateTime(one.receivedAt)}>
               {formatRelative(one.receivedAt)}

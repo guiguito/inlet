@@ -13,7 +13,7 @@ import { ConversationDialog, blockOf, type Asking } from './conversation-dialogs
 import { moveBox } from './drafts';
 import { backWords } from './entry-words';
 import { LinkDialog, crashWord, useCrashDatabases, mayLink, useCrashLinks, useFreshLinks, useStayed } from './link-dialog';
-import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, useRefreshInbox } from './parts';
+import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, subjectOf, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
@@ -214,6 +214,10 @@ export function Conversation({
     const link = linkTo(groupId);
     return link?.readable ? link.title : null;
   };
+  // A crash that was opened again by hand leaves no entry here: what may be waited for is read when it is asked.
+  useEffect(() => {
+    if (snoozing) void links.refetch();
+  }, [snoozing]);
   const awaited = linkTo(conversation.snoozedGroup);
   const open = links.data?.flatMap((link) => (link.readable && link.state === 'open' ? [link] : [])) ?? [];
   const back = backWords(conversation, links.data);
@@ -278,7 +282,7 @@ export function Conversation({
               <ArrowLeftIcon />
             </Button>
             <h2 ref={heading} tabIndex={-1} dir="auto" className="min-w-0 grow truncate text-left text-base font-semibold tracking-tight outline-hidden focus-visible:outline-hidden" title={conversation.subject}>
-              {conversation.subject || 'No subject'}
+              {subjectOf(conversation.subject)}
             </h2>
             {others ? (
               // The names give way before the subject does, down to a few letters.

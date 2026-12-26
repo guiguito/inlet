@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { WhoElse, whoElse } from './conversation';
-import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, personName, quoted } from './parts';
+import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, isSeen, personName, quoted, subjectOf } from './parts';
 import { useStill } from './use-conversation';
 
 const TAGS_SHOWN = 3;
@@ -62,7 +62,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
       {selected === null ? null : (
         // Over the link that covers the row, and as large as a finger.
         <span className="relative z-10 -m-2 grid h-9 w-8 shrink-0 place-items-center">
-          <Checkbox aria-label={`Select conversation ${row.number}, ${row.subject ? quoted(row.subject) : 'no subject'}`} checked={selected} onClick={(event) => (range.current = event.shiftKey)} onCheckedChange={(on) => onSelect(row, on === true, range.current)} />
+          <Checkbox aria-label={`Select conversation ${row.number}, ${isSeen(row.subject) ? quoted(row.subject) : 'no subject'}`} checked={selected} onClick={(event) => (range.current = event.shiftKey)} onCheckedChange={(on) => onSelect(row, on === true, range.current)} />
         </span>
       )}
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -81,7 +81,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
         </p>
         {isClaimed(requester) ? <p className="text-xs text-muted-foreground">{CLAIMED}</p> : null}
         <Link to={to({ conversation: row.id, about: null })} aria-current={open ? 'true' : undefined} dir="auto" className={cn('block truncate text-left text-sm after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring', unread ? 'font-semibold' : 'font-medium')}>
-          {row.subject || 'No subject'}
+          {subjectOf(row.subject)}
         </Link>
         {/* Who is here takes the place of words that are there already, so that nobody who comes or goes moves the rows below. */}
         {repeats ? null : (

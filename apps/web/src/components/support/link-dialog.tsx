@@ -12,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { formatRelative, pluralize } from '@/lib/format';
 import { groupTitle } from '@/pages/crash-database';
 import { aboutCrash } from './entry-words';
-import { crashWords, useRefreshInbox } from './parts';
+import { crashTitle, crashWords, useRefreshInbox } from './parts';
 
 /** The crash groups a conversation is linked to (Customer Support SU-072): what they are, and linking by hand. */
 
@@ -99,7 +99,7 @@ export function LinkDialog({ databaseId, projectId, conversation, onClose }: { d
     <li key={group.id} className="flex items-start gap-3 px-3 py-2">
       <div className="min-w-0 flex-1">
         <p dir="auto" id={`crash-${group.id}`} className="line-clamp-3 break-words text-left text-sm font-medium">
-          {groupTitle(group)}
+          {crashTitle(groupTitle(group))}
         </p>
         {group.sampleMessage ? (
           <p dir="auto" className="line-clamp-2 break-words text-left text-xs text-muted-foreground">

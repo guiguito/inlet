@@ -33,7 +33,7 @@ function whyWords(code: string, change: Change): string {
 export type Outcome = { did: string; refused: { row: SupportConversationRow | undefined; id: string; why: string }[] };
 
 /** The same thing on every conversation that is selected (SU-088). Replies are not among them: they are written one at a time. */
-export function BulkBar({ databaseId, crash, selected, members, userId, onClear, onDone }: { databaseId: string; /** The open crash group that the whole list is linked to, when it is narrowed to one. */ crash: { groupId: string; title: string } | null; selected: Map<string, SupportConversationRow>; members: Member[]; userId: string; onClear: () => void; onDone: (outcome: Outcome) => void }) {
+export function BulkBar({ databaseId, crash, onSnoozeOpen, selected, members, userId, onClear, onDone }: { databaseId: string; /** The open crash group that the whole list is linked to, when it is narrowed to one. */ crash: { groupId: string; title: string } | null; onSnoozeOpen: () => void; selected: Map<string, SupportConversationRow>; members: Member[]; userId: string; onClear: () => void; onDone: (outcome: Outcome) => void }) {
   const refresh = useRefreshInbox(databaseId);
   const [asking, setAsking] = useState<'tag' | 'snooze' | 'spam' | null>(null);
   const act = useAct({
@@ -87,7 +87,7 @@ export function BulkBar({ databaseId, crash, selected, members, userId, onClear,
           <TagIcon />
           Tag
         </Button>
-        <SnoozeMenu snoozed crashes={crash ? [crash] : []} disabled={act.isPending} onSnooze={(snooze) => run(snooze ? 'snoozed' : 'no longer snoozed', { snooze })} onDate={() => setAsking('snooze')} />
+        <SnoozeMenu snoozed crashes={crash ? [crash] : []} onOpenChange={(open) => open && onSnoozeOpen()} disabled={act.isPending} onSnooze={(snooze) => run(snooze ? 'snoozed' : 'no longer snoozed', { snooze })} onDate={() => setAsking('snooze')} />
         <Button variant="outline" size="sm" className="px-2.5" disabled={act.isPending} onClick={() => setAsking('spam')}>
           Spam
         </Button>

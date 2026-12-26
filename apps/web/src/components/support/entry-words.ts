@@ -10,8 +10,8 @@ export function authorOf({ author }: Pick<SupportEntry, 'author'>, userId: strin
   return author.name ?? personName;
 }
 
-/** SU-015: why a conversation that waited for a crash group is back. */
-const BACK: Record<string, string> = { group_resolved: 'was resolved', group_ignored: 'is now ignored', group_deleted: 'was deleted' };
+/** SU-015: why a conversation that waited for a crash group is back. It stays true, whatever becomes of the group. */
+const BACK: Record<string, string> = { group_resolved: 'was resolved', group_ignored: 'was ignored', group_deleted: 'was deleted' };
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
@@ -75,17 +75,22 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
 export const aboutCrash = ({ activity }: SupportEntry) => activity !== null && typeof activity.details.groupId === 'string';
 
 /**
- * SU-015, journey 5.2: why a conversation that waited for a crash is back, until somebody has answered. That it is resolved
- * now, and in which release, is what the link says, to who can read the crash group. To others, that it was.
+ * SU-015, journey 5.2: why a conversation that waited for a crash is back, until somebody has answered. How the crash stands now
+ * is what its link says, to who can read it, and it decides the sentence. To others, only what happened.
  */
 export function backWords({ entries, state, ...snooze }: SupportConversation, links: CrashLink[] | undefined): { words: string; release: string | null } | null {
   if (state === 'solved' || snooze.snoozedUntil || snooze.snoozedUntilReply || snooze.snoozedGroup) return null;
   const last = entries.findLast(({ kind, activity }) => kind === 'reply' || activity?.kind === 'group_regressed' || activity?.kind === 'snooze_ended')?.activity;
-  if (last?.kind === 'group_regressed') return { words: 'came back after it was resolved', release: null };
+  const regressed = last?.kind === 'group_regressed';
   const reason = text(last?.details.reason);
-  if (!BACK[reason]) return null;
+  const happened = regressed ? 'came back after it was resolved' : BACK[reason];
+  if (!happened) return null;
   const link = links?.find(({ groupId }) => groupId === last!.details.groupId);
-  if (reason !== 'group_resolved' || !link?.readable) return { words: BACK[reason], release: null };
-  if (link.state !== 'resolved') return { words: `was resolved, and is ${link.state === 'open' ? 'open again' : 'now ignored'}`, release: null };
-  return { words: 'is resolved', release: link.resolvedIn };
+  const says = (words: string, release: string | null = null) => ({ words, release });
+  if (!link || reason === 'group_deleted') return says(happened);
+  const then = regressed ? 'came back' : happened;
+  if (!link.readable) return says(link.deleted ? `${then}, and was deleted since` : happened);
+  if (link.state === 'resolved') return says(reason === 'group_resolved' ? 'is resolved' : `${then}, and is now resolved`, link.resolvedIn);
+  if (link.state === 'ignored') return says(reason === 'group_ignored' ? 'is now ignored' : `${then}, and is now ignored`);
+  return says(regressed ? happened : `${then}, and is open again`);
 }

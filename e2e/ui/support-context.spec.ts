@@ -124,6 +124,10 @@ for (const width of [1280, 390])
 
     await crash(request, s, app, 'PaymentError', {}, '1.5.2');
     await expect(conversation).toContainText('The crash group you were waiting for came back after it was resolved.', { timeout: SLOW });
+    // Fixed in the next release, before anybody answered.
+    await setState(request, app, groupId, { state: 'resolved', resolvedInRelease: '1.5.2' });
+    await page.reload();
+    await expect(conversation).toContainText('The crash group you were waiting for came back, and is now resolved in 1.5.2.');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await ana.close();
   });
@@ -599,6 +603,96 @@ test('a late part with nothing goes, and a focus that had left the panel is not 
   await ana.close();
 });
 
+test('why it is back, for each reason and however the crash stands now', async ({ page, request, browser }) => {
+  test.setTimeout(180_000);
+  const s = await seed(request, 'table');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  await signIn(page);
+  const groupId = 'cgr_table';
+  const link = (more: object) => [{ groupId, linkedAt: new Date().toISOString(), readable: true, crashDatabaseId: 'cdb_1', crashDatabaseName: 'Shop app', title: 'PaymentError', resolvedIn: '1.4.0', ...more }];
+  const STANDS = {
+    open: link({ state: 'open' }),
+    resolved: link({ state: 'resolved', resolvedIn: '1.5.2' }),
+    ignored: link({ state: 'ignored' }),
+    deleted: [{ groupId, linkedAt: new Date().toISOString(), readable: false, deleted: true }],
+    unreadable: [{ groupId, linkedAt: new Date().toISOString(), readable: false, deleted: false }],
+    unlinked: [],
+  };
+  const TABLE: Record<string, Record<keyof typeof STANDS, string>> = {
+    group_resolved: { open: 'was resolved, and is open again', resolved: 'is resolved in 1.5.2', ignored: 'was resolved, and is now ignored', deleted: 'was resolved, and was deleted since', unreadable: 'was resolved', unlinked: 'was resolved' },
+    group_ignored: { open: 'was ignored, and is open again', resolved: 'was ignored, and is now resolved in 1.5.2', ignored: 'is now ignored', deleted: 'was ignored, and was deleted since', unreadable: 'was ignored', unlinked: 'was ignored' },
+    group_deleted: { open: 'was deleted', resolved: 'was deleted', ignored: 'was deleted', deleted: 'was deleted', unreadable: 'was deleted', unlinked: 'was deleted' },
+    group_regressed: { open: 'came back after it was resolved', resolved: 'came back, and is now resolved in 1.5.2', ignored: 'came back, and is now ignored', deleted: 'came back, and was deleted since', unreadable: 'came back after it was resolved', unlinked: 'came back after it was resolved' },
+  };
+  let reason = '';
+  let links: unknown[] = [];
+  await page.route(`**/conversations/${id}?*`, async (route) => {
+    const answer = await route.fetch();
+    const read = await answer.json();
+    const activity = reason === 'group_regressed' ? { kind: reason, details: { groupId } } : { kind: 'snooze_ended', details: { reason, groupId } };
+    const entry = { ...read.entries[0], id: 'sen_table', position: 99, kind: 'activity', author: { kind: 'inlet', id: null, name: null }, text: null, activity };
+    await route.fulfill({ response: answer, json: { ...read, entries: [...read.entries, entry] } });
+  });
+  await page.route(`**/conversations/${id}/links`, (route) => route.fulfill({ json: { links } }));
+  for (const [why, row] of Object.entries(TABLE))
+    for (const [stands, words] of Object.entries(row)) {
+      [reason, links] = [why, STANDS[stands as keyof typeof STANDS]];
+      await page.goto(inbox(s, `&conversation=${id}`));
+      await expect(page.getByText(/^The crash group you were waiting for/), `${why}, ${stands}`).toHaveText(`The crash group you were waiting for ${words}.`);
+      if (why === 'group_ignored') await expect(timeline(page)).toContainText('was ignored');
+    }
+  await ana.close();
+});
+
+test('a crash opened again by hand is offered when the snooze menu opens, and moves nothing in it', async ({ page, request, browser }) => {
+  const s = await seed(request, 'menu');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const groupId = await crash(request, s, app, 'PaymentError', { user: { id: 'user_ana' } });
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  await link(request, s, id, app, groupId);
+  await setState(request, app, groupId, { state: 'resolved', resolvedInRelease: '1.5.0' });
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(part(page, 'Crashes')).toContainText('Resolved in 1.5.0');
+  await setState(request, app, groupId, { state: 'open' });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`**/conversations/${id}/links`, async (route) => (await held, route.continue()));
+  await page.getByRole('button', { name: 'Snooze', exact: true }).click();
+  const others = ['Until they write', 'In three hours', 'Tomorrow', 'Next Monday', 'Until another time…'].map((name) => page.getByRole('menuitem', { name }));
+  await expect(others[4]!).toBeVisible();
+  await page.waitForTimeout(300);
+  const places = () => Promise.all(others.map(async (item) => (await item.boundingBox())!.y));
+  const before = await places();
+  release();
+  await expect(page.getByRole('menuitem', { name: 'Until the crash is fixed' })).toBeVisible();
+  expect(await places()).toEqual(before);
+  await page.getByRole('menuitem', { name: 'Until the crash is fixed' }).click();
+  await expect(page.getByText('Snoozed until the crash is fixed.')).toBeVisible();
+  await expect(part(page, 'Crashes').getByRole('listitem')).toContainText(/Open, 1 report/);
+  await ana.close();
+});
+
+test('a crash whose name nobody can see is a link that can be read', async ({ page, request, browser }) => {
+  const s = await seed(request, 'unseen');
+  const app = await make(request, s, 'crash', 'Shop app');
+  const nothing = { exception: { type: '\u2060\u3164\u2800', message: 'boom', handled: false, frames: [] } };
+  const found = await crash(request, s, app, '', { ...nothing, user: { id: 'user_ana' } });
+  const other = await crash(request, s, app, '', { exception: { ...nothing.exception, type: '\u2800' } });
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('A question');
+  for (const groupId of new Set([found, other])) await link(request, s, id, app, groupId);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(part(page, 'Crashes').getByRole('link', { name: 'A crash without a name' })).toBeVisible();
+  if (other !== found) await expect(part(page, 'Linked crashes').getByRole('link', { name: 'A crash without a name' })).toBeVisible();
+  await expect(part(page, 'Crashes').getByRole('button', { name: 'Remove the link to a crash without a name' })).toBeVisible();
+  await expect(timeline(page)).toContainText('You linked it to a crash without a name');
+  await ana.close();
+});
+
 test('a country that fails keeps the form and the last answer, and a link that cannot be asked for says so', async ({ page, request, browser }) => {
   const s = await seed(request, 'fails');
   const app = await make(request, s, 'crash', 'Shop app');
@@ -654,6 +748,16 @@ test('the list narrowed to a crash says so in its address and in words, and snoo
   await page.getByRole('menuitem', { name: 'Until the crash is fixed' }).click();
   await expect(page.getByText('2 conversations snoozed.')).toBeVisible();
   await expect(listOf(page).getByRole('listitem').first()).toContainText('Until a crash is fixed');
+
+  // A search is of the whole inbox: what it finds is not linked to that crash.
+  await page.getByRole('searchbox', { name: 'Search' }).fill('Three');
+  await page.keyboard.press('Enter');
+  await expect(listOf(page).getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('checkbox', { name: 'Select all that are shown' }).click();
+  await page.getByRole('group', { name: 'Selected conversations' }).getByRole('button', { name: 'Snooze' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Until they write' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /crash/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 
   await page.goto(inbox(s, `&view=all&crashGroupId=${groupId}&waits=true`));
   await expect(filters).toContainText('Waits for that crash to be fixed');
