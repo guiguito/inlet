@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createServer, type Socket } from 'node:net';
+import http from 'node:http';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { and, eq, sql } from 'drizzle-orm';
 import type { PoolClient } from 'pg';
 import { pino } from 'pino';
@@ -882,12 +883,38 @@ describe('the context of a conversation', () => {
         await wait(100);
         reader.abort();
         const from = performance.now();
-        expect(await second).toBeInstanceOf(Error);
+        // Its own reason, and not an outage.
+        expect(await second).toBe(reader.signal.reason);
         expect(performance.now() - from).toBeLessThan(100);
         void first;
       });
       // The one who stayed has the place and the answer; the next finds it free.
       expect(await crashesPart(h.ctx, ana.principal, database, two.id)).toEqual({ part: 'crashes', claimed: [], items: [] });
+    });
+
+    // Going fast through the inbox leaves panels behind: each `support_busy` would be a warning in the log, as in an outage.
+    it('answers 499 to a reader whose connection closed, whether the part was read or waited', async () => {
+      const { id } = await open();
+      const answers: http.ServerResponse[] = [];
+      const server = http.createServer((request, response) => {
+        answers.push(response);
+        h.app.routing(request, response);
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+      try {
+        await whileLocked('support_participants', async () => {
+          const reader = new AbortController();
+          const asked = [0, 1].map(() => fetch(`http://127.0.0.1:${port}${s.base}/conversations/${id}/context/crashes`, { headers: { cookie: h.cookie }, signal: reader.signal }).catch((error: Error) => error.name));
+          await wait(300);
+          reader.abort();
+          expect(await Promise.all(asked)).toEqual(['AbortError', 'AbortError']);
+          await expect.poll(() => answers.map(({ statusCode }) => statusCode)).toEqual([499, 499]);
+        });
+      } finally {
+        server.closeAllConnections();
+        await new Promise((resolve) => server.close(resolve));
+      }
     });
   });
 

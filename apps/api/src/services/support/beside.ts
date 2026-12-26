@@ -70,6 +70,8 @@ export async function withinLimit<T>(ctx: AppContext, { ms, late: message, gone 
   try {
     return await Promise.race([work(among), late]);
   } catch (error) {
+    // Nobody reads the answer: app.ts says 499 for it, and warns of nothing.
+    if (gone?.aborted) throw gone.reason;
     if (!over.aborted) throw error;
     throw new ApiError('support_busy', message, undefined, { retryAfterSeconds: 5 });
   }
