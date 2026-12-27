@@ -526,6 +526,16 @@ describe('events through the queue (EM-231, EM-232, EM-283)', () => {
     expect(fake.queues.get(mail)!.messages).toHaveLength(1);
   });
 
+  it('reads a queue of events that only looks like one of mail', async () => {
+    const fake = (await open()).withEvents('inlet-prod-mail');
+    const client = connect(fake, { configurationSet: 'inlet-prod-mail', queueUrl: fake.queueUrl('inlet-prod-mail') });
+    const event = fake.eventFor(SES_EVENTS.delivery, 'msg_1');
+    event.mail.tags['ses:configuration-set'] = ['inlet-prod-mail'];
+    fake.put('inlet-prod-mail', event);
+    expect((await client.pullEvents!(signal())).events).toHaveLength(1);
+    expect(await client.checkConnection(signal())).toMatchObject({ state: 'ready', reasons: [] });
+  });
+
   it('goes on saying that nothing can be deleted from the queue until something was', async () => {
     const fake = await open();
     const client = connect(fake);
@@ -658,7 +668,7 @@ async function setUpReceivingTwice(fake: FakeSes): Promise<void> {
   const { notices, done } = await client.receive!.pull!(signal());
   await done();
   await client.receive!.forget(notices[0]!, signal());
-  await client.receive!.tearDown('in.example.com', ['a.example.com']).run(signal());
+  await client.receive!.tearDown('in.example.com').run(signal());
   await client.checkConnection(signal());
 }
 

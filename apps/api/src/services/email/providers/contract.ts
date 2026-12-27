@@ -205,7 +205,7 @@ export type ReceivingSetUp = {
 /** The end of receiving for one domain. What has arrived stays, to be fetched. */
 export type ReceivingTearDown = {
   preview: (signal: AbortSignal) => Promise<{ resources: Resource[] }>;
-  /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does; empty when it is over. */
+  /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does, or may not look for, as its `kind` then says; empty when it is over. */
   run: (signal: AbortSignal) => Promise<{ resources: Resource[]; left: Resource[] }>;
 };
 
@@ -221,8 +221,7 @@ export type ReceivingOperations = {
   missed?: (since: Date, signal: AbortSignal) => Promise<ReceivedNotice[]>;
   /** `others`: the other receiving domains of this connection, which are set up again with it. Throws `ProviderRefusal` where nothing can be received. */
   setUp: (domain: string, others: string[]) => ReceivingSetUp;
-  /** `others`: those of this connection that go on receiving. */
-  tearDown: (domain: string, others: string[]) => ReceivingTearDown;
+  tearDown: (domain: string) => ReceivingTearDown;
   /** What keeps the mail of one domain from arriving, its MX record left aside; empty when nothing does. Throws when nothing was learnt. */
   check: (domain: string, signal: AbortSignal) => Promise<Reason[]>;
   /** The one MX record of the domain. */

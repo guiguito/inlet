@@ -198,6 +198,19 @@ export class FakeSes {
     return { status: 200, body: object };
   }
 
+  /** Whether a policy lets a rule through: by its exact name, or by a pattern where `ArnLike` says so. */
+  private allows(policy: any, set: string, rule: FakeRule): boolean {
+    const { StringEquals = {}, ArnLike = {} } = policy?.Statement[0].Condition ?? {};
+    const arn = `arn:aws:ses:${REGION}:${ACCOUNT}:receipt-rule-set/${set}:receipt-rule/${rule.Name}`;
+    const like = (pattern: string) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.\\^$+?()[\]{}|]/g, '\\$&')).join('[^:]*')}$`).test(arn);
+    return StringEquals['AWS:SourceAccount'] === ACCOUNT && ([StringEquals['AWS:SourceArn'] ?? []].flat().includes(arn) || [ArnLike['AWS:SourceArn'] ?? []].flat().some(like));
+  }
+  /** Whether mail for a domain is written to its bucket and told of now. */
+  brings(domain: string): boolean {
+    const set = this.activeSet;
+    return set !== null && this.ruleSets.get(set)!.some((rule) => rule.Enabled && rule.Recipients.includes(domain) && this.allows(this.buckets.get(rule.bucket)?.policy, set, rule) && this.allows(this.topics.get(rule.topic)?.policy, set, rule));
+  }
+
   private describe(name: string): Answer {
     const rules = this.ruleSets.get(name)!.map((rule) => {
       const s3 = `<member><S3Action><BucketName>${rule.bucket}</BucketName><TopicArn>${rule.topic}</TopicArn>${rule.prefix ? `<ObjectKeyPrefix>${rule.prefix}</ObjectKeyPrefix>` : ''}${rule.key ? `<KmsKeyArn>${rule.key}</KmsKeyArn>` : ''}</S3Action></member>`;
@@ -231,9 +244,8 @@ export class FakeSes {
     if (action === 'CreateReceiptRule' && at >= 0) return refuses(400, 'AlreadyExists', `Rule already exists: ${rule.Name}`);
     if (action === 'UpdateReceiptRule' && at < 0) return refuses(400, 'RuleDoesNotExist', `Rule does not exist: ${rule.Name}`);
     // SES tries what the rule names.
-    const allows = (policy: any) => [policy?.Statement[0].Condition.StringEquals['AWS:SourceArn']].flat().includes(`arn:aws:ses:${REGION}:${ACCOUNT}:receipt-rule-set/${name}:receipt-rule/${rule.Name}`);
-    if (this.unseenPolicies > 0 || !allows(this.buckets.get(rule.bucket)?.policy)) return (this.unseenPolicies -= 1), refuses(400, 'InvalidS3Configuration', `Could not write to bucket: ${rule.bucket}`);
-    if (!allows(this.topics.get(rule.topic)?.policy)) return refuses(400, 'InvalidSnsTopic', `Invalid SNS topic: ${rule.topic}`);
+    if (this.unseenPolicies > 0 || !this.allows(this.buckets.get(rule.bucket)?.policy, name, rule)) return (this.unseenPolicies -= 1), refuses(400, 'InvalidS3Configuration', `Could not write to bucket: ${rule.bucket}`);
+    if (!this.allows(this.topics.get(rule.topic)?.policy, name, rule)) return refuses(400, 'InvalidSnsTopic', `Invalid SNS topic: ${rule.topic}`);
     for (const queue of this.topics.get(rule.topic)!.queues) this.put(queue.split(':').at(-1)!, 'Successfully validated SNS topic for Amazon SES event publishing.');
     if (action === 'UpdateReceiptRule') return (rules[at] = rule), { status: 200 };
     const After = form.get('After');

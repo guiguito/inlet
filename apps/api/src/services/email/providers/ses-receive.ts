@@ -9,7 +9,7 @@ import { sha256 } from '../../../lib/crypto.js';
 import { MAIL_BYTES_MAX } from '../inbound/read.js';
 import { ProviderRefusal, ReceivingFailure, type Capabilities, type ReceivedNotice, type ReceivingOperations, type ReceivingSetUp, type ReceivingTearDown, type Reason, type Verdict } from './contract.js';
 import { awsError, BAD_CREDENTIAL, deniedAction, isBadCredential, isDenied, isMissing, readQueueUrl, refusal, type SesClients } from './ses-clients.js';
-import { created, mailName, makeQueue, ref, resourceName, setTopicPolicy, templateQueue } from './ses-setup.js';
+import { created, mailName, makeQueue, ref, resourceName, templateQueue } from './ses-setup.js';
 
 /**
  * Receiving through SES (EM-289): a receipt rule for each domain writes the message to a bucket, and tells of it through
@@ -29,7 +29,6 @@ const bucketName = (connectionId: string, region: string, accountId: string): st
 const ruleName = (connectionId: string, domain: string): string => `${resourceName(connectionId)}-${sha256(domain).slice(0, 12)}`;
 /** A rule of any connection of any Inlet. */
 const OF_INLET = /^inlet-ecn_[a-z0-9]+-[0-9a-f]{12}$/;
-const ruleArn = (of: { partition: string; region: string; accountId: string }, set: string, rule: string): string => `arn:${of.partition}:ses:${of.region}:${of.accountId}:receipt-rule-set/${set}:receipt-rule/${rule}`;
 /** Only for an account that has no active set. */
 const RULE_SET = 'inlet-receiving';
 /** In case Inlet never comes back for them. */
@@ -187,7 +186,7 @@ export function sesReceiving(clients: SesClients, connectionId: string, own: Own
       refuseRegion();
       return receivingSetUp(clients, connectionId, domain, others, own?.accountId ?? account);
     },
-    tearDown: (domain, others) => receivingTearDown(clients, connectionId, own, domain, others),
+    tearDown: (domain) => receivingTearDown(clients, connectionId, domain),
     check: async (domain, abortSignal) => {
       if (!own) return [NOT_SET_UP];
       const { Rules: rules = [] } = await clients.rules.send(new DescribeActiveReceiptRuleSetCommand({}), { abortSignal });
@@ -260,17 +259,21 @@ const ruleOf = (connectionId: string, domain: string, bucket: unknown, topicArn:
   Actions: [{ S3Action: { BucketName: bucket, TopicArn: topicArn } }],
 });
 const CLOSED = { BlockPublicAcls: true, IgnorePublicAcls: true, BlockPublicPolicy: true, RestrictPublicBuckets: true };
-/** Only these rules, of this account, write to the bucket. */
-const bucketPolicy = (objects: unknown, accountId: unknown, ruleArns: unknown) => ({
+/**
+ * Only these rules of this account, in whichever set: one that names the active set would cut them off once another is
+ * active, and somebody may activate the first again. `ArnLike` is what takes the `*`.
+ */
+const fromRules = (accountId: unknown, ruleArns: unknown) => ({ StringEquals: { 'AWS:SourceAccount': accountId }, ArnLike: { 'AWS:SourceArn': ruleArns } });
+const bucketPolicy = (objects: unknown, condition: unknown) => ({
   Version: '2012-10-17',
-  Statement: [{ Effect: 'Allow', Principal: { Service: 'ses.amazonaws.com' }, Action: 's3:PutObject', Resource: objects, Condition: { StringEquals: { 'AWS:SourceAccount': accountId, 'AWS:SourceArn': ruleArns } } }],
+  Statement: [{ Effect: 'Allow', Principal: { Service: 'ses.amazonaws.com' }, Action: 's3:PutObject', Resource: objects, Condition: condition }],
 });
 
 /** The same, but for what a template cannot know or do: which set of rules is active, and which rule is its last. */
 function receivingTemplate(connectionId: string, domains: string[]): string {
   const name = mailName(connectionId);
   const bucket = { 'Fn::Sub': bucketName(connectionId, '${AWS::Region}', '${AWS::AccountId}') };
-  const rules = domains.map((domain) => ({ 'Fn::Sub': `arn:\${AWS::Partition}:ses:\${AWS::Region}:\${AWS::AccountId}:receipt-rule-set/\${RuleSet}:receipt-rule/${ruleName(connectionId, domain)}` }));
+  const condition = fromRules(ref('AWS::AccountId'), domains.map((domain) => ({ 'Fn::Sub': `arn:\${AWS::Partition}:ses:\${AWS::Region}:\${AWS::AccountId}:receipt-rule-set/*:receipt-rule/${ruleName(connectionId, domain)}` })));
   const logical = (domain: string) => `Rule${sha256(domain).slice(0, 12)}`;
   return JSON.stringify(
     {
@@ -282,7 +285,7 @@ function receivingTemplate(connectionId: string, domains: string[]): string {
       },
       Conditions: { HasRules: { 'Fn::Not': [{ 'Fn::Equals': [ref('LastRule'), ''] }] } },
       Resources: {
-        ...templateQueue(name, rules),
+        ...templateQueue(name, condition),
         Bucket: {
           Type: 'AWS::S3::Bucket',
           Properties: {
@@ -292,7 +295,7 @@ function receivingTemplate(connectionId: string, domains: string[]): string {
             LifecycleConfiguration: { Rules: [{ Id: 'inlet-expire', Status: 'Enabled', ExpirationInDays: EXPIRE_DAYS }] },
           },
         },
-        BucketPolicy: { Type: 'AWS::S3::BucketPolicy', Properties: { Bucket: ref('Bucket'), PolicyDocument: bucketPolicy({ 'Fn::Sub': '${Bucket.Arn}/*' }, ref('AWS::AccountId'), rules) } },
+        BucketPolicy: { Type: 'AWS::S3::BucketPolicy', Properties: { Bucket: ref('Bucket'), PolicyDocument: bucketPolicy({ 'Fn::Sub': '${Bucket.Arn}/*' }, condition) } },
         ...Object.fromEntries(
           domains.map((domain, at) => [
             logical(domain),
@@ -339,9 +342,6 @@ async function targetSet({ rules }: SesClients, options: { abortSignal: AbortSig
   }
 }
 
-const putBucketPolicy = ({ s3 }: SesClients, bucket: string, accountId: string, partition: string, ruleArns: string[], options: { abortSignal: AbortSignal }) =>
-  s3.send(new PutBucketPolicyCommand({ Bucket: bucket, ExpectedBucketOwner: accountId, Policy: JSON.stringify(bucketPolicy(`arn:${partition}:s3:::${bucket}/*`, accountId, ruleArns)) }), options);
-
 function receivingSetUp(clients: SesClients, connectionId: string, domain: string, others: string[], accountId: string | null): ReceivingSetUp {
   const { region } = clients;
   const name = mailName(connectionId);
@@ -382,8 +382,8 @@ function receivingSetUp(clients: SesClients, connectionId: string, domain: strin
       try {
         const target = await targetSet(clients, options);
         const warnings = await warningsOf(target, abortSignal);
-        const arns = (of: { partition: string; accountId: string }) => domains.map((one) => ruleArn({ ...of, region }, target.name, ruleName(connectionId, one)));
-        const { topicArn, queueUrl, partition, accountId: owner } = await makeQueue(clients, name, arns, options, note);
+        const condition = (of: { partition: string; accountId: string }) => fromRules(of.accountId, domains.map((one) => `arn:${of.partition}:ses:${region}:${of.accountId}:receipt-rule-set/*:receipt-rule/${ruleName(connectionId, one)}`));
+        const { topicArn, queueUrl, partition, accountId: owner } = await makeQueue(clients, name, condition, options, note);
 
         const bucket = bucketName(connectionId, region, owner);
         await s3.send(new CreateBucketCommand({ Bucket: bucket, ...(region === 'us-east-1' ? {} : { CreateBucketConfiguration: { LocationConstraint: region as BucketLocationConstraint } }) }), options).catch((error: unknown) => {
@@ -395,7 +395,7 @@ function receivingSetUp(clients: SesClients, connectionId: string, domain: strin
         const ours = { Bucket: bucket, ExpectedBucketOwner: owner };
         await s3.send(new PutPublicAccessBlockCommand({ ...ours, PublicAccessBlockConfiguration: CLOSED }), options);
         await s3.send(new PutBucketLifecycleConfigurationCommand({ ...ours, LifecycleConfiguration: { Rules: [{ ID: 'inlet-expire', Status: 'Enabled', Filter: { Prefix: '' }, Expiration: { Days: EXPIRE_DAYS } }] } }), options);
-        await putBucketPolicy(clients, bucket, owner, partition, arns({ partition, accountId: owner }), options);
+        await s3.send(new PutBucketPolicyCommand({ ...ours, Policy: JSON.stringify(bucketPolicy(`arn:${partition}:s3:::${bucket}/*`, condition({ partition, accountId: owner }))) }), options);
 
         if (!target.there) {
           if (await created(ses.send(new CreateReceiptRuleSetCommand({ RuleSetName: target.name }), options))) note({ kind: 'SES receipt rule set', name: target.name });
@@ -439,44 +439,47 @@ function receivingSetUp(clients: SesClients, connectionId: string, domain: strin
 
 // --- Ending it for a domain -----------------------------------------------------------------------------
 
-function receivingTearDown(clients: SesClients, connectionId: string, own: Own | null, domain: string, others: string[]): ReceivingTearDown {
+function receivingTearDown({ rules: ses }: SesClients, connectionId: string, domain: string): ReceivingTearDown {
   const rule = { kind: 'SES receipt rule', name: ruleName(connectionId, domain) };
   return {
     preview: async () => ({ resources: [rule] }),
-    /** The rule alone: a set is never deleted nor put out, and mail may wait in the queue and the bucket. */
+    /**
+     * The rule alone, in the active set and in Inlet's own, which somebody may activate again. A set is never deleted nor put out,
+     * mail may wait in the queue and the bucket, and a policy that names a rule that is gone does no harm: the next set-up writes it.
+     */
     run: async (abortSignal) => {
-      const { rules: ses, region } = clients;
       const options = { abortSignal };
-      try {
-        const active = await ses.send(new DescribeActiveReceiptRuleSetCommand({}), options).catch((error: unknown) => {
+      /** Null when the credential may not. */
+      const allowed = <T>(work: Promise<T>): Promise<T | null> =>
+        work.catch((error: unknown) => {
           if (isDenied(awsError(error))) return null;
           throw error;
         });
-        if (!active) return { resources: [], left: [rule] };
-        const set = active.Metadata?.Name;
-        const isThere = active.Rules?.some(({ Name }) => Name === rule.name) === true;
-        /** Null when the credential may not. */
-        const remove = async (RuleSetName: string): Promise<boolean | null> => {
-          try {
-            await ses.send(new DeleteReceiptRuleCommand({ RuleSetName, RuleName: rule.name }), options);
-            return true;
-          } catch (error) {
-            const aws = awsError(error);
-            if (isDenied(aws)) return null;
-            if (isMissing(aws)) return false;
-            throw error;
-          }
+      /** False when there is no such set. */
+      const orMissing = <T>(work: Promise<T>): Promise<T | false> =>
+        work.catch((error: unknown) => {
+          if (isMissing(awsError(error))) return false;
+          throw error;
+        });
+      const holds = ({ Rules }: { Rules?: ReceiptRule[] | undefined }) => Rules?.some(({ Name }) => Name === rule.name) === true;
+      try {
+        const left: { kind: string; name: string }[] = [];
+        let deleted = false;
+        /** `there` null: not known. Deleting a rule that is not there is no error. */
+        const remove = async (set: string, there: boolean | null) => {
+          if (there === false) return;
+          if ((await allowed(orMissing(ses.send(new DeleteReceiptRuleCommand({ RuleSetName: set, RuleName: rule.name }), options)))) !== null) deleted ||= there === true;
+          else left.push({ kind: 'SES receipt rule set', name: set }, there ? rule : { ...rule, kind: `${rule.kind}, if that set is there and holds it` });
         };
-        if (set && isThere && (await remove(set)) === null) return { resources: [], left: [{ kind: 'SES receipt rule set', name: set }, rule] };
-        // Not active, it brings no mail. It would again with the set, if somebody activated it: without the right, that is all there is to fear.
-        if (set !== RULE_SET) await remove(RULE_SET);
-        // With no other domain nothing writes any more, and a policy must name something: it goes on naming a rule that is gone.
-        if (own && others.length > 0) {
-          const arns = [...new Set(others)].sort().map((one) => ruleArn({ partition: 'aws', region, accountId: own.accountId }, set ?? RULE_SET, ruleName(connectionId, one)));
-          await setTopicPolicy(clients, own.topicArn, own.accountId, arns, options);
-          await putBucketPolicy(clients, own.bucket, own.accountId, 'aws', arns, options);
+        const active = await allowed(ses.send(new DescribeActiveReceiptRuleSetCommand({}), options));
+        const set = active?.Metadata?.Name;
+        if (!active) left.push({ ...rule, kind: `${rule.kind}, if the set that is active holds it` });
+        else if (set) await remove(set, holds(active));
+        if (set !== RULE_SET) {
+          const own = await allowed(orMissing(ses.send(new DescribeReceiptRuleSetCommand({ RuleSetName: RULE_SET }), options)));
+          await remove(RULE_SET, own && holds(own));
         }
-        return { resources: isThere ? [rule] : [], left: [] };
+        return { resources: deleted ? [rule] : [], left };
       } catch (error) {
         return refusal(error);
       }
