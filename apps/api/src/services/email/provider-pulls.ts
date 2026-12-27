@@ -3,8 +3,8 @@ import type { AppContext } from '../../context.js';
 import { emailConnections, emailDatabases, type EmailConnectionRow } from '../../db/schema.js';
 import { isHeld, releasedSql } from './hold.js';
 import { callSignal, capabilitiesOf, clientOf, errorName, openClients } from './provider-clients.js';
-import { storeNotices } from './inbound/mail.js';
-import { receivingProblem, receivingRecovered } from './notices.js';
+import { openReceivingProblem, storeNotices } from './inbound/mail.js';
+import { receivingRecovered } from './notices.js';
 import { storeEvents } from './provider-events.js';
 import { adapters } from './providers/registry.js';
 
@@ -201,11 +201,7 @@ export class MailPulls {
     const since = this.failingSince.get(connection.id) ?? now;
     this.failingSince.set(connection.id, since);
     if (now - since < TOLD_AFTER_MS) return;
-    await this.ctx.db.transaction(async (tx) => {
-      // One deleted meanwhile has no incident any more.
-      const [there] = await tx.select({ id: emailConnections.id }).from(emailConnections).where(eq(emailConnections.id, connection.id)).for('key share');
-      if (there) await receivingProblem(tx, connection, 'reading', { code: 'mail_unreadable', message: `The provider has not told Inlet of received mail for ten minutes (${errorName(error)}). Check the connection. What arrives meanwhile waits there.` });
-    });
+    await openReceivingProblem(this.ctx, connection.id, 'reading', { code: 'mail_unreadable', message: `The provider has not told Inlet of received mail for ten minutes (${errorName(error)}). Check the connection. What arrives meanwhile waits there.` });
   }
 
   /** Everything told now. For tests. */

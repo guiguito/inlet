@@ -151,8 +151,8 @@ export const receivingDomainProblem = (tx: Db, domain: ReceivingNamed, about: 'r
   opened(tx, receivingCondition(domain, about), { domain: domain.name, about, code: reason.code, message: reason.message });
 export const receivingDomainRecovered = (tx: Db, domain: ReceivingNamed, about: 'record' | 'provider'): Promise<boolean> => closed(tx, receivingCondition(domain, about));
 
-/** `email_connection_problem` too (SU-053, SU-054). `reading`: the provider does not tell of the mail a connection received. `lost`: some of it was given up. Neither hides the other. */
-type ReceivingTrouble = 'reading' | 'lost';
+/** `email_connection_problem` too (SU-053, SU-054). `reading`: the provider does not tell of the mail a connection received. `hanging`: it tells of it, and never gives it. `lost`: some of it was given up, or could not be written down. None hides another. */
+export type ReceivingTrouble = 'reading' | 'hanging' | 'lost';
 export const receivingSubject = (connectionId: string, about: ReceivingTrouble): string => `${connectionId} ${about}`;
 export const receivingProblem = (tx: Db, connection: { id: string; emailDatabaseId: string; name: string }, about: ReceivingTrouble, reason: { code: string; message: string }): Promise<boolean> =>
   opened(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: receivingSubject(connection.id, about) }, { connection: connection.name, about, code: reason.code, message: reason.message });

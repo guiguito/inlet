@@ -10,7 +10,7 @@ import { emailConnections, emailInboundMail, emailIncidents, emailReceivingDomai
 import { enqueuePurge } from '../../purge.js';
 import { lockEmailDatabase } from '../databases.js';
 import { releasedSql } from '../hold.js';
-import { receivingProblem, receivingRecovered, receivingSubject } from '../notices.js';
+import { receivingProblem, receivingRecovered, receivingSubject, type ReceivingTrouble } from '../notices.js';
 import { capabilitiesOf, clientOf, errorName } from '../provider-clients.js';
 import { ReceivingFailure, verified, type ReceivedEvent, type ReceivedNotice, type Verdicts } from '../providers/contract.js';
 import { readMail, UnreadableMail, type ReadMail } from './read.js';
@@ -259,6 +259,10 @@ async function again(ctx: AppContext, connectionId: string, leases: readonly Lea
 
 /** How often each provider reached its limit in a row, by connection. In memory: after a start it begins again with short waits. */
 const hangs = new Map<string, number>();
+/** By the doubled waits, a little over two hours. */
+const HANGS_TOLD = 13;
+/** As a start does. For tests. */
+export const forgetHangs = (): void => hangs.clear();
 
 /**
  * A provider reached its limit: all of its messages that are due wait, in one statement, or the others would wait for a limit of each. It is no try of
@@ -268,6 +272,14 @@ async function stalled(ctx: AppContext, connectionId: string, of: SQL): Promise<
   const inARow = (hangs.get(connectionId) ?? 0) + 1;
   hangs.set(connectionId, inARow);
   await ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now() + ${waitAfter(sql`${inARow}::int`)} where connection_id = ${connectionId} and ${of} and next_attempt_at <= now()`);
+  // Its mail is tried less often than once an hour each, so none may be given up for days. Asked again at each one, since the incident outlives the count.
+  if (inARow >= HANGS_TOLD) await openReceivingProblem(ctx, connectionId, 'hanging', { code: 'mail_hanging', message: `The provider tells of mail and does not hand it over: ${inARow} requests in a row had no answer in time. Look at its status and at the connection. The mail waits there, and Inlet goes on asking.` });
+}
+
+/** Whatever it said, it hangs no more. The incident may be of before a restart, so it is asked for each time. */
+async function answered(ctx: AppContext, connection: Pick<EmailConnectionRow, 'id' | 'emailDatabaseId'>): Promise<void> {
+  hangs.delete(connection.id);
+  await ctx.db.transaction((tx) => receivingRecovered(tx, connection, 'hanging'));
 }
 
 /** No longer than its limit, nor than the process, also where `work` does not listen to its signal. */
@@ -360,10 +372,10 @@ function receiveOf(ctx: AppContext, connection: EmailConnectionRow) {
 async function fetchOriginal(ctx: AppContext, connection: EmailConnectionRow, rows: readonly Row[], stopping?: AbortSignal): Promise<Buffer> {
   const receive = receiveOf(ctx, connection);
   const { original, verdicts } = await within(mailTimings.limitMs, stopping, 'The provider', (signal) => receive.fetch(noticeOf(rows[0]!), signal)).catch(async (error: unknown) => {
-    if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state = 'stored'`);
+    if (!stopping?.aborted) await (error instanceof TooLate ? stalled(ctx, connection.id, sql`state = 'stored'`) : answered(ctx, connection));
     throw isOfAdapter(error) ? new NotFetched(error.message) : error;
   });
-  hangs.delete(connection.id);
+  await answered(ctx, connection);
   const [now] = await ctx.db.select({ key: emailInboundMail.storageKey, state: emailInboundMail.state }).from(emailInboundMail).where(eq(emailInboundMail.id, rows[0]!.id));
   // Erased, or the email database deleted, while it came; or another worker has stored it.
   if (!now?.key || now.state !== 'stored') return original;
@@ -392,7 +404,7 @@ const storedOriginal = (ctx: AppContext, { storageKey }: Row, stopping?: AbortSi
 
 async function handOver(ctx: AppContext, connection: EmailConnectionRow | undefined, row: Row, original: Buffer, read: ReadMail | null): Promise<void> {
   const { id, emailDatabaseId, recipient, receivedAt, storageKey, verdicts } = row;
-  const { outcome, databaseId = null } = await consumerOf(row).take(ctx, {
+  const { outcome, databaseId = null } = await consumerNamed(row.consumer).take(ctx, {
     id, emailDatabaseId, recipient, receivedAt, original, read, storageKey: storageKey!, verdicts: verdicts!, returnPath: noticeOf(row).returnPath,
     // Without its connection nobody knows any more what its verdicts say.
     verified: connection !== undefined && read !== null && verified(verdicts!, capabilitiesOf(connection), read),
@@ -400,8 +412,8 @@ async function handOver(ctx: AppContext, connection: EmailConnectionRow | undefi
   await ctx.db.update(emailInboundMail).set({ state: 'done', outcome: outcome.slice(0, 100), consumerDatabaseId: databaseId, attempts: 0, problem: null }).where(and(eq(emailInboundMail.id, id), eq(emailInboundMail.state, 'fetched')));
 }
 
-function consumerOf({ consumer }: Row): MailConsumer {
-  const found = consumers.get(consumer ?? '');
+function consumerNamed(name: string | null): MailConsumer {
+  const found = consumers.get(name ?? '');
   if (!found) throw new Error('What takes this mail is not part of this server.');
   return found;
 }
@@ -418,11 +430,12 @@ async function giveUp(ctx: AppContext, rows: readonly Row[], reason: LostReason)
       return held !== null;
     });
     if (!waits) continue;
-    if (row.consumer !== null) await consumerOf(row).lost(ctx, mail, reason);
-    else {
-      // All of them are told, and when one could not write it, it may be the one it is for: it is not ended, and they are told again.
-      const told = await Promise.allSettled([...consumers.values()].map(async (consumer) => consumer.lost(ctx, mail, reason)));
-      for (const one of told) if (one.status === 'rejected') throw one.reason;
+    // Where nobody claimed it, all of them are told. When one could not write it, it may be the one it is for: it is not ended, and they are told again.
+    const told = await Promise.allSettled((row.consumer === null ? [...consumers.keys()] : [row.consumer]).map(async (name) => consumerNamed(name).lost(ctx, mail, reason)));
+    for (const one of told) {
+      if (one.status === 'fulfilled') continue;
+      await openReceivingProblem(ctx, row.connectionId, 'lost', { code: 'mail_lost', message: `A message is given up, and that could not be written in a conversation yet. ${reason.message}` });
+      throw one.reason;
     }
     // One that had nothing to write did not end it.
     await ctx.db.transaction((tx) => endLost(tx, mail));
@@ -478,16 +491,30 @@ async function forget(ctx: AppContext, message: Message, connection: EmailConnec
   if (connection && !given && !tired(first)) {
     const receive = receiveOf(ctx, connection);
     await within(FORGET_LIMIT_MS, stopping, 'The provider', (signal) => receive.forget(noticeOf(first), signal)).catch(async (error: unknown) => {
-      if (error instanceof ReceivingFailure && error.reason === 'gone') return;
-      if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state in ('done', 'failed') and forgotten_at is null`);
-      throw error;
+      if (error instanceof TooLate) {
+        if (!stopping?.aborted) await stalled(ctx, connection.id, sql`state in ('done', 'failed') and forgotten_at is null`);
+        throw error;
+      }
+      if (!(error instanceof ReceivingFailure && error.reason === 'gone')) {
+        await answered(ctx, connection);
+        throw error;
+      }
     });
+    await answered(ctx, connection);
   } else if (connection && !given) ctx.log.warn({ connectionId: connection.id }, 'the copy of a message that Inlet has could not be deleted at a mail provider, and stays there');
   // The notice says who wrote for as long as the original is here, so that an erasure finds both.
   await ctx.db.update(emailInboundMail).set({ forgottenAt: new Date(), notice: sql`case when ${emailInboundMail.storageKey} is null then null else ${emailInboundMail.notice} end` }).where(inArray(emailInboundMail.id, idsOf(left)));
 }
 
 // --- The incident of a connection ---------------------------------------------------------------------
+
+/** Not for a connection that was deleted meanwhile: nobody would close it. */
+export async function openReceivingProblem(ctx: AppContext, connectionId: string, about: ReceivingTrouble, reason: { code: string; message: string }): Promise<void> {
+  await ctx.db.transaction(async (tx) => {
+    const [connection] = await tx.select({ id: emailConnections.id, emailDatabaseId: emailConnections.emailDatabaseId, name: emailConnections.name }).from(emailConnections).where(eq(emailConnections.id, connectionId)).for('key share');
+    if (connection) await receivingProblem(tx, connection, about, reason);
+  });
+}
 
 /** Lost mail is over once another message was had, and after a day at the soonest, so that somebody sees it. */
 async function endLostProblem(tx: Db, connection: Pick<EmailConnectionRow, 'id' | 'emailDatabaseId'>): Promise<void> {

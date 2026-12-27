@@ -8,7 +8,7 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../../src/context.js';
 import { emailConnections, emailInboundMail, emailIncidents, emailReceivingDomains } from '../../src/db/schema.js';
-import { mailTimings, registerConsumer, storeNotices, takeMail } from '../../src/services/email/inbound/mail.js';
+import { forgetHangs, mailTimings, registerConsumer, storeNotices, takeMail } from '../../src/services/email/inbound/mail.js';
 import { receiveEvents, storeEvents } from '../../src/services/email/provider-events.js';
 import { MailPulls } from '../../src/services/email/provider-pulls.js';
 import { ReceivingFailure } from '../../src/services/email/providers/contract.js';
@@ -507,6 +507,81 @@ describe('the ledger of what arrived', () => {
     expect(Math.min(...(await waits()))).toBeLessThanOrEqual(2);
   });
 
+  describe('a provider that hangs for good', () => {
+    /** The real schedule: the clock goes to the next message that is due, until `hours` have passed or `until` holds. Answers how many hours that was. */
+    const pass = async (hours: number, until: () => Promise<boolean> = async () => false): Promise<number> => {
+      let seconds = 0;
+      while (seconds < hours * 3_600) {
+        await takeMail(h.ctx);
+        if (await until()) break;
+        const { rows: [next] } = await h.ctx.db.execute<{ wait: number | null }>(sql`select greatest(extract(epoch from min(next_attempt_at) - now()), 0)::float8 as wait from email_inbound_mail where state in ('stored', 'fetched')`);
+        if (next!.wait === null) break;
+        // The limit takes a minute of the real schedule.
+        const step = next!.wait + 60;
+        seconds += step;
+        await h.ctx.db.execute(sql`update email_inbound_mail set created_at = created_at - make_interval(secs => ${step}), next_attempt_at = next_attempt_at - make_interval(secs => ${step})`);
+      }
+      return seconds / 3_600;
+    };
+    const hanging = async () => (await incidents()).filter(({ figures, closedAt }) => figures.about === 'hanging' && closedAt === null);
+    const isTold = async () => (await hanging()).length > 0;
+    beforeEach(async () => {
+      mailTimings.limitMs = 15;
+      room.before = (call, signal) => (call.startsWith('fetch') ? hangs(signal) : undefined);
+      await storeNotices(h.ctx, connection, Array.from({ length: 20 }, (_, n) => room.arrives(`m${n}`, [HELLO])));
+    });
+
+    it('is told to the team after some two hours, gives nothing up for a day, and is over at the first answer', async () => {
+      const after = await pass(72, isTold);
+      expect(after).toBeGreaterThan(1);
+      expect(after).toBeLessThan(3);
+      expect(await hanging()).toMatchObject([{ subject: `${connectionId} hanging`, figures: { connection: 'Fake account', code: 'mail_hanging' } }]);
+      await pass(23 - after);
+      expect(support.lost).toEqual([]);
+      expect(await incidents()).toHaveLength(1);
+      // The queue answers all the while, which is another matter.
+      await read();
+      expect(await isTold()).toBe(true);
+      room.before = () => undefined;
+      await pass(2);
+      expect(await entries()).toHaveLength(20);
+      expect(await incidents()).toMatchObject([{ closedAt: expect.any(Date) }]);
+    }, 60_000);
+
+    it('is told also after a restart, and is over after one', async () => {
+      await pass(1);
+      expect(await isTold()).toBe(false);
+      forgetHangs();
+      expect(await pass(72, isTold)).toBeLessThan(4);
+      forgetHangs();
+      room.before = () => undefined;
+      await pass(2);
+      expect(await isTold()).toBe(false);
+      expect(support.lost).toEqual([]);
+    }, 60_000);
+
+    it('hangs no more once it answers anything', async () => {
+      await pass(1);
+      // A refusal is an answer: the waits of the others begin again.
+      room.before = (call) => { if (call.startsWith('fetch')) throw new Error('Not now.'); };
+      await now();
+      await takeMail(h.ctx);
+      room.before = (call, signal) => (call.startsWith('fetch') ? hangs(signal) : undefined);
+      await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 0, next_attempt_at = now()`);
+      await takeMail(h.ctx);
+      expect(Math.max(...(await rows()).map(({ nextAttemptAt }) => nextAttemptAt.getTime() - Date.now()))).toBeLessThan(3_000);
+      // So is the deletion of a copy.
+      await pass(1);
+      await h.ctx.db.execute(sql`update email_inbound_mail set state = 'done', next_attempt_at = now() where provider_message_id = 'm0'`);
+      await h.ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now() + interval '1 hour' where provider_message_id <> 'm0'`);
+      await takeMail(h.ctx);
+      expect(room.calls).toContain('forget m0');
+      await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 0, next_attempt_at = now() where state = 'stored'`);
+      await takeMail(h.ctx);
+      expect(Math.max(...(await rows()).filter(({ state }) => state === 'stored').map(({ nextAttemptAt }) => nextAttemptAt.getTime() - Date.now()))).toBeLessThan(3_000);
+    }, 60_000);
+  });
+
   it('a backlog of more than a day loses nothing to a provider that hangs now and then', async () => {
     const other = await connectFake(h.ctx, id, { domain: 'two.example.com', streams: [], capabilities: CAPABILITIES });
     await receivingDomain(h.ctx, id, other.connectionId, 'two.example.com');
@@ -543,7 +618,9 @@ describe('the ledger of what arrived', () => {
     await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20`);
     await old(25);
     await takeMail(h.ctx);
-    expect([await states(), await entries(), await incidents()]).toEqual([['hello stored', 'sales stored'], [], []]);
+    expect([await states(), await entries()]).toEqual([['hello stored', 'sales stored'], []]);
+    // The team is told, though the entry could not be written.
+    expect(await incidents()).toMatchObject([{ closedAt: null, figures: { about: 'lost', code: 'mail_lost' } }]);
     expect(asked).toEqual(['other', 'other']);
     // The one is told when that works, and the other is had after all when both do.
     support.consumer.lost = lost;
