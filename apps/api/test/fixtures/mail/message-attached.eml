@@ -1,0 +1,41 @@
+From: Ana Example <ana@example.org>
+To: help@support.example.com
+Cc: "Bob, of the shop" <Bob@Example.net>, team: carol@example.net;
+Subject: What they sent me
+Message-ID: <attached@example.org>
+In-Reply-To: <third@example.com>
+References: <first@example.com> <second@example.com>
+ <third@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset=utf-8
+
+See the attached message.
+--part
+Content-Type: message/rfc822
+Content-Disposition: inline
+
+From: Dora Example <dora@example.net>
+Subject: The first one
+Content-Type: multipart/mixed; boundary="inner"
+
+--inner
+Content-Type: text/plain
+
+The inner text.
+--inner
+Content-Type: image/png
+Content-Disposition: attachment; filename="inner.png"
+
+not a picture
+--inner--
+--part
+Content-Type: image/png; name="logo.png"
+Content-Disposition: inline
+Content-ID: <logo@example.org>
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--part--

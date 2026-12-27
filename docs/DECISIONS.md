@@ -8886,6 +8886,17 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **`0002` takes 5 to 11 s with 200,000 conversations**, twelve times on a busy machine, nearly all of it the `UPDATE` of the participants.
 
 
+### 38.33 Stage C: reading a message (SU-055, SU-059, SU-060, SU-062)
+
+- **`postal-mime` stays.** It reads ISO-8859-1, ISO-2022-JP, Shift_JIS and GB18030, in the body, the subject and a file name, and knows more names of charsets than the platform. It has no fault with Windows-1252 either: Node.js 22 has one, and reads it as ISO-8859-1, so that "€", "…" and the quotation marks come out as control characters. `read.ts` puts them right. Node.js also reads the characters that Hong Kong added to Big5 as private ones: they are shown as unreadable (�).
+- **A guess is not an answer.** The parser reads a charset it does not know, or that is not named, as UTF-8 or else as Windows-1252, and does not say so. Here a text part that is neither UTF-8 nor of a known charset makes the message unreadable (`UnreadableMail`), as the import of contacts refuses such a file; so does a text of which more than a tenth did not decode. A single bad byte shows as �, and so does what cannot be read of a subject, a name or a file name: none of these takes the message away. *Rejected*: a guess from how often letters appear, which cannot tell Windows-1250 from 1252. The cost is an old French or German message that names no charset: it is to be downloaded.
+- **Which charset a part names is read from the parser's own tree (`root`)**, which its types leave out. Whether it knows the name is asked with its public `decodeWords`. A test fails if a later version answers otherwise.
+- **Limits, before and after the parser**: 40 MB, 2,000,000 lines, 10,000 parts, 256 levels, 2 MB of headers, 10 MB of text and HTML together. Without those on lines and text, a message of 40 MB held the process for four seconds and took 1.9 GB. Within them the slowest that was tried took 0.6 s.
+- **`From :` with a space counts as a sender**, and so does a group: the parser and the provider may read them differently, and a verdict would then be of somebody else.
+- **Every header that begins with `List-` makes a message one of a list**: it only prevents an acknowledgement (SU-062).
+- **Folding asks for proof at the end of the text.** `>` lines are folded only when nothing stands below them but a signature, and none stands further up. The headers Outlook writes are found by a sender, a date and a subject together. What is announced as forwarded is not folded, since it is what the person writes about, nor is a message that would be folded whole. "-- " begins a signature of 15 lines at most, and "Sent from my iPhone" one only as the last line. *Known gap*: an answer written between the lines of an Outlook quote has no mark in the text, and is folded with it.
+- **A message in HTML alone is converted by the parser's own converter**, whose time grows with the length alone, with `>` put before what a `<blockquote>` holds, so that both kinds are folded alike.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds
