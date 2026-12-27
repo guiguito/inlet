@@ -4,6 +4,7 @@ import { checkDueConnections } from './connections.js';
 import { startDelivery } from './delivery.js';
 import { checkDueDomains } from './domains.js';
 import { checkDueReceivingDomains } from './inbound/domains.js';
+import { takeMail } from './inbound/mail.js';
 import { closeHeldNotices } from './automatic.js';
 import { forgetOldKeys } from './idempotency.js';
 import { checkDueLinkDomains } from './link-domain.js';
@@ -15,7 +16,7 @@ import { refreshProductGoals } from './product-goals.js';
 import { EventStoreCopy } from './event-store.js';
 import { ensureEventPartitions } from './partitions.js';
 import { forgetOldEvents, processEvents } from './provider-events.js';
-import { EventPulls } from './provider-pulls.js';
+import { EventPulls, MailPulls } from './provider-pulls.js';
 import { readDueSuppressions } from './provider-suppressions.js';
 import { runEmailRemovals } from './removals.js';
 import { watchTransactional } from './reputation.js';
@@ -86,10 +87,11 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
     running.set(pass.name, run);
   };
   const pulls = new EventPulls(ctx);
+  const mail = new MailPulls(ctx);
   const copy = new EventStoreCopy(ctx);
   const analytics = new AnalyticsCopy(ctx);
   const sendings = startSendings(ctx);
-  const every: Pass[] = [...passes, { name: 'issues and campaigns', intervalMs: 1_000, run: () => sendings.tick() }, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }, { name: ANALYTICS, intervalMs: 2_000, run: (_, over) => analytics.tick(over) }];
+  const every: Pass[] = [...passes, { name: 'issues and campaigns', intervalMs: 1_000, run: () => sendings.tick() }, { name: 'events to pull', intervalMs: 1_000, run: () => pulls.tick() }, { name: 'mail to ask for', intervalMs: 1_000, run: () => mail.tick() }, { name: 'mail that arrived', intervalMs: 1_000, run: (_, over) => takeMail(ctx, over, mail.stopping) }, { name: COPY, intervalMs: 2_000, run: (_, over) => copy.tick(over) }, { name: ANALYTICS, intervalMs: 2_000, run: (_, over) => analytics.tick(over) }];
   const timers = every.map((pass) => {
     tick(pass);
     const timer = setInterval(() => tick(pass), pass.intervalMs);
@@ -105,7 +107,7 @@ export function startEmailWorker(ctx: AppContext): () => Promise<void> {
     const sendingsAtRest = sendings.stop();
     // The queue first: what it was sending is answered and written before the rest ends.
     await stopDelivery();
-    await Promise.all([sendingsAtRest, pulls.stop(), stopWebhooks()]);
+    await Promise.all([sendingsAtRest, pulls.stop(), mail.stop(), stopWebhooks()]);
     const copying = [running.get(COPY), running.get(ANALYTICS)];
     await Promise.all([...running.values()].filter((run) => !copying.includes(run)));
     // After the last request was answered (EM-254).

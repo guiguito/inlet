@@ -1440,11 +1440,11 @@ export const emailInboundMail = pgTable(
     providerMessageId: text('provider_message_id').notNull(),
     /** Normalised. Of the envelope. It may be a reply address, in clear while the row is kept: no answer, export or log shows it (SU-067). */
     recipient: text('recipient').notNull(),
-    /** What the provider told, but for what is in columns of its own: names the sender. Null once it is dealt with and the provider's copy is gone. */
+    /** What the provider told, but for what is in columns of its own: names the sender. Null once the provider's copy is gone and there is no original here: an erasure finds what a person wrote by it. */
     notice: jsonb('notice').$type<Omit<ReceivedNotice, 'providerMessageId' | 'recipients' | 'receivedAt'>>(),
     /** The provider's, with the original. Null before. */
     verdicts: jsonb('verdicts').$type<Verdicts>(),
-    /** Of the original in Inlet's storage, one for all the rows of a message: it is purged with the last row that names it. Null before it is fetched, and once it is deleted. */
+    /** Of the original in Inlet's storage, one for all the rows of a message: it is purged with the last row that names it. Written before the upload, so in state `stored` it may not be there yet. Null before, and once it is deleted. */
     storageKey: text('storage_key'),
     /** Of the original. */
     bytes: integer('bytes'),

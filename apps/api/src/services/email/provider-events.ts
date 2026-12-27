@@ -9,9 +9,10 @@ import { ApiError, apiError } from '../../lib/errors.js';
 import { refusedForAuthentication } from './connection-state.js';
 import { contactTransaction, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
+import { storeNotices } from './inbound/mail.js';
 import { eventsBack } from './notices.js';
 import { capabilitiesOf, clientOf, errorName } from './provider-clients.js';
-import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent, type ReceivedNotice } from './providers/contract.js';
+import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent } from './providers/contract.js';
 import { withoutLinkTokens } from './public-tokens.js';
 import { addsOutcome, afterEvent, eventTime, holdRecipients, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
 import { leaveByLink } from './subscriptions.js';
@@ -47,18 +48,11 @@ export async function storeEvents(ctx: AppContext, connection: Pick<EmailConnect
       await tx.update(emailConnections).set({ lastEventAt: new Date() }).where(eq(emailConnections.id, connection.id));
       await eventsBack(tx, connection);
     }
+    // EM-247: mail for no receiving domain of this connection. Nothing else would show that it came.
+    const foreign = stored.filter(({ eventId }) => events.some((event) => event.notice === null && event.eventId.slice(0, 500) === eventId)).length;
+    if (foreign > 0) await tx.update(emailConnections).set({ eventsUnmatched: sql`${emailConnections.eventsUnmatched} + ${foreign}` }).where(eq(emailConnections.id, connection.id));
     return stored.length;
   });
-}
-
-/**
- * SU-054: what a post tells of mail that arrived, stored before it is answered. Answers how many are new.
- *
- * The ledger that keeps them, and the receiving domains without which no adapter gives a notice, come with Tasks 4 and 5 of stage C.
- * Until then one is refused, so that the provider posts it again, rather than answered and lost.
- */
-async function storeNotices(_ctx: AppContext, _connection: EmailConnectionRow, _notices: readonly ReceivedNotice[]): Promise<number> {
-  throw new Error('Nothing keeps received mail yet.');
 }
 
 const refusals = new BucketedCounters(5_000, 13, 10_000);
@@ -80,7 +74,8 @@ export async function receiveEvents(ctx: AppContext, connectionId: string, reque
   }
   if (events) {
     const notices = events.flatMap(({ notice }) => notice ?? []);
-    const told = notices.length === 0 ? 0 : await storeNotices(ctx, connection, notices);
+    // SU-054: committed before the provider is answered.
+    const told = await storeNotices(ctx, connection, notices);
     return told + (await storeEvents(ctx, connection, events.filter(({ notice }) => !notice)));
   }
   const wait = ctx.env.INLET_DISABLE_RATE_LIMITS ? 0 : refusals.waitMs(connectionId, 1, ctx.env.limits.emailPublicFailuresPerMinute, Date.now());

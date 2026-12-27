@@ -11,6 +11,7 @@ import { removeContact } from './contacts.js';
 import { afterCommit, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { forgetInEventStore } from './event-store.js';
+import { eraseMail, mailWrittenBy } from './inbound/mail.js';
 import { readCsv, readUtf8 } from './import-csv.js';
 import { firstFree } from './issue-pages.js';
 import { forgetContentVersions } from './outgoing.js';
@@ -32,7 +33,7 @@ import { deliveriesAbout } from './webhook-events.js';
  */
 
 export type EmailErasureSubject = { kind: 'user'; id: string } | { kind: 'address'; address: NormalizedAddress };
-export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number; /** EM-631. */ customEvents: number };
+export type EmailErasureCounts = { contacts: number; messages: number; suppressions: number; webhookDeliveries: number; importFiles: number; /** EM-631. */ customEvents: number; /** Messages they wrote, waiting or with their original here (SU-054). */ receivedMail: number };
 
 type Person = {
   contacts: EmailContactRow[];
@@ -100,6 +101,12 @@ function addressPattern(keys: readonly string[], inFilename = false): string {
 export const namesSql = (text: SQL, keys: readonly string[], inFilename = false): SQL =>
   sql`case when lower(${text}) like any(${texts(keys.flatMap(formsOf).map((form) => `%${form.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`))}) then ${text} ~* ${addressPattern(keys, inFilename)} else false end`;
 
+/** What they wrote to a receiving domain (EM-247): the notices that name them, by their `From` or their return path. */
+const mailOf = (db: Db, databaseId: string, person: Person) => {
+  const keys = [...person.keys, ...person.formerKeys];
+  return keys.length === 0 ? { ids: [], messages: 0 } : mailWrittenBy(db, keys, sql`email_database_id = ${databaseId} and ${namesSql(sql`notice::text`, keys)}`);
+};
+
 // --- Imported files -------------------------------------------------------------------
 
 /** Those whose file names the person. ponytail: each file is read whole, a second for some hundred thousand lines, and they go after seven days. */
@@ -148,14 +155,14 @@ async function fileNames(ctx: AppContext, database: EmailDatabaseRow, person: Pe
 
 export async function previewEmailErasure(ctx: AppContext, database: EmailDatabaseRow, subject: EmailErasureSubject): Promise<{ counts: EmailErasureCounts; userIds: string[]; /** Of the contacts that go, by their keys. */ addresses: string[]; note: string | null }> {
   const person = await findPerson(ctx.db, database, subject);
-  const { rows } = await ctx.db.execute<Omit<EmailErasureCounts, 'contacts' | 'importFiles'>>(sql`select
+  const { rows } = await ctx.db.execute<Omit<EmailErasureCounts, 'contacts' | 'importFiles' | 'receivedMail'>>(sql`select
     (select count(*) from email_messages where ${messagesOf(database.id, person)})::int as messages,
     (select count(*) from email_suppressions where ${suppressionsOf(database.id, person)})::int as suppressions,
     (select count(*) from email_webhook_deliveries where ${deliveriesOf(database.id, person)})::int as "webhookDeliveries",
     (select count(*) from email_custom_events where contact_id = any(${texts(contactIds(person))}))::int as "customEvents"`);
   const moved = subject.kind === 'address' && person.contacts.length > 0 && !person.contacts.some(({ addressNormalized }) => addressNormalized === subject.address.key);
   return {
-    counts: { contacts: person.contacts.length, ...rows[0]!, importFiles: (await filesNaming(ctx, database, person, await filesOf(ctx.db, database.id))).length },
+    counts: { contacts: person.contacts.length, ...rows[0]!, importFiles: (await filesNaming(ctx, database, person, await filesOf(ctx.db, database.id))).length, receivedMail: (await mailOf(ctx.db, database.id, person)).messages },
     userIds: person.contacts.flatMap(({ userId }) => userId ?? []),
     addresses: person.contacts.map(({ addressNormalized }) => addressNormalized),
     note: moved ? `This address belonged to ${person.contacts.length === 1 ? 'a contact who has' : `${person.contacts.length} contacts who have`} another one now. The erasure takes ${person.contacts.length === 1 ? 'that contact' : 'them'} too.` : null,
@@ -235,9 +242,11 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
     delete from email_idempotency_keys k where k.email_database_id = ${databaseId} and (
       exists (select 1 from unnest(${texts([...keys.flatMap(formsOf), ...ids])}) as named (part) where position(lower(named.part) in lower(k.key)) > 0)
       or exists (select 1 from unnest(${texts(person.userIds)}) as named (part) join email_messages m on m.id = k.message_id where m.address_removed and position(named.part in k.key) > 0))`);
+  const mail = await mailOf(tx, databaseId, person);
+  await eraseMail(tx, mail.ids);
   if (keys.length > 0) await forgetInTexts(tx, databaseId, keys);
   if (contacts.length > 0) await recordEmailActivity(tx, { databaseId, kind: 'contact_deleted', principal, details: { contacts: contacts.length, erased: true } });
-  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents };
+  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents, receivedMail: mail.messages };
 }
 
 const GONE = '[erased]';
@@ -349,6 +358,9 @@ async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]
   await forget('email_incidents', 'figures', true);
   for (const column of ['reason', 'pause_reason', 'bulk_pause_reason']) await forget('email_domains', column);
   await forget('email_imports', 'filename', false, true);
+  // Of the mail of others: its subject, and why it could not be had.
+  await forget('email_inbound_mail', 'notice', true);
+  await forget('email_inbound_mail', 'problem');
   await forget('email_segments', 'name');
   await forget('email_segments', 'description');
 

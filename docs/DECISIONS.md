@@ -8947,6 +8947,21 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **A test connection receives for reserved names alone** (RFC 2606 and 6761): it proves nothing, and a domain has one owner in the deployment.
 - **`support_emails.entry_ids` says which replies an email holds.** From `support_deliveries` a batch in doubt would be made again with other bytes, once one of them was sent again or its conversation merged.
 
+### 38.37 Stage C: the ledger of what arrived (EM-232, EM-247, SU-053, SU-054, SU-140)
+
+- **The key of the original is written on the rows before the upload.** Whatever deletes a row then deletes the object, and a second try writes over the first: a stop leaves neither an original nobody knows of nor two of them. *Rejected*: an upload that expires unless it is bound, which leaves a person's mail for a day, or for good when the stop comes after the binding.
+- **The provider's copy goes once no recipient still needs it, and does not wait for the consumer**, who is given the original from Inlet's storage for as long as it takes.
+- **What nobody claims is deleted at the provider an hour later, unread.** SES tells of one message twice when it is for two receiving domains: deleted at the first notice, the second would find nothing.
+- **Given up after 24 hours and twelve tries at least.** By the hours alone, mail that waited while the server was off or an email database was held would have one try. `gone` and `too_large` are final at once; a missing right, a used-up quota and all else are tried for the whole time.
+- **What Inlet never stored is left at the provider when it is given up**, where a person may still find it. SES deletes it after 30 days, as its bucket is set up; Resend by its own rule.
+- **A connection may be deleted while its mail waits: what was not fetched is handed over as lost, at once.** *Rejected*: refusing the deletion, since a connection is often deleted because it no longer answers, and that would keep it for a day for mail it cannot have. Its receiving domains had to go first, which is refused while support uses them.
+- **While an email database is held, nothing of it is fetched, handed over or deleted at the provider**, posts are taken, and no queue is read: the server this backup is of may be running, and has that mail to take.
+- **The notice stays on the row for as long as the original is here**, and not only until it is dealt with: by it an erasure finds what a person wrote without opening 30 days of files. It takes the messages whose `From` or return path is the address, waiting or dealt with, and counts them as `receivedMail`; in the mail of others it only removes the address from the subject. Their rows stay without a name, or a message told of again would come back.
+- **A consumer's error is kept and logged by its name alone.** Its words may hold the recipient, which may be a reply address (SU-067).
+- **Mail that a signed post tells of and that is for no receiving domain** is counted in `eventsUnmatched` as it comes. No receiving domain could count it.
+- **One incident for each connection**: reading that fails for ten minutes, over at the first answer; mail given up, over at the next message fetched once a day has passed, so that somebody sees it.
+- **No setting of the operator is added.** The ceilings on what arrives belong to support, which is what they protect.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

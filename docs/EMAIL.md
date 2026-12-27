@@ -1683,7 +1683,7 @@ Somebody asks you to delete all you have about them. You need an Admin of the pr
 ```bash
 P=https://inlet.example.com/v1/projects/prj_…
 curl -s -X POST "$P/erasures/preview" -H "$AUTH" -H "$JSON" -d '{"kind": "address", "id": "ada@example.com"}'
-# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4}}],
+# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4, "receivedMail": 0}}],
 #  "userIds": ["user-1"], …}
 curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
   -d '{"kind": "address", "id": "ada@example.com", "confirm": "ada@example.com", "databases": ["eml_…"]}'
@@ -1692,7 +1692,7 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 `kind` may be `user`, with a user ID. In the interface it is in the settings of the project, and behind "erase them instead" where a contact is deleted.
 
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
-- **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
+- **What goes.** The contact with its consent records and custom events; the emails they wrote to a receiving domain, waiting or kept; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
   events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, the names, rules and goals of issues and campaigns, `replyTo`, the examples of template values, and labels, whose figures stay under
   a name such as `customer [erased-4f2a81c0]`. The key of a campaign and the web address of an issue that were made of a name with the address become `offer-for-erased`, in `utm_campaign` too: the former address of that page answers 404, wherever it was shared. A campaign under way goes on with the new one. With several servers on one database, the others send and follow the former `utm_campaign` until they are restarted. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
 - **Segments never grow**, nor the audience of a campaign. A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.

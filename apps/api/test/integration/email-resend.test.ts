@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
-import { emailConnections, emailMessages, emailProviderEvents, emailSuppressions } from '../../src/db/schema.js';
+import { emailConnections, emailInboundMail, emailMessages, emailProviderEvents, emailSuppressions } from '../../src/db/schema.js';
 import { deliveryTimings } from '../../src/services/email/delivery-timings.js';
 import { forgetOldEvents } from '../../src/services/email/provider-events.js';
 import { EventPulls } from '../../src/services/email/provider-pulls.js';
@@ -13,6 +13,7 @@ import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, mailOf, proxyPage, receivedEvent, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { deliver, marketingVersion, messagesOf, settleEvents, stageBulk, stateCounts } from '../setup/mail.js';
+import { receivingDomain } from '../setup/mailroom.js';
 
 /** A connection to Resend as a person makes it, through the API, with the queue behind it (EM-290 to EM-296, Email Delivery section 6). */
 
@@ -123,11 +124,14 @@ describe('a Resend connection', () => {
     await settleEvents(h.ctx);
     expect(await h.ctx.db.select().from(emailProviderEvents)).toMatchObject([{ eventId: 'msg_1', payload: null, processedAt: expect.any(Date) }]);
 
-    // Until the ledger is there (Task 5) it is refused, so that Resend posts it again, and is not among the events.
+    // For the ledger, and not among the events.
+    await receivingDomain(h.ctx, id, connectionId, 'in.example.com');
     await h.ctx.db.execute(sql`update email_connections set settings = settings || '{"receivingDomains": ["in.example.com"]}' where id = ${connectionId}`);
-    expect((await post(connectionId, 'msg_2', arrived, secret)).statusCode).toBe(500);
+    expect((await post(connectionId, 'msg_2', arrived, secret)).json()).toEqual({ received: 1 });
+    expect(await h.ctx.db.select().from(emailInboundMail)).toMatchObject([{ providerMessageId: 'em_1', recipient: 'help@in.example.com', state: 'stored' }]);
     expect((await post(connectionId, 'msg_3', receivedEvent(mailOf('em_2', { to: ['cy@client.example'] })), secret)).statusCode).toBe(200);
     expect((await h.ctx.db.select().from(emailProviderEvents)).map(({ eventId }) => eventId).sort()).toEqual(['msg_1', 'msg_3']);
+    expect((await connection(connectionId)).eventsUnmatched).toBe(1);
     // What the set-up stored stays when a person changes a setting.
     expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toMatchObject({ receivingDomains: ['in.example.com'], dailyLimit: 100 });
   });
