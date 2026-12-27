@@ -17,6 +17,9 @@ const RETENTION_SECONDS = 1_209_600;
 const VISIBILITY_SECONDS = 60;
 
 export const resourceName = (connectionId: string): string => `inlet-${connectionId}`;
+/** Of the queue and the topic of mail (EM-289). */
+export const mailName = (connectionId: string): string => `${resourceName(connectionId)}-mail`;
+export const isMailQueue = (name: string): boolean => /^inlet-.+-mail$/.test(name);
 
 /** Only this configuration set, or these receipt rules, of this account, may write to the topic, and only the topic to the queue. */
 const topicPolicy = (topicArn: unknown, accountId: unknown, sourceArn: unknown) => ({
@@ -79,15 +82,20 @@ export async function created(work: Promise<unknown>): Promise<boolean> {
   }
 }
 
+/** `sourceArn` alone may write to the topic. */
+export const setTopicPolicy = ({ sns }: SesClients, topicArn: string, accountId: string, sourceArn: unknown, options: { abortSignal: AbortSignal }) =>
+  sns.send(new SetTopicAttributesCommand({ TopicArn: topicArn, AttributeName: 'Policy', AttributeValue: JSON.stringify(topicPolicy(topicArn, accountId, sourceArn)) }), options);
+
 type Made = (resource: { kind: string; name: string }) => void;
 
 /** Creates the topic and the queue it feeds, or puts their policies and attributes back. `sourceArn` alone may write to the topic. */
-export async function makeQueue({ sns, sqs }: SesClients, name: string, sourceArn: (own: { partition: string; region: string; accountId: string }) => unknown, options: { abortSignal: AbortSignal }, made: Made) {
+export async function makeQueue(clients: SesClients, name: string, sourceArn: (own: { partition: string; region: string; accountId: string }) => unknown, options: { abortSignal: AbortSignal }, made: Made) {
+  const { sns, sqs } = clients;
   const { TopicArn: topicArn = '' } = await sns.send(new CreateTopicCommand({ Name: name }), options);
   made({ kind: 'SNS topic', name });
   const [, partition = '', , region = '', accountId = ''] = topicArn.split(':');
   const queueArn = `arn:${partition}:sqs:${region}:${accountId}:${name}`;
-  await sns.send(new SetTopicAttributesCommand({ TopicArn: topicArn, AttributeName: 'Policy', AttributeValue: JSON.stringify(topicPolicy(topicArn, accountId, sourceArn({ partition, region, accountId }))) }), options);
+  await setTopicPolicy(clients, topicArn, accountId, sourceArn({ partition, region, accountId }), options);
   // The policy with the queue: one changed afterwards takes up to a minute, and SNS does not try a refused message again.
   const Attributes = { Policy: JSON.stringify(queuePolicy(queueArn, topicArn)), MessageRetentionPeriod: String(RETENTION_SECONDS), VisibilityTimeout: String(VISIBILITY_SECONDS), SqsManagedSseEnabled: 'true' };
   const queueUrl = await sqs.send(new CreateQueueCommand({ QueueName: name, Attributes }), options).then(

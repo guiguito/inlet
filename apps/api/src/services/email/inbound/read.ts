@@ -10,8 +10,8 @@ import { normalizeAddress, type NormalizedAddress } from '@inlet/shared/email';
  * verdict (SU-055), and one written in the headers is not read.
  */
 
-/** What Amazon SES delivers at most. */
-export const MAIL_BYTES_MAX = 40 * 1024 * 1024;
+/** What Amazon SES delivers at most, and room for the headers it adds to what it stores. */
+export const MAIL_BYTES_MAX = 40 * 1024 * 1024 + 64 * 1024;
 /** 40 MB of files is half a million lines. The parser takes a time for each, and forty million empty ones took four seconds. */
 const LINES_MAX = 2_000_000;
 /** The text and the HTML together. Images written into the HTML count; what is beyond is nothing to read. */

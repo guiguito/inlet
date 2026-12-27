@@ -8,6 +8,7 @@ import { GetAccountCommand, SESv2Client } from '@aws-sdk/client-sesv2';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../../src/env.js';
 import type { CheckResult, OutgoingMessage, Outcome, ProviderAccount, ProviderClient } from '../../src/services/email/providers/contract.js';
+import { MAIL_BYTES_MAX } from '../../src/services/email/inbound/read.js';
 import { accountOfKey, assumed } from '../../src/services/email/providers/ses-check.js';
 import { clientConfig, NOT_WRITTEN, OnceHandler, REGION as REGION_PATTERN } from '../../src/services/email/providers/ses-clients.js';
 import { domainOf } from '../../src/services/email/providers/ses-domains.js';
@@ -371,7 +372,7 @@ describe('the check (EM-203, EM-284, EM-286)', () => {
 
   it('reads the quota, the rate and what is used of it, and finds the way of the events whole', async () => {
     const result = await check(await open());
-    expect(result).toEqual({ state: 'ready', reasons: [], usage: { messages: 120 }, capabilities: { ...assumed, events: { arrive: 'pull', proof: 'credential' }, rate: { messages: 14, calls: null }, daily: { messages: 50_000, window: 'rolling' }, tracking: { control: 'message', state: 'off' }, receives: { spam: true, virus: true, dkimComparesFrom: true, largest: 40 * 1024 * 1024 }, account: `${ACCOUNT}/${REGION}` } });
+    expect(result).toEqual({ state: 'ready', reasons: [], usage: { messages: 120 }, capabilities: { ...assumed, events: { arrive: 'pull', proof: 'credential' }, rate: { messages: 14, calls: null }, daily: { messages: 50_000, window: 'rolling' }, tracking: { control: 'message', state: 'off' }, receives: { spam: true, virus: true, dkimComparesFrom: true, largest: MAIL_BYTES_MAX }, account: `${ACCOUNT}/${REGION}` } });
   });
 
   it('asks whether it may send without a message that could leave', async () => {
@@ -514,6 +515,31 @@ describe('the check (EM-203, EM-284, EM-286)', () => {
 });
 
 describe('events through the queue (EM-231, EM-232, EM-283)', () => {
+  it('never reads a mail queue as one of events, which would delete the mail, and says so (EM-289)', async () => {
+    const fake = await open();
+    const mail = `${NAME}-mail`;
+    fake.queues.set(mail, { attributes: {}, messages: [] });
+    fake.put(mail, fake.receipt(mail, 'any'));
+    const client = connect(fake, { queueUrl: fake.queueUrl(mail) });
+    expect(client.pullEvents).toBeUndefined();
+    expect(await client.checkConnection(signal())).toMatchObject({ state: 'limited', reasons: [{ code: 'queue_is_for_mail' }], capabilities: { events: { arrive: 'none', proof: null } } });
+    expect(fake.queues.get(mail)!.messages).toHaveLength(1);
+  });
+
+  it('goes on saying that nothing can be deleted from the queue until something was', async () => {
+    const fake = await open();
+    const client = connect(fake);
+    fake.put(NAME, fake.eventFor(SES_EVENTS.delivery, 'msg_1'));
+    fake.denied.add('sqs:DeleteMessage');
+    await expect((await client.pullEvents!(signal())).done()).rejects.toThrow();
+    await client.pullEvents!(signal());
+    expect((await client.checkConnection(signal())).reasons).toMatchObject([{ message: expect.stringContaining('sqs:DeleteMessage') }]);
+    fake.denied.clear();
+    fake.reveal();
+    await (await client.pullEvents!(signal())).done();
+    expect((await client.checkConnection(signal())).reasons).toEqual([]);
+  });
+
   it('reads both forms SNS delivers, stores no header and no link, and knows an event that comes again', async () => {
     const fake = await open();
     const event = fake.eventFor(SES_EVENTS.delivery, 'msg_1');
@@ -632,6 +658,7 @@ async function setUpReceivingTwice(fake: FakeSes): Promise<void> {
   const { notices, done } = await client.receive!.pull!(signal());
   await done();
   await client.receive!.forget(notices[0]!, signal());
+  await client.receive!.tearDown('in.example.com', ['a.example.com']).run(signal());
   await client.checkConnection(signal());
 }
 

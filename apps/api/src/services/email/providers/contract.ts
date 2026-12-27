@@ -195,7 +195,19 @@ export class ReceivingFailure extends Error {
   }
 }
 
-export type ReceivingSetUp = EventSetUp;
+type Resource = { kind: string; name: string };
+/** As `EventSetUp`, but for a preview that looks at the account first. It changes nothing, and is given also when the account does not answer. */
+export type ReceivingSetUp = {
+  /** `warnings`: what will keep mail from arriving, or will come with it. They stop nothing. */
+  preview: (signal: AbortSignal) => Promise<{ resources: Resource[]; template: string | null; templateSteps?: string[]; warnings: Reason[] }>;
+  run: (signal: AbortSignal, made?: (resource: Resource) => void) => Promise<{ settings: Record<string, unknown>; resources: Resource[]; warnings: Reason[] }>;
+};
+/** The end of receiving for one domain. What has arrived stays, to be fetched. */
+export type ReceivingTearDown = {
+  preview: (signal: AbortSignal) => Promise<{ resources: Resource[] }>;
+  /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does; empty when it is over. */
+  run: (signal: AbortSignal) => Promise<{ resources: Resource[]; left: Resource[] }>;
+};
 
 /** The original is lost if it is forgotten before it is stored: `done` and `forget` are for after that, and each alone. */
 export type ReceivingOperations = {
@@ -207,8 +219,12 @@ export type ReceivingOperations = {
   forget: (notice: ReceivedNotice, signal: AbortSignal) => Promise<void>;
   /** For a provider that posts its notices: those since a moment. Those known already do no harm. */
   missed?: (since: Date, signal: AbortSignal) => Promise<ReceivedNotice[]>;
-  /** `others`: the other receiving domains of this connection, which must go on receiving. Throws `ProviderRefusal` where nothing can be received. */
+  /** `others`: the other receiving domains of this connection, which are set up again with it. Throws `ProviderRefusal` where nothing can be received. */
   setUp: (domain: string, others: string[]) => ReceivingSetUp;
+  /** `others`: those of this connection that go on receiving. */
+  tearDown: (domain: string, others: string[]) => ReceivingTearDown;
+  /** What keeps the mail of one domain from arriving, its MX record left aside; empty when nothing does. Throws when nothing was learnt. */
+  check: (domain: string, signal: AbortSignal) => Promise<Reason[]>;
   /** The one MX record of the domain. */
   mx: (domain: string, signal: AbortSignal) => Promise<{ host: string; priority: number }>;
 };

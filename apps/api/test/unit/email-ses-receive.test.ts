@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadEnv } from '../../src/env.js';
+import { MAIL_BYTES_MAX } from '../../src/services/email/inbound/read.js';
 import { verified, type ProviderAccount, type ProviderClient, type ReceivedNotice, type Verdict, type Verdicts } from '../../src/services/email/providers/contract.js';
 import { createSesAdapter, sesAdapter } from '../../src/services/email/providers/ses.js';
 import { adapterContract } from '../setup/adapter-contract.js';
@@ -12,7 +13,7 @@ import { ACCOUNT, FakeSes, REGION, refuses, SES_EVENTS } from '../setup/fake-ses
 const ID = 'ecn_contract';
 const EVENTS = `inlet-${ID}`;
 const MAIL = `inlet-${ID}-mail`;
-const BUCKET = `inlet-ecn-contract-${ACCOUNT}`;
+const BUCKET = `inlet-ecn-contract-${REGION}-${ACCOUNT}`;
 const DOMAIN = 'in.example.com';
 const SECRET = 'wJalrXUtnFEMIbPxRfiCYEXAMPLEKEYEXAMPLEKE';
 
@@ -21,6 +22,8 @@ const clients: ProviderClient[] = [];
 const fresh = async (): Promise<FakeSes> => {
   const fake = await new FakeSes().open();
   opened.push(fake);
+  // The domains of these tests are under one that is verified there.
+  for (const name of ['example.com', 'example.net']) fake.identities.set(name, fake.identities.get('mail.example.com')!);
   return fake.withEvents(EVENTS);
 };
 const open = async () => (await fresh()).withMail(MAIL, BUCKET, DOMAIN);
@@ -89,7 +92,7 @@ describe('the mail queue (EM-247, EM-289)', () => {
 
   it('reads none for a connection that was not set up, or whose settings are of something else', async () => {
     const fake = await open();
-    for (const settings of [NOT_SET_UP, { mailBucket: undefined }, { mailQueueUrl: fake.queueUrl(EVENTS) }, { mailQueueUrl: fake.queueUrl('inlet-ecn_other-mail') }, { mailBucket: `inlet-ecn-other-${ACCOUNT}` }, { mailBucket: 'inlet-ecn-contract-999999999999' }, { mailQueueUrl: fake.queueUrl(MAIL).replace(REGION, 'us-east-1') }]) {
+    for (const settings of [NOT_SET_UP, { mailBucket: undefined }, { mailQueueUrl: fake.queueUrl(EVENTS) }, { mailQueueUrl: fake.queueUrl('inlet-ecn_other-mail') }, { mailBucket: BUCKET.replace('contract', 'other') }, { mailBucket: BUCKET.replace(ACCOUNT, '999999999999') }, { mailBucket: BUCKET.replace(REGION, 'us-east-1') }, { mailQueueUrl: fake.queueUrl(MAIL).replace(REGION, 'us-east-1') }]) {
       expect(connect(fake, settings).receive!.pull, JSON.stringify(settings)).toBeUndefined();
     }
   });
@@ -189,6 +192,13 @@ describe('the original', () => {
     expect(written).toBeLessThan(60);
   });
 
+  it('takes one of 40 MB with the headers that SES added to it', async () => {
+    const original = Buffer.alloc(40 * 1024 * 1024 + 20_000, 'x');
+    const { receive, notice } = await arrived(original);
+    expect((await receive.fetch(notice, signal())).original.length).toBe(original.length);
+    expect(MAIL_BYTES_MAX).toBeLessThan(41 * 1024 * 1024);
+  });
+
   it('is tried again when it was cut short, or when it does not end in time', async () => {
     const { fake, receive, notice } = await arrived(Buffer.from('x'));
     fake.onObject = (response) => {
@@ -214,17 +224,20 @@ describe('the original', () => {
   });
 });
 
+const foreign = (Name: string) => ({ Name, Recipients: ['shop.example.com'], bucket: 'theirs', topic: 'theirs', Enabled: true, ScanEnabled: false });
+
 describe('setting receiving up (EM-289)', () => {
   const setUp = (fake: FakeSes, domain = DOMAIN, others: string[] = []) => connect(fake, NOT_SET_UP).receive!.setUp(domain, others);
-  const foreign = (Name: string) => ({ Name, Recipients: ['shop.example.com'], bucket: 'theirs', topic: 'theirs', Enabled: true, ScanEnabled: false });
   const active = (fake: FakeSes) => fake.ruleSets.get(fake.activeSet!)!;
 
   it('shows what it will create, creates it closed to everybody else, and leaves the events as they are', async () => {
     const fake = await fresh();
     const events = JSON.stringify([fake.queues.get(EVENTS), fake.topics.get(fake.arn('sns', EVENTS))!.policy]);
-    const preview = setUp(fake).preview();
+    const preview = await setUp(fake).preview(signal());
+    expect(preview.warnings).toEqual([]);
     expect(preview.resources).toEqual([{ kind: 'SNS topic', name: MAIL }, { kind: 'SQS queue', name: MAIL }, { kind: 'S3 bucket', name: BUCKET }, { kind: 'SES receipt rule', name: expect.stringMatching(/^inlet-ecn_contract-[0-9a-f]{12}$/) }, { kind: 'SES receipt rule set, only if none is active', name: 'inlet-receiving' }]);
-    expect(fake.calls).toEqual([]);
+    // It asks, and changes nothing.
+    expect(fake.calls.filter((action) => !/Describe|GetEmailIdentity/.test(action))).toEqual([]);
     const told: unknown[] = [];
     const made = await setUp(fake).run(signal(), (one) => told.push(one));
     expect(made.settings).toEqual({ mailQueueUrl: fake.queueUrl(MAIL), mailBucket: BUCKET });
@@ -296,8 +309,98 @@ describe('setting receiving up (EM-289)', () => {
     await setUp(fake, 'a.example.net', [DOMAIN]).run(signal());
     const second = active(fake).find(({ Recipients }) => Recipients[0] === 'a.example.net')!;
     expect(active(fake)).toHaveLength(2);
-    policies([ruleArn('inlet-receiving', second.Name), ruleArn('inlet-receiving', first!.Name)]);
+    policies([ruleArn('inlet-receiving', second.Name), ruleArn('inlet-receiving', active(fake).find((one) => one !== second)!.Name)]);
   });
+
+  it('gives every domain of the connection its rule in the set that is active now', async () => {
+    const fake = await fresh();
+    await setUp(fake).run(signal());
+    // Somebody activated another set since: the first domain has no rule there.
+    fake.ruleSets.set('theirs', [foreign('first')]);
+    fake.activeSet = 'theirs';
+    const next = setUp(fake, 'a.example.net', [DOMAIN]);
+    const rules = (resources: { kind: string; name: string }[]) => resources.filter(({ kind }) => kind === 'SES receipt rule').map(({ name }) => name);
+    const listed = rules((await next.preview(signal())).resources);
+    const { resources } = await next.run(signal());
+    expect(active(fake).map(({ Recipients }) => Recipients[0])).toEqual(['shop.example.com', 'a.example.net', DOMAIN]);
+    expect(rules(resources)).toEqual(listed);
+    expect(active(fake).slice(1).map(({ Name }) => Name)).toEqual(listed);
+  });
+
+  it('says what will stand in the way, before and after, and goes on', async () => {
+    const both = async (fake: FakeSes) => {
+      const operations = setUp(fake);
+      const preview = (await operations.preview(signal())).warnings;
+      const { warnings } = await operations.run(signal());
+      expect(warnings).toEqual(preview);
+      expect(active(fake).some(({ Recipients }) => Recipients[0] === DOMAIN)).toBe(true);
+      return warnings;
+    };
+    const stopped = await fresh();
+    stopped.ruleSets.set('theirs', [{ ...foreign('everything'), Recipients: [], stop: true }]);
+    stopped.activeSet = 'theirs';
+    expect(await both(stopped)).toEqual([{ code: 'receipt_rule_stopped', message: expect.stringContaining('everything') }]);
+
+    const unverified = await fresh();
+    unverified.identities.delete('example.com');
+    unverified.identities.set(DOMAIN, { ...unverified.identities.get('mail.example.com')!, VerifiedForSendingStatus: false });
+    expect(await both(unverified)).toEqual([{ code: 'domain_not_verified', message: expect.stringContaining(DOMAIN) }]);
+    unverified.denied.add('ses:GetEmailIdentity');
+    expect(await both(unverified)).toEqual([{ code: 'receiving_permission', message: expect.stringContaining('ses:GetEmailIdentity') }]);
+
+    // A set of this name, put out, with rules that would work again.
+    const old = await fresh();
+    old.ruleSets.set('inlet-receiving', [foreign('forgotten')]);
+    const [warning] = (await setUp(old).preview(signal())).warnings;
+    expect(warning).toEqual({ code: 'receipt_rules_activated', message: expect.stringContaining('forgotten') });
+    expect(old.activeSet).toBeNull();
+    expect((await setUp(old).run(signal())).warnings).toEqual([warning]);
+    expect(active(old).map(({ Name }) => Name)[0]).toBe('forgotten');
+  });
+
+  it('activates no set whose rules it may not read, but one it has just made, and shows its preview all the same', async () => {
+    const empty = await fresh();
+    empty.denied.add('ses:DescribeReceiptRuleSet');
+    await setUp(empty).run(signal());
+    expect([empty.activeSet, active(empty).length]).toEqual(['inlet-receiving', 1]);
+
+    const fake = await fresh();
+    fake.ruleSets.set('inlet-receiving', [foreign('forgotten')]);
+    fake.denied.add('ses:DescribeReceiptRuleSet');
+    const { warnings, template } = await setUp(fake).preview(signal());
+    expect(warnings).toMatchObject([{ message: expect.stringContaining('ses:DescribeReceiptRuleSet') }]);
+    expect(template).toContain(MAIL);
+    await expect(setUp(fake).run(signal())).rejects.toMatchObject({ permission: true, message: expect.stringContaining('ses:DescribeReceiptRuleSet') });
+    expect(fake.activeSet).toBeNull();
+    fake.denied.clear();
+    fake.onAny = () => refuses(500, 'InternalFailure', 'x');
+    expect((await setUp(fake).preview(signal())).warnings).toMatchObject([{ code: 'unanswered' }]);
+  });
+
+  it('comes to the same wherever it was stopped the first time', async () => {
+    const state = (fake: FakeSes) => ({ active: fake.activeSet, sets: [...fake.ruleSets], buckets: [...fake.buckets], topics: [...fake.topics], queues: [...fake.queues].map(([name, { attributes }]) => [name, attributes]) });
+    const whole = await fresh();
+    await setUp(whole, DOMAIN, ['a.example.net']).run(signal());
+    const steps = whole.calls.length;
+    expect(steps).toBeGreaterThan(10);
+    for (let stop = 1; stop <= steps; stop += 1) {
+      const fake = await fresh();
+      let calls = 0;
+      fake.onAny = () => (++calls === stop ? refuses(400, 'ValidationError', 'stopped') : undefined);
+      const first = await setUp(fake, DOMAIN, ['a.example.net']).run(signal()).then(() => 'done', () => 'stopped');
+      fake.onAny = () => undefined;
+      // What only warns stops nothing.
+      if (first === 'stopped') await setUp(fake, DOMAIN, ['a.example.net']).run(signal());
+      expect(state(fake), `stopped at call ${stop}: ${whole.calls[stop - 1]}`).toEqual(state(whole));
+    }
+  });
+
+  it('gets through with five domains, though SES takes one call a second', async () => {
+    const fake = await fresh();
+    fake.throttled = true;
+    await setUp(fake, DOMAIN, ['a.example.net', 'b.example.net', 'c.example.net', 'd.example.net']).run(AbortSignal.timeout(60_000));
+    expect(active(fake)).toHaveLength(5);
+  }, 70_000);
 
   it('waits for SES to see the policies it has just written, and not for ever', async () => {
     const fake = await fresh();
@@ -318,12 +421,12 @@ describe('setting receiving up (EM-289)', () => {
   });
 
   it('offers the same as a CloudFormation template, with the two steps it cannot do said in words', async () => {
-    const { template, templateSteps } = setUp(await fresh(), DOMAIN, ['a.example.net']).preview();
+    const { template, templateSteps } = await setUp(await fresh(), DOMAIN, ['a.example.net']).preview(signal());
     const { Parameters, Resources, Outputs } = JSON.parse(template!) as { Parameters: object; Outputs: object; Resources: Record<string, { Type: string; Properties: any }> };
     const of = (type: string) => Object.values(Resources).filter(({ Type }) => Type === type).map(({ Properties }) => Properties);
     expect(Object.keys(Parameters)).toEqual(['RuleSet', 'LastRule']);
     expect(Object.keys(Outputs)).toEqual(['MailQueueAddress', 'MailBucket']);
-    expect([of('AWS::SNS::Topic')[0].TopicName, of('AWS::SQS::Queue')[0].QueueName, of('AWS::S3::Bucket')[0].BucketName]).toEqual([MAIL, MAIL, { 'Fn::Sub': 'inlet-ecn-contract-${AWS::AccountId}' }]);
+    expect([of('AWS::SNS::Topic')[0].TopicName, of('AWS::SQS::Queue')[0].QueueName, of('AWS::S3::Bucket')[0].BucketName]).toEqual([MAIL, MAIL, { 'Fn::Sub': 'inlet-ecn-contract-${AWS::Region}-${AWS::AccountId}' }]);
     expect(of('AWS::S3::Bucket')[0]).toMatchObject({ PublicAccessBlockConfiguration: { BlockPublicAcls: true, RestrictPublicBuckets: true }, LifecycleConfiguration: { Rules: [{ ExpirationInDays: 30 }] } });
     const rules = of('AWS::SES::ReceiptRule');
     expect(rules.map(({ Rule }) => Rule.Recipients)).toEqual([['a.example.net'], [DOMAIN]]);
@@ -337,6 +440,9 @@ describe('setting receiving up (EM-289)', () => {
     const said = templateSteps!.join('\n');
     expect(said).toContain('find the rule set that is active');
     expect(said).toContain('Only if none is active, create a rule set');
+    // On an update the last of all is Inlet's own.
+    expect(said).toContain("the last rule that is not Inlet's");
+    expect(template).toContain("the last rule of that set that is not Inlet's");
   });
 
   it('says that the region cannot receive', async () => {
@@ -360,7 +466,9 @@ describe('setting receiving up (EM-289)', () => {
   it('names each missing permission, and marks sending no worse for it', async () => {
     const { permissions } = sesAdapter.form(loadEnv(TEST_ENV));
     const actions = (feature: RegExp) => permissions.find((one) => feature.test(one.feature))!.permissions;
-    for (const action of actions(/^Set up receiving/)) {
+    // Without these two it goes on where it can: each has its own test.
+    for (const action of actions(/^Set up receiving/).filter((one) => !/DeleteReceiptRule|DescribeReceiptRuleSet/.test(one))) {
+      // For what only a set-up of another kind asks.
       const fake = await fresh();
       if (/GetQueueUrl|SetQueueAttributes/.test(action)) fake.queues.set(MAIL, { attributes: { VisibilityTimeout: '1' }, messages: [] });
       if (/UpdateReceiptRule/.test(action)) await setUp(fake).run(signal());
@@ -377,7 +485,8 @@ describe('setting receiving up (EM-289)', () => {
       if (action === 'sqs:ReceiveMessage') await expect(client.receive!.pull!(signal())).rejects.toThrow();
       if (action === 'sqs:DeleteMessage') await expect((await client.receive!.pull!(signal())).done()).rejects.toThrow();
       const checked = await client.checkConnection(signal());
-      expect(checked.reasons.map(({ message }) => message).join(' '), action).toContain(action);
+      const said = action === 'ses:GetEmailIdentity' ? await client.receive!.check(DOMAIN, signal()) : checked.reasons;
+      expect(said.map(({ message }) => message).join(' '), action).toContain(action);
       if (action !== 'sqs:GetQueueAttributes') expect(checked, action).toMatchObject({ state: 'ready', capabilities: before.capabilities });
     }
   });
@@ -394,7 +503,7 @@ describe('setting receiving up (EM-289)', () => {
     expect(await codes((fake) => fake.buckets.clear())).toEqual(['mail_bucket_missing']);
     expect(await codes((fake) => fake.queues.delete(MAIL))).toEqual(['mail_queue_missing']);
     expect(await codes((fake) => (fake.activeSet = null))).toEqual(['receipt_rule_missing']);
-    expect(await codes((fake) => (fake.ruleSets.get('default')![0]!.Enabled = false))).toEqual(['receipt_rule_missing']);
+    expect(await codes((fake) => (fake.ruleSets.get('default')![0]!.Enabled = false))).toEqual(['receipt_rule_changed']);
     expect(await codes(() => undefined, { mailBucket: undefined })).toEqual(['receiving_settings']);
     // S3 that does not answer says nothing, and stops nothing.
     expect(await codes((fake) => (fake.onAny = (action) => (action.startsWith('s3:') ? refuses(503, 'SlowDown', 'x') : undefined)))).toEqual([]);
@@ -403,9 +512,129 @@ describe('setting receiving up (EM-289)', () => {
     expect(fake.calls.filter((action) => /^s3:|Receipt/.test(action))).toEqual([]);
   });
 
+  it('says that a receipt of something else is left on the queue, and that a delete is refused until one works', async () => {
+    const fake = await open();
+    const client = connect(fake);
+    const said = async () => (await client.checkConnection(signal())).reasons.map(({ code, message }) => (code === 'receiving_permission' ? message : code));
+    const moved = fake.receipt(MAIL, BUCKET);
+    moved.receipt.action.objectKey = `mail/${moved.mail.messageId}`;
+    fake.put(MAIL, moved);
+    await client.receive!.pull!(signal());
+    expect(await said()).toEqual(['receiving_unread']);
+    // Hidden for a minute, and not gone.
+    await client.receive!.pull!(signal());
+    expect(await said()).toEqual(['receiving_unread']);
+
+    const other = await open();
+    const second = connect(other);
+    other.put(MAIL, other.receipt(MAIL, BUCKET));
+    other.denied.add('sqs:DeleteMessage');
+    await expect((await second.receive!.pull!(signal())).done()).rejects.toThrow();
+    await second.receive!.pull!(signal());
+    const reasons = async () => (await second.checkConnection(signal())).reasons;
+    expect(await reasons()).toMatchObject([{ message: expect.stringContaining('sqs:DeleteMessage') }]);
+    other.denied.clear();
+    other.reveal();
+    await (await second.receive!.pull!(signal())).done();
+    expect(await reasons()).toEqual([]);
+  });
+
+  it('says when a rule of Inlet was changed, or when one before it stops the mail', async () => {
+    const said = async (change: (fake: FakeSes, rule: FakeSes['ruleSets'] extends Map<string, (infer R)[]> ? R : never) => void) => {
+      const fake = await open();
+      change(fake, fake.ruleSets.get('default')![0]!);
+      const client = connect(fake);
+      const [checked, asked] = [await client.checkConnection(signal()), await client.receive!.check(DOMAIN, signal())];
+      expect(checked.state).toBe('ready');
+      expect(checked.reasons.map(({ code }) => code)).toEqual(asked.map(({ code }) => code));
+      return asked.map(({ code }) => code);
+    };
+    expect(await said(() => undefined)).toEqual([]);
+    for (const change of [{ prefix: 'mail' }, { topic: 'arn:aws:sns:eu-west-1:123456789012:other' }, { key: 'arn:aws:kms:eu-west-1:123456789012:alias/aws/ses' }, { bucket: 'other' }, { Enabled: false }, { ScanEnabled: false }, { Recipients: ['other.example.com'] }]) {
+      expect(await said((_, rule) => Object.assign(rule, change)), JSON.stringify(change)).toEqual(['receipt_rule_changed']);
+    }
+    const before = (more: object) => said((fake) => void fake.ruleSets.get('default')!.unshift({ ...foreign('theirs'), ...more }));
+    for (const Recipients of [[DOMAIN], ['IN.example.com'], ['.example.com'], [`info@${DOMAIN}`], []]) expect(await before({ Recipients, stop: true }), JSON.stringify(Recipients)).toEqual(['receipt_rule_stopped']);
+    for (const other of [{ Recipients: ['example.com'], stop: true }, { Recipients: ['.in.example.com'], stop: true }, { Recipients: [DOMAIN], stop: true, Enabled: false }, { Recipients: [DOMAIN] }]) expect(await before(other), JSON.stringify(other)).toEqual([]);
+    expect(await said((fake) => void fake.ruleSets.get('default')!.push({ ...foreign('theirs'), Recipients: [], stop: true }))).toEqual([]);
+  });
+
+  it('tells of one domain whether it has a rule and is verified, which the check of the connection cannot', async () => {
+    const fake = await open();
+    const client = connect(fake);
+    const codes = async (domain: string) => (await client.receive!.check(domain, signal())).map(({ code }) => code);
+    expect(await codes(DOMAIN)).toEqual([]);
+    expect(await codes('a.example.net')).toEqual(['receipt_rule_missing']);
+    expect((await client.checkConnection(signal())).reasons).toEqual([]);
+    fake.identities.delete('example.com');
+    expect(await codes(DOMAIN)).toEqual(['domain_not_verified']);
+    fake.activeSet = null;
+    expect(await codes(DOMAIN)).toEqual(['receipt_rule_missing', 'domain_not_verified']);
+    expect(await connect(fake, NOT_SET_UP).receive!.check(DOMAIN, signal())).toMatchObject([{ code: 'receiving_settings' }]);
+    // Nothing was learnt.
+    fake.onAny = (action) => (action === 'ses:DescribeActiveReceiptRuleSet' ? refuses(500, 'InternalFailure', 'x') : undefined);
+    await expect(client.receive!.check(DOMAIN, signal())).rejects.toThrow();
+  });
+
   it('has a policy that fits in one of IAM', () => {
     // Without white space, which AWS does not count.
     expect(JSON.stringify(JSON.parse(sesAdapter.form(loadEnv(TEST_ENV)).policy!)).length).toBeLessThan(6_144);
+  });
+});
+
+describe('ending it for a domain (EM-247)', () => {
+  const both = async () => {
+    const fake = await fresh();
+    fake.ruleSets.set('theirs', [foreign('first')]);
+    fake.activeSet = 'theirs';
+    const { settings } = await connect(fake, NOT_SET_UP).receive!.setUp(DOMAIN, ['a.example.net']).run(signal());
+    return { fake, client: connect(fake, settings), rules: () => fake.ruleSets.get(fake.activeSet!)!.map(({ Recipients }) => Recipients[0]) };
+  };
+
+  it('deletes the one rule of the domain, then leaves the policies to the others', async () => {
+    const { fake, client, rules } = await both();
+    fake.buckets.get(BUCKET)!.objects.set('waiting', Buffer.from('x'));
+    fake.put(MAIL, fake.receipt(MAIL, BUCKET));
+    const waiting = fake.queues.get(MAIL)!.messages.length;
+    const gone = fake.ruleSets.get('theirs')!.find(({ Recipients }) => Recipients[0] === DOMAIN)!.Name;
+    const down = client.receive!.tearDown(DOMAIN, ['a.example.net']);
+    expect((await down.preview(signal())).resources).toEqual([{ kind: 'SES receipt rule', name: gone }]);
+    expect(rules()).toHaveLength(3);
+    fake.calls = [];
+    expect(await down.run(signal())).toEqual({ resources: [{ kind: 'SES receipt rule', name: gone }], left: [] });
+    expect(rules()).toEqual(['shop.example.com', 'a.example.net']);
+    expect(fake.calls.indexOf('ses:DeleteReceiptRule')).toBeLessThan(fake.calls.indexOf('SNS:SetTopicAttributes'));
+    const arns = [ruleArn('theirs', fake.ruleSets.get('theirs')![1]!.Name)];
+    for (const { policy } of [fake.buckets.get(BUCKET)!, fake.topics.get(fake.arn('sns', MAIL))!]) expect(policy.Statement[0].Condition.StringEquals['AWS:SourceArn']).toEqual(arns);
+    expect([fake.buckets.get(BUCKET)!.objects.size, fake.queues.get(MAIL)!.messages.length]).toEqual([1, waiting]);
+    // Again, and the last one: the set stays active, whatever it holds.
+    expect(await down.run(signal())).toEqual({ resources: [], left: [] });
+    await client.receive!.tearDown('a.example.net', []).run(signal());
+    expect([rules(), fake.activeSet]).toEqual([['shop.example.com'], 'theirs']);
+  });
+
+  it('deletes it also in the set of Inlet that is no longer active', async () => {
+    const fake = await fresh();
+    const { settings } = await connect(fake, NOT_SET_UP).receive!.setUp(DOMAIN, []).run(signal());
+    fake.ruleSets.set('theirs', []);
+    fake.activeSet = 'theirs';
+    expect((await connect(fake, settings).receive!.tearDown(DOMAIN, []).run(signal())).left).toEqual([]);
+    expect([...fake.ruleSets]).toEqual([['inlet-receiving', []], ['theirs', []]]);
+    fake.activeSet = null;
+    await connect(fake, settings).receive!.tearDown(DOMAIN, []).run(signal());
+    expect(fake.activeSet).toBeNull();
+  });
+
+  it('names the set and the rule for a person, when the credential may not', async () => {
+    const { fake, client, rules } = await both();
+    fake.denied.add('ses:DeleteReceiptRule');
+    const policy = JSON.stringify(fake.buckets.get(BUCKET)!.policy);
+    const { Name } = fake.ruleSets.get('theirs')!.find(({ Recipients }) => Recipients[0] === DOMAIN)!;
+    expect(await client.receive!.tearDown(DOMAIN, ['a.example.net']).run(signal())).toEqual({ resources: [], left: [{ kind: 'SES receipt rule set', name: 'theirs' }, { kind: 'SES receipt rule', name: Name }] });
+    expect(rules()).toHaveLength(3);
+    expect(JSON.stringify(fake.buckets.get(BUCKET)!.policy)).toBe(policy);
+    fake.denied.add('ses:DescribeActiveReceiptRuleSet');
+    expect((await client.receive!.tearDown(DOMAIN, []).run(signal())).left).toEqual([{ kind: 'SES receipt rule', name: Name }]);
   });
 });
 

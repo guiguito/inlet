@@ -106,7 +106,9 @@ export const testAdapter: ProviderAdapter = {
           return { original: mail.original, verdicts: mail.verdicts };
         },
         forget: async ({ locator }) => void mailbox.delete(locator.id ?? ''),
-        setUp: () => ({ preview: () => ({ resources: [], template: null }), run: async () => ({ settings: {}, resources: [] }) }),
+        setUp: () => ({ preview: async () => ({ resources: [], template: null, warnings: [] }), run: async () => ({ settings: {}, resources: [], warnings: [] }) }),
+        tearDown: () => ({ preview: async () => ({ resources: [] }), run: async () => ({ resources: [], left: [] }) }),
+        check: async () => [],
         mx: async () => ({ host: `mx${HOST.replace('@', '.')}`, priority: 10 }),
       },
     };

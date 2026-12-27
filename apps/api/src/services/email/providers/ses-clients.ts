@@ -74,7 +74,8 @@ export function openClients({ settings, credential }: ProviderAccount, ambientAl
     // Without this the SDK calls the host in the queue's address.
     sqs: new SQSClient({ ...config('sqs'), useQueueUrlAsEndpoint: false }),
     sns: new SNSClient(config('sns')),
-    rules: new SESClient(config('email')),
+    // One call a second for all of it, and a set-up makes one for each domain: it waits longer than the others.
+    rules: new SESClient({ ...config('email'), maxAttempts: 8 }),
     // The rest of what it would look for in the environment.
     s3: new S3Client({ ...config('s3'), useArnRegion: false, disableS3ExpressSessionAuth: true, sigv4aSigningRegionSet: [region], requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }),
   };

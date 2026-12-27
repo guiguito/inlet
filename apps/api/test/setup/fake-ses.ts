@@ -18,7 +18,7 @@ export const SES_EVENTS = JSON.parse(readFileSync(new URL('../fixtures/ses-event
 type Answer = { status: number; name?: string; message?: string; body?: unknown };
 export type Sent = { FromEmailAddress: string; Destination: { ToAddresses: string[] }; Content: { Simple: any }; EmailTags: { Name: string; Value: string }[]; ConfigurationSetName?: string; ConfigurationOverrides?: unknown; ReplyToAddresses?: string[] };
 
-export type FakeRule = { Name: string; Recipients: string[]; bucket: string; topic: string; Enabled: boolean; ScanEnabled: boolean };
+export type FakeRule = { Name: string; Recipients: string[]; bucket: string; topic: string; Enabled: boolean; ScanEnabled: boolean; prefix?: string; key?: string; /** Then a Stop action. */ stop?: boolean };
 
 export const refuses = (status: number, name: string, message: string): Answer => ({ status, name, message });
 export const denies = (action: string, resource = '*'): Answer => refuses(403, 'AccessDeniedException', `User: arn:aws:iam::${ACCOUNT}:user/inlet is not authorized to perform: ${action} on resource: ${resource} because no identity-based policy allows the ${action} action`);
@@ -38,6 +38,9 @@ export class FakeSes {
   activeSet: string | null = null;
   /** How many times SES does not see yet that it may write to the bucket. */
   unseenPolicies = 0;
+  /** Takes one CreateReceiptRule a second, as AWS does of every call but sending. */
+  throttled = false;
+  private lastRule = 0;
   /** Answers for an object itself, in place of S3. */
   onObject: ((response: ServerResponse) => void) | null = null;
   /** Actions the credential may not use. */
@@ -94,7 +97,7 @@ export class FakeSes {
     this.topics.set(topic, { policy: null, queues: new Set([this.arn('sqs', name)]) });
     this.queues.set(name, { attributes: {}, messages: [] });
     this.buckets.set(bucket, { objects: new Map() });
-    this.ruleSets.set('default', [{ Name: `${name}-rule`, Recipients: [domain], bucket, topic, Enabled: true, ScanEnabled: true }]);
+    this.ruleSets.set('default', [{ Name: `${name.replace(/-mail$/, '')}-${createHash('sha256').update(domain).digest('hex').slice(0, 12)}`, Recipients: [domain], bucket, topic, Enabled: true, ScanEnabled: true }]);
     this.activeSet = 'default';
     return this;
   }
@@ -195,12 +198,24 @@ export class FakeSes {
     return { status: 200, body: object };
   }
 
+  private describe(name: string): Answer {
+    const rules = this.ruleSets.get(name)!.map((rule) => {
+      const s3 = `<member><S3Action><BucketName>${rule.bucket}</BucketName><TopicArn>${rule.topic}</TopicArn>${rule.prefix ? `<ObjectKeyPrefix>${rule.prefix}</ObjectKeyPrefix>` : ''}${rule.key ? `<KmsKeyArn>${rule.key}</KmsKeyArn>` : ''}</S3Action></member>`;
+      return `<member><Name>${rule.Name}</Name><Enabled>${rule.Enabled}</Enabled><ScanEnabled>${rule.ScanEnabled}</ScanEnabled><TlsPolicy>Optional</TlsPolicy><Recipients>${rule.Recipients.map((one) => `<member>${one}</member>`).join('')}</Recipients><Actions>${s3}${rule.stop ? '<member><StopAction><Scope>RuleSet</Scope></StopAction></member>' : ''}</Actions></member>`;
+    });
+    return { status: 200, body: `<Metadata><Name>${name}</Name><CreatedTimestamp>2026-12-27T09:00:00.000Z</CreatedTimestamp></Metadata><Rules>${rules.join('')}</Rules>` };
+  }
+
   private receiptRules(action: string, form: URLSearchParams): Answer {
     const name = form.get('RuleSetName') ?? '';
     if (action === 'DescribeActiveReceiptRuleSet') {
       if (this.activeSet === null) return { status: 200 };
-      const rules = this.ruleSets.get(this.activeSet)!.map((rule) => `<member><Name>${rule.Name}</Name><Enabled>${rule.Enabled}</Enabled><ScanEnabled>${rule.ScanEnabled}</ScanEnabled><TlsPolicy>Optional</TlsPolicy><Recipients>${rule.Recipients.map((one) => `<member>${one}</member>`).join('')}</Recipients><Actions><member><S3Action><BucketName>${rule.bucket}</BucketName><TopicArn>${rule.topic}</TopicArn></S3Action></member></Actions></member>`);
-      return { status: 200, body: `<Metadata><Name>${this.activeSet}</Name><CreatedTimestamp>2026-12-27T09:00:00.000Z</CreatedTimestamp></Metadata><Rules>${rules.join('')}</Rules>` };
+      return this.describe(this.activeSet);
+    }
+    if (action === 'DescribeReceiptRuleSet' && this.ruleSets.has(name)) return this.describe(name);
+    if (action === 'CreateReceiptRule' && this.throttled) {
+      if (Date.now() - this.lastRule < 1_000) return refuses(400, 'Throttling', 'Rate exceeded');
+      this.lastRule = Date.now();
     }
     if (action === 'CreateReceiptRuleSet') {
       if (this.ruleSets.has(name)) return refuses(400, 'AlreadyExists', `Rule set already exists: ${name}`);
@@ -208,6 +223,7 @@ export class FakeSes {
     }
     const rules = this.ruleSets.get(name);
     if (!rules) return refuses(400, 'RuleSetDoesNotExist', `Rule set does not exist: ${name}`);
+    if (action === 'DeleteReceiptRule') return this.ruleSets.set(name, rules.filter((one) => one.Name !== form.get('RuleName'))), { status: 200 };
     if (action === 'SetActiveReceiptRuleSet') return (this.activeSet = name), { status: 200 };
     const value = (key: string) => form.get(`Rule.${key}`) ?? '';
     const rule: FakeRule = { Name: value('Name'), Recipients: [value('Recipients.member.1')], bucket: value('Actions.member.1.S3Action.BucketName'), topic: value('Actions.member.1.S3Action.TopicArn'), Enabled: value('Enabled') === 'true', ScanEnabled: value('ScanEnabled') === 'true' };

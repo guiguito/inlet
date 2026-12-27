@@ -276,6 +276,14 @@ export function adapterContract(name: string, open: () => AdapterFixture | Promi
         await expect(receive.fetch(notices[0]!, signal())).rejects.toMatchObject({ name: 'ReceivingFailure', reason: 'gone' });
       });
 
+      it('stops receiving for a domain, twice without an error, and leaves what has arrived', async ({ skip }) => {
+        const { receive, notices } = await arrived(skip);
+        const down = receive.tearDown('in.example.com', []);
+        expect((await down.preview(signal())).resources).toEqual(expect.any(Array));
+        for (let time = 0; time < 2; time += 1) expect((await down.run(signal())).left).toEqual([]);
+        expect((await receive.fetch(notices[0]!, signal())).original.equals(original)).toBe(true);
+      });
+
       it('tells what is gone from what is refused, and both from what is to be tried again', async ({ skip }) => {
         const { fixture, receiving, receive, notices } = await arrived(skip);
         if (receiving.fails) {

@@ -3,9 +3,9 @@ import { openClients, QUEUE_URL, readQueueUrl, REGION, type SesOptions } from '.
 import { accountOfKey, assumed, checkSes, type SesMemory } from './ses-check.js';
 import { sesDomains, sesSuppressions } from './ses-domains.js';
 import { interpretSesEvent, SesQueue } from './ses-events.js';
-import { MAIL_BUCKET, receivingOf, receivingReasons, sesReceiving, type MailMemory } from './ses-receive.js';
+import { MAIL_BUCKET, receivingOf, mailMemory, receivingReasons, sesReceiving } from './ses-receive.js';
 import { OVERRIDE_ACTION, OVERRIDE_REFUSED, sendOne } from './ses-send.js';
-import { eventSetUp } from './ses-setup.js';
+import { eventSetUp, isMailQueue } from './ses-setup.js';
 
 /**
  * Amazon SES (EM-280 to EM-289), through its API v2, and v1 for receiving. No idempotency key, no batch for content we render, a quota of
@@ -47,13 +47,13 @@ const FEATURES: { feature: string; statements: Statement[] }[] = [
   },
   {
     feature: 'Receiving mail',
-    statements: [allow(['ses:DescribeActiveReceiptRuleSet']), allow(['sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:DeleteMessage'], QUEUES), allow(['s3:ListBucket'], BUCKETS), allow(['s3:GetObject', 's3:DeleteObject'], OBJECTS)],
+    statements: [allow(['ses:DescribeActiveReceiptRuleSet']), allow(['ses:GetEmailIdentity'], IDENTITIES), allow(['sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:DeleteMessage'], QUEUES), allow(['s3:ListBucket'], BUCKETS), allow(['s3:GetObject', 's3:DeleteObject'], OBJECTS)],
   },
   {
-    feature: 'Set up receiving, once for each domain: a CloudFormation template does it too',
+    feature: 'Set up receiving for a domain, and end it: a CloudFormation template sets it up too',
     statements: [
       // Rules have no resource a policy could name.
-      allow(['ses:DescribeActiveReceiptRuleSet', 'ses:CreateReceiptRuleSet', 'ses:SetActiveReceiptRuleSet', 'ses:CreateReceiptRule', 'ses:UpdateReceiptRule']),
+      allow(['ses:DescribeActiveReceiptRuleSet', 'ses:DescribeReceiptRuleSet', 'ses:CreateReceiptRuleSet', 'ses:SetActiveReceiptRuleSet', 'ses:CreateReceiptRule', 'ses:UpdateReceiptRule', 'ses:DeleteReceiptRule']),
       allow(['sns:CreateTopic', 'sns:SetTopicAttributes', 'sns:Subscribe'], TOPICS),
       allow(['sqs:CreateQueue', 'sqs:GetQueueUrl', 'sqs:SetQueueAttributes'], QUEUES),
       allow(['s3:CreateBucket', 's3:PutBucketPublicAccessBlock', 's3:PutLifecycleConfiguration', 's3:PutBucketPolicy'], BUCKETS),
@@ -116,11 +116,13 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
     const text = (name: string): string | null => (typeof account.settings[name] === 'string' ? account.settings[name] : null);
     const configurationSet = text('configurationSet');
     const queueUrl = text('queueUrl');
-    const queue = configurationSet !== null && readQueueUrl(queueUrl) ? new SesQueue(clients, { queueUrl: queueUrl!, configurationSet }) : null;
+    const eventQueue = readQueueUrl(queueUrl);
+    // The reader of the events deletes what is none: it is never opened on the mail, which a person may name here by mistake.
+    const queue = configurationSet !== null && eventQueue && !isMailQueue(eventQueue.name) ? new SesQueue(clients, { queueUrl: queueUrl!, configurationSet }) : null;
     const memory: SesMemory = { queue, tried: 'both', overrideRefusedAt: null, sendRefused: null };
     const { accessKeyId } = account.credential;
     const receiving = receivingOf(account.connectionId, clients.region, account.settings);
-    const mail: MailMemory = { problem: null };
+    const mail = mailMemory();
     return {
       send: async (messages, { signal, record = assumed }) => {
         const outcomes = await Promise.all(messages.map((message) => sendOne(clients, message, { configurationSet, trackingOff: record.tracking.control === 'message', signal })));
@@ -133,9 +135,10 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
         return { outcomes };
       },
       checkConnection: async (signal) => {
-        const [checked, reasons] = await Promise.all([checkSes(clients, { configurationSet, queueUrl, ...(accessKeyId ? { accessKeyId } : {}) }, memory, signal), receivingReasons(clients, receiving, account.settings, mail, signal)]);
-        // Said, and no more: the state is that of sending, which a fault of receiving does not touch.
-        return checked.state === 'ready' || checked.state === 'limited' ? { ...checked, reasons: [...checked.reasons, ...reasons] } : checked;
+        const checked = await checkSes(clients, { configurationSet, queueUrl, ...(accessKeyId ? { accessKeyId } : {}) }, memory, signal);
+        if (checked.state !== 'ready' && checked.state !== 'limited') return checked;
+        // Said, and no more: the state is that of sending, which a fault of receiving does not touch. Asked after it, since SES counts the calls of both.
+        return { ...checked, reasons: [...checked.reasons, ...(await receivingReasons(clients, receiving, account.settings, mail, signal))] };
       },
       // Nothing is posted: everything comes through the queue (EM-283).
       readEvents: () => null,
@@ -144,7 +147,7 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
       domains: sesDomains(clients),
       suppressions: sesSuppressions(clients),
       setUpEvents: eventSetUp(clients, account.connectionId),
-      receive: sesReceiving(clients, account.connectionId, receiving, mail, readQueueUrl(queueUrl)?.accountId ?? accountOfKey(accessKeyId)),
+      receive: sesReceiving(clients, account.connectionId, receiving, mail, eventQueue?.accountId ?? accountOfKey(accessKeyId)),
       close: clients.close,
     };
   },
