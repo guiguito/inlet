@@ -183,7 +183,7 @@ it('names each missing permission, and marks sending no worse for it');
 
 **Files:** create `providers/resend-receive.ts`, `test/unit/email-resend-receive.test.ts`; modify `providers/{resend,resend-events,resend-domains,resend-api}.ts`, `services/email/provider-events.ts`, `test/setup/fake-resend.ts`, `test/unit/email-resend.test.ts` (its lines 62 and 264 say that the event is dropped).
 
-- [ ] **Step 1:** Failing tests:
+- [x] **Step 1:** Failing tests:
 
 ```ts
 it('turns a signed email.received into a notice, and an unsigned one into a refusal');
@@ -197,8 +197,8 @@ it('finds in the list what no event told of, whatever the order of the list');
 it('says that a key which may only send cannot receive');
 ```
 
-- [ ] **Step 2:** Implement. `forget` does nothing: no deletion is documented, which the page says with the 30 days. Verdicts of spam and virus are `unknown`; null `authentication` is all `unknown`.
-- [ ] **Step 3:** Run with `email-resend*` and the adapter contract. Commit.
+- [x] **Step 2:** Implement. `forget` does nothing: no deletion is documented, which the page says with the 30 days. Verdicts of spam and virus are `unknown`; null `authentication` is all `unknown`.
+- [x] **Step 3:** Run with `email-resend*` and the adapter contract. Commit.
 
 ### Task 4: Receiving domains
 
