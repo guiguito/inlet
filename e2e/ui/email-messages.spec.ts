@@ -777,7 +777,8 @@ test('starters, brands and media: chosen, previewed before they are saved, and d
   await expect(preview(page).getByText('Tideline').first()).toBeVisible();
   // Every field shows at once, and nothing is stored.
   await page.getByLabel('Accent', { exact: true }).first().fill('#AA0055');
-  await expect.poll(() => preview(page).getByRole('link', { name: 'A button' }).evaluate((link) => getComputedStyle(link.closest('td') ?? link).backgroundColor)).toBe('rgb(170, 0, 85)');
+  // Asked by the locator, which asks again when the preview is drawn anew meanwhile.
+  await expect(preview(page).locator('td', { has: page.getByRole('link', { name: 'A button' }) }).last()).toHaveCSS('background-color', 'rgb(170, 0, 85)');
   await page.getByLabel('Type', { exact: true }).selectOption('serif');
   await page.getByLabel('Corners').selectOption('round');
   await page.getByLabel('Logo or name').selectOption('center');
