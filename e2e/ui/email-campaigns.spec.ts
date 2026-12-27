@@ -855,6 +855,17 @@ test('a pause ends at a time that somebody chooses, or not', async ({ page, requ
   await s.sendNow(id);
   await s.handed(id);
   await s.api(`/sendings/${id}/pause`, {});
+  // As on a slow machine: a frame comes before what a press changes is drawn.
+  await page.addInitScript(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    let last = -Infinity;
+    window.requestAnimationFrame = (then) => {
+      const [now, early] = [performance.now(), performance.now() - last > 100];
+      last = now;
+      if (early) queueMicrotask(() => then(now));
+      return early ? 0 : frame(then);
+    };
+  });
   await signIn(page);
   await page.goto(s.at(`&open=${id}`));
   const why = page.getByTestId('why');

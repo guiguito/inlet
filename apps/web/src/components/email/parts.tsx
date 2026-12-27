@@ -60,7 +60,17 @@ export function useRefresh() {
 }
 
 /** What was pressed has gone with what it removed: the keyboard goes on from this control, not from the top of the page. */
-export const focusNext = (control: RefObject<HTMLElement | null>) => window.requestAnimationFrame(() => control.current?.focus());
+export function focusNext(control: RefObject<HTMLElement | null>): void {
+  // On a slow machine a frame comes before the control is drawn, or while it is still disabled: again at each one for a second, unless the focus went somewhere else meanwhile.
+  let left = 60;
+  const from = document.activeElement;
+  const go = () => {
+    control.current?.focus();
+    const at = document.activeElement;
+    if (at !== control.current && (at === from || at === document.body) && (left -= 1) > 0) window.requestAnimationFrame(go);
+  };
+  window.requestAnimationFrame(go);
+}
 
 /**
  * One press, one act. The button shows that it is busy a moment after the press, and a double click fits in that moment: two lists, two copies.
