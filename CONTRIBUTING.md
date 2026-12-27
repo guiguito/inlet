@@ -153,17 +153,26 @@ cite it. If you implement something it does not cover, say so in the pull reques
 the PRD can catch up.
 
 **PostgreSQL changes by adding a migration.** `apps/api/drizzle/0000_initial_schema.sql` is what
-deployed servers recorded: it is frozen, and never edited. Change `apps/api/src/db/schema.ts`
-(or a `schema-*.ts` it re-exports) and run `npm run db:generate -w @inlet/api -- --name <name>`,
-which adds the next file; read it, since a live server runs it over its data. A migration not yet
-deployed anywhere is deleted, with its snapshot and journal entry, and generated again; once
-deployed it is frozen too. There is no down migration, so a change only adds and the version
-before still runs on the result. drizzle-kit cannot express that `email_message_events` is
-partitioned: that is in the frozen file alone, so a later partitioned table is written into its
-migration by hand. The test suites recreate their own databases when the migrations changed; drop
-your development database yourself (below). The upgrade in place from the version before Email,
-`apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20), still runs first.
-The rule is in §38.1.
+deployed servers recorded: it is frozen, and never edited, and so is every later one once it is deployed.
+Change `apps/api/src/db/schema.ts` (or a `schema-*.ts` it re-exports), then:
+
+```bash
+npm run build:shared
+npm run db:generate -- --name what_it_adds
+```
+
+which writes the next file of `apps/api/drizzle/`; read it, since a live server runs it over its data. There is no down
+migration, so it may create and add, never drop, rename, change a type or make a column required, and the version before
+still runs on the result: a new column has a default or may be null. An index that is not unique may be dropped only to be
+created again in the same file. A value added to an existing enum cannot be used in the same start, so no default, check or
+index of that file names it. `migrations.test.ts` checks these. A migration not yet deployed anywhere is deleted, with its
+snapshot and its entry in `meta/_journal.json`, and generated again. Two branches that both made the same number: the
+second to merge generates its own again, never renames it, since the migrator goes by the date in the journal.
+drizzle-kit cannot express that `email_message_events` is partitioned: that is in the frozen file alone, so a later
+partitioned table is written into its migration by hand. The test suites recreate their own databases when the migrations
+changed; drop your development database yourself (below). The upgrade in place from the version before Email,
+`apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20), still runs first, to the first migration;
+the others follow. The rule is in §38.1.
 
 **The ClickHouse baseline is written by hand, and edited in place** (§35.2). Drizzle manages
 PostgreSQL only. The event store's schema is `apps/api/clickhouse/0001_events.sql`, applied at
@@ -254,7 +263,7 @@ host's loopback. Run the client on another machine to keep its CPU out of the fi
 ### Email
 
 `scripts/email-load.mjs` measures the budgets of the Email PRD (9.3) on its reference workload: 200,000 contacts, 2,000,000 messages of the last month,
-and a campaign of 100,000 on the test connection, which delivers nothing. The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §37.19.
+and a campaign of 100,000 on the test connection, which delivers nothing. The last runs and what they found are in [DECISIONS.md](docs/DECISIONS.md) §39.20, and those of Release 10 in §37.19.
 
 It writes most of its data straight into PostgreSQL, so give it a deployment you can throw away. To hold the bundled stack to the 2 vCPU and 4 GB of the PRD, put this in
 `load.yml`, and start both files together: `docker compose -f docker-compose.yml -f load.yml up -d --build`.
@@ -275,6 +284,8 @@ services:
       INLET_LIMIT_CRASH_PER_KEY_5M: 100000
       INLET_LIMIT_CRASH_PER_KEY_HOUR: 1000000
       INLET_LIMIT_CRASH_PER_FINGERPRINT_BURST: 10000
+      INLET_TRUSTED_PROXIES: 'true' # For `pages`, whose visitors each have an address.
+      LOAD_PROBE_MATCH: '^POST .*/messages$$' # The time of the receipts on the server.
 ```
 
 Then set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL=postgresql://inlet:inlet@127.0.0.1:55432/inlet`, and run the steps in order:
@@ -282,9 +293,12 @@ Then set `LOAD_ADMIN_EMAIL`, `LOAD_ADMIN_PASSWORD` and `LOAD_DATABASE_URL=postgr
 ```bash
 node scripts/email-load.mjs setup      # two minutes, 3.7 GB
 node scripts/email-load.mjs reads      # segments, searches and reports, nothing else running
-node scripts/email-load.mjs campaign   # the campaign, with receipts, pages and 100 crash reports a second
+node scripts/email-load.mjs campaign   # the campaign, with receipts, pages, a pause and 100 crash reports a second (LOAD_CRASHES=0 for none)
+node scripts/email-load.mjs room       # the page of a campaign: leaving, paused, over
+node scripts/email-load.mjs pages      # the pages of a newsletter and its form, 50 visitors at once
 ```
 
+A second campaign within the hour gives worse figures than the first: put the database back to its seeded state between two. On Docker Desktop, run the script in a container on the network of the stack (`LOAD_API=http://inlet:3000`).
 Run `scripts/config-load.mjs run` beside the last one for the config fetches (set `LOAD_PROBE=` for the email script then, since both would reset the probe). `LOAD_CAMPAIGN=1` gives the
 figures of the same minute without a campaign, to compare with. The script's header lists the settings.
 

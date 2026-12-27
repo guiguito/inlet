@@ -208,3 +208,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
         : value;
   return JSON.stringify(plain(a)) === JSON.stringify(plain(b));
 }
+const inText = (value: unknown, change: (text: string) => string): unknown =>
+  typeof value === 'string' ? change(value) : Array.isArray(value) ? value.map((one) => inText(one, change)) : typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value).map(([key, one]) => [key, inText(one, change)])) : value;
+/** Equal but for the spaces around what is typed, which a save takes away. */
+export const sameText = (a: unknown, b: unknown, change = (text: string) => text.trim()): boolean => sameValue(inText(a, change), inText(b, change));

@@ -10,6 +10,7 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { checkEmailContent, compileForFreezing, emptyContent, freezeContent, stampContent, type FreezeInput } from './content.js';
 import { lockEmailDatabase } from './databases.js';
+import { findNewsletter, findSending } from './sending-states.js';
 import { starterNamed } from './template-starters.js';
 
 /** Templates (EM-405, EM-407, EM-420 to EM-424): a draft with a revision, and immutable versions. */
@@ -21,6 +22,8 @@ export type TemplatePatch = {
   name?: string | undefined;
   key?: string | undefined;
   description?: string | undefined;
+  /** EM-420: of a template for newsletters, the one it is for. Null: any. */
+  newsletterId?: string | null | undefined;
   content?: Content | undefined;
   values?: EmailTemplateContent['values'] | undefined;
   tracking?: { clicks?: boolean | undefined; opens?: boolean | undefined } | undefined;
@@ -67,6 +70,7 @@ const summary = (row: Omit<TemplateRow, 'draft'>, more: { languages: string[]; h
   name: row.name,
   description: row.description,
   purpose: row.purpose,
+  newsletterId: row.newsletterId,
   languages: more.languages,
   revision: row.revision,
   publishedVersion: row.publishedVersion,
@@ -181,6 +185,13 @@ function assertPurpose(purpose: TemplatePurpose, content: EmailTemplateContent):
   if (content.tracking.clicks || content.tracking.opens) throw invalid('tracking', 'Only a transactional template has its own tracking. For other messages the settings of the email database decide.');
 }
 
+/** EM-420: one newsletter of this database, and only a template for newsletters. The caller holds the database, so that it is not deleted meanwhile. */
+async function assertNewsletter(db: Db, databaseId: string, purpose: TemplatePurpose, newsletterId: string | null): Promise<void> {
+  if (newsletterId === null) return;
+  if (purpose !== 'newsletter') throw invalid('newsletterId', `Only a template for newsletters belongs to one. This one is for a ${purpose}.`);
+  await findNewsletter(db, databaseId, newsletterId);
+}
+
 async function assertKeyFree(db: Db, databaseId: string, key: string, except = ''): Promise<void> {
   const [taken] = await db.select({ name: emailTemplates.name }).from(emailTemplates).where(and(eq(emailTemplates.emailDatabaseId, databaseId), eq(emailTemplates.key, key), ne(emailTemplates.id, except))).limit(1);
   if (taken) throw apiError('name_conflict', `The template "${taken.name}" has the key ${key} already.`, [{ path: 'key', code: 'taken', message: 'Choose another key.' }]);
@@ -196,7 +207,7 @@ async function freeKey(db: Db, databaseId: string, base: string): Promise<string
   return key;
 }
 
-export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined; fromMessageId?: string | undefined };
+export type TemplateCreation = TemplatePatch & { purpose?: TemplatePurpose | undefined; starter?: string | undefined; fromMessageId?: string | undefined; fromSendingId?: string | undefined };
 
 /** Stand in for what the message held of its recipient, which a template never takes. */
 const EMPTY_EXAMPLE = { string: '', number: 0, boolean: false, instant: '2027-01-31T09:00:00Z' } as const;
@@ -233,24 +244,35 @@ async function contentOfMessage(ctx: AppContext, database: EmailDatabaseRow, mes
   };
 }
 
-/** EM-420, EM-422, EM-423: a template from nothing, from content, from a message, or from a starter in the database's language. */
+/** EM-422: what an issue or a campaign begins with: the published version, or the draft of a template that was never published. A copy, which later changes leave as it is. */
+export async function contentOfTemplate(db: Db, databaseId: string, idOrKey: string): Promise<Content> {
+  const template = await findTemplate(db, databaseId, idOrKey);
+  // Its values come with a request, and nobody would give them.
+  if (template.purpose === 'transactional') throw invalid('templateId', `The template ${template.key} is for transactional messages. Choose one for a campaign or a newsletter.`);
+  return template.publishedVersion === null ? template.draft.content : (await findTemplateVersion(db, template)).version.content.content;
+}
+
+/** EM-420, EM-422, EM-423: a template from nothing, from content, from a message, from an issue or a campaign, or from a starter in the database's language. */
 export async function createTemplate(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: TemplateCreation): Promise<TemplateRow> {
   const starter = input.starter === undefined ? null : starterNamed(input.starter, database.defaultLanguage);
   const name = input.name ?? starter?.name;
-  const purpose = input.purpose ?? starter?.purpose ?? (input.fromMessageId === undefined ? undefined : 'transactional');
+  const sending = input.fromSendingId === undefined ? null : await findSending(ctx.db, database.id, input.fromSendingId);
+  const purpose = input.purpose ?? starter?.purpose ?? (sending ? (sending.kind === 'issue' ? 'newsletter' : 'campaign') : input.fromMessageId === undefined ? undefined : 'transactional');
   if (!name) throw invalid('name', 'Give the template a name.');
   if (!purpose) throw invalid('purpose', 'Say what the template is for: campaign, newsletter, flow or transactional.');
   const sent = input.fromMessageId === undefined ? null : await contentOfMessage(ctx, database, input.fromMessageId);
   const draft: EmailTemplateContent = {
-    content: stampContent(sent?.content ?? input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
+    content: stampContent(sent?.content ?? sending?.draft.content ?? input.content ?? starter?.content ?? emptyContent(database.defaultLanguage)),
     values: sent?.values ?? input.values ?? starter?.values ?? [],
     tracking: { clicks: input.tracking?.clicks ?? false, opens: input.tracking?.opens ?? false },
   };
   assertPurpose(purpose, draft);
+  const newsletterId = input.newsletterId === undefined && purpose === 'newsletter' ? (sending?.newsletterId ?? null) : (input.newsletterId ?? null);
   const actor = actorOf(principal);
   return ctx.db.transaction(async (tx) => {
     // One creation at a time, so that two never choose one key.
     await lockEmailDatabase(tx, database.id, 'no key update');
+    await assertNewsletter(tx, database.id, purpose, newsletterId);
     if (input.key !== undefined) await assertKeyFree(tx, database.id, input.key);
     const [row] = await tx
       .insert(emailTemplates)
@@ -261,6 +283,7 @@ export async function createTemplate(ctx: AppContext, database: EmailDatabaseRow
         name,
         description: input.description ?? starter?.description ?? '',
         purpose,
+        newsletterId,
         draft,
         updatedByUserId: actor.userId,
         updatedByCredentialId: actor.credentialId,
@@ -284,17 +307,19 @@ export async function saveTemplate(ctx: AppContext, database: EmailDatabaseRow, 
       name: patch.name ?? row.name,
       key: patch.key ?? row.key,
       description: patch.description ?? row.description,
+      newsletterId: patch.newsletterId === undefined ? row.newsletterId : patch.newsletterId,
       draft: {
         content: patch.content ? stampContent(patch.content, row.draft.content) : row.draft.content,
         values: patch.values ?? row.draft.values,
         tracking: { clicks: patch.tracking?.clicks ?? row.draft.tracking.clicks, opens: patch.tracking?.opens ?? row.draft.tracking.opens },
       },
     };
-    const unchanged = sameContent(next, { name: row.name, key: row.key, description: row.description, draft: row.draft });
+    const unchanged = sameContent(next, { name: row.name, key: row.key, description: row.description, newsletterId: row.newsletterId, draft: row.draft });
     const again = unchanged && revision === row.revision - 1 && row.updatedByUserId === actor.userId && row.updatedByCredentialId === actor.credentialId;
     if (revision !== row.revision && !again) throw staleRevision(revision, row);
     if (unchanged) return row;
     assertPurpose(row.purpose, next.draft);
+    if (next.newsletterId !== row.newsletterId) await assertNewsletter(tx, database.id, row.purpose, next.newsletterId);
     if (next.key !== row.key) await assertKeyFree(tx, database.id, next.key, row.id);
     const [saved] = await tx
       .update(emailTemplates)

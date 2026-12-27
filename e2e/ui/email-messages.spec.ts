@@ -777,7 +777,8 @@ test('starters, brands and media: chosen, previewed before they are saved, and d
   await expect(preview(page).getByText('Tideline').first()).toBeVisible();
   // Every field shows at once, and nothing is stored.
   await page.getByLabel('Accent', { exact: true }).first().fill('#AA0055');
-  await expect.poll(() => preview(page).getByRole('link', { name: 'A button' }).evaluate((link) => getComputedStyle(link.closest('td') ?? link).backgroundColor)).toBe('rgb(170, 0, 85)');
+  // Asked by the locator, which asks again when the preview is drawn anew meanwhile.
+  await expect(preview(page).locator('td', { has: page.getByRole('link', { name: 'A button' }) }).last()).toHaveCSS('background-color', 'rgb(170, 0, 85)');
   await page.getByLabel('Type', { exact: true }).selectOption('serif');
   await page.getByLabel('Corners').selectOption('round');
   await page.getByLabel('Logo or name').selectOption('center');
@@ -852,8 +853,13 @@ test('the code samples run as they are printed', async ({ page, request }) => {
   expect(again).toContain(sent.id);
   const contact = JSON.parse(execFileSync('bash', ['-c', (await page.getByTestId('contact-curl').textContent())!], { env, encoding: 'utf8' }));
   expect(contact).toMatchObject({ outcome: 'created', contact: { address: 'ada@example.com', subscriptions: [{ listKey: 'product-updates', state: 'pending' }] } });
-  await page.getByRole('tab', { name: 'Node' }).last().click();
+  await page.getByRole('tab', { name: 'Node' }).nth(1).click();
   expect(execFileSync('node', ['--input-type=module', '-e', (await page.getByTestId('contact-Node').textContent())!], { env, encoding: 'utf8' })).toContain('unchanged');
+  // What they did, twice with the same eventId: on their timeline once.
+  execFileSync('bash', ['-c', (await page.getByTestId('event-curl').textContent())!], { env });
+  await page.getByRole('tab', { name: 'Node' }).last().click();
+  execFileSync('node', ['--input-type=module', '-e', (await page.getByTestId('event-Node').textContent())!], { env });
+  expect((await s.api(`/contacts/${contact.contact.id}/timeline`)).timeline.filter(({ kind }: { kind: string }) => kind === 'custom_event')).toHaveLength(1);
   await page.reload();
   await expect(page.getByTestId('labels')).toContainText('receipt');
   // And found by its own ID.
@@ -870,7 +876,7 @@ test('a confirmation message is written, published and received, and asked of ma
   await signIn(page);
   await page.goto(`/email-databases/${s.databaseId}?tab=people&panel=lists&open=${lists[0].id}`);
   await expect(page.getByTestId('confirmation-line')).toContainText('Inlet’s own words');
-  await page.getByRole('link', { name: 'Write it' }).click();
+  await page.getByTestId('confirmation-line').getByRole('link', { name: 'Write it' }).click();
   const at = page.getByTestId('confirmation-page');
   await expect(at.getByTestId('completeness')).toContainText('All 18 languages are complete');
   await expect(preview(page).getByText('Product updates').first()).toBeVisible();

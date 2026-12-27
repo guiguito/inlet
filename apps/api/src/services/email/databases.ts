@@ -14,13 +14,18 @@ import {
   emailStreamEnum,
   type EmailDatabaseRow,
 } from '../../db/schema.js';
-import { daysInMonths, type OperatorLimits } from '../../env.js';
+import { daysInMonths, leastDaysInMonths, type OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { deleteNotificationRows } from '../projects.js';
+import { queueClickRemoval } from './analytics-link.js';
 import { recordEmailActivity } from './activity.js';
+import { holdForKeySending } from './automatic.js';
+import { capOf, nightOf } from './cap.js';
+import { contactTransaction } from './contacts-transaction.js';
+import { longestOpenGoal } from './goals.js';
 import { here } from './hold.js';
 import { recordEmailRemoval } from './removals.js';
 import { forgetTrackedLinks } from './tracked-links.js';
@@ -39,13 +44,15 @@ export const TEST_MAIL_DOMAIN = 'test.inlet';
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number };
+export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number; customEventMonths: number };
 
 export function emailRetentionBounds(limits: OperatorLimits) {
   return {
     messageMonths: { min: limits.emailMessageMonthsMin, max: limits.emailMessageMonthsMax },
     contentDays: { min: limits.emailContentDaysMin, max: limits.emailContentDaysMax },
     eventDays: { min: limits.emailEventDaysMin, max: limits.emailEventDaysMax },
+    /** EM-631. */
+    customEventMonths: { min: 1, max: 60 },
   };
 }
 
@@ -55,7 +62,7 @@ export function emailRetentionBounds(limits: OperatorLimits) {
  * retention pass applies, the values in force.
  */
 export function effectiveEmailRetention(
-  database: Pick<EmailDatabaseRow, 'messageRetentionMonths' | 'contentRetentionDays' | 'eventRetentionDays'>,
+  database: Pick<EmailDatabaseRow, 'messageRetentionMonths' | 'contentRetentionDays' | 'eventRetentionDays' | 'customEventMonths'>,
   limits: OperatorLimits,
 ): EmailRetention {
   const bounds = emailRetentionBounds(limits);
@@ -64,6 +71,7 @@ export function effectiveEmailRetention(
     messageMonths,
     contentDays: Math.min(daysInMonths(messageMonths), clamp(database.contentRetentionDays, bounds.contentDays.min, bounds.contentDays.max)),
     eventDays: clamp(database.eventRetentionDays, bounds.eventDays.min, bounds.eventDays.max),
+    customEventMonths: database.customEventMonths,
   };
 }
 
@@ -188,6 +196,7 @@ const RETENTION_WORDS = {
   messageMonths: ['Messages are kept', 'months'],
   contentDays: ['The content of messages is kept', 'days'],
   eventDays: ['Events are kept', 'days'],
+  customEventMonths: ['Custom events are kept', 'months'],
 } as const satisfies Record<keyof EmailRetention, readonly [string, string]>;
 
 /**
@@ -195,14 +204,13 @@ const RETENTION_WORDS = {
  * and the bounds. The row is locked, though not against who queues messages, so that turning key
  * sending off never waits for a staging to end. What a request repeats without changing is no
  * change: a key that sends back the settings it read is refused nothing, and the activity says
- * nothing.
- *
- * Release 11 adds what EM-153 asks of turning key sending off: holding what a key scheduled.
+ * nothing. Turning key sending off holds what a key scheduled or released (EM-153).
  */
 export async function updateEmailDatabase(ctx: AppContext, databaseId: string, principal: Principal, patch: EmailDatabasePatch): Promise<EmailDatabaseRow> {
   const limits = ctx.env.limits;
   const byKey = principal.kind === 'credential';
-  return ctx.db.transaction(async (tx) => {
+  // It runs again after a deadlock: turning key sending off holds what the queue and people are at work on.
+  return contactTransaction(ctx, async (tx) => {
     const [database] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, databaseId)).for('no key update').limit(1);
     if (!database) throw apiError('email_database_not_found', 'That email database does not exist.');
     const set: Partial<typeof emailDatabases.$inferInsert> = {};
@@ -210,6 +218,8 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
 
     if (patch.name !== undefined) set.name = patch.name;
     if (patch.timezone !== undefined) set.timezone = readTimezone(patch.timezone);
+    // It moves the night of everybody without a timezone of their own, which is not for a key to do (the matrix of 7.2).
+    if (byKey && set.timezone !== undefined && set.timezone !== database.timezone && nightOf(database) !== null) throw personOnly('change the timezone while quiet hours are on, since the night moves with it');
     // The days counted so far stay those of the zone they were counted in. A second later, so that who counts before this commits, and reads the old zone, finds the same day again when it corrects a figure. ponytail: twenty changes are remembered.
     if (set.timezone !== undefined && set.timezone !== database.timezone) set.previousTimezones = [...database.previousTimezones, { timezone: database.timezone, until: new Date(Date.now() + 1_000).toISOString() }].slice(-20);
     if (patch.defaultLanguage !== undefined) set.defaultLanguage = readLanguage(patch.defaultLanguage);
@@ -226,10 +236,12 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       messageMonths: patch.retention?.messageMonths ?? kept.messageMonths,
       contentDays: patch.retention?.contentDays ?? kept.contentDays,
       eventDays: patch.retention?.eventDays ?? kept.eventDays,
+      customEventMonths: patch.retention?.customEventMonths ?? kept.customEventMonths,
     };
-    if (retention.messageMonths !== kept.messageMonths || retention.contentDays !== kept.contentDays || retention.eventDays !== kept.eventDays) {
+    const fields = Object.keys(RETENTION_WORDS) as (keyof EmailRetention)[];
+    if (fields.some((field) => retention[field] !== kept[field])) {
       const bounds = emailRetentionBounds(limits);
-      for (const field of ['messageMonths', 'contentDays', 'eventDays'] as const) {
+      for (const field of fields) {
         const { min, max } = bounds[field];
         const [subject, unit] = RETENTION_WORDS[field];
         if (retention[field] < min || retention[field] > max) throw outOfBounds(`retention.${field}`, `${subject} from ${min} to ${max.toLocaleString('en-US')} ${unit} on this deployment.`);
@@ -238,7 +250,16 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
         const months = `${retention.messageMonths} ${retention.messageMonths === 1 ? 'month' : 'months'}`;
         throw outOfBounds('retention.contentDays', `Messages are kept ${months}, and their content cannot be kept longer: at most ${daysInMonths(retention.messageMonths)} days.`);
       }
-      Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays });
+      // Of the operator's bounds alone it may be shorter already, which nobody here can help.
+      const cap = capOf(database);
+      if (cap !== null && retention.messageMonths < kept.messageMonths && leastDaysInMonths(retention.messageMonths) < cap.days) {
+        throw outOfBounds('retention.messageMonths', `The frequency cap counts the messages of ${cap.days} days, so they cannot be kept for less. Keep them longer, or have the cap look back less.`);
+      }
+      const goalHours = retention.messageMonths < kept.messageMonths ? await longestOpenGoal(tx, databaseId) : 0;
+      if (goalHours > leastDaysInMonths(retention.messageMonths) * 24) {
+        throw outOfBounds('retention.messageMonths', `The goal of a sending looks at what people do for ${Math.ceil(goalHours / 24)} days after its messages, so they cannot be kept for less until it is over.`);
+      }
+      Object.assign(set, { messageRetentionMonths: retention.messageMonths, contentRetentionDays: retention.contentDays, eventRetentionDays: retention.eventDays, customEventMonths: retention.customEventMonths });
       await record('retention_changed', { before: kept, after: retention });
     }
 
@@ -246,6 +267,7 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
       if (byKey && patch.keySending) throw personOnly('let keys send to many people');
       set.keySending = patch.keySending;
       await record('key_sending_changed', { keySending: patch.keySending });
+      if (!patch.keySending) await holdForKeySending(tx, databaseId, principal);
     }
 
     const before = effectiveEmailKeyLimits(database, limits);
@@ -278,15 +300,16 @@ export async function updateEmailDatabase(ctx: AppContext, databaseId: string, p
 const UNSUBSCRIBE_LINK_DAYS = 60;
 
 export const EMAIL_DELETION_NOTICE =
-  'Deleting removes the contacts and their consent, the lists, the content, the messages and their reports, the connections with their credentials, the webhooks, the memberships, invitations and notification settings. People who receive earlier messages can no longer unsubscribe through their links, and the images of those messages disappear. The suppressions and opt-outs go too: export them first, and carry them to any tool that writes to these people next. That export cannot name a contact you deleted: only a keyed hash of the address was kept, to refuse it here.';
+  'Deleting removes the contacts and their consent, the lists, the content, the newsletters with their public pages, the messages and their reports, the connections with their credentials, the webhooks, the memberships, invitations and notification settings. People who receive earlier messages can no longer unsubscribe through their links, and the images of those messages disappear. The suppressions and opt-outs go too: export them first, and carry them to any tool that writes to these people next. That export cannot name a contact you deleted: only a keyed hash of the address was kept, to refuse it here.';
 
-/** EM-004 to EM-006, FD-008. Newsletters join the figures with Release 11. */
+/** EM-004 to EM-006, FD-008. */
 export async function emailDeletionImpact(ctx: AppContext, database: EmailDatabaseRow) {
-  const figures = await ctx.db.execute<{ contacts: string; subscribed: string; messages: string }>(sql`
+  const figures = await ctx.db.execute<{ contacts: string; subscribed: string; newsletters: string; messages: string }>(sql`
     select
       (select count(*) from email_contacts where email_database_id = ${database.id}) as contacts,
       (select count(distinct s.contact_id) from email_subscriptions s join email_lists l on l.id = s.list_id
         where l.email_database_id = ${database.id} and s.state = 'subscribed') as subscribed,
+      (select count(*) from email_newsletters where email_database_id = ${database.id}) as newsletters,
       (select count(*) from email_messages where email_database_id = ${database.id}) as messages`);
   const since = new Date(ctx.now() - UNSUBSCRIBE_LINK_DAYS * 86_400_000).toISOString().slice(0, 10);
   const [marketing] = await ctx.db
@@ -308,6 +331,7 @@ export async function emailDeletionImpact(ctx: AppContext, database: EmailDataba
   return {
     contacts: Number(row.contacts),
     subscribedContacts: Number(row.subscribed),
+    newsletters: Number(row.newsletters),
     messages: Number(row.messages),
     sendingsInProgress: await emailSendingsInProgress(ctx.db, sql`select ${database.id}`),
     /** The day from which the unsubscribe links of the last marketing messages are no longer required; null when none is recent. */
@@ -348,6 +372,8 @@ export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): 
     await recordEmailRemoval(tx, ids);
     await assertNoEmailSendingInProgress(tx, ids);
     await deleteNotificationRows(tx, ids);
+    // EM-106: with the link. Nobody could withdraw here any more.
+    await queueClickRemoval(tx, databaseId, null);
     const deleted = await tx.delete(emailDatabases).where(eq(emailDatabases.id, databaseId)).returning({ id: emailDatabases.id });
     if (!deleted[0]) throw apiError('email_database_not_found', 'That email database does not exist.');
   });

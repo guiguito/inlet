@@ -1,13 +1,14 @@
-import { asc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailConnections, emailDatabases, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { nudgeDelivery } from './delivery.js';
 import { isSimulated } from './provider-clients.js';
+import { holdRestored } from './restored-sendings.js';
 import { changeMessages } from './states.js';
 
 /**
@@ -19,7 +20,7 @@ import { changeMessages } from './states.js';
  * What was staged before the restore may have left, so the release makes it `unknown`, which only a person sends again (EM-226).
  * What was accepted since the restore waits, and leaves after it.
  *
- * Release 11 adds, in `releaseHold`: scheduled, running and paused sendings held as "restored from a backup"; Release 12: active flows paused.
+ * An issue or a campaign that could send by itself is held for a person, who says whether it had left (`restored-sendings.ts`). Release 12: active flows paused.
  */
 
 /** `state_reason` of a message that may have left after the backup. */
@@ -60,6 +61,9 @@ export async function beginHold(ctx: AppContext): Promise<void> {
 
 async function hold(tx: Db, id: string, label: string): Promise<void> {
   await lockEmailDatabase(tx, id, 'no key update');
+  // Another server that started at the same time was first.
+  const { rows } = await tx.execute(sql`select 1 from email_databases where id = ${id} and ${label} in (released_hold_label, hold_label)`);
+  if (rows.length > 0) return;
   // The clock of this process, which dates the messages. A backup made on a machine whose clock was ahead has later ones, to the
   // microsecond, and this is read to the millisecond. What is accepted from now on is dated after it (`queueMessage`).
   await tx.execute(sql`
@@ -73,18 +77,19 @@ async function hold(tx: Db, id: string, label: string): Promise<void> {
     where d.id = ${id}`);
   // What the providers refuse is read whole while the team looks at what waits, and again at the release.
   await tx.update(emailConnections).set({ suppressionsReadAt: null, suppressionsNextAt: null, suppressionsProblem: null }).where(eq(emailConnections.emailDatabaseId, id));
-  // An import that asks people to confirm may have gone on after the backup: it would ask them twice.
+  // An import that writes to people may have gone on after the backup: it would write to them twice.
   const stopped = await tx.execute<{ id: string; actor_user_id: string | null; actor_credential_id: string | null }>(sql`
     update email_imports set state = 'failed', finished_at = now(), lease_expires_at = null,
-      error = 'This import was asking people to confirm when the backup was taken, and may have asked more of them since. What it wrote stays. Upload the file again to go on.'
-    where email_database_id = ${id} and state = 'running' and mapping ->> 'sendConfirmations' = 'true' returning id, actor_user_id, actor_credential_id`);
+      error = 'This import was writing to people when the backup was taken, and may have written to more of them since. What it wrote stays. Upload the file again to go on.'
+    where email_database_id = ${id} and state = 'running' and 'true' in (mapping ->> 'sendConfirmations', mapping ->> 'sendWelcome') returning id, actor_user_id, actor_credential_id`);
+  await holdRestored(tx, id);
   for (const one of stopped.rows) await recordEmailActivity(tx, { databaseId: id, kind: 'import_failed', principal: null, actor: { userId: one.actor_user_id, credentialId: one.actor_credential_id }, subjectId: one.id, details: { reason: RESTORED } });
 }
 
 // --- What a person reads before the release --------------------------------------------
 
 const HELD_NOTICE =
-  'This email database was restored from a backup, or its server was started as if it had been. Nothing is sent from it. What was waiting when the backup was taken may have left since, so releasing marks it as unknown and sends none of it: a person can send a transactional message again, one by one. What was accepted since the restart leaves at the release. People who unsubscribed or complained after the last activity in the backup are not known here as having left, and no provider keeps unsubscribes: if you have a list of them elsewhere, import it as suppressions first. Contacts erased since then are back: erase them again.';
+  'This email database was restored from a backup, or its server was started as if it had been. Nothing is sent from it. What was waiting when the backup was taken may have left since, so releasing marks it as unknown and sends none of it: a person can send a transactional message again, one by one. What was accepted since the restart leaves at the release. An issue or a campaign that was scheduled, under way, paused or held then sends nothing until a person says whether it had left. One that was still a draft may have been sent since: look at the inbox of a reader before you send it. People who unsubscribed or complained after the last activity in the backup are not known here as having left, and no provider keeps unsubscribes: if you have a list of them elsewhere, import it as suppressions first. Contacts erased since then are back: erase them again.';
 
 export type HoldList = { connectionId: string; name: string; state: 'reading' | 'read' | 'failed'; readAt: Date | null; problem: string | null };
 
@@ -100,25 +105,37 @@ const waitingMessages = (databaseId: string) => sql.join(
   sql` union all `,
 );
 
+const SENDINGS_SHOWN = 50;
+/** EM-217: those of which somebody has to say whether they had left, the first to leave before the others. The release answers for none of them. */
+async function restoredSendings(db: Db, databaseId: string) {
+  const s = emailSendings;
+  const rows = await db.select().from(s).where(and(eq(s.emailDatabaseId, databaseId), eq(s.state, 'held'), eq(s.heldReason, RESTORED))).orderBy(sql`coalesce(${s.startedAt}, ${s.scheduledAt})`, s.id).limit(SENDINGS_SHOWN);
+  return rows.map(({ id, kind, name, scheduledAt, scheduledTimezone, startedAt, audienceSize, heldOut, confirmedCount, heldDetails }) => ({
+    id, kind: kind as 'issue' | 'campaign', name, scheduledAt, timezone: scheduledTimezone, startedAt, people: audienceSize === null ? confirmedCount : audienceSize - heldOut, hadLeft: heldDetails?.hadLeft ?? null,
+  }));
+}
+
 export async function readHold(ctx: AppContext, database: EmailDatabaseRow) {
   const held = isHeld(ctx, database);
   const label = ctx.env.INLET_EMAIL_HOLD || null;
-  if (!held) return { held, label, since: null, lastActivityAt: null, optOutsLostSince: null, waiting: null, suppressionLists: [], canRelease: false, notice: null };
+  if (!held) return { held, label, since: null, lastActivityAt: null, optOutsLostSince: null, waiting: null, suppressionLists: [], sendings: [], canRelease: false, notice: null };
   const since = database.holdSince?.toISOString() ?? null;
-  const [found, suppressionLists] = await Promise.all([
-    ctx.db.execute<{ transactional: number; service: number; marketing: number; later: number; doubt: number; webhooks: number }>(sql`
+  const [found, suppressionLists, brought] = await Promise.all([
+    ctx.db.execute<{ transactional: number; service: number; marketing: number; later: number; doubt: number; webhooks: number; sendings: number }>(sql`
       select count(*) filter (where stream = 'transactional' and created_at <= ${since}::timestamptz)::int as transactional, count(*) filter (where stream = 'service' and created_at <= ${since}::timestamptz)::int as service,
         count(*) filter (where stream = 'marketing' and created_at <= ${since}::timestamptz)::int as marketing, count(*) filter (where created_at > ${since}::timestamptz)::int as later,
         (select count(*) from email_send_batches b, unnest(b.message_ids) as one (id) join email_messages m on m.id = one.id where b.resolve_at is not null and b.email_database_id = ${database.id} and m.batch_id = b.id and m.state = 'unknown')::int as doubt,
-        (select count(*) from email_webhook_deliveries w join email_webhook_endpoints e on e.id = w.endpoint_id where e.email_database_id = ${database.id} and w.status = 'pending')::int as webhooks
+        (select count(*) from email_webhook_deliveries w join email_webhook_endpoints e on e.id = w.endpoint_id where e.email_database_id = ${database.id} and w.status = 'pending')::int as webhooks,
+        (select count(*) from email_sendings s where s.email_database_id = ${database.id} and s.state = 'held' and s.held_reason = ${RESTORED})::int as sendings
       from (${waitingMessages(database.id)}) waiting`),
     listsOf(ctx.db, database),
+    restoredSendings(ctx.db, database.id),
   ]);
-  const { transactional, service, marketing, later, doubt, webhooks } = found.rows[0]!;
+  const { transactional, service, marketing, later, doubt, webhooks, sendings } = found.rows[0]!;
   return {
     held, label, since: database.holdSince, lastActivityAt: database.holdLastActivityAt, optOutsLostSince: database.holdLastActivityAt,
-    waiting: { stagedBefore: { transactional, service, marketing }, inDoubt: doubt, acceptedSince: later, webhooks },
-    suppressionLists, canRelease: !suppressionLists.some(({ state }) => state === 'reading'), notice: HELD_NOTICE,
+    waiting: { stagedBefore: { transactional, service, marketing }, inDoubt: doubt, acceptedSince: later, webhooks, sendings },
+    suppressionLists, sendings: brought, canRelease: !suppressionLists.some(({ state }) => state === 'reading'), notice: HELD_NOTICE,
   };
 }
 

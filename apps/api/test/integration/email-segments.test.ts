@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
-import { emailContacts, emailContactTags, emailDatabases, emailMessages, emailRecipients, emailSubscriptions, type EmailDatabaseRow } from '../../src/db/schema.js';
+import { emailContacts, emailContactTags, emailCustomEvents, emailDatabases, emailMessages, emailRecipients, emailSubscriptions, type EmailDatabaseRow } from '../../src/db/schema.js';
 import { boundedRead, checkSegment, segmentSql } from '../../src/services/email/segment-sql.js';
 import { segmentUseCounters } from '../../src/services/email/segments.js';
 import { emailPeople } from '../setup/email.js';
@@ -23,6 +23,7 @@ type Person = {
   id: string; address: string; domain: string; firstName: string | null; lastName: string | null; company: string | null; language: string | null; timezone: string | null; source: string; userId: string | null; tracking: string; created: number;
   attributes: Record<string, string | number | boolean>; tags: string[]; subs: Record<string, { state: string; since: number }>;
   received: { sending: string; list: string | null; kind: string; at: number }[]; messages: Message[];
+  events: { name: string; at: number }[];
 };
 
 // --- The PRD, read a second time ---------------------------------------------
@@ -76,11 +77,11 @@ function onSet(held: string[], operator: string, given: any): boolean {
 }
 function onEngagement(person: Person, rule: any): boolean {
   const since = rule.days === undefined ? -Infinity : NOW - rule.days * DAY;
-  const inScope = (one: { sending: string; list: string | null; kind: string }) => ['issue', 'campaign', 'flow'].includes(one.kind) && one.list !== null && (rule.list === undefined || one.list === rule.list) && (rule.sending === undefined || one.sending === rule.sending);
+  const inScope = (one: { sending: string; list: string | null; kind: string }) => ['issue', 'campaign', 'flow'].includes(one.kind) && (rule.sending !== undefined || one.list !== null) && (rule.list === undefined || one.list === rule.list) && (rule.sending === undefined || one.sending === rule.sending);
   const got = person.received.some((one) => inScope(one) && one.at >= since);
   if (rule.operator === 'received') return got;
   if (rule.operator === 'not_received') return !got;
-  const messages = person.messages.filter((one) => inScope(one) && one.stream === 'marketing' && !one.test);
+  const messages = person.messages.filter((one) => inScope(one) && (rule.sending !== undefined || one.stream === 'marketing') && !one.test);
   if (rule.operator === 'reached_goal') return messages.some((one) => one.goal !== null && one.goal >= since);
   if (person.tracking !== 'granted') return false;
   const known = messages.filter((one) => one.tracked);
@@ -102,6 +103,7 @@ function ruleHolds(person: Person, rule: any): boolean {
     case 'list': return onSet(person.subs[rule.list] ? [person.subs[rule.list]!.state] : [], rule.operator, rule.value);
     case 'createdAt': return onTime(person.created, rule);
     case 'subscribedAt': return onTime(person.subs[rule.list]?.state === 'subscribed' ? person.subs[rule.list]!.since : null, rule);
+    case 'event': return (person.events.filter((one) => one.name === rule.name && one.at >= NOW - rule.days * DAY).length >= (rule.times ?? 1)) === (rule.operator === 'performed');
     default: return onEngagement(person, rule);
   }
 }
@@ -132,6 +134,7 @@ const TAGS = ['Beta', 'VIP', 'à voir'];
 const KEYS = ['plan', 'seats', 'since', 'on'];
 const VALUES: (string | number | boolean)[] = ['pro', 'PRO', 'Free', '3', 3, 3.5, -1, 0, 1e21, true, false, 'true', '', '2026-12-20T00:00:00Z', '2026-12-20T09:30:00.250+02:00', '2026-12-20', '2026-02-30', '2026-02-30T00:00:00Z', 'yesterday', 'now', '2025-01-01', '2027-01-01T00:00:00Z'];
 const SENDINGS = ['iss_1', 'cmp_1', 'flw_1', 'cmp_service'];
+const EVENTS = ['order_paid', 'visited'];
 const WINDOWS = [1, 7, 30, 90, 200];
 /** Never on the edge of a window, where the milliseconds of both would have to agree. */
 const past = (most: number) => NOW - Math.floor(random() * most * DAY) - 1_000;
@@ -153,6 +156,7 @@ function person(i: number, lists: string[]): Person {
     // Recipients outlive messages (EM-142), so some have no message any more.
     received: [...new Map([...messages.filter((one) => !one.test).map((one) => ({ sending: one.sending, list: one.list, kind: one.kind, at: one.accepted })), ...(chance(0.3) ? [{ sending: 'iss_1', list: lists[0]!, kind: 'issue', at: past(900) }] : [])].map((one) => [one.sending, one])).values()],
     messages,
+    events: Array.from({ length: chance(0.5) ? Math.floor(random() * 6) : 0 }, () => ({ name: pick(EVENTS), at: past(300) })),
   };
 }
 
@@ -165,7 +169,7 @@ function rule(lists: string[]): Record<string, unknown> {
   const presence = () => ({ operator: pick(['exists', 'not_exists']) });
   const parts = (of: readonly string[] = PIECES) => ({ operator: pick(['contains', 'not_contains', 'starts_with', 'ends_with']), value: pick(of) });
   const text = (from: readonly unknown[], of?: readonly string[]) => pick([() => set(from), presence, () => parts(of)])();
-  const field = pick(['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'attribute', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement', 'engagement', 'engagement']);
+  const field = pick(['address', 'addressDomain', 'firstName', 'lastName', 'company', 'language', 'timezone', 'source', 'tag', 'attribute', 'attribute', 'attribute', 'list', 'userId', 'createdAt', 'subscribedAt', 'trackingChoice', 'engagement', 'engagement', 'engagement', 'event', 'event']);
   switch (field) {
     case 'address': return { field, ...text([...known.map((one) => one.toUpperCase()), 'P3@münchen.example'], ['p1', 'P2', 'p11', '@MAIL', '.example', 'le.com', '_']) };
     case 'addressDomain': return { field, ...text([...DOMAINS, 'München.example'], ['mail', 'EXAMPLE', '.com', '-']) };
@@ -180,10 +184,11 @@ function rule(lists: string[]): Record<string, unknown> {
     case 'subscribedAt': return { field, list: pick(lists), ...time() };
     case 'attribute': return { field, key: pick(KEYS), ...pick([() => set(VALUES.filter((value) => value !== '')), presence, () => parts(['p', 'RO', '2026', 'Z', 'e', '%']), time, () => ({ operator: pick(['greater', 'greater_or_equal', 'less', 'less_or_equal']), value: pick([3, 0, 3.5, -2, 1e21]) })])() };
     case 'engagement': {
-      const scope = { ...(chance(0.3) ? { list: pick(lists) } : {}), ...(chance(0.3) ? { sending: pick(SENDINGS) } : {}) };
+      const scope = pick([() => ({}), () => ({ list: pick(lists) }), () => ({ sending: pick(SENDINGS) })])();
       if (chance(0.3)) return { field, operator: pick(['received', 'not_received']), ...(chance(0.5) ? { days: pick(WINDOWS) } : {}), ...scope };
       return { field, operator: pick(['clicked', 'not_clicked', 'opened', 'not_opened', 'reached_goal']), days: pick(WINDOWS), ...scope };
     }
+    case 'event': return { field, name: pick(EVENTS), operator: pick(['performed', 'not_performed']), days: pick(WINDOWS), ...(chance(0.5) ? { times: pick([1, 2, 3]) } : {}) };
     default: return { field, ...text(NAMES) };
   }
 }
@@ -222,7 +227,11 @@ describe('email segments', () => {
     await db.insert(emailContactTags).values(people.flatMap((p) => p.tags.map((tag) => ({ contactId: p.id, tag, tagNormalized: tag.normalize('NFC').toLowerCase(), emailDatabaseId: id }))));
     await db.insert(emailSubscriptions).values(people.flatMap((p) => Object.entries(p.subs).map(([listId, sub]) => ({ contactId: p.id, listId, state: sub.state as 'pending', since: new Date(sub.since), source: 'user' as const }))));
     await db.insert(emailRecipients).values(people.flatMap((p) => p.received.map((r) => ({ contactId: p.id, sendingId: r.sending, sendingKind: r.kind as 'issue', listId: r.list, receivedAt: new Date(r.at) }))));
+    await db.insert(emailCustomEvents).values(people.flatMap((p) => p.events.map((one, i) => ({ emailDatabaseId: id, eventId: `${p.id} ${i}`, contactId: p.id, name: one.name, occurredAt: new Date(one.at) }))));
+    await db.execute(sql`insert into email_event_names (email_database_id, name) values (${id}, 'order_paid'), (${id}, 'visited')`);
     await db.execute(sql`insert into email_attribute_keys (email_database_id, key, observed_types) select ${id}, unnest(array['plan', 'seats', 'since', 'on']), array['string', 'number', 'boolean', 'instant'] union all values (${id}, 'size', array['number']), (${id}, 'renewal', array['instant'])`);
+    // What has been sent: a rule may name nothing else. Flows have a table of their own with Release 12.
+    await db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, audience_size) select unnest(${sql.param(SENDINGS)}::text[]), ${id}, 'campaign', 'Sent', 'sent', '{}', 250`);
     // One message a sending and person: the queue allows no second (9.1).
     for (const p of people) p.messages = [...new Map(p.messages.map((m) => [m.sending, m])).values()];
     const at = (time: number | null) => (time === null ? null : new Date(time));
@@ -309,6 +318,20 @@ describe('email segments', () => {
     expect(problemsOf(await call('POST', '/segments', { name: 'S', definition: input }))).toEqual(paths);
     expect(problemsOf(await call('POST', '/segments/preview', { definition: input }))).toEqual(paths);
     expect((await call('GET', '/segments')).json().segments).toEqual([]);
+  });
+
+  it('a rule that names a service campaign tells who received it from who did not', async () => {
+    const received = people.filter((p) => p.received.some((one) => one.sending === 'cmp_service')).map((p) => p.id);
+    expect(received.length).toBeGreaterThan(10);
+    const asked = async (operator: string) => (await selected(one({ field: 'engagement', operator, sending: 'cmp_service' }))).ids;
+    expect(await asked('received')).toEqual(received);
+    expect(await asked('not_received')).toEqual(people.map((p) => p.id).filter((id) => !received.includes(id)));
+    // Of no sending by name, it is not marketing (EM-064).
+    const service = people.filter((p) => p.received.length > 0 && p.received.every((one) => one.sending === 'cmp_service')).map((p) => p.id);
+    expect(service.length).toBeGreaterThan(0);
+    expect((await selected(one({ field: 'engagement', operator: 'not_received' }))).ids).toEqual(expect.arrayContaining(service));
+    // Under a list it was not sent to, "received none" would hold for everyone.
+    expect(problemsOf(await call('POST', '/segments/preview', { definition: one({ field: 'engagement', operator: 'not_received', sending: 'cmp_service', list: lists[0]!.id }) }))).toEqual(['groups.0.rules.0.list']);
   });
 
   it('compares a name as contacts store one, whatever was pasted with it', async () => {

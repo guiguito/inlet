@@ -5,6 +5,7 @@
 export * from './address.js';
 export * from './language.js';
 export * from './contact.js';
+export * from './custom-events.js';
 export * from './segments.js';
 export * from './import-statuses.js';
 export * from './brand.js';
@@ -15,8 +16,8 @@ export {
   type ContentProblem, type MergeTag, type MessageKind, type ProblemCode, type Scalar, type TagContext, type TagValue, type Test,
 } from './tags.js';
 export type { Part } from './parts.js';
-export { escapeHtml, type TemplateLink } from './links.js';
-export { compileContent, type CompileContext, type CompileResult, type ImageUse } from './compile.js';
+export { escapeHtml, safeAddress, type TemplateLink } from './links.js';
+export { articleStyle, compileContent, type CompileContext, type CompiledContent, type CompileResult, type ImageUse } from './compile.js';
 export * from './render.js';
 export * from './check.js';
 export * from './words.js';
@@ -24,3 +25,7 @@ export * from './default-messages.js';
 export * from './webhooks.js';
 export * from './reputation.js';
 export * from './warmup.js';
+export * from './sendings.js';
+export * from './statistics.js';
+export * from './schedule.js';
+export * from './newsletter.js';

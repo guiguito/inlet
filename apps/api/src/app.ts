@@ -60,8 +60,15 @@ import { emailContactRoutes } from './routes/email/contacts.js';
 import { emailDatabaseRoutes } from './routes/email/databases.js';
 import { emailListRoutes } from './routes/email/lists.js';
 import { emailSuppressionRoutes } from './routes/email/suppressions.js';
+import { emailCustomEventRoutes } from './routes/email/custom-events.js';
+import { emailCalendarRoutes } from './routes/email/calendar.js';
+import { emailCampaignRoutes } from './routes/email/campaigns.js';
+import { emailIssueRoutes } from './routes/email/issues.js';
+import { emailNewsletterRoutes } from './routes/email/newsletters.js';
 import { emailSegmentRoutes } from './routes/email/segments.js';
+import { emailSendingRoutes } from './routes/email/sendings.js';
 import { emailBulkRoutes } from './routes/email/bulk.js';
+import { emailHeldRoutes } from './routes/email/held.js';
 import { emailExportRoutes } from './routes/email/exports.js';
 import { emailImportRoutes } from './routes/email/imports.js';
 import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
@@ -73,6 +80,7 @@ import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { emailWebhookRoutes } from './routes/email/webhooks.js';
 import { emailReportRoutes } from './routes/email/reports.js';
 import { emailDeliverabilityRoutes } from './routes/email/deliverability.js';
+import { newsletterRoutes } from './public-email/newsletter-routes.js';
 import { supportClientRoutes } from './routes/support/client.js';
 import { supportContextRoutes } from './routes/support/context.js';
 import { supportConversationRoutes } from './routes/support/conversations.js';
@@ -243,6 +251,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       // Segments, what is done to many contacts at once, imports and exports (EM-060 to EM-068, EM-022, EM-017, EM-143).
       await v1.register(emailSegmentRoutes(ctx));
       await v1.register(emailBulkRoutes(ctx));
+      await v1.register(emailHeldRoutes(ctx));
       await v1.register(emailImportRoutes(ctx));
       await v1.register(emailExportRoutes(ctx));
       // Content, templates, brands and media (EM-400 to EM-441).
@@ -261,6 +270,14 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       // Reports and the Overview, deliverability, sending limits and warm-up (EM-100 to EM-108, EM-260 to EM-272).
       await v1.register(emailReportRoutes(ctx));
       await v1.register(emailDeliverabilityRoutes(ctx));
+      // Release 11: campaigns, and what is done with any sending (EM-600 to EM-606, EM-217, EM-440, EM-471).
+      await v1.register(emailCustomEventRoutes(ctx));
+      await v1.register(emailCampaignRoutes(ctx));
+      await v1.register(emailCalendarRoutes(ctx));
+      await v1.register(emailSendingRoutes(ctx));
+      // Newsletters and their issues (EM-460, EM-470 to EM-478).
+      await v1.register(emailNewsletterRoutes(ctx));
+      await v1.register(emailIssueRoutes(ctx));
       // And a fifth time for email databases (EM-121). Their messages carry no content either (EM-122).
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {
@@ -292,6 +309,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(publicMediaRoute(ctx));
   // The pages and the tracked links that messages lead to (EM-035, EM-040 to EM-046, EM-250 to EM-255).
   await app.register(publicEmailRoutes(ctx));
+  // Newsletters: the subscribe page and its embed (EM-461, EM-462).
+  await app.register(newsletterRoutes(ctx));
   await app.register(linkDomainAnswerRoute(ctx));
   await registerSpa(app, ctx);
 

@@ -22,11 +22,11 @@ const REFUSED = new Set([
 ]);
 /** What Outlook reads in a conditional comment, where nothing runs. */
 const COMMENT_ALLOWED = new Set(['noscript']);
-const RAW_TEXT: Record<string, Tokenizer['state']> = {
+export const RAW_TEXT: Record<string, Tokenizer['state']> = {
   style: TokenizerMode.RAWTEXT, title: TokenizerMode.RCDATA, textarea: TokenizerMode.RCDATA, script: TokenizerMode.SCRIPT_DATA,
   iframe: TokenizerMode.RAWTEXT, noembed: TokenizerMode.RAWTEXT, noframes: TokenizerMode.RAWTEXT, xmp: TokenizerMode.RAWTEXT, plaintext: TokenizerMode.PLAINTEXT,
 };
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+export const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
 /** The safe subset of the raw HTML block. */
 const BLOCK_ELEMENTS = new Set([

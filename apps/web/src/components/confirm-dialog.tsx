@@ -30,6 +30,7 @@ export function ConfirmDialog({
   blocked = false,
   pending = false,
   pendingLabel = 'Deleting',
+  harmless = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -45,6 +46,8 @@ export function ConfirmDialog({
   pending?: boolean;
   /** The button's text while `pending`; deletions keep the default. */
   pendingLabel?: string;
+  /** It asks because the act cannot be taken back, and nothing is lost by it. */
+  harmless?: boolean;
 }) {
   const [typed, setTyped] = useState('');
   // A caller that closes the dialog itself (after its action succeeds) leaves `open` false without
@@ -90,7 +93,7 @@ export function ConfirmDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={pending}>
             {cancelLabel}
           </Button>
-          <Button variant="destructive" onClick={onConfirm} disabled={!ready || blocked || pending}>
+          <Button className="h-auto min-h-9 min-w-0 shrink whitespace-normal" variant={harmless ? 'default' : 'destructive'} onClick={onConfirm} disabled={!ready || blocked || pending}>
             {pending ? pendingLabel : confirmLabel}
           </Button>
         </DialogFooter>

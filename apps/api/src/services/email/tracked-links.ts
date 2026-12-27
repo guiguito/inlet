@@ -26,19 +26,19 @@ export type TrackedLink = {
 };
 
 const recent = new Lru<string, TrackedLink>(20_000);
-/** Raised when databases are deleted, so that what was being read then is not kept. */
-let deletions = 0;
+/** Raised when databases are deleted or an erasure writes addresses again, so that what was being read then is not kept. */
+let changes = 0;
 
-/** EM-004: called once the deletion of an email database, or of its project, has committed. */
+/** EM-004: called once the deletion of an email database, or of its project, has committed, and once an erasure that wrote the address of a link again has (EM-146). */
 export function forgetTrackedLinks(): void {
-  deletions += 1;
+  changes += 1;
   recent.clear();
 }
 
 export async function trackedLink(ctx: AppContext, id: string): Promise<TrackedLink | null> {
   const known = recent.get(id);
   if (known) return known;
-  const seen = deletions;
+  const seen = changes;
   const found = await ctx.db.execute<{ url: string; position: number; language: string; variant: string; version: string; database: string; secret: string; sending_kind: TrackedLink['sendingKind']; sending_id: string | null; kind: keyof typeof STREAM_OF_KIND; links: number }>(sql`
     select l.url, l.position, l.language, l.variant, l.content_version_id as version, v.email_database_id as database, d.signing_secret as secret, v.sending_kind, v.sending_id, v.compiled -> l.variant -> l.language ->> 'kind' as kind,
       (select count(*)::int from email_links o where o.content_version_id = l.content_version_id and o.language = l.language and o.variant = l.variant and o.tracked) as links
@@ -51,6 +51,6 @@ export async function trackedLink(ctx: AppContext, id: string): Promise<TrackedL
     id, url: row.position === IMAGE_POSITION ? null : new URL(row.url).href, databaseId: row.database, signingSecret: row.secret, contentVersionId: row.version, language: row.language, variant: row.variant,
     sendingKind: row.sending_kind, sendingId: row.sending_id, stream: STREAM_OF_KIND[row.kind], links: row.links,
   };
-  if (seen === deletions) recent.set(id, link);
+  if (seen === changes) recent.set(id, link);
   return link;
 }

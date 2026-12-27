@@ -7,6 +7,7 @@ import { pgEnum } from 'drizzle-orm/pg-core';
 export const roleEnum = pgEnum('inlet_role', ['admin', 'creator', 'viewer']);
 export const scanStatusEnum = pgEnum('inlet_scan_status', ['skipped', 'clean', 'error']);
 export const cornerRadiusEnum = pgEnum('inlet_corner_radius', ['sharp', 'soft', 'round']);
+export const embeddingEnum = pgEnum('inlet_embedding', ['anywhere', 'listed', 'nowhere']);
 export const typefaceEnum = pgEnum('inlet_typeface', ['sans', 'serif', 'mono']);
 
 /**

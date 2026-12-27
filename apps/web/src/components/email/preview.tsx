@@ -35,16 +35,17 @@ export function MessageFrame({ html, width, dark, remote, title, className }: { 
   const [box, room] = useWidth<HTMLDivElement>(WIDTHS[width]);
   const source = useMemo(() => frameDocument(html, { dark, remote }), [html, dark, remote]);
   const scale = Math.min(1, room / WIDTHS[width]);
-  const height = 640;
+  // `--frame-room`: of a place that stays in sight, what the window leaves it.
+  const tall = `min(${640 * scale}px, var(--frame-room, 640px))`;
   return (
-    <div ref={box} className={cn('mx-auto overflow-hidden rounded-md border', dark ? 'bg-[#111]' : 'bg-white', className)} style={{ height: height * scale, maxWidth: WIDTHS[width] + 2 }}>
+    <div ref={box} className={cn('mx-auto overflow-hidden rounded-md border', dark ? 'bg-[#111]' : 'bg-white', className)} style={{ height: tall, maxWidth: WIDTHS[width] + 2 }}>
       <iframe
         title={title}
         sandbox=""
         referrerPolicy="no-referrer"
         srcDoc={source}
         className="mx-auto block border-0"
-        style={{ width: WIDTHS[width], height, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }}
+        style={{ width: WIDTHS[width], height: `calc(${tall} / ${scale})`, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }}
       />
     </div>
   );
@@ -120,7 +121,7 @@ export function useSettled<T>(value: T, ms = WAIT_MS): T {
 export type Reader = { kind: 'sample' } | { kind: 'contact'; id: string; address: string };
 
 /** The live preview. `ask` is what is being written; the server compiles it a moment after the last change. */
-export function Preview({ ask, reader, start }: { ask: RenderAsk; reader?: Reader; start?: keyof typeof WIDTHS }) {
+export function Preview({ ask, reader, start, fromName }: { ask: RenderAsk; reader?: Reader; start?: keyof typeof WIDTHS; /** Of a message that leaves under another name than its sender's. */ fromName?: string | null }) {
   const { database } = usePeople();
   const settled = useSettled(JSON.stringify({ ...ask, ...(reader?.kind === 'contact' ? { contactId: reader.id } : {}) }));
   const shown = useQuery({
@@ -151,7 +152,7 @@ export function Preview({ ask, reader, start }: { ask: RenderAsk; reader?: Reade
       ) : null}
       {message ? (
         <>
-          <Heads message={message} />
+          <Heads message={fromName ? { ...message, from: { ...message.from, name: fromName } } : message} />
           {ask.language && message.language !== ask.language && !shown.isPlaceholderData ? <p className="text-[13px] text-muted-foreground">Shown in {languageName(message.language) ?? message.language}.</p> : null}
           <MessageView message={message} remote title="Preview of the message" {...(start ? { start } : {})} />
           {message.emptyValues.length > 0 && !mistakes ? (

@@ -1,4 +1,4 @@
-import type { Block, Brand, CheckStatus, Content, MessageKind, RateBasis, RateName } from '@inlet/shared/email';
+import type { Block, Brand, CheckStatus, Content, HeldReason, MessageKind, RateBasis, RateName, SendingState } from '@inlet/shared/email';
 import { request } from '@/lib/api';
 import type { Reputation, Stream } from '@/lib/email-delivery';
 
@@ -11,7 +11,7 @@ export type ExpectedValue = { key: string; type: ValueType; required: boolean; e
 export type Tracking = { clicks: boolean; opens: boolean };
 export type Actor = { kind: 'user' | 'key'; id: string } | null;
 
-export type Finding = { status: 'warning' | 'failure'; language?: string; path?: string; line?: number; column?: number; message: string };
+export type Finding = { status: 'warning' | 'failure'; variant?: 'b'; language?: string; path?: string; line?: number; column?: number; message: string };
 export type Check = { check: string; status: CheckStatus; findings: Finding[] };
 
 export type TemplateSummary = {
@@ -36,13 +36,14 @@ export type Starter = { id: string; name: string; description: string; purpose: 
 export type TemplateVersion = { number: number; published: boolean; restoredFrom: number | null; author: Actor; createdAt: string };
 export type Difference = { path: string; before: string | null; after: string | null };
 
+export type ListMessage = 'confirmation' | 'welcome';
 export type Confirmation = { listId: string; ownWords: boolean; content: Content; revision: number; checks: Check[]; sendable: boolean; publishedAt: string | null; hasUnpublishedChanges: boolean; updateAvailable: boolean };
 
 export type BrandView = Brand & { id: string; logoMediaId: string | null; iconMediaId: string | null; usedBySenders: { id: string; label: string }[]; createdAt: string; updatedAt: string };
 export type BrandDraft = Omit<Brand, 'logo' | 'icon'> & { logoMediaId: string | null; iconMediaId: string | null };
 
 export type Media = { id: string; url: string; filename: string; mediaType: string; bytes: number; width: number; height: number; alternativeText: string; createdAt: string };
-export type MediaDetail = Media & { usedIn: { kind: 'template' | 'brand' | 'list'; id: string; name: string; where: string }[]; sent: boolean; warning: string | null };
+export type MediaDetail = Media & { usedIn: { kind: 'template' | 'brand' | 'list' | 'issue' | 'campaign'; id: string; name: string; where: string }[]; sent: boolean; warning: string | null };
 
 export type RenderAsk = {
   content?: Content;
@@ -79,6 +80,9 @@ export type Reference = {
 };
 
 export type MessageState = 'pending' | 'queued' | 'sending' | 'accepted' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled' | 'skipped';
+/** Why a message shows no subject. One to many is written for each person as it leaves: before that, and when it never left, there was nothing to delete. `unknown`: a backup brought it back, and it may have left with words that are not here. */
+export const noSubject = ({ state, storeContent, contentRemovedAt }: { state: string; storeContent: boolean; contentRemovedAt: string | null }): string =>
+  !storeContent ? 'Content not kept' : contentRemovedAt ? 'Content deleted' : ['pending', 'queued', 'sending'].includes(state) ? 'Written when it leaves' : state === 'unknown' ? 'Not known here' : 'Never written';
 export type LoggedMessage = {
   id: string;
   to: string | null;
@@ -87,6 +91,7 @@ export type LoggedMessage = {
   contactId: string | null;
   sendingKind: string;
   sendingId: string | null;
+  sendingName: string | null;
   stream: Stream;
   labels: string[];
   critical: boolean;
@@ -131,9 +136,12 @@ export type Overview = {
   reputation: Reputation;
   attention: { about: string; subjectId: string; name: string | null; message: string; since: string | null }[];
   onTestConnection: Stream[];
+  sendings: Record<'inProgress' | 'scheduled' | 'last', OverviewSending[]>;
 };
+/** `audience`: how many it is for. Without the test connection, as every figure of the Overview. */
+export type OverviewSending = { id: string; kind: 'issue' | 'campaign'; name: string; state: SendingState; heldReason: HeldReason | null; scheduledAt: string | null; scheduledTimezone: string | null; startedAt: string | null; finishedAt: string | null; audience: number | null; accepted: number; delivered: number };
 
-export type ReportKind = 'transactional' | 'confirmation' | 'label';
+export type ReportKind = 'transactional' | 'confirmation' | 'label' | 'campaign' | 'issue';
 export type ReportRow = { value: string; name: string | null; figures: Figures; rates: RateValues };
 export type ReportList = { range: DayRange & { timezone: string }; total: number; reports: { id: string; name: string | null; figures: Figures; rates: RateValues }[] };
 export type Report = {
@@ -155,6 +163,8 @@ export type Report = {
 };
 type History = { since: string | null; behindSince: string | null };
 export type Hours = { hours: { hour: string; accepted: number; delivered: number; bouncedHard: number; bouncedSoft: number; complained: number; clicks: number }[]; history: History };
+type DomainPoint = { day: string; accepted: number; delivered: number; bouncedHard: number; complained: number };
+export type DomainTrend = { range: DayRange & { timezone: string }; domains: { domain: string; points: DomainPoint[] }[]; history: History };
 export type TimeToClick = { messagesClicked: number; medianSeconds: number | null; ninetiethSeconds: number | null; within: { name: string; seconds: number; messages: number }[]; note: string; history: History };
 
 export type SendAsk = {
@@ -182,6 +192,8 @@ export const messagesApi = {
   reports: (id: string, kind: ReportKind, range: RangeAsk, test: boolean) => request<ReportList>(at(id, `/reports/${kind}${query({ ...range, test })}`)),
   report: (id: string, kind: ReportKind, sending: string, range: RangeAsk, test: boolean) => request<Report>(at(id, `${report(kind, sending)}${query({ ...range, test })}`)),
   hours: (id: string, kind: ReportKind, sending: string, range: DayRange, test: boolean) => request<Hours>(at(id, `${report(kind, sending)}/hours${query({ ...range, test })}`)),
+  /** EM-105: by week, of the ten domains with the most mail in the last 90 days. */
+  domainTrend: (id: string) => request<DomainTrend>(at(id, `/history/recipient-domains${query({ interval: 'week', preset: 'last90Days' })}`)),
   timeToClick: (id: string, kind: ReportKind, sending: string, range: RangeAsk, test: boolean) => request<TimeToClick>(at(id, `${report(kind, sending)}/time-to-click${query({ ...range, test })}`)),
   reportHref: (id: string, kind: ReportKind, sending: string, format: 'csv' | 'json', range: RangeAsk, test: boolean) => at(id, `/export/report${query({ format, kind, sending, ...range, test })}`),
   labels: (id: string) => request<{ labels: { label: string; messages: number }[] }>(at(id, '/labels')).then((answer) => answer.labels),
@@ -200,7 +212,7 @@ export const messagesApi = {
 
   templates: (id: string) => request<{ templates: TemplateSummary[]; starters: Starter[] }>(at(id, '/templates')),
   template: (id: string, templateId: string) => request<Template>(at(id, `/templates/${templateId}`)),
-  createTemplate: (id: string, body: TemplateChange & { purpose?: Purpose; starter?: string; fromMessageId?: string }) => send<Template>(id, 'POST', '/templates', body),
+  createTemplate: (id: string, body: TemplateChange & { purpose?: Purpose; starter?: string; fromMessageId?: string; fromSendingId?: string }) => send<Template>(id, 'POST', '/templates', body),
   saveTemplate: (id: string, templateId: string, body: TemplateChange & { revision: number }) => send<Template>(id, 'PATCH', `/templates/${templateId}`, body),
   deleteTemplate: (id: string, templateId: string, confirm?: string) => send<{ deleted: true }>(id, 'DELETE', `/templates/${templateId}${query({ confirm })}`),
   publishTemplate: (id: string, templateId: string, revision: number) => send<{ version: number; created: boolean; template: Template }>(id, 'POST', `/templates/${templateId}/publish`, { revision }),
@@ -209,9 +221,10 @@ export const messagesApi = {
   compare: (id: string, templateId: string, from: number | 'draft', to: number | 'draft') => request<{ changes: Difference[] }>(at(id, `/templates/${templateId}/compare${query({ from: String(from), to: String(to) })}`)).then((answer) => answer.changes),
   restore: (id: string, templateId: string, number: number) => send<{ version: number; created: boolean; template: Template }>(id, 'POST', `/templates/${templateId}/versions/${number}/restore`),
 
-  confirmation: (id: string, listId: string) => request<Confirmation>(at(id, `/lists/${listId}/confirmation`)),
-  saveConfirmation: (id: string, listId: string, body: { revision: number; content: Content | null }) => send<Confirmation>(id, 'PUT', `/lists/${listId}/confirmation`, body),
-  publishConfirmation: (id: string, listId: string, revision: number) => send<Confirmation>(id, 'POST', `/lists/${listId}/confirmation/publish`, { revision }),
+  /** The message that asks to confirm (EM-464) and the one that welcomes (EM-465), each a draft and what was published of it. */
+  listMessage: (id: string, listId: string, which: ListMessage) => request<Confirmation>(at(id, `/lists/${listId}/${which}`)),
+  saveListMessage: (id: string, listId: string, which: ListMessage, body: { revision: number; content: Content | null }) => send<Confirmation>(id, 'PUT', `/lists/${listId}/${which}`, body),
+  publishListMessage: (id: string, listId: string, which: ListMessage, revision: number) => send<Confirmation>(id, 'POST', `/lists/${listId}/${which}/publish`, { revision }),
 
   brands: (id: string) => request<{ brands: BrandView[] }>(at(id, '/brands')).then((answer) => answer.brands),
   createBrand: (id: string, body: BrandDraft) => send<BrandView>(id, 'POST', '/brands', body),

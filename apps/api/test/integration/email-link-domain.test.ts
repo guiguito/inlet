@@ -76,7 +76,7 @@ describe('the link domain', () => {
     await call('POST', '/check', undefined, 400);
     expect(asked).toEqual([]);
     const chosen = await call('PUT', '', { domain: LINKS });
-    expect(chosen).toMatchObject({ domain: LINKS, inUse: true, address: `https://${LINKS}`, problem: null, verifiedAt: expect.any(String), dnsRecord: { type: 'CNAME', name: LINKS, value: 'inlet.example.org' }, proxy: { paths: ['/e/', '/m/'], methods: ['GET', 'HEAD', 'POST'] } });
+    expect(chosen).toMatchObject({ domain: LINKS, inUse: true, address: `https://${LINKS}`, problem: null, verifiedAt: expect.any(String), dnsRecord: { type: 'CNAME', name: LINKS, value: 'inlet.example.org' }, proxy: { paths: ['/e/', '/m/', '/n/'], methods: ['GET', 'HEAD', 'POST'] } });
     expect(asked).toEqual([expect.stringMatching(/^\/e\/host\/[\w-]{32}$/)]);
     // Choosing it again changes nothing; going back does.
     await call('PUT', '', { domain: LINKS });
@@ -151,6 +151,7 @@ describe('the link domain', () => {
     // Theirs: a page that says that a link is not valid, and a file that is not there.
     expect((await h.app.inject({ method: 'GET', url: '/e/u/nonsense', headers: { host: LINKS } })).headers['content-type']).toContain('text/html');
     expect((await h.app.inject({ method: 'GET', url: '/m/nonsense', headers: { host: LINKS } })).json().error.code).toBe('not_found');
+    expect(await h.app.inject({ method: 'GET', url: '/n/nonsense', headers: { host: LINKS } })).toMatchObject({ statusCode: 404, body: expect.stringContaining('This page does not exist.') });
     expect(await on('inlet.example.org', 'GET', '/v1/health')).toBe(200);
     expect(await on('inlet.example.org', 'GET', '/e/host/short')).toBe(404);
   });
@@ -158,7 +159,7 @@ describe('the link domain', () => {
   it('never shows the interface, also where no link is served', async () => {
     const page = (host: string, url: string) => h.app.inject({ method: 'GET', url, headers: { host, accept: 'text/html' } });
     expect((await page('inlet.example.org', '/projects')).body).toContain('THE INTERFACE');
-    for (const url of ['/e/', '/e/any/where', '/m/any/where', '/e/../index.html', '/e/%2e%2e/index.html', '/e/..%2findex.html', '/m/../assets/app.js', '/', '/assets/app.js']) {
+    for (const url of ['/e/', '/e/any/where', '/m/any/where', '/n/', '/n/any/where', '/n/a/b/c', '/n/%2e%2e/index.html', '/e/../index.html', '/e/%2e%2e/index.html', '/e/..%2findex.html', '/m/../assets/app.js', '/', '/assets/app.js']) {
       const answer = await page(LINKS, url);
       expect([answer.statusCode, /the interface/i.test(answer.body)], url).toEqual([404, false]);
     }

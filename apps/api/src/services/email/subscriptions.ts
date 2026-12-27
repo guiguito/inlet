@@ -13,6 +13,9 @@ import {
 import { apiError } from '../../lib/errors.js';
 import { recordConsent, type Proof } from './consent.js';
 import { announce, countDay, lockAddress } from './contacts-transaction.js';
+import { welcomeListener } from './list-welcome.js';
+import { conversionListener } from './page-figures.js';
+import { cancelConfirmations } from './states.js';
 import { requestConfirmation } from './subscriptions-confirmation.js';
 import { addressHash, endSuppression, lockHolders, optOutsOf, putInForce, SUPPRESSION_REASONS, writeSuppression } from './suppressions.js';
 import { subscriptionEvent } from './webhook-events.js';
@@ -41,17 +44,21 @@ export type SubscriptionChange = People & {
   viaListId: string | null;
   /** EM-024: one of a batch, an import or a bulk action, which start no welcome message and no flow. */
   many: boolean;
+  /** One of these all the same: a person asked for the welcome messages of many, and stated their number. */
+  welcome: boolean;
 };
 
 /**
- * What else happens when a subscription changes, in its transaction: outbound webhooks (EM-131). The
- * welcome message (Release 11) and flows (Release 12) add their functions here.
+ * What else happens when a subscription changes, in its transaction: outbound webhooks (EM-131),
+ * the welcome message (EM-465), and the figures of the page that brought them (EM-480). Flows (Release 12) add their function here.
  */
 export const subscriptionListeners: ((tx: Db, change: SubscriptionChange) => Promise<void>)[] = [
   async (tx, change) => {
     const event = subscriptionEvent(change);
     if (event) announce(tx, change.database.id, event);
   },
+  (tx, change) => welcomeListener(tx, change),
+  (tx, change) => conversionListener(tx, change),
 ];
 
 const stateOf = async (tx: Db, contactId: string, listId: string): Promise<SubscriptionState | null> => {
@@ -65,10 +72,12 @@ const stateOf = async (tx: Db, contactId: string, listId: string): Promise<Subsc
  * nothing: whether the change is allowed was settled by the act that calls it. Answers whether
  * anything changed.
  */
-export async function subscriptionChanged(tx: Db, change: Omit<SubscriptionChange, 'from' | 'viaListId' | 'many'> & { viaListId?: string | null; many?: boolean; since?: Date }): Promise<boolean> {
-  const { database, contact, list, to, proof, viaListId = null, many = false, since = new Date() } = change;
+export async function subscriptionChanged(tx: Db, change: Omit<SubscriptionChange, 'from' | 'viaListId' | 'many' | 'welcome'> & { viaListId?: string | null; many?: boolean; welcome?: boolean; since?: Date }): Promise<boolean> {
+  const { database, contact, list, to, proof, viaListId = null, many = false, welcome = false, since = new Date() } = change;
   if (to === 'unsubscribed') {
     await tx.insert(emailOptOuts).values({ emailDatabaseId: database.id, addressHash: contact.addressHash, subject: list.id, source: proof.source }).onConflictDoNothing();
+    // A question that has not left yet would ask them to come back, though nothing changes below for whoever had left already.
+    await cancelConfirmations(tx, contact.id, list.id, 'not_subscribed');
   }
   const from = await stateOf(tx, contact.id, list.id);
   if (from === to) return false;
@@ -86,7 +95,7 @@ export async function subscriptionChanged(tx: Db, change: Omit<SubscriptionChang
   if (to === 'subscribed' || from === 'subscribed') {
     countDay(tx, list.id, to === 'subscribed' ? 'subscribed' : to === 'unsubscribed' ? 'unsubscribed' : 'removed');
   }
-  for (const listener of subscriptionListeners) await listener(tx, { database, contact, list, from, to, proof, viaListId, many });
+  for (const listener of subscriptionListeners) await listener(tx, { database, contact, list, from, to, proof, viaListId, many, welcome });
   return true;
 }
 
@@ -106,10 +115,11 @@ const leftMessage = (contact: EmailContactRow, list: EmailListRow) =>
  *
  * For an import of what an export wrote: `alone` joins this list and none it brings, since the file says
  * itself which others the contact is on, and `since` is when they subscribed. `confirm`: a sending to many
- * whose number was confirmed asks each person, whatever the setting of the list (EM-024).
+ * whose number was confirmed asks each person, whatever the setting of the list (EM-024). `welcome`: one
+ * that sends those it subscribes the welcome message.
  */
-export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean; alone?: boolean; since?: Date; confirm?: boolean }): Promise<SubscriptionState> {
-  const { contact, list, proof, consent, askAgain = false, many = false, alone = false, since, confirm = false, database } = input;
+export async function subscribe(tx: Db, input: People & { proof: Proof; consent?: string | undefined; askAgain?: boolean | undefined; many?: boolean; alone?: boolean; since?: Date; confirm?: boolean; welcome?: boolean }): Promise<SubscriptionState> {
+  const { contact, list, proof, consent, askAgain = false, many = false, alone = false, since, confirm = false, welcome = false, database } = input;
   const state = await stateOf(tx, contact.id, list.id);
   if (state === 'subscribed') return state;
   const optOuts = await optOutsOf(tx, database.id, contact.addressHash);
@@ -132,8 +142,8 @@ export async function subscribe(tx: Db, input: People & { proof: Proof; consent?
     await requestConfirmation(tx, { database, contact, list, proof, returning: false, many });
     return 'pending';
   }
-  if (alone) await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many, ...(since ? { since } : {}) });
-  else await becomesSubscribed(tx, { database, contact, list, proof, confirmed: consent !== undefined, many });
+  if (alone) await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many, welcome, ...(since ? { since } : {}) });
+  else await becomesSubscribed(tx, { database, contact, list, proof, confirmed: consent !== undefined, many, welcome });
   return 'subscribed';
 }
 
@@ -142,13 +152,13 @@ export async function subscribe(tx: Db, input: People & { proof: Proof; consent?
  * ones. `confirmed`: the address is known to be the person's, which covers the lists named. Without
  * it, one that asks for a confirmation asks for its own, or is left out when many are written.
  */
-async function becomesSubscribed(tx: Db, input: People & { proof: Proof; confirmed: boolean; many: boolean }): Promise<void> {
-  const { database, contact, list, proof, confirmed, many } = input;
-  if (!(await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many }))) return;
+async function becomesSubscribed(tx: Db, input: People & { proof: Proof; confirmed: boolean; many: boolean; welcome?: boolean }): Promise<void> {
+  const { database, contact, list, proof, confirmed, many, welcome = false } = input;
+  if (!(await subscriptionChanged(tx, { database, contact, list, to: 'subscribed', proof, many, welcome }))) return;
   for (const { list: other, state } of await listsBroughtBy(tx, database, contact, list)) {
     if (state === 'subscribed') continue;
     if (confirmed || !other.doubleOptIn) {
-      await subscriptionChanged(tx, { database, contact, list: other, to: 'subscribed', proof, viaListId: list.id, many });
+      await subscriptionChanged(tx, { database, contact, list: other, to: 'subscribed', proof, viaListId: list.id, many, welcome });
     } else if (!many) {
       await subscriptionChanged(tx, { database, contact, list: other, to: 'pending', proof, viaListId: list.id });
       await requestConfirmation(tx, { database, contact, list: other, proof, returning: false });

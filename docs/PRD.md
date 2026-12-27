@@ -2,7 +2,7 @@
 
 Inlet's requirements are a Foundations page and one page per capability. The Notion pages are
 the working documents; these files are their mirrors, kept so the requirements travel with the
-code. If the two disagree, Notion is newer.
+code. If the two disagree, Notion is newer, but for what [GAPS.md](GAPS.md#documents) lists: there the mirror is.
 
 | Page | Covers |
 | --- | --- |
@@ -11,7 +11,7 @@ code. If the two disagree, Notion is newer.
 | [Crash Reports](prd/crash-reports.md) ([Notion](https://app.notion.com/p/3ddd33dfffca81129df2c8a1e4af25cb)) | Crash databases, ingest, grouping, regressions, MCP, `inlet-sdk/crash` (`CR-xxx`) |
 | [UX Analytics](prd/ux-analytics.md) ([Notion](https://app.notion.com/p/3ddd33dfffca813bb4ffc83baa908d65)) | Analytics databases, event ingest, Overview, trends, funnels, cohorts, profiles, data health, MCP, `inlet-sdk/analytics` and the shared SDK identity (`AN-xxx`); events stored in ClickHouse, an optional bundled service |
 | [Remote Config](prd/remote-config.md) ([Notion](https://app.notion.com/p/3e7d33dfffca8163b374d2ee2bf50dd7)) | Config databases, parameters and conditions, targeting, draft, publish and rollback, the fetch route, splits, MCP, `inlet-sdk/config` (`RC-xxx`) |
-| [Email](prd/email.md) ([Notion](https://app.notion.com/p/43fd33dfffca814b8f91fd0552c28418)) | Email databases, contacts, lists and consent, suppressions, segments, transactional messages, the message log, reports, keys and MCP (`EM-001` to `EM-199`). Release 10 built; Releases 11 and 12 specified |
+| [Email](prd/email.md) ([Notion](https://app.notion.com/p/43fd33dfffca814b8f91fd0552c28418)) | Email databases, contacts, lists and consent, suppressions, segments, transactional messages, the message log, reports, keys and MCP (`EM-001` to `EM-199`). Release 10 shipped, Release 11 built, Release 12 specified |
 | [Email Delivery and Providers](prd/email-delivery.md) ([Notion](https://app.notion.com/p/43fd33dfffca81a6becec2a26e5c83c0)) | The provider adapter, Amazon SES and Resend, the queue, events, domains, tracking, reputation (`EM-200` to `EM-299`) |
 | [Email Content and Newsletters](prd/email-newsletters.md) ([Notion](https://app.notion.com/p/43fd33dfffca8148831ed8bbab0c9fc4)) | Blocks, merge tags, conditions, templates, languages, newsletters, issues and their public pages (`EM-400` to `EM-499`) |
 | [Email Campaigns and Flows](prd/email-campaigns.md) ([Notion](https://app.notion.com/p/43fd33dfffca814c904dcaed8e7f5f55)) | Campaigns in waves, tests, goals, holdouts, flows, and signals from crashes and feedback (`EM-600` to `EM-699`) |

@@ -31,6 +31,8 @@ const TABS = [
     label: 'Messages',
     panels: [
       { value: 'overview', label: 'Overview' },
+      { value: 'newsletters', label: 'Newsletters' },
+      { value: 'campaigns', label: 'Campaigns' },
       { value: 'transactional', label: 'Transactional' },
       { value: 'templates', label: 'Templates and media' },
       { value: 'log', label: 'Log' },

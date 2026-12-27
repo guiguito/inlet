@@ -1,14 +1,14 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { QuerySettings } from '../../db/clickhouse.js';
-import { emailLists, emailPendingErasures, emailTemplates, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailPendingErasures, type EmailDatabaseRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { eventStoreTime } from '../analytics-derive.js';
 import { daysInRange, runAnalyticsQuery } from '../analytics-query.js';
 import { instantsOf, readRange, type RangeInput } from './days.js';
 import { goneSql, isOutdated, keptSince, OUTDATED } from './event-store.js';
-import { INLINE } from './reports.js';
+import { INLINE, isOfSending, namesOf } from './reports.js';
 
 /**
  * What the event store adds to the reports (EM-105): detail by hour, the time to a click, sendings side by side over all that is
@@ -16,7 +16,7 @@ import { INLINE } from './reports.js';
  * would enable it, and while one is away `analytics_unavailable`; every report of EM-100 goes on working.
  */
 
-export const HISTORY_KINDS = ['transactional', 'confirmation'] as const;
+export const HISTORY_KINDS = ['transactional', 'confirmation', 'issue', 'campaign'] as const;
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
 const HOURS_DAYS_MOST = 31;
 
@@ -27,7 +27,7 @@ type Reader = { read: <T extends Row>(select: string, more?: string, params?: Re
  * The bundled stack always names a ClickHouse, which nothing answers for without the `analytics` profile, so a store that never answered since the
  * start is one only if it did before: events are copied oldest first, and the oldest says so.
  */
-async function hasEventStore({ db, eventStore }: AppContext, database: EmailDatabaseRow): Promise<boolean> {
+export async function hasEventStore({ db, eventStore }: AppContext, database: EmailDatabaseRow): Promise<boolean> {
   if (eventStore === null || eventStore.readySinceStart) return eventStore !== null;
   const { rows } = await db.execute<{ copied: boolean }>(sql`select copied_to_event_store as copied from email_message_events where email_database_id = ${database.id} order by recorded_at limit 1`);
   return rows[0]?.copied ?? false;
@@ -125,9 +125,9 @@ export async function compareSendings(ctx: AppContext, database: EmailDatabaseRo
       `AND sending_kind = {kind:String} GROUP BY sending_id ORDER BY last DESC LIMIT ${COMPARED_MOST}`, { kind },
     ),
   }), signal);
-  const table = kind === 'transactional' ? emailTemplates : emailLists;
-  const names = new Map((await ctx.db.select({ id: table.id, name: table.name }).from(table).where(and(eq(table.emailDatabaseId, database.id), inArray(table.id, found.sendings.map((row) => row.id!))))).map((row) => [row.id, row.name]));
-  return { kind, history: found.history, sendings: found.sendings.map((row) => ({ id: row.id || INLINE, name: names.get(row.id!) ?? null, firstAt: new Date(Number(row.first)), lastAt: new Date(Number(row.last)), ...numbers(row, ['accepted', 'delivered', 'bouncedHard', 'complained', 'unsubscribed', 'clicks', 'opens']) })) };
+  const names = await namesOf(ctx.db, database.id, kind, found.sendings.map((row) => row.id!));
+  // One that was deleted has no report either.
+  return { kind, history: found.history, sendings: found.sendings.filter((row) => !isOfSending(kind) || names.has(row.id!)).map((row) => ({ id: row.id || INLINE, name: names.get(row.id!) ?? null, firstAt: new Date(Number(row.first)), lastAt: new Date(Number(row.last)), ...numbers(row, ['accepted', 'delivered', 'bouncedHard', 'complained', 'unsubscribed', 'clicks', 'opens']) })) };
 }
 
 const TREND_DOMAINS = 10;

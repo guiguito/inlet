@@ -358,10 +358,10 @@ test('a warm-up is seen before it starts, then paused, advanced and ended; a pau
   await expect(page.getByText('1 plan that ended')).toBeVisible();
 
   await page.getByLabel('Refused for good, in % of accepted').fill('9');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByTestId('guard').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByRole('alert')).toBeVisible();
   await page.getByLabel('Refused for good, in % of accepted').fill('1.5');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByTestId('guard').getByRole('button', { name: 'Save' }).click();
   await expect(page.getByText('Limits saved.')).toBeVisible();
   expect((await s.api('/limits')).guard.bouncePercent).toBe(1.5);
 
@@ -397,7 +397,7 @@ test('the link domain: what to create and forward, what is wrong, and used once 
   await card.getByRole('button', { name: 'Save' }).click();
   await expect(card).toContainText(`${E2E.linkDomain} is not used yet`);
   await expect(card).toContainText('could not be reached over HTTPS');
-  await expect(card).toContainText('/e/ and /m/');
+  await expect(card).toContainText('/e/, /m/, and /n/');
   await expect(card.getByRole('button', { name: 'Copy the name of the link domain record' })).toBeVisible();
 
   // The operator's proxy, which passes the Host header on.
@@ -745,7 +745,7 @@ test('two people at once: a save sends only what one changed, and what the other
   await expect(page.getByRole('dialog')).toContainText('the text and values of messages older than 10 days');
   await page.getByRole('dialog').getByRole('button', { name: 'Shorten and delete' }).click();
   await expect(page.getByText('Retention saved.')).toBeVisible();
-  expect((await s.api('')).retention).toEqual({ messageMonths: 13, contentDays: 10, eventDays: 60 });
+  expect((await s.api('')).retention).toEqual({ messageMonths: 13, contentDays: 10, eventDays: 60, customEventMonths: 13 });
   await expect(page.getByLabel('Events, in days')).toHaveValue('60');
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Renamed by a colleague');
   // Nothing of this person's is unsaved, so leaving asks nothing.

@@ -78,7 +78,7 @@ export function SenderPage({ senderId }: { senderId: string | null }) {
       <ViewHeader back="Domains and senders" title={senderId === null ? 'New sender' : (sender?.label ?? 'Sender')} meta={sender && sender.defaultOf.length > 0 ? <span>Default for {streamList(sender.defaultOf)} messages</span> : undefined} />
       {senderId === null && !canEdit ? (
         <EmptyState title="A Creator or an Admin creates senders" description="Ask one of them, and send them this page." />
-      ) : senders.error || domains.error ? (
+      ) : (!senders.data && senders.error) || (!domains.data && domains.error) ? (
         <Failed error={senders.error ?? domains.error} retry={() => Promise.all([senders.refetch(), domains.refetch()])} />
       ) : !senders.data || !domains.data ? (
         <Skeleton className="h-64" />

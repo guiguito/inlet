@@ -66,6 +66,8 @@ describe('the ranking of events (EM-234)', () => {
     for (const state of ['unknown', 'sending', 'queued'] as const) expect(play(message({ state, acceptedAt: null }), [event('delivered', 1)])).toMatchObject({ state: 'delivered', acceptedAt: at(1), deliveredAt: at(1) });
     // One that never left has no event: it is another's, or a mistake.
     for (const state of ['pending', 'canceled', 'skipped'] as const) expect(afterEvent(message({ state, acceptedAt: null, attempts: 0 }), event('delivered', 1), now)).toBeNull();
+    // Withdrawn before its second attempt, it was the first that arrived.
+    for (const state of ['canceled', 'skipped'] as const) expect(afterEvent(message({ state, acceptedAt: null, attempts: 1 }), event('delivered', 1), now)).toMatchObject({ state: 'delivered' });
     expect(afterEvent(message({ state: 'queued', acceptedAt: null, attempts: 0 }), event('delivered', 1), now)).toBeNull();
   });
 

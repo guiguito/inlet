@@ -116,11 +116,10 @@ describe('consent', () => {
       const beta = await list('Beta', { alsoSubscribeTo: ['product-updates'] });
       await people.upsert({ address: 'ada@example.com', subscriptions: [{ list: 'product-updates', consent: 'Checkout' }] });
       expect(await code(call('DELETE', `/lists/${updates.id}?confirm=product%20updates`))).toBe('confirmation_mismatch');
-      const id = 'msg_staged';
-      await h.ctx.db.insert(emailMessages).values({ id, emailDatabaseId: database.id, address: 'ada@example.com', addressNormalized: 'ada@example.com', recipientDomain: 'example.com', sendingKind: 'campaign', sendingId: 'cmp_1', stream: 'marketing', listId: updates.id, senderDomain: 'test.inlet', priority: 3, state: 'pending' });
+      await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, list_id) values ('cmp_1', ${database.id}, 'campaign', 'Spring', 'paused', '{}', ${updates.id})`);
       expect((await call('GET', `/lists/${updates.id}`)).json()).toMatchObject({ usedBy: 1, counts: { subscribed: 1 } });
       expect(await code(call('DELETE', `/lists/${updates.id}?confirm=Product%20updates`))).toBe('list_in_use');
-      await h.ctx.db.update(emailMessages).set({ state: 'canceled' }).where(eq(emailMessages.id, id));
+      await h.ctx.db.execute(sql`update email_sendings set state = 'stopped' where id = 'cmp_1'`);
       expect((await call('DELETE', `/lists/${updates.id}?confirm=Product%20updates`)).statusCode).toBe(200);
       expect((await call('GET', `/lists/${beta.id}`)).json().alsoSubscribeTo).toEqual([]);
       const contact = await people.find({ address: 'ada@example.com' });

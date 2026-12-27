@@ -15,7 +15,7 @@ import { queueWebhookEvents, type WebhookEvent } from './webhook-events.js';
  *    several transactions.
  * 2. The contacts' rows, `for update`, in the order of their IDs and in one statement, before their
  *    subscriptions, tags, choice, opt-outs and suppressions.
- * 3. The attribute keys of the database, for a new one (`observeAttributes`).
+ * 3. The attribute keys of the database, for a new one (`observeAttributes`), or its event names (`custom-events.ts`).
  * 4. The day's figures of the lists, which every subscriber of a list shares: `countDay` keeps them
  *    until the work is done, and they are written last, in the order of the lists.
  *
@@ -31,9 +31,10 @@ export async function contactTransaction<T>(ctx: AppContext, work: (tx: Db) => P
   for (let attempt = 1; ; attempt += 1) {
     try {
       const { answer, after } = await ctx.db.transaction(async (tx) => {
-        const running: Work = { ctx, figures: new Map(), after: [], told: [] };
+        const running: Work = { ctx, figures: new Map(), last: [], after: [], told: [], note: { automaticMessagesHeld: 0 } };
         works.set(tx, running);
         const answer = await work(tx);
+        for (const act of running.last) await act();
         const [first] = running.told;
         if (first) await queueWebhookEvents(tx, first.databaseId, running.told.map(({ event }) => event));
         await writeFigures(tx, running.figures);
@@ -83,7 +84,9 @@ export async function lockAddress(tx: Db, addressHash: string): Promise<void> {
 
 type Figure = 'subscribed' | 'unsubscribed' | 'removed';
 type Figures = Map<string, Record<Figure, number>>;
-type Work = { ctx: AppContext; figures: Figures; after: (() => void)[]; told: { databaseId: string; event: WebhookEvent }[] };
+type Work = { ctx: AppContext; figures: Figures; last: (() => Promise<void>)[]; after: (() => void)[]; told: { databaseId: string; event: WebhookEvent }[]; note: Note };
+/** What the answer of a call says beside what it asked for: how many of the messages it caused wait for a person (EM-153). */
+type Note = { automaticMessagesHeld: number };
 const works = new WeakMap<Db, Work>();
 const workOf = (tx: Db): Work => {
   const found = works.get(tx);
@@ -93,6 +96,22 @@ const workOf = (tx: Db): Work => {
 
 /** The application a write about people runs in: a confirmation it asks for is queued with its limits. */
 export const contextOf = (tx: Db): AppContext => workOf(tx).ctx;
+
+/** In this transaction, once everything it was asked for is written. */
+export const atTheEnd = (tx: Db, act: () => Promise<void>): void => void workOf(tx).last.push(act);
+
+/** To be read once it has committed. A transaction that runs again has another. */
+export const noteOf = (tx: Db): Note => workOf(tx).note;
+
+/** `contactTransaction`, with what its note says once it has committed. */
+export async function noted<T>(ctx: AppContext, work: (tx: Db) => Promise<T>): Promise<{ answer: T } & Note> {
+  let note!: Note;
+  const answer = await contactTransaction(ctx, (tx) => {
+    note = noteOf(tx);
+    return work(tx);
+  });
+  return { answer, ...note };
+}
 
 /** Once this transaction has committed, and never for one that ran again or failed. */
 export const afterCommit = (tx: Db, act: () => void): void => void workOf(tx).after.push(act);

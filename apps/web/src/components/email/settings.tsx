@@ -13,11 +13,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { Switch } from '@/components/ui/switch';
-import { languageName, pluralize } from '@/lib/format';
+import { Skeleton } from '@/components/ui/skeleton';
+import { formatDateTime, formatRelative, languageName, pluralize } from '@/lib/format';
 import { ActivityPanel } from './activity';
+import { AnalyticsLinkCard } from './analytics-link';
 import { dayText, focusTitle } from './delivery-parts';
-import { Choice, editsOf, PeopleProvider, useAct, useEdits, usePlace } from './parts';
+import { Choice, editsOf, Failed, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
+import { HeldCard, KeySwitch } from './held';
 import { WebhookPage, WebhooksPanel } from './webhooks';
 
 /** Settings (hub 8.1): General, Tracking and consent, Keys and agents, Webhooks, Activity. Notifications and Access are shared with every type of database. */
@@ -48,14 +50,16 @@ export default function SettingsPanel({ database, panel, role, members, userId }
 }
 
 /** One change of the settings, with its confirmation and its failure where it was made (8.1). */
-function useUpdate(database: EmailDatabase, success: string | ((patch: EmailDatabasePatch) => string), onSaved?: (saved: EmailDatabase) => void) {
+function useUpdate(database: EmailDatabase, success: string | ((patch: EmailDatabasePatch) => string), edits?: { sending: () => void; reset: () => void }, onSaved?: () => void) {
   const queryClient = useQueryClient();
   const update = useAct({
     mutationFn: (patch: EmailDatabasePatch) => api.updateEmailDatabase(database.id, patch),
+    onMutate: () => edits?.sending(),
     onSuccess: async (saved, patch) => {
       // Before what was typed is let go, so that the old value does not come back for a moment.
       queryClient.setQueryData(['email-database', database.id], saved);
-      onSaved?.(saved);
+      edits?.reset();
+      onSaved?.();
       await queryClient.invalidateQueries({ queryKey: ['email-database', database.id] });
       await queryClient.invalidateQueries({ queryKey: ['email-databases', database.projectId] });
       toast.success(typeof success === 'string' ? success : success(patch));
@@ -64,23 +68,13 @@ function useUpdate(database: EmailDatabase, success: string | ((patch: EmailData
   return { ...update, problem: update.error ? (update.error instanceof ApiError ? update.error.message : 'The change did not complete. Try again.') : null };
 }
 
-/** Several forms stand on one page, and one question is enough for all of them. */
-type Unsaved = (form: string, dirty: boolean) => void;
-function useUnsaved(): [boolean, Unsaved] {
-  const [forms, setForms] = useState<Record<string, boolean>>({});
-  return [Object.values(forms).some(Boolean), (form, dirty) => setForms((before) => (before[form] === dirty ? before : { ...before, [form]: dirty }))];
-}
-function useDirty(unsaved: Unsaved, form: string, dirty: boolean) {
-  useEffect(() => unsaved(form, dirty), [form, dirty]);
-}
-
 function OnlyAdmins({ role }: { role: Role | undefined }) {
   return role !== undefined && role !== 'admin' ? <p className="text-[13px] text-muted-foreground">Only an Admin can change these settings.</p> : null;
 }
 
 function GeneralSettings({ database, role }: { database: EmailDatabase; role: Role | undefined }) {
-  const { draft: { name }, edit, reset } = useEdits({ name: database.name });
-  const rename = useUpdate(database, 'Email database renamed.', reset);
+  const { draft: { name }, edit, ...edits } = useEdits({ name: database.name });
+  const rename = useUpdate(database, 'Email database renamed.', edits);
   const canRename = role === 'admin' || role === 'creator';
   const [dirty, unsaved] = useUnsaved();
   useDirty(unsaved, 'name', name.trim() !== database.name);
@@ -110,7 +104,9 @@ function GeneralSettings({ database, role }: { database: EmailDatabase; role: Ro
         </CardContent>
       </Card>
       <LocaleSettings database={database} role={role} unsaved={unsaved} />
+      <AnalyticsLinkCard unsaved={unsaved} />
       <RetentionSettings database={database} role={role} unsaved={unsaved} />
+      <CustomEvents database={database} />
       <OnlyAdmins role={role} />
       {role === 'admin' ? <DeletePanel database={database} /> : null}
     </div>
@@ -119,10 +115,10 @@ function GeneralSettings({ database, role }: { database: EmailDatabase; role: Ro
 
 function LocaleSettings({ database, role, unsaved }: { database: EmailDatabase; role: Role | undefined; unsaved: Unsaved }) {
   const stored = { timezone: database.timezone, defaultLanguage: database.defaultLanguage };
-  const { draft, edit, reset } = useEdits(stored);
+  const { draft, edit, ...edits } = useEdits(stored);
   const { timezone, defaultLanguage: language } = draft;
   // The server stores both in their canonical form: pt-br becomes pt-BR.
-  const save = useUpdate(database, 'Timezone and language saved.', reset);
+  const save = useUpdate(database, 'Timezone and language saved.', edits);
   const isAdmin = role === 'admin';
   const change = editsOf({ timezone, defaultLanguage: language.trim() }, stored);
   const dirty = Object.keys(change).length > 0;
@@ -177,16 +173,14 @@ const RETENTION_FIELDS: { field: keyof EmailRetention; label: string; unit: stri
   { field: 'messageMonths', label: 'Messages', unit: 'months', older: 'messages, with their events, older than' },
   { field: 'contentDays', label: 'Their content', unit: 'days', older: 'the text and values of messages older than' },
   { field: 'eventDays', label: 'Events', unit: 'days', older: 'deliveries, openings and clicks, one by one, older than' },
+  { field: 'customEventMonths', label: 'Custom events', unit: 'months', older: 'what your app reported, which segments and goals then no longer find, older than' },
 ];
 
 /** EM-140. */
 function RetentionSettings({ database, role, unsaved }: { database: EmailDatabase; role: Role | undefined; unsaved: Unsaved }) {
-  const { draft: values, edit, reset } = useEdits(asText(database.retention));
+  const { draft: values, edit, ...edits } = useEdits(asText(database.retention));
   const [asking, setAsking] = useState(false);
-  const save = useUpdate(database, 'Retention saved.', () => {
-    reset();
-    setAsking(false);
-  });
+  const save = useUpdate(database, 'Retention saved.', edits, () => setAsking(false));
   const isAdmin = role === 'admin';
   const next = asNumbers(values);
   const change = editsOf(next, database.retention);
@@ -198,7 +192,7 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
       <CardHeader>
         <CardTitle>Retention</CardTitle>
         <CardDescription>
-          How long each message stays in the log, how long its text and values stay readable, and how long its deliveries and clicks are kept one by one. Contacts, consent,
+          How long each message stays in the log, how long its text and values stay readable, how long its deliveries and clicks are kept one by one, and how long what your app reported about people is. Contacts, consent,
           suppressions and the figures of reports have no limit.
         </CardDescription>
       </CardHeader>
@@ -213,7 +207,7 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
             else save.mutate({ retention: change });
           }}
         >
-          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2">
             {RETENTION_FIELDS.map(({ field, label, unit }) => (
               <NumberField
                 key={field}
@@ -230,7 +224,7 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
             Shortening one deletes what is older, within a day and for good. A message without its text and values cannot be sent again. One that has not left yet keeps both. With 0 days, they go as soon as its outcome is known.
           </p>
           <Problem>{asking ? null : save.problem}</Problem>
-          <Button type="submit" disabled={!isAdmin || save.isPending || !changed(values, database.retention)}>
+          <Button type="submit" disabled={!isAdmin || save.isPending || !filled(values) || !changed(values, database.retention)}>
             Save
           </Button>
         </form>
@@ -263,11 +257,56 @@ function RetentionSettings({ database, role, unsaved }: { database: EmailDatabas
   );
 }
 
+/** EM-631: what the apps and the backends reported, by name, with the parameters each came with and when it last did. */
+function CustomEvents({ database }: { database: EmailDatabase }) {
+  const names = useEventNames(database.id);
+  return (
+    <Card data-testid="custom-events">
+      <CardHeader>
+        <CardTitle>What your app reports</CardTitle>
+        <CardDescription>
+          The custom events of your backend, on the timeline of each contact, for segments and for the goals of campaigns. A name stays here once its events are deleted.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm">
+        {!names.data ? (
+          names.error ? <Failed error={names.error} retry={names.refetch} /> : <Skeleton className="h-10" />
+        ) : names.data.length === 0 ? (
+          <p className="text-muted-foreground">
+            Nothing was reported yet.{' '}
+            <Link className="font-medium text-foreground underline underline-offset-4" to={`/email-databases/${database.id}?tab=messages&open=samples`}>
+              See how to report an event
+            </Link>
+          </p>
+        ) : (
+          <ul className="max-h-80 divide-y overflow-y-auto focus-visible:outline-2" tabIndex={0} aria-label="Custom events">
+            {names.data.map(({ name, params, lastUsedAt }) => (
+              <li key={name} className="space-y-0.5 py-2.5 first:pt-0 last:pb-0">
+                <p className="flex flex-wrap items-baseline justify-between gap-x-4">
+                  <span className="break-all font-mono text-[13px] font-medium">{name}</span>
+                  <span className="numeric text-[13px] text-muted-foreground" title={formatDateTime(lastUsedAt)}>
+                    Last {formatRelative(lastUsedAt)}
+                  </span>
+                </p>
+                <p className="break-words text-[13px] text-muted-foreground">
+                  {Object.keys(params).length === 0 ? 'No parameter' : Object.entries(params).map(([key, types]) => `${key} (${types.map((type) => PARAM_WORDS[type] ?? type).join(' or ')})`).join(', ')}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+const PARAM_WORDS: Record<string, string> = { string: 'text', number: 'number', boolean: 'yes or no' };
+
 /** Numbers edited as text, so that a field can be empty while it is typed in. */
 const asText = <T extends Record<string, number>>(values: T) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, String(value)])) as Record<keyof T, string>;
 const asNumbers = <K extends string>(values: Record<K, string>) => Object.fromEntries(Object.entries<string>(values).map(([key, value]) => [key, Number(value)])) as Record<K, number>;
 const changed = <K extends string>(values: Record<K, string>, saved: Record<K, number>) =>
-  Object.values<string>(values).every((value) => value.trim() !== '') && (Object.keys(saved) as K[]).some((key) => Number(values[key]) !== saved[key]);
+  (Object.keys(saved) as K[]).some((key) => values[key].trim() === '' || Number(values[key]) !== saved[key]);
+const filled = (values: Record<string, string>) => Object.values(values).every((value) => value.trim() !== '');
 
 function NumberField({ id, label, hint, value, disabled, onChange }: { id: string; label: string; hint: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
   return (
@@ -290,9 +329,8 @@ const KEY_LIMIT_FIELDS: { field: keyof EmailKeyLimits; label: string }[] = [
 
 /** Settings → Keys and agents (EM-150, EM-079, EM-153). */
 function KeySettings({ database, role }: { database: EmailDatabase; role: Role | undefined }) {
-  const { draft: limits, edit, reset } = useEdits(asText(database.keyLimits));
-  const sending = useUpdate(database, (patch) => (patch.keySending ? 'Keys can send to many people.' : 'Keys can no longer send to many people.'));
-  const save = useUpdate(database, 'Limits saved.', reset);
+  const { draft: limits, edit, ...edits } = useEdits(asText(database.keyLimits));
+  const save = useUpdate(database, 'Limits saved.', edits);
   const isAdmin = role === 'admin';
   const dirty = changed(limits, database.keyLimits);
 
@@ -307,11 +345,7 @@ function KeySettings({ database, role }: { database: EmailDatabase; role: Role |
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex items-center gap-3">
-            <Switch id="key-sending" checked={database.keySending} disabled={!isAdmin || sending.isPending} onCheckedChange={(checked) => sending.mutate({ keySending: checked })} />
-            <Label htmlFor="key-sending">Let keys and agents send to many people</Label>
-          </div>
-          <Problem>{sending.problem}</Problem>
+          <KeySwitch />
           <p className="text-[13px] text-muted-foreground">
             This guards against an agent’s mistake or haste, not against a stolen key: a key can invite people to the project, and a person can send. The activity names the key behind
             each invitation.
@@ -319,12 +353,14 @@ function KeySettings({ database, role }: { database: EmailDatabase; role: Role |
         </CardContent>
       </Card>
 
+      <HeldCard />
+
       <Card>
         <CardHeader>
           <CardTitle>Limits of a key</CardTitle>
           <CardDescription>
-            How many different people one key can write to, one at a time. Beyond that, its messages are refused until midnight UTC, and the team is told. Automatic messages, such as a welcome,
-            come with a later release of Inlet: their two limits change nothing yet. They count while the switch above is off, for all keys together.
+            How many different people one key can write to, one at a time. Beyond that, its messages are refused until midnight UTC, and the team is told. Automatic messages are what
+            follows by itself when a key puts somebody on a list, such as the welcome. Their two limits are for all keys together, while the switch above is off: beyond them, messages wait for a person.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -349,7 +385,7 @@ function KeySettings({ database, role }: { database: EmailDatabase; role: Role |
               ))}
             </div>
             <Problem>{save.problem}</Problem>
-            <Button type="submit" disabled={!isAdmin || save.isPending || !dirty}>
+            <Button type="submit" disabled={!isAdmin || save.isPending || !filled(limits) || !dirty}>
               Save
             </Button>
           </form>
@@ -368,6 +404,8 @@ const MAY: string[] = [
   'Send one message to one person, such as a receipt, within the limits above',
   'Add, change, import and delete contacts, lists and segments',
   'Write, publish and restore templates',
+  'Write newsletters, issues and campaigns, and pause, hold or stop one',
+  'Report what a contact did',
   'Send a test to members of the project',
   'Check and pause a connection, add and check domains, plan a warm-up',
   'Turn sending to many people off, and make a limit stricter',
@@ -382,7 +420,15 @@ const MAY_NOT: string[] = [
   'Create or change a sender',
   'Resume a paused domain, end a warm-up, or make it only warn',
   'Create or change a webhook, or resume one',
-  'Change what is tracked',
+  'Change what is tracked, or link an analytics database',
+  'Send a service campaign, or say whether one that a backup brought back had left',
+  'Send or drop the automatic messages that wait',
+];
+/** EM-150: what the switch decides. */
+const MANY: string[] = [
+  'Send or schedule an issue or a campaign, or let one go on',
+  'Ask many people to confirm a subscription, or welcome many',
+  'Publish the message of a list that asks or welcomes, or switch the welcome on',
 ];
 function KeyRights({ database }: { database: EmailDatabase }) {
   // Somebody invited to the email database alone cannot open its project.
@@ -400,7 +446,6 @@ function KeyRights({ database }: { database: EmailDatabase }) {
       </ul>
     </div>
   );
-  const many = 'Ask many people to confirm a subscription, and publish the message of a list that asks it';
   return (
     <Card>
       <CardHeader>
@@ -418,8 +463,8 @@ function KeyRights({ database }: { database: EmailDatabase }) {
         </CardDescription>
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-        {list('It can', database.keySending ? [...MAY, many] : MAY, true)}
-        {list('Only a signed-in person can', database.keySending ? MAY_NOT : [many, ...MAY_NOT], false)}
+        {list('It can', database.keySending ? [...MANY, ...MAY] : MAY, true)}
+        {list('Only a signed-in person can', database.keySending ? MAY_NOT : [...MANY, ...MAY_NOT], false)}
       </CardContent>
     </Card>
   );
@@ -440,8 +485,8 @@ const OPENS: Modes = [
 ];
 
 function TrackingSettings({ database, role }: { database: EmailDatabase; role: Role | undefined }) {
-  const { draft: tracking, edit, reset } = useEdits(database.tracking);
-  const save = useUpdate(database, 'Saved. It applies to messages that leave from now on.', reset);
+  const { draft: tracking, edit, ...edits } = useEdits(database.tracking);
+  const save = useUpdate(database, 'Saved. It applies to messages that leave from now on.', edits);
   const isAdmin = role === 'admin';
   const change = editsOf(tracking, database.tracking);
   const dirty = Object.keys(change).length > 0;
@@ -537,7 +582,7 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
             impact.data ? (
               <>
                 <p>
-                  This deletes {figure(impact.data.contacts, 'contact')}, {impact.data.subscribedContacts.toLocaleString()} of them subscribed, and {figure(impact.data.messages, 'message')}.
+                  This deletes {figure(impact.data.contacts, 'contact')}, {impact.data.subscribedContacts.toLocaleString()} of them subscribed, {figure(impact.data.newsletters, 'newsletter')} and {figure(impact.data.messages, 'message')}.
                 </p>
                 {impact.data.sendingsInProgress > 0 ? (
                   <p className="text-destructive">{pluralize(impact.data.sendingsInProgress, 'sending')} in progress. Pause or stop before deleting.</p>

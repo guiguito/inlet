@@ -139,6 +139,7 @@ describe('public email pages', () => {
       for (const { body } of [page, again]) expect([body.includes('new.example'), body.includes('value="undo"'), body.includes('You are unsubscribed.')]).toEqual([false, false, true]);
       expect([await states('moved@new.example'), await figure('unsubscribed')]).toEqual([{ 'product-updates': 'unsubscribed' }, counted]);
 
+      await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
       await call('DELETE', `/lists/${updates.id}?confirm=Product%20updates`);
       for (const answer of [await visit(h.app, listless.link), await oneClick(listless.link)]) expect([answer.statusCode, answer.body.includes('You are unsubscribed.'), answer.body.includes('value="undo"')]).toEqual([200, true, false]);
     });
@@ -354,9 +355,9 @@ describe('public email pages', () => {
         `/e/u/${writeLinkToken({ id, signingSecret: other.signingSecret }, 'unsubscribe', subject)}`, `/e/u/${writeLinkToken({ id: otherId, signingSecret: database.signingSecret }, 'unsubscribe', subject)}`,
         `/e/u/${altered}.${signature}`, `/e/u/${payload}.`, `/e/u/${payload}`, `/e/u/${payload}.${signature}.x`, `/e/u/${payload}.${signature.slice(0, -2)}`,
         `/e/u/${Buffer.from('["\\u0000",null,"x",null,null,null,0]').toString('base64url')}.x`, `/e/u/${Buffer.from('{"0":1}').toString('base64url')}.x`,
-        '/e/l/lnk_unknown', '/e/l/https:%2F%2Fevil.example', '/e/o/lnk_x.msg_1.sig', '/e/c/%00',
+        '/e/l/lnk_unknown', '/e/l/https:%2F%2Fevil.example', '/e/o/lnk_x.msg_1.sig', '/e/c/%00', `/e/w/${good}`,
         // What a mail program glued to it, and what nobody ever wrote.
-        ...['u', 'p', 'c', 'l', 'o'].flatMap((page) => [`/e/${page}/${good}${'x'.repeat(200)}`, `/e/${page}/${'a.'.repeat(2_000)}`]),
+        ...['u', 'p', 'c', 'w', 'l', 'o'].flatMap((page) => [`/e/${page}/${good}${'x'.repeat(200)}`, `/e/${page}/${'a.'.repeat(2_000)}`]),
       ];
       for (const url of bad) {
         const page = await visit(h.app, url);

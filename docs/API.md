@@ -761,8 +761,13 @@ and goes, such as a quota that frees a little every quarter of an hour, is told 
 | `email_transactional_guard` | Too many transactional messages bounced or were reported as spam in seven days. Nothing is stopped |
 | `email_key_ceiling` | An API key near the number of people it may write to in a day |
 | `email_webhook_disabled` | An outbound webhook that failed for three days |
+| `email_automatic_held` | Automatic messages that API keys caused wait for a person. Told once, until none waits any more |
+| `email_sending_finished` | An issue or a campaign that ended by itself: to how many people it was sent, and how much of it is delivered so far. Told once |
+| `email_sending_failed` | One of which no message was accepted. Told once |
+| `email_sending_paused` | One that the [guard](EMAIL.md#campaigns) paused, with the figure and its limit. Not the pause of a person |
+| `email_sending_held` | One that waits for somebody, for [its reason](#campaigns), and who held it when a person did. Told again only for another reason, and not at all when it ends by being stopped, unscheduled or deleted |
 
-Its messages never carry an address, a contact, a subject or a user ID.
+Its messages never carry an address, a contact, a subject or a user ID. They name an issue or a campaign as your team did.
 
 ### What the message carries
 
@@ -1270,7 +1275,7 @@ not. `accepted` counts the events stored by this request, `duplicates` those alr
 | Rejected with | When |
 | --- | --- |
 | `unknown_field` | The event carries a field the envelope does not name, nested ones included (`app.channel`). |
-| `invalid_event` | A field is missing, of the wrong type or out of its bounds; `field` is its path. |
+| `invalid_event` | A field is missing, of the wrong type or out of its bounds; `field` is its path. Also `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed` where an [email database is linked](EMAIL.md#in-the-funnels-of-your-product), which alone writes them. |
 | `event_too_large` | Over 8 KiB serialized as UTF-8, after truncation. |
 | `missing_identity` | Neither `installationId` nor `userId`, once placeholder user IDs are dropped. |
 | `event_too_old` | Its effective time is before the acceptance floor: older than the lateness window (30 days by default), or in a week retention has already dropped. |
@@ -2959,11 +2964,12 @@ Authorization: Bearer isk_…
   "timezone": "Europe/Paris",
   "defaultLanguage": "fr",
   "tracking": { "clicks": "total", "opens": "off" },
-  "retention": { "messageMonths": 13, "contentDays": 30, "eventDays": 90 },
+  "retention": { "messageMonths": 13, "contentDays": 30, "eventDays": 90, "customEventMonths": 13 },
   "retentionBounds": {
     "messageMonths": { "min": 1, "max": 60 },
     "contentDays": { "min": 0, "max": 365 },
-    "eventDays": { "min": 30, "max": 395 }
+    "eventDays": { "min": 30, "max": 395 },
+    "customEventMonths": { "min": 1, "max": 60 }
   },
   "keySending": false,
   "keyLimits": { "addressesPerDay": 10000, "criticalAddressesPerDay": 2000, "automaticPerHour": 100, "automaticPerDay": 500 },
@@ -2986,6 +2992,8 @@ PATCH  /v1/email-databases/{id}                      any of the settings below
 GET    /v1/email-databases/{id}/activity             ?cursor=&limit= → {activity, nextCursor}
 GET    /v1/email-databases/{id}/hold                 after a restore: whether it is held, and what waits
 POST   /v1/email-databases/{id}/hold/release         {label}, a signed-in Admin only
+GET    /v1/email-databases/{id}/analytics-link       the linked analytics database, how far the copy is, what was refused
+PUT    /v1/email-databases/{id}/analytics-link       {analyticsDatabaseId | null}, a signed-in Admin of both only
 GET    /v1/email-databases/{id}/deletion-impact
 DELETE /v1/email-databases/{id}
 GET|PUT|DELETE /v1/email-databases/{id}/members[/{userId}]
@@ -3004,6 +3012,7 @@ or the project. What a request repeats as it is counts as no change and is never
 | `retention.messageMonths` | How long messages are kept | Yes |
 | `retention.contentDays` | How long their content and values are kept, from the last attempt; never longer than the messages | Yes |
 | `retention.eventDays` | How long deliveries, clicks and the like are kept one by one in PostgreSQL. Reports keep their figures | Yes |
+| `retention.customEventMonths` | How long the [events your backend reports](#custom-events) are kept | Yes |
 | `tracking.clicks`, `tracking.opens` | `off`, `total` (counted, tied to nobody) or `individual` (for people who agreed), for marketing and service messages | No |
 | `keySending` | Whether a key, and an agent through MCP, may cause mail to many people | Off only |
 | `keyLimits.addressesPerDay`, `.criticalAddressesPerDay` | Different addresses a key reaches in a day through the transactional route, and further ones for messages marked critical | Lower only |
@@ -3019,7 +3028,7 @@ insufficient_scope`.
 
 ```
 POST   …/contacts                         one contact, by address or userId → {outcome, contact, subscriptions}
-POST   …/contacts/batch                   {contacts: [up to 1,000], sendConfirmations?, confirmRecipientCount?} → {results, counts}
+POST   …/contacts/batch                   {contacts: [up to 1,000], sendConfirmations?, sendWelcome?, confirmRecipientCount?} → {results, counts}
 POST   …/contacts/search                  {search?, list?, subscription?, tag?, language?, suppression?, source?,
                                            segment?, sort?: "created" | "lastMessage", limit?, cursor?} → {contacts, total, nextCursor}
 POST   …/contacts/find                    {address} or {userId} or {contactId} → the contact
@@ -3031,21 +3040,37 @@ GET    …/contacts/{contactId}/links       crash groups, submissions and analyt
 GET    /v1/projects/{projectId}/email-contacts?userId=   the other way round: that user ID's contact in each email database you can open, without its address
 GET    …/attributes                       {attributes: [{key, types, firstSeenAt}]}
 GET    …/tags                             ?cursor=&limit= → {tags: [{tag, contacts}], nextCursor}
+POST   …/events                           {contact: {address | userId | contactId}, name, params?, occurredAt?, eventId?, createContact?} → 202 {eventId, repeated}
+GET    …/event-names                      {events: [{name, params: {plan: ["string"]}, firstUsedAt, lastUsedAt}]}
 
 GET    …/lists                            {lists}, each with its counts
 POST   …/lists                            {name, key?, description?, translations?, senderId?, public?, doubleOptIn?, alsoSubscribeTo?}
 GET    …/lists/{listId}                   with usedBy
-PATCH  …/lists/{listId}                   what changes, the key excepted
+PATCH  …/lists/{listId}                   what changes, the key excepted, and welcomeOn
 DELETE …/lists/{listId}                   ?confirm=<exact name>
 GET    …/lists/{listId}/confirmation      ?body=blocks|markdown → the message that asks people to confirm, with revision and checks
 PUT    …/lists/{listId}/confirmation      {revision, content | null}
 POST   …/lists/{listId}/confirmation/publish   {revision}
-POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state}
+GET|PUT …/lists/{listId}/welcome, POST …/publish   the same for its welcome message, with `on`
+POST   …/lists/{listId}/subscriptions     {contactId | address | userId, state?, consent?, askAgain?} → {contactId, listId, listKey, state, automaticMessagesHeld}
+GET    …/held                             ?cursor=&limit=&listId=&wouldHold= → {messages, people, recipients, sendings, wouldHold, nextCursor}: the automatic messages that wait for a person
+POST   …/held/release                     {messageIds | all: true, confirmRecipientCount} → {released, skipped}. Never a key
+POST   …/held/drop                        {messageIds | all: true, confirmRecipientCount} → {dropped}. Never a key
 
 POST   …/suppressions                     {address, reason?: "manual" | "unsubscribed_all", note?} → {added, inForce}
 POST   …/suppressions/search              {search?, reason?, limit?, cursor?} → {suppressions, total, nextCursor}
 POST   …/suppressions/remove              {address, reason, confirm?, atProvider?} → {inForce, removedAtProvider}
 ```
+
+#### Custom events
+
+`POST …/events` records what somebody did, for the timeline, [segments](EMAIL.md#segments) and [goals](EMAIL.md#goals-and-people-kept-back). A secret key or a signed-in Creator, never a publishable key. As many a minute and an hour as messages, counted
+apart from them.
+
+- `name`: small letters, digits and `_`, 64 at most, not beginning with `email_` or `inlet_`; 500 different ones (`409 email_limit_reached`). `params`: 25 at most, named and valued as attributes are.
+- `eventId`, 1 to 256 characters: the same one again answers `repeated: true` and changes nothing, whatever else the request says. Left out, one is made.
+- `occurredAt`: now when left out. More than five minutes ahead, or older than custom events are kept, is `400 validation_failed`; up to five minutes ahead is now.
+- Nobody has the address, the user ID or the ID: `404 contact_not_found`. `createContact: true`, with an `address`, creates the contact, on no list.
 
 **An address or a user ID is in a body, never in a path or a query**, so searching is a `POST` that changes
 nothing. A cursor of these searches may hold an address too: send it back in the body.
@@ -3066,11 +3091,20 @@ written all the same, with the reason beside that list:
 Joining a list with double opt-in in a batch needs `consent` for each contact, since a batch sends no
 confirmation by itself. `sendConfirmations: true` asks each person who has none by message. That is a sending to many:
 without the exact number of people in `confirmRecipientCount` it is refused with `409 recipient_count_mismatch`, whose
-`details[0].message` is the number, and nothing is written. A key also needs key sending (`403 key_sending_disabled`).
+`details[0].message` is the number, and nothing is written. A key also needs key sending (`403 key_sending_disabled`). `sendWelcome: true` sends whoever
+becomes subscribed the welcome message of their lists, where it is on, under the same rule; with both, the number is of everybody who receives one or the other.
 
 A single subscription without `consent` sends its confirmation at once. An address is asked at most once an hour and three
 times a day; beyond that the answer is the same and nothing is sent. A key's confirmations count toward its ceilings, so
 `429 rate_limit_exceeded` can answer, and nothing is then written.
+
+**`automaticMessagesHeld`**, in the answer about one contact, is how many of the messages that the call caused by itself wait for a person. With key sending off, the calls of all
+keys together cause them for `keyLimits.automaticPerHour` people in an hour and `automaticPerDay` in 24, each counted once: the welcome of whoever joins without a confirmation, and
+`askAgain`. The contact is subscribed all the same. What a signed-in user does, and what follows once a person has confirmed, never waits.
+The answers of `/contacts/batch` and `/contacts/bulk` have it too: above 0 when key sending was turned off while a key's run went on.
+`sendings` names the issues and campaigns held since key sending was turned off, which neither act of `/held` concerns. With `wouldHold=true`, `wouldHold` says what turning it off would hold now: `{sendings, messages}`.
+
+One question at a time waits for a person: asked again about the same list, it is counted again; about another list, nothing is written and nothing is counted, as within the hour after a confirmation (EM-035). Ask again once it was dropped, or an hour after it was released. [`docs/EMAIL.md`](EMAIL.md#what-a-key-may-cause) says what to do with them.
 
 A batch holds at most 24 MB, which the proxy settings of [DEPLOYMENT.md](DEPLOYMENT.md) let
 through: check yours if a large one is refused with an answer that is not Inlet's.
@@ -3080,23 +3114,23 @@ through: check yours if a large one is refused with an answer that is not Inlet'
 [`docs/EMAIL.md`](EMAIL.md#segments) explains them with examples, and lists the fields and operators of a segment.
 
 ```
-GET    …/segments                         {segments}, each with its definition and problems
+GET    …/segments                         {segments}, each with its definition, its problems and `usedBy`, the issues and campaigns that wait for their time and are for it
 POST   …/segments                         {name, description?, definition}
-GET|PATCH|DELETE …/segments/{segmentId}
+GET|PATCH|DELETE …/segments/{segmentId}   403 key_sending_disabled: a key changes the `definition` of one in `usedBy` only with key sending on
 POST   …/segments/{segmentId}/duplicate
 POST   …/segments/preview                 {segmentId} or {definition} → {total, contacts, tracking}
 
-POST   …/contacts/bulk                    {contactIds | filter, action, confirmContactCount?, sendConfirmations?, confirmRecipientCount?, cursor?}
+POST   …/contacts/bulk                    {contactIds | filter, action, confirmContactCount?, sendConfirmations?, sendWelcome?, confirmRecipientCount?, cursor?}
                                           → {contacts, recipients, started, changed, unchanged, refused, refusals, nextCursor}
 
 POST   …/imports                          ?kind=contacts|suppressions&separator=   multipart: file, or {csv} → the import, with preview
 POST   …/imports/{importId}/start         {columns?, list?, consent?, statuses?, reason?, tags?, trackingConsent?, header?,
-                                           sendConfirmations?, confirmRecipientCount?} → 202
+                                           sendConfirmations?, sendWelcome?, confirmRecipientCount?} → 202
 GET    …/imports                          ?cursor=&limit= → {imports, nextCursor}
 GET    …/imports/{importId}               state, records, processed, counts
 GET    …/imports/{importId}/problems      ?cursor=&limit= → {problems: [{line, refused, column, code, message}], nextCursor}
 
-GET    …/export/{what}                    contacts | suppressions | messages | templates   ?format=csv|json, filters → a file
+GET    …/export/{what}                    contacts | suppressions | messages | people | templates | issues | report   ?format=csv|json, filters → a file
 POST   …/export/{what}                    {limit?, cursor?, …filters} → {items, nextCursor}
 GET    …/contacts/{contactId}/export      all that is held of one contact, as JSON
 ```
@@ -3121,7 +3155,12 @@ It is checked each time it is used, in a search, a bulk change or an export as w
 the same. A count that takes more than 20 seconds is stopped with `503 query_limit_exceeded`.
 
 **A filter an export does not know is `400 validation_failed`**: ignored, it would give everybody. The filters are for
-`contacts`, `sending` is for `messages` (`inline`: transactional messages without a template), and `subscription` needs `list`.
+`contacts`, `sending` is for `messages` (`inline`: transactional messages without a template), `people` and `report`, and `subscription` needs `list`.
+
+**`people`** is everybody an issue or a campaign was drawn for, in the order of leaving, with what became of their message in `state`: that of the message, or `held_out`; `deleted`, for a contact who is gone; and, once the message is past its
+retention, `received`, or null for whom it had not left to. Who was refused when they were drawn is counted in the report, in `leftOut`.
+
+**`issues`** needs `newsletter`: its issues, newest first and without those deleted once sent, with their state, dates and address, what was sent, or is written while they are drafts, and in JSON their figures. The CSV has a line for each language.
 
 An export is streamed. If it fails half-way the connection breaks, so a JSON file that does not parse, or a download your
 client reports as incomplete, is not the whole.
@@ -3143,7 +3182,7 @@ POST   …/content/convert      {markdown} or {blocks} → {blocks, markdown, pr
 GET    …/content/reference    the blocks, the tags with your attributes, the conditions, the lists
 
 GET    …/templates            {templates, starters}
-POST   …/templates            {name, purpose, key?, content?, values?, tracking?} or {starter} or {name, fromMessageId}
+POST   …/templates            {name, purpose, key?, content?, values?, tracking?, newsletterId?} or {starter} or {name, fromMessageId} or {name, fromSendingId}
                               `fromMessageId`: a transactional message sent with `content`; 409 sending_state_conflict when its content is not kept
 GET    …/templates/{idOrKey}
 PATCH  …/templates/{idOrKey}  {revision, …what changes}
@@ -3189,6 +3228,108 @@ mail companies fetch images for all their users from a few addresses. It serves 
 `image/gif`, `immutable` for a year, with `nosniff` and a policy under which nothing runs. A deleted file
 answers `404`; a proxy or a mail client may keep its copy.
 
+### Newsletters and issues
+
+[`docs/EMAIL.md`](EMAIL.md#newsletters) explains them with examples.
+
+```
+GET    …/newsletters                           {newsletters}, by name, each with `readers`
+POST   …/newsletters                           {name, slug?, description?, senderId?, brandId?, timezone?, defaultLanguage?, languages?, words?, pages?, asks?, embedding?, embedOrigins?, frequencyCap?, quietHours?} → 201, with its list
+GET    …/newsletters/free-slug                 ?name= → {slug}, free now
+GET    …/newsletters/{newsletterId}
+PATCH  …/newsletters/{newsletterId}            {revision, …what changes}
+GET    …/newsletters/{newsletterId}/report     ?days=7|30|90|365 → {range, readers, pages, issues}: from views to confirmed subscriptions
+GET    …/newsletters/{newsletterId}/deletion-impact   Admin → {name, readers, issues, reports, usedBy, notice}
+DELETE …/newsletters/{newsletterId}            ?confirm=<exact name>, Admin
+
+GET    …/newsletters/{newsletterId}/issues     ?state=&search=&archived=true&cursor=&limit= → {issues, nextCursor}, each with `figures`
+POST   …/newsletters/{newsletterId}/issues     {name, slug?, public?, content? | templateId?, audience?, …} → 201 the issue, a draft
+GET    …/issues/{issueId}                      ?body=markdown
+PATCH  …/issues/{issueId}                      {revision, …what changes}
+DELETE …/issues/{issueId}                      → {deleted, followUps}. Once it was sent, `deleted` is false and its report is kept; ?report=true, by an Admin, deletes that too. `nothingLeft` of the issue says which it will be
+POST   …/issues/{issueId}/duplicate            → 201 a draft
+POST   …/issues/{issueId}/publish-web          {revision}: a page, and no message
+GET    …/issues/{issueId}/web-page             its page as it reads now, for the next correction to begin with
+PATCH  …/issues/{issueId}/web-page             {revision, title?, content?}: corrects the page alone
+```
+
+An issue is checked, scheduled, sent, paused and followed up by the [routes of a sending](#campaigns), with its ID as `sendingId`. Its draft has the fields of a campaign's but `stream`, `listId`, `senderId`, `senderName` and `brandId`, which a read shows as its newsletter has
+them and a save refuses. `schedule` takes no `timezone`, or that of the newsletter (`400 validation_failed` otherwise).
+
+`issue` holds what is of its page: `slug`, `address`, `public`, `onWeb`, `publishedAt`, `correctedAt`, `removedAt`; null for a campaign. `public` is saved in any state. `slug` is refused with `409 sending_state_conflict` once the issue was published or its first wave released, private or deleted since or not, and with `409 name_conflict` when another issue has it.
+
+A newsletter's `slug` is unique in the deployment (`409 name_conflict`). A key switches `frequencyCap` and `quietHours` on, and is answered `403 insufficient_scope` when it switches one off. `pages` and `asks` take the switches that change, and every other field is replaced whole. The list of a newsletter has its `newsletterId`; its name, description and sender are changed on the newsletter, and it is not deleted alone (`409 list_in_use`).
+
+### Campaigns
+
+[`docs/EMAIL.md`](EMAIL.md#campaigns) explains them with examples: the states, the number to confirm, what happens at the time.
+
+```
+GET    …/campaigns                             ?state=&listId=&search=&archived=true&cursor=&limit= → {campaigns, nextCursor}
+POST   …/campaigns                             {name, content? | templateId?, stream?, listId?, audience?, …} → 201 the campaign, a draft
+GET    …/campaigns/{campaignId}                ?body=markdown
+PATCH  …/campaigns/{campaignId}                {revision, …what changes}
+DELETE …/campaigns/{campaignId}                while nothing has left; afterwards an Admin, once it is over → {deleted, followUps}, how many were deleted with it
+POST   …/campaigns/{campaignId}/audience       {audience?, listId?, stream?, holdoutPercent?}, compare?: {from: 0.1, to: 0.12}, not saved → {recipients, matched, leftOut, languages, emptyValues, contacts, comparison}
+POST   …/campaigns/{campaignId}/duplicate      → 201 a draft
+POST   …/campaigns/{campaignId}/archive        {archived?: false to bring it back}
+
+POST   …/sendings/{sendingId}/preflight        {of?: "draft" | "version"} → {sendable, checks, recipients, audience}
+POST   …/sendings/{sendingId}/test             {to: [up to 5], language?, variant?, contactId?} → 202 {messages}
+POST   …/sendings/{sendingId}/send             {confirmRecipientCount}
+PUT    …/sendings/{sendingId}/schedule         {local: "2027-03-28T09:00", timezone?, confirmRecipientCount, hadLeft?}: schedules, or moves
+DELETE …/sendings/{sendingId}/schedule         ?hadLeft=false: back to a draft: scheduled, held or failed, while nothing has left
+POST   …/sendings/{sendingId}/update-scheduled {confirmRecipientCount}
+POST   …/sendings/{sendingId}/confirm          {confirmRecipientCount, hadLeft?}: a held one goes on
+POST   …/sendings/{sendingId}/pause            {until?}
+POST   …/sendings/{sendingId}/resume           {}
+POST   …/sendings/{sendingId}/stop
+POST   …/sendings/{sendingId}/release          {people | percent, wave, confirmRecipientCount}: the next wave now
+POST   …/sendings/{sendingId}/hold             {wave?}: the next wave waits for a person
+POST   …/sendings/{sendingId}/choose-variant   {winner: "a" | "b"}: of a test of two versions, once all of it was released
+POST   …/sendings/{sendingId}/retry-failures   {confirmRecipientCount, mayReceiveTwice?} → the campaign, with retried: {queued, contentRemoved, unknown, beingRepeated}
+POST   …/sendings/{sendingId}/follow-up        {what: "capped" | "joined_since" | "not_released" | "not_received", mayReceiveTwice?, excludeCause?} → 201 a draft
+```
+
+A `sendingId` is the ID of a campaign or of an issue. Every act answers it as it now is. A draft has `name`, `content`, `test`, `stream`
+(`marketing` or `service`), `listId`, `senderId`, `senderName` (in place of the sender's own), `brandId`, `audience`, `plan`, `skipFirstTenth`, `holdoutPercent`, `goal`, `tracking`,
+`guard`, `links`, `capExempt` and `public`. A save replaces each field it names whole.
+
+**Whoever is over the frequency cap** is in `leftOut.frequency_cap` and not in `recipients`. For one you are about to schedule, give pre-flight `at`, its time: `schedule` counts who the cap leaves then. `capExempt: true` is for a signed-in Admin to set, before it starts (`403` otherwise), and no copy keeps it.
+A message skipped for the cap is `skipped` with `reason: "frequency_cap"`, counted in the `figures` of its wave; one that waits for the morning is `queued`, with `waitingFor: {reason: "quiet_hours", until}`.
+
+**What makes one leave states the number of people** in `confirmRecipientCount`: `recipients` of the pre-flight, of the `draft` to send, schedule or update, of the `version` to move or to confirm. Another number is
+`409 recipient_count_mismatch`, with the present one in the message of its detail, and a check that fails `409 preflight_failed`, with
+each in `details` (`path` is the check). With `revision`, it is `409 stale_revision` when somebody saved since you read it. A
+key does it only while key sending is on (`403 key_sending_disabled`). One on the `service` stream is a signed-in Admin's alone, with `promotesNothing: true`; a key is answered
+`403 insufficient_scope`.
+
+**`409 sending_state_conflict` names the state** when the act is not of it, such as sending one twice. A save to one that has started takes `plan`, `guard` and
+`pausedUntil`, and is refused with each other field in `details`. A goal on
+an event of an analytics database is saved, and refused with `validation_failed` when the campaign is sent: it cannot be followed yet.
+
+**A goal** is `{source: "custom", event, param?: {key, operator, value}, windowHours}`, 1 to 2,160 hours and 168 when left out; `operator` is `equals`, `not_equals`, `contains`, `greater` or `less`. Once people are drawn, `goal` has `reached`,
+`delivered`, `share` (of those delivered), `medianMinutes`, `until`, `final` and, with a holdout, `comparison`: `treated` and `heldOut`, each `{count, of}`, with `difference`, `low`, `high` and `clear`, which are null below 30 people in either group. `clear: false`: not enough people to tell.
+
+**A test** is `{what: "subject", b: {subjects: {en: "…"}}}`, `{what: "sender_name", b: {senderName}}` or `{what: "content", b: {content}}`, with `sharePercent` (1 to 100, 20 when left out), `splitPercent` (the share of it that gets A, 10 to 90, 50 when left out) and
+`choose`, `"person"` or `{by: "goal" | "clicks", afterHours: 1 to 168}`. Once people are drawn, `test` has `size`, `waiting`, `winner`, `winnerBy` (`person`, `rule` or `unclear`), `winnerAt`, `decidesAt`, `note`, `figures` of each version, and the comparisons `clicks` and `goal`: `a` and `b`, each
+`{count, of}`, with `difference` (B minus A), `low`, `high` and `clear`. While `waiting`, `nextWave.at` is null and `/release` is `409 sending_state_conflict` with the path `winner`. So is `/choose-variant` before all of the test was released, and once there is a winner.
+
+**A plan** is `{steps, release, everyMinutes}`, whose steps are `{percent}`, `{people}` and last `{rest: true}`, each with a `release` of its own when it has one; or `{warmup: true}`.
+Once people are drawn, the campaign has `waves` with their figures, `nextWave` (`number`, `people`, `release`, `at`), `guard`, what the guard sees beside its limits, and `news`, of how many of the messages accepted nothing was heard. `waits` is empty while the messages released are leaving, and otherwise says what holds them, each reason with its number: `{for, connection, domain, people, until, expectedEnd}`. `for` is `quiet_hours` for those who sleep, from the first to wake (`until`) to the last; `warmup` once the day of the `domain` is full, `expectedEnd` being the day its last message leaves if every day goes well, null when receipts take the whole of each day; `quota` once the daily quota of the `connection` is used up, `until` null when it is over any 24 hours. One held for its next wave alone, or for want of news, says it too: what was released goes on.
+`wave` is the `nextWave.number` you read: once it is released, by somebody else or by the same request sent before, a release is `409 sending_state_conflict` and not the wave after it. `/hold` takes it too, null when `nextWave` was null, and then holds no other; left out, it holds whichever is next. `held.reason` `events_missing` has `accepted` and `silent` in its `details`, or `failed` and `unknown` when none was accepted. `key_sending_off`: key sending was turned off, and a key had made it leave. A signed-in person alone confirms it (`403 insufficient_scope` for a key, even once key sending is on again). When it was paused, `held.details.paused` says `by` whom (`person` or `guard`), `until` when, and the guard's `figures`: that pause does not come back, so confirming it makes it leave at once. It is there for `restored_from_backup` too, and absent of one held before it was kept. `paused.figures` has what the
+guard found. A plan that follows by itself is not a promise of a time: `nextWave.at` passes while too little was heard.
+
+**One that a backup brought back** is `held` with the reason `restored_from_backup`, whatever it was doing, and a week later too. Once the email database is [released](#messages-connections-and-senders), a signed-in person says whether it had left since the backup, in `hadLeft`. `/confirm` with `true` asks for no number: nothing leaves, whoever it was
+for is recorded as `unknown`, and it is `stopped`. With `false` and the number, it goes on: what a provider may have taken before the backup stays `unknown`, and everybody else receives it once. `/schedule` and `DELETE …/schedule` take `false` too. Without it the answer is `400 confirmation_mismatch`, and to a key `403 insufficient_scope`.
+The first answer stands: it is in `held.details.hadLeft` until its work is done, the same one again finishes it, and the opposite is `409 sending_state_conflict`. `/update-scheduled` is refused until it is answered.
+A key never sends again, nor follows up, a message that was there at the restore, whoever tried it since. Of an issue or a campaign that had begun when the backup was taken, a follow-up is for a signed-in person, whoever it is for, with `mayReceiveTwice` when nobody answered, as after a `/stop` or when it was over by then. An act that is refused, as `DELETE …/schedule` of one half sent, answers nothing.
+
+**The list of campaigns** has the `figures` of each over its whole life, and takes `state`, `listId`, `search`, and `from` with `to`.
+
+**The calendar**, `GET …/calendar?from=2027-03-01&to=2027-03-31`, has what left and what is to leave in those days across newsletters and campaigns, 366 days at most, and 2,000 sendings, past which `truncated` is true: `entries`, each with its `day`, `at`, `what` (`starts`, or `wave` for each one that left on a later day, and for the next one of a plan that goes on by itself), `recipients`, `list`, `newsletter`, and in `sameList` the others of
+that day to the same list or to everybody.
+
 ### Public pages and tracked links
 
 Messages lead to these addresses, on the deployment or the link domain. They take no credential, are for browsers and mail
@@ -3199,9 +3340,34 @@ GET    /e/u/{token}      the unsubscribe page; changes nothing
 POST   /e/u/{token}      unsubscribes: the button of the page, and `List-Unsubscribe=One-Click` of RFC 8058
 GET    /e/p/{token}      the preference centre          POST: saves what the reader changed
 GET    /e/c/{token}      the page of a confirmation     POST: confirms
+GET    /e/w/{token}      "view in browser": the message without anything of its reader; `410` once a test is deleted
 GET    /e/l/{token}      302 to the address of a tracked link
 GET    /e/o/{token}      the transparent image that counts an opening
 ```
+
+The pages of newsletters are for anybody ([`docs/EMAIL.md`](EMAIL.md#the-subscribe-page-and-the-embed)):
+
+```
+GET    /n/{slug}             the subscribe page            ?language=
+GET    /n/{slug}/embed       the same form for a frame     ?language=
+POST   /n/{slug}/subscribe   a plain HTML form, from any site: email, first_name?, language?, tracking? → a page
+GET    /n/{slug}/{issue}     an issue                      ?language= &ref=
+GET    /n/{slug}/feed.xml    RSS, the last 25 issues whole  ?language=
+GET    /n/{slug}/sitemap.xml
+GET    /n/{slug}/image       the sharing image, 1200 by 630 ?issue= &language=
+GET    /n/{slug}/icon
+POST   /n/{slug}/seen        {placement, issue?, channel?} → 204, what the page of an issue tells of a press
+```
+
+An issue, its image, the feed and the sitemap are `404` while the archive is off (`pages.archive`), an issue and its image while the reader is (`pages.reader`), and the feed while it is itself (`pages.feed`). A private or unsent issue is the `404` of one that does not
+exist, on each of these addresses. A signed-in member who may see the email database is shown it as a preview, on the deployment's own address: marked, not counted, `no-store`. What anybody may read is `Cache-Control: public, no-cache` with an `ETag`, so that a correction shows at the next visit.
+
+`seen` takes `subscribe_button`, `middle_card`, `end_card`, `own_button`, or `share_bar` with `channel` (`copy`, `x`, `linkedin`, `email`), and `issue`, its slug. Anything else is `400`. It is `429` past 1,000 a minute for a newsletter.
+
+
+They are `404` when there is no such newsletter, its subscribe page is off or its list is private. A former slug redirects with `302`, and a form posted to it is taken. An address that is not one is `400`, with the form
+as it was filled. `POST` is `429` with `Retry-After` past `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` for a client address where the proxy is named, else past 1,000 a minute for one newsletter. It is `503` with `Retry-After`, and the form as it was filled, while more forms wait than the server takes at once. Whatever the address is to you, the answer is the same `200`, the same
+page and the same delay. The messages it causes are of the kinds `confirmation` and `already_subscribed`, the second on the service stream.
 
 A token that Inlet did not write is `404`, and `429` past `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` a minute from one address. A
 valid unsubscribe, tracked link or image is never refused for its rate, nor is leaving from the preference centre, everything or one list. The other pages, and what else is pressed on them, are limited for each client address
@@ -3261,7 +3427,7 @@ first answer. It works in the same way on `resend`.
 and only a signed-in person sends it again (`insufficient_scope` for a key).
 
 **The hold after a restore.** While the server runs with `INLET_EMAIL_HOLD`, `hold` of an email database is `{label, since}` until it is released, and null otherwise; its messages wait with `waitingFor.reason: "hold"`.
-`GET …/hold` answers `{held, label, since, lastActivityAt, optOutsLostSince, waiting, suppressionLists, canRelease, notice}`: what waited in the backup (`waiting.stagedBefore`, by stream), what was in doubt, what was accepted
+`GET …/hold` answers `{held, label, since, lastActivityAt, optOutsLostSince, waiting, suppressionLists, sendings, canRelease, notice}`: what waited in the backup (`waiting.stagedBefore`, by stream), what was in doubt, what was accepted
 since, and the webhooks that wait. The release takes the `label` repeated. It answers `409 sending_state_conflict` while the suppression list of a provider is read for the first time (`canRelease: false`) or when
 nothing is held, and may be asked for again without harm. It is recorded as `restore_released` in the activity. `GET /v1/health` counts what is not released in `heldEmailDatabases`.
 
@@ -3275,9 +3441,9 @@ refused and counted in `eventsRefused`; it changes nothing.
 [`docs/EMAIL.md`](EMAIL.md#reports) explains the figures, the score, the guard and warm-up with examples. A Viewer reads all of it.
 
 ```
-GET    …/overview                         ?preset= or ?from=&to= → messages, rates and ratesBefore, contacts, reputation, attention, onTestConnection (the streams that deliver nothing)
-GET    …/reports/{kind}                   kind: transactional | confirmation | label. Those with messages in the range
-GET    …/reports/{kind}/{sendingId}       the ID of a template or of a list, a label, or `inline`; ?preset|from&to, ?test=true
+GET    …/overview                         ?preset= or ?from=&to= → messages, rates and ratesBefore, contacts, sendings (inProgress, scheduled, last), reputation, attention, onTestConnection (the streams that deliver nothing)
+GET    …/reports/{kind}                   kind: transactional | confirmation | issue | campaign | label. Those with messages in the range
+GET    …/reports/{kind}/{sendingId}       the ID of a template, a list, an issue or a campaign, a label, or `inline`; ?preset|from&to, ?test=true
 GET    …/export/report                    ?kind=&sending=&format=csv|json and the same range
 
 GET    …/reports/{kind}/{sendingId}/hours           with the event store: 31 days at most
@@ -3287,7 +3453,7 @@ GET    …/history/recipient-domains        ?domain=&interval=day|week the same
 
 GET    …/deliverability                   score of the whole and of each domain, guard, ledger, incidents of 30 days
 GET    …/limits
-PATCH  …/limits                           {guard: {bouncePercent?, complaintPercent?}}: Admin; a key only lowers them
+PATCH  …/limits                           {guard?: {bouncePercent?, complaintPercent?}, frequencyCap?: {messages: 1 to 50, days: 1 to 90} | null, quietHours?: {from: "22:00", to: "08:00"} | null}: Admin; a key only makes them stricter
 GET    …/warmups, …/warmups/{warmupId}
 POST   …/warmups                          {domainId, firstVolume, targetVolume, days: 5 to 45, advisory?}
 PATCH  …/warmups/{warmupId}               {state?: "running" | "paused" | "ended", day?: the next one, advisory?}
@@ -3295,6 +3461,9 @@ PATCH  …/warmups/{warmupId}               {state?: "running" | "paused" | "end
 
 A preset is `today`, `yesterday`, `last7Days`, `last30Days` (when nothing is given), `last90Days`, `last12Months`, `thisMonth`, `thisYear` or `all`, and ends today. Dates
 are `YYYY-MM-DD`, both included, in the timezone of the email database.
+
+The report of an issue or a campaign is of its whole life when no range is given. It has beside: `waves` with `release` (`people`, `releasedBy`, `releasedAt`, `handedOverAt`), `test` and `goal` as [the campaign](#campaigns) has them, `leftOut`, how many were refused when its people were drawn, by reason, and `followUps` with their figures. It goes when the campaign is deleted.
+`variants` holds everybody who received each version, and `test` the people of the test. `test.counted`, the clicks and opens in total, is null once somebody outside the test has received the version that won: nobody can tell theirs from those of the test.
 
 ### Outbound webhooks
 
@@ -3316,7 +3485,7 @@ POST   …/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver   202 → the 
 All of them take a database or project Admin. A secret key may read, pause, test, redeliver and delete; creating, changing,
 rotating and resuming answer it `403 insufficient_scope`. `url` is refused with `validation_failed` and the detail code
 `origin_not_allowed` when the operator did not list its origin in `INLET_WEBHOOK_ORIGINS`, and `invalid_url` when it is not HTTPS; `http://` is
-accepted for `127.0.0.1` and `localhost` only. The events of Releases 11 and 12 (`sending.*`, `flow.completed`) are refused with `not_available_yet`.
+accepted for `127.0.0.1` and `localhost` only. `flow.completed`, of a later version, is refused with `not_available_yet`.
 `email_limit_reached` past ten webhooks.
 
 `state` is `active`, `failing` (since `failingSince`), `paused` or `disabled`. A delivery is `pending`, `sent` or `failed`, with its `attempts`, the
@@ -3324,7 +3493,7 @@ accepted for `127.0.0.1` and `localhost` only. The events of Releases 11 and 12 
 
 #### What each event carries
 
-Every body is `{id, event, occurredAt, databaseId, data}`. In `data`, `contactId`, `address` and `userId` name the person: `userId` is null for one
+Every body is `{id, event, occurredAt, databaseId, data}`. In `data`, but of an issue or a campaign, `contactId`, `address` and `userId` name the person: `userId` is null for one
 who has none, `contactId` when the address is no contact's, and all three when the contact was deleted before the event came.
 
 `contact.created` has the `source` (`user`, `key`, `import`, `bulk`, `public_page`), and `contact.deleted` nothing more:
@@ -3365,6 +3534,16 @@ The three others add to it:
 
 A message whose outcome is not known (`unknown`), one that was skipped and one that was canceled cause no event.
 
+`sending.finished`, `sending.failed`, `sending.paused` and `sending.held` are about an issue or a campaign, and name nobody. All have the first line of this; an end has `figures`, over its whole life so far:
+
+```json
+{"sendingId": "cmp_7vq2…", "sendingKind": "campaign", "name": "Offline mode", "key": "offline-mode", "newsletterId": null, "state": "sent", "stream": "marketing", "listId": "lst_5kc9…",
+ "figures": {"recipients": 4873, "accepted": 4812, "delivered": 1204, "bouncedHard": 3, "bouncedSoft": 0, "complained": 0, "unsubscribed": 2, "failed": 0, "unknown": 0, "canceled": 0, "skipped": 61}}
+```
+
+`sending.finished` has the `state` `sent`, or `stopped` when a person stopped it or nobody knows whether anything left; it comes once the last message is canceled. `sending.paused` has `by` (`person` or `guard`), `until`, and of the guard `bounces` and `complaints`,
+each `{crossed, count, of, limitPercent}`. `sending.held` has the `reason`, and for `audience_grew` the number `confirmed` and the `recipients` there are now. Nothing is sent when it goes on.
+
 ### Activity
 
 Each entry has an `id`, a `kind`, an `actor` (`{kind: "user" | "key", id, name}`, `null` when Inlet
@@ -3376,20 +3555,23 @@ database, or one to the project made by a key); `contacts_batch`
 (`details` has its name and its counts) and `suppression_lifted` (`details.reason`); `contacts_bulk` (`details` has the action, how
 many contacts it was confirmed for, its figures, and `finished`, false while its cursor has not been followed to the end), with
 the list as subject; `import_finished` and `import_failed`, with the import as subject and its figures;
-`confirmation_published`, with the list as subject (`details.ownWords` is false when it went back to Inlet's words); `connection_added`, `connection_changed`,
+`confirmation_published`, with the list as subject (`details.ownWords` is false when it went back to Inlet's words), and `welcome_published` alike; `welcome_switched` (`details.on`); `automatic_released`
+(`details.messages`, and `skipped`, of people it no longer concerned) and `automatic_dropped` (`details.messages`); `connection_added`, `connection_changed`,
 `connection_deleted`, `connection_paused` and `connection_resumed`, with the connection as subject; `stream_assigned`;
 `domain_added`, `domain_changed`, `domain_deleted`, `domain_paused` and `domain_resumed` (the last two by Inlet itself too), with the domain as subject; `link_domain_changed`
 (`details.before` and `.after`); `provider_suppressions_read`, with the connection as subject and the counts, when something was new;
 `sender_created`, `sender_changed` and `sender_deleted`; `test_sent` and `diagnostic_sent`; `webhook_created`,
 `webhook_changed`, `webhook_secret_rotated`, `webhook_paused`, `webhook_resumed`, `webhook_disabled` (after three days of failures, by Inlet itself) and `webhook_deleted`, with
 the webhook as subject and the origin of its address in `details`; `guard_limits_changed` (`details.before` and `.after`); `warmup_started`, `warmup_changed` and
-`warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`). A transactional message has no
+`warmup_ended`, with the domain as subject, the last by Inlet itself when the plan has reached its end; `restore_released` (`details`: the label, when the backup was last alive, and how many messages became `unknown`);
+`sending_sent`, `sending_scheduled` (`details.at`, and `moved`), `sending_unscheduled`, `sending_updated`, `sending_confirmed`, `sending_paused` (`details.by`, `until`), `sending_resumed` and `sending_stopped`,
+and by Inlet itself `sending_held` (`details.reason`, with the checks or both numbers), `wave_released` (`details.wave`, `people`), `variant_chosen` (`details.winner`, and `by`: `rule` or `unclear`, with what the rule compared; a person's has `person`), `sending_finished` and `sending_failed`, with the campaign or the issue as subject; `newsletter_deleted` (`details` has its name, the counts of its list and `issues`). A transactional message has no
 entry: the message log has it, with who caused it. No entry holds an address. It is kept for the life
 of the database.
 
 ### Deletion
 
-The impact counts contacts, those subscribed to a list and messages. `sendingsInProgress` above 0
+The impact counts contacts, those subscribed to a list, newsletters and messages. `sendingsInProgress` above 0
 means deletion is refused with `409 email_sending_in_progress`. `unsubscribeLinksUntil` is a date when
 marketing was sent in the last 60 days, since several countries require its unsubscribe links to work
 until then, and `remainsAtProvider`, the domains, webhooks and queues that stay at your mail
@@ -3408,6 +3590,7 @@ the MCP tool ask for the exact name.
 | `setting_out_of_bounds` | 400 | A retention or a key limit outside the deployment's bounds, which the message names. |
 | `timezone_invalid` | 400 | A timezone that does not exist. |
 | `invalid_email_address` | 400 | Not an address a provider can deliver to. |
+| `contact_not_found` | 404 | An event about somebody who is no contact, without `createContact: true`. Nothing was recorded. |
 | `user_id_taken` | 409 | Another contact holds the user ID; `details` gives its ID. `moveUserId: true` takes it. |
 | `contact_conflict` | 409 | The address and the user ID, or the contact and its new address, belong to two contacts, both named. |
 | `address_change_required` | 409 | The user ID belongs to a contact with another address. `changeAddress: true` if it is a change. |
@@ -3417,12 +3600,12 @@ the MCP tool ask for the exact name.
 | `connection_not_ready` | 409 | The connection of the stream does not work, or was paused with no known end. Nothing was queued. |
 | `domain_not_verified` | 409 | The domain of a sender is not verified on the connection. The message names what is concerned. |
 | `provider_refused` | 502 | The mail provider refused what was asked of it, with its words. |
-| `rate_limit_exceeded` | 429 | Too many messages, or different addresses today, for this key. `Retry-After` says when. |
+| `rate_limit_exceeded` | 429 | Too many messages, custom events, or different addresses today, for this key. `Retry-After` says when. |
 | `payload_too_large` | 413 | Attachments of more than 10 MB together. |
 | `malware_detected` | 400 | An attachment that the malware scanner refuses. |
-| `list_in_use` | 409 | Deleting a list a sending depends on. |
+| `list_in_use` | 409 | Deleting a list that a scheduled, held, running or paused sending is for, leaves out, or names in a rule or a segment of its audience. |
 | `segment_invalid` | 400 | A segment with an unknown field, operator or value, an empty key, no rule, or something this database does not have. `details` gives each path. |
-| `segment_in_use` | 409 | Deleting a segment a scheduled sending or a flow uses. |
+| `segment_in_use` | 409 | Deleting a segment that a scheduled, held, running or paused sending uses. |
 | `key_sending_disabled` | 403 | A secret key asks for what sends to many people, while key sending is off. The message gives the page where a person does it. |
 | `recipient_count_mismatch` | 409 | A bulk change confirmed with a number that is not the present one, which `details` gives. |
 | `query_limit_exceeded` | 503 | A segment that took more than 20 seconds. |
@@ -3576,7 +3759,7 @@ caller can read. The others are not mentioned. [SUPPORT.md](SUPPORT.md#what-your
 | `crashes` | `items`: 20 crash groups at most, those of the conversation's sessions first, then the latest. `state`, `resolvedIn`, `reports`, and `linked` |
 | `submissions` | `items`: the latest 20 |
 | `usage` | `databases`: for each analytics database, `profile` or null, and the last 20 `events` before the person's latest message: `name`, `at`, and `screen`, the screen of a `screen_viewed` as the application named it, null for any other. `answer` is `ok`; `partial` when the older events did not come in time; `unavailable` when the event store did not answer within a second. Only `ok` with a null `profile` says that there is none |
-| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed` |
+| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed`. A `subject` is null until the message is written, as of a campaign that waits for its wave; when its content is not kept (`storeContent` false); and once it was deleted (`contentRemovedAt`) |
 | `config` | `databases`: the parameters of the active version whose value for them is not the default, computed now. `?country=FR` computes with a country; without it none is used |
 
 `by`, or `foundBy`, says what found each: `{ "kind": "user" | "installation" | "session" | "address" | "device", "proof": "verified" | "vouched" | "claimed" }`. `claimed`, at the head of the part, names the kinds that may lead to
@@ -3701,7 +3884,7 @@ POST /v1/projects/{projectId}/erasures           {kind, id, confirm, databases}
   returns that version, rewritten, with `created: false`). This is the one change a version ever receives
   (RC-059). The ID erased is the one given: a user ID's installations are not looked for in
   the rules.
-- **In an email database** the counts are `contacts`, `messages` (which stay in the reports and name nobody), `suppressions`, `webhookDeliveries` and `importFiles`. The erasure takes the contact with the user ID or the address,
+- **In an email database** the counts are `contacts`, `messages` (which stay in the reports and name nobody), `suppressions`, `webhookDeliveries`, `importFiles` and `customEvents`. The erasure takes the contact with the user ID or the address,
   or the one who had the address before, which `note` then says; without a contact, the messages sent to the address. For an address the preview has `userIds`, those of its contacts and those your backend gave with it to a support database: erase each as `kind: "user"` for the other databases.
   What the person left or was suppressed for survives as a keyed hash ([EMAIL.md](EMAIL.md#forgetting-a-person)). An address Inlet cannot read answers `400 invalid_email_address`.
 - **In a support database** the counts are `conversations`, `images`, `devices` and `blocks`, and for a user ID `claimedConversations`: those that give the ID without a proof, which somebody else may have written, and `installationConversations`: those that carry no user ID and an installation that analytics knows as this user's alone, from before they signed in. While the event store does not answer, the last ones wait for it, as reports do, if you select an analytics database too. Conversations go whole:

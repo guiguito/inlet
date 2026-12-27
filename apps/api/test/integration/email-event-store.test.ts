@@ -379,6 +379,7 @@ describe('the event store’s copy', () => {
       const next = (await asAdmin(h, 'POST', `/v1/projects/${project}/email-databases`, { name: 'Next' })).json().id;
       expect((await databaseRow(h.ctx, next)).key).toBeGreaterThan(key + 1_000);
 
+      await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
       expect((await call('DELETE', '')).statusCode).toBe(200);
       await runEmailRemovals(h.ctx);
       expect(await h.ctx.db.$count(emailDatabaseRemovals)).toBe(1);

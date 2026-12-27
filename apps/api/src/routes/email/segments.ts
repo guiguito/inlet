@@ -22,6 +22,7 @@ const segmentSchema = z.object({
   description: z.string(),
   definition: z.unknown().describe('As it was understood: lists by their ID, languages and addresses in canonical form.'),
   problems: z.array(z.object({ path: z.string(), message: z.string() })).describe('Why it can no longer be used, such as a list that was deleted. Empty when it can.'),
+  usedBy: z.array(z.object({ id: z.string(), kind: z.enum(['issue', 'campaign']), name: z.string() })).describe('EM-068: the issues and campaigns that wait for their time and are for this segment, or leave it out. A change of its rules changes who receives them.'),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -109,7 +110,7 @@ export function emailSegmentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Change a segment',
-          description: 'EM-068. Creator or Admin. Send what changes; `definition` replaces the whole of it. A sending that has started keeps the people it had.',
+          description: 'EM-068. Creator or Admin. Send what changes; `definition` replaces the whole of it. A sending that has started keeps the people it had; one that waits for its time, which `usedBy` names, does not, so a key changes those rules only with key sending on (`403 key_sending_disabled`).',
           params: segmentParam,
           body: z.object({ name: name.optional(), description: description.optional(), definition: definition.optional() }).refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one change.'),
           response: { 200: segmentSchema, ...errorsFor(400, 401, 403, 404) },
@@ -118,7 +119,7 @@ export function emailSegmentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        return updateSegment(ctx, database, request.params.segmentId, request.body);
+        return updateSegment(ctx, database, principal, request.params.segmentId, request.body);
       },
     );
 

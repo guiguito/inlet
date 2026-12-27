@@ -1,7 +1,8 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { messagesApi, type Overview } from '@/lib/email-messages';
-import { formatRelative, pluralize } from '@/lib/format';
+import { messagesApi, type Overview, type OverviewSending } from '@/lib/email-messages';
+import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -10,6 +11,7 @@ import { DeliveryLink, Note, State, streamList } from './delivery-parts';
 import { LEVELS } from './health';
 import { Failed, peopleKey, usePeople, usePlace } from './parts';
 import { RangeField, RateFigure, rangeText, Strip, todayIn, useRange } from './report-parts';
+import { BothTimes, HELD_WORDS, people, SendingLink, SendingState } from './sending-parts';
 import { SetupSteps } from './setup-steps';
 import { daysOf, StreamChart } from './stream-chart';
 
@@ -39,6 +41,7 @@ export function OverviewPanel() {
     <div className="space-y-5" data-testid="email-overview" aria-busy={overview.isPlaceholderData}>
       <h2 className="sr-only">Overview</h2>
       <Attention attention={data.attention} />
+      <Sendings sendings={data.sendings} timezone={data.range.timezone} />
       {onTestConnection.length === 3 && canEdit ? <SetupSteps /> : null}
       {testing ? (
         <Note
@@ -136,6 +139,55 @@ export function OverviewPanel() {
   );
 }
 
+/** EM-104: what is under way, what waits for its time, and what ended last. Nothing when nothing was ever sent to many. */
+function Sendings({ sendings: { inProgress, scheduled, last }, timezone }: { sendings: Overview['sendings']; timezone: string }) {
+  const { to } = usePlace();
+  if (inProgress.length + scheduled.length + last.length === 0) return null;
+  const how = (one: OverviewSending): ReactNode => {
+    const held = one.state === 'held' && one.heldReason ? `${HELD_WORDS[one.heldReason]}. ` : '';
+    if (one.finishedAt) return `${formatDateTime(one.finishedAt)}. ${one.accepted > 0 ? `${one.accepted.toLocaleString()} taken by the provider, ${one.delivered.toLocaleString()} delivered` : 'None left through a mail provider'}.`;
+    if (one.startedAt) return `${held}${one.accepted > 0 ? `${one.accepted.toLocaleString()} of ${people(one.audience ?? 0)} so far.` : `For ${people(one.audience ?? 0)}.`}`;
+    return <>{held}{one.state === 'held' ? 'It was to leave on' : 'It leaves on'} <BothTimes at={one.scheduledAt!} timezone={one.scheduledTimezone ?? timezone} />, for {people(one.audience ?? 0)}.</>;
+  };
+  const group = (title: string, rows: OverviewSending[], none: string) => (
+    <section aria-label={title} className="min-w-0 px-5 py-4">
+      <h3 className="text-sm font-medium">{title}</h3>
+      {rows.length === 0 ? <p className="mt-1.5 text-[13px] text-muted-foreground">{none}</p> : null}
+      <ul className="mt-2 space-y-3">
+        {rows.slice(0, SHOWN).map((one) => (
+          <li key={one.id} className="space-y-0.5 text-sm">
+            <SendingLink id={one.id} className="line-clamp-2 break-words font-medium underline-offset-4 hover:underline">
+              {one.name}
+            </SendingLink>
+            <SendingState sending={one} />
+            <p className="numeric text-[13px] text-muted-foreground">{how(one)}</p>
+          </li>
+        ))}
+      </ul>
+      {rows.length > SHOWN ? (
+        <p className="mt-2 text-[13px]">
+          <Link className="font-medium underline underline-offset-4" to={to({ panel: 'campaigns', open: 'calendar' })}>
+            And {rows.length - SHOWN} more, in the calendar
+          </Link>
+        </p>
+      ) : null}
+    </section>
+  );
+  return (
+    <Card data-testid="overview-sendings">
+      <CardHeader className="pb-3">
+        <CardTitle>Issues and campaigns</CardTitle>
+      </CardHeader>
+      <div className="grid grid-cols-1 divide-y border-t lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+        {group('Being sent', inProgress, 'None now.')}
+        {group('Waiting for their time', scheduled, 'Nothing is scheduled.')}
+        {group('The last ones', last, 'None is over yet.')}
+      </div>
+    </Card>
+  );
+}
+const SHOWN = 5;
+
 function ScoreCard({ reputation }: { reputation: Overview['reputation'] }) {
   const { score, level, messages, causes } = reputation;
   return (
@@ -177,9 +229,10 @@ function ScoreCard({ reputation }: { reputation: Overview['reputation'] }) {
   );
 }
 
-const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', webhook: 'Webhook' };
+const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', automatic_held: 'Waiting for you', webhook: 'Webhook', sending: 'Issue or campaign' };
 /** What needs a person, each with the way to where it is put right. */
 function Attention({ attention }: { attention: Overview['attention'] }) {
+  const { canEdit } = usePeople();
   const { to } = usePlace();
   if (attention.length === 0) return null;
   const at = (one: Overview['attention'][number]): { href: string; words: string } | null => {
@@ -196,6 +249,10 @@ function Attention({ attention }: { attention: Overview['attention'] }) {
         return { href: place('delivery', 'health'), words: 'See what lowered it' };
       case 'key_ceiling':
         return { href: place('settings', 'keys'), words: 'See the limits' };
+      case 'automatic_held':
+        return { href: place('settings', 'keys'), words: canEdit ? 'Send them or drop them' : 'See what waits' };
+      case 'sending':
+        return one.subjectId.startsWith('iss_') ? { href: place('messages', 'newsletters', one.subjectId), words: 'Open the issue' } : { href: place('messages', 'campaigns', one.subjectId), words: 'Open the campaign' };
       case 'webhook':
         return { href: place('settings', 'webhooks', one.subjectId), words: 'Open the webhook' };
       default:

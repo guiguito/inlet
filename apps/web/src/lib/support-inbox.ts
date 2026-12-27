@@ -112,7 +112,7 @@ export type ContextParts = {
     events: { name: string; at: string; screen: string | null }[];
     by: FoundBy[];
   }>;
-  email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; subject: string | null; state: MessageState; at: string }[]; suppressed: boolean; by: FoundBy[] }>;
+  email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; subject: string | null; state: MessageState; storeContent: boolean; contentRemovedAt: string | null; at: string }[]; suppressed: boolean; by: FoundBy[] }>;
   config: DatabasesPart<{ version: number; parameters: { key: string; value: unknown; defaultValue: unknown; condition: string | null }[] }> & { country: string | null; computedAt: string };
 };
 export type PartName = keyof ContextParts;

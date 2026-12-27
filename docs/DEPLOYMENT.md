@@ -156,7 +156,7 @@ it. In every other case Inlet reads neither the `AWS_*` variables nor `~/.aws`, 
 | `INLET_EMAIL_LINK_DOMAINS` | — | Comma-separated host names, such as `links.example.com,news.example.org`, that an Admin of an email database may choose for its links, pages and images in place of `INLET_PUBLIC_URL`. |
 
 They are host names alone, without `https://`, a port or a path. The host of `INLET_PUBLIC_URL` is refused at startup, since nobody could sign in there. For each one, point its DNS at the proxy,
-give the proxy a certificate for it, and bring `/e/` and `/m/` to Inlet with the `Host` header as it came:
+give the proxy a certificate for it, and bring `/e/`, `/m/` and `/n/` to Inlet with the `Host` header as it came:
 
 ```nginx
 server {
@@ -164,7 +164,7 @@ server {
     server_name links.example.com;
     # ssl_certificate and ssl_certificate_key for links.example.com
 
-    location ~ ^/(e|m)/ {
+    location ~ ^/(e|m|n)/ {
         access_log off;
         proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
@@ -175,11 +175,13 @@ server {
 }
 ```
 
-Inlet answers `/e/` and `/m/` on these hosts and nothing else, also when the proxy brings it more: no interface, no API, no hosted form. It knows them by the `Host`
+Inlet answers `/e/`, `/m/` and `/n/` on these hosts and nothing else, also when the proxy brings it more: no interface, no API, no hosted form. It knows them by the `Host`
 header, and does not use a link domain whose proxy hides it. The check asks `https://<host>/e/host/…` from this server, which must be able to reach its own proxy.
 It is made when an Admin chooses the host and then daily. When the host stops answering as this deployment, the links of new messages lead to `INLET_PUBLIC_URL` until it is back, so
-**let readers open `/e/` and `/m/` there too**, even when the interface is kept to a private network. Otherwise links go on leading to the link domain, and work again once you have repaired it.
+**let readers open `/e/`, `/m/` and `/n/` there too**, even when the interface is kept to a private network. Otherwise links go on leading to the link domain, and work again once you have repaired it.
 **Keep a host you no longer use answering**: links in messages already sent go on leading there. A host taken off the list is no longer used for new messages.
+
+**If you listed a link domain before Release 11**, add `/n/` to its proxy: the pages of newsletters are there. The check asks for an address under `/e/`, so it does not notice that `/n/` is missing.
 
 Inlet also looks up the DNS of sending domains, with the resolver of the container.
 
@@ -329,7 +331,7 @@ in memory on the API process (see Health and observability).
 | `INLET_EMAIL_EVENT_DAYS_DEFAULT` | `90` | 7 to 3,650 | Retention of message events in a new email database |
 | `INLET_EMAIL_EVENT_STORE_DAYS` | `395` | 30 to 3,650 | Days the event store keeps its copy of message events, for every email database; without ClickHouse there is no copy |
 | `INLET_LIMIT_EMAIL_SUBSCRIBE_PER_ADDRESS_PER_MINUTE` | `10` | 1 to 100,000 | Subscribe forms sent per client address per minute, applied only behind a trusted proxy |
-| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute, applied only behind a trusted proxy. One-click unsubscribes are never limited |
+| `INLET_LIMIT_EMAIL_PREFERENCES_PER_ADDRESS_PER_MINUTE` | `60` | 1 to 100,000 | Preference and unsubscribe pages per client address per minute; as many pages, feeds, images and icons of newsletters; and as many presses on them. Applied only behind a trusted proxy. One-click unsubscribes are never limited |
 | `INLET_LIMIT_EMAIL_FAILURES_PER_MINUTE` | `60` | 1 to 100,000 | Requests per minute whose token or provider signature is wrong; valid ones are never limited |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_MESSAGE_PER_MINUTE` | `60` | 1 to 100,000 | Clicks and opens of one message stored one by one in a minute; the rest are counted together, and none is refused |
 | `INLET_LIMIT_EMAIL_EVENTS_PER_LINK_PER_MINUTE` | `6000` | 60 to 10,000,000 | The same for one link, every recipient together |
@@ -501,6 +503,23 @@ location /e/ {
 ```
 
 Tracked links in messages already sent go through this path, so they stop while Inlet is down.
+
+**And `/n/`**, the pages of newsletters: anybody may open them, and any site may post its subscribe form there. Put no sign-in in front of them, let `POST` through, let a cache that keeps them ask again each time, as `Cache-Control: no-cache` says (views are counted here), and
+add no `X-Frame-Options` or `Content-Security-Policy` of the proxy's own: Inlet sends those that let the embed stand in the sites you chose. The location of the interface above passes
+them already; with a location for each path:
+
+```nginx
+location /n/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+Name the proxy in `INLET_TRUSTED_PROXIES`: subscribe forms and the other pages are then limited for each visitor's address; otherwise forms and presses are limited only for each newsletter as a whole, and pages are not.
+
+The image of Inlet holds the fonts that draw the sharing images of newsletters (`fontconfig`, `fonts-noto-core`, 45 MB). Without Docker, install them, or titles are drawn with whatever the server has. Titles in Chinese, Japanese and Korean are left off.
 
 A mail provider that reports deliveries and bounces by webhook posts them to `/v1/email-provider-events/`. Put no sign-in,
 IP filter or bot check in front of it, and do not rewrite the body: Inlet checks the provider's signature over the exact bytes.
@@ -971,13 +990,25 @@ If they are held for longer, Inlet does not start, and has changed nothing:
 Error: The database was not migrated, and is as it was: something else holds its tables, such as a backup under way or a long query (canceling statement due to lock timeout, 55P03; tried 10 times). …
 ```
 
+**Nothing answers while it waits**: the previous container has already stopped. If the log repeats the first line, end the query or the backup, or start the previous version again.
+
 Docker starts it again, and it succeeds once the backup has ended. Or start the previous version again: it runs on the database as before. While Inlet tries, requests that need these tables may take up to a few seconds.
 
 **From the version before Email, a deployment upgrades itself and keeps its data**: see [To the release with Email](#to-the-release-with-email).
 
-From that release on, PostgreSQL changes by added migrations, applied at start: an upgrade keeps the data. ClickHouse
-still has one baseline migration, edited in place until Inlet's first external installation, and a release older than
-Email has no upgrade path: there a deployment is reinstalled from scratch,
+From the release with Email on, PostgreSQL changes by added migrations, applied at start: a new version adds what it needs and
+keeps your data, and the version before still starts on the result. **Before going back to a version without newsletters and campaigns, stop or finish every issue
+and campaign**: it does not know that one is paused, and would send what waits. Nor does it know of custom events, nor of who a campaign was for: an email database or a contact deleted, or a
+person erased, while it runs leaves the events behind, and the ID of the contact in the audience of a campaign. When you are on the new version again, remove them:
+
+```sql
+delete from email_custom_events e where not exists (select 1 from email_contacts c where c.id = e.contact_id);
+update email_audience a set contact_id = 'gone_' || gen_random_uuid()
+  where not starts_with(a.contact_id, 'gone_') and not exists (select 1 from email_contacts c where c.id = a.contact_id);
+```
+
+ClickHouse still has one baseline migration, edited in place until Inlet's first external installation, and a release older
+than the version before Email has no upgrade path: there a deployment is reinstalled from scratch,
 which deletes its data. Read the release notes; when they say to reinstall, export what you
 want to keep first (responses, crash reports, config templates), then:
 
@@ -989,10 +1020,24 @@ docker compose --profile analytics up -d --build
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
 
+### To the release with newsletters and campaigns
+
+A deployment of the release with Email upgrades itself: [back it up, then run the commands](#upgrading). There is no migration to run by hand and no variable to set. The new version adds its tables and columns when it starts, keeps every row and changes none.
+With a few thousand messages the migration takes under a second, and the service was away for one to five seconds, the exchange of the containers included. Messages due meanwhile leave when the new version has started, once each.
+
+- **Check that your proxy lets `/n/` through**, `POST` included, on the address of Inlet and on each [link domain](#link-domains-for-email). Newsletters have their pages there, and nothing tells you when a proxy keeps them back: open `/n/` followed by the address of your first newsletter from outside.
+- **Behind a proxy, name it in `INLET_TRUSTED_PROXIES`** if you have not: subscribe forms are then limited for each visitor.
+- **Without Docker, install the fonts** that draw the sharing images ([which ones](#behind-a-reverse-proxy)).
+- Nothing is sent by the upgrade. Marketing leaves through the test connection until an Admin assigns a real one to it, and API keys write to nobody by the hundred until an Admin allows it.
+- **To go back, stop or finish every issue and campaign first**: [Upgrading](#upgrading) says why, and what to run when you are on the new version again.
+
+If the version you start has support too, read the next section as well.
+
 ### To the release with Customer Support
 
-A deployment of the release with Email upgrades itself when the new version starts, by two added migrations. It keeps every row and changes none: it adds the tables of support, a few columns to `projects`, `invitations`,
-`notification_deliveries` and `analytics_pending_erasures`, and values to one type. It took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
+A deployment of the release with Email upgrades itself when the new version starts, by added migrations: two for support, and one after them for [newsletters and campaigns](#to-the-release-with-newsletters-and-campaigns).
+A deployment that has support already applies the last one alone. The upgrade keeps every row and changes none. For support it adds its tables, a few columns to `projects`, `invitations`,
+`notification_deliveries` and `analytics_pending_erasures`, and values to one type. Those two took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
 
@@ -1003,6 +1048,7 @@ as soon as the new version is back. In this order:
 
 **1. Before, while the new version runs**
 
+- Stop or finish every issue and campaign, if the version you go back to does not have them: [Upgrading](#upgrading) says why, and what to run afterwards.
 - Note the erasures that wait for ClickHouse. The previous version finishes them without the conversations known by an installation alone, and then nothing says that they were asked for:
 
   ```sql
@@ -1165,7 +1211,7 @@ your proxy in place of the visitor's, no country was derived, and the ceilings p
 as one. Now the recorded addresses are those of the visitors. Check that the number is exact, since one too many
 lets a visitor write their own address: `1` for a single proxy, `2` for a CDN in front of it. `false`, `true` and lists of addresses do what they did.
 
-**The proxy must let `/e/` and `/m/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
+**The proxy must let `/e/`, `/m/` and `/n/` through**, `POST` included, and requests of 52 MB: see [Behind a reverse proxy](#behind-a-reverse-proxy).
 
 ## Backups and what is where
 
@@ -1265,6 +1311,7 @@ What the release does:
 
 - Messages that were waiting in the backup, scheduled ones included, become `unknown`: they may have left. None is sent by itself. A signed-in person can send a transactional one again from its page.
 - Messages accepted after the restart leave.
+- **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)). One that was paused in the backup then leaves at once, and does not go back to its pause: its page says that it was paused, and by whom. Leave it unanswered to keep it waiting.
 - Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
 - The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
 
@@ -1274,6 +1321,8 @@ What nobody can give back, and you should do:
 - **Slack messages that were waiting in the backup are sent again.** The hold is for email and its webhooks only.
 - **People erased after the backup are back.** Keep a list of the erasure requests of the last weeks, as long as you keep backups, and erase them again.
 - A program that repeats a request made after the backup, with its `Idempotency-Key`, sends a second message: the key is not known any more.
+
+An upgrade is no restore: the label of an earlier one, left in `.env`, holds nothing again.
 
 Leave the variable as it is afterwards, or remove it once `heldEmailDatabases` is 0. **Removing it sooner lets everything leave**, and the log says so. Do not change it before the release either:
 Inlet takes that for a second restore, and what was accepted since the first becomes `unknown` too. The next restore needs another label.

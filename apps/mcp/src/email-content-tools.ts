@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { InletError, type InletClient } from './client.js';
-import { emailDatabaseId, guard, json } from './email-tools.js';
+import { data, emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
  * Templates, brands, media and previews (Email PRD 8.3, EM-154; Email Content and Newsletters 3.1 to
@@ -54,7 +54,7 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
       inputSchema: { emailDatabaseId, content, kind, ...look, delivery: z.boolean().optional(), values: z.array(z.string()).optional().describe('For transactional: the keys {{value.key}} may use. Left out: any.') },
       annotations: read,
     },
-    async ({ emailDatabaseId: id, delivery, ...body }) => guard(async () => json(await client.request('POST', path(id, delivery ? '/preflight' : '/content/check'), body))),
+    async ({ emailDatabaseId: id, delivery, ...body }) => guard(async () => (delivery ? data(await client.request('POST', path(id, '/preflight'), body)) : json(await client.request('POST', path(id, '/content/check'), body)))),
   );
 
   server.registerTool(
@@ -132,13 +132,14 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
     {
       title: 'Create an email template, or save its draft',
       description:
-        'Without templateId, creates one from a name and a purpose, from a starter, or from a message that was sent with its own content (a name and fromMessageId). With templateId, saves what you pass and needs the `revision` you read: stale_revision means somebody saved since, so read it again. A draft with problems is saved and its checks name them. Nothing is sent from a draft: publish_email_template does that. A purpose does not change after creation.',
+        'Without templateId, creates one from a name and a purpose, from a starter, from a message that was sent with its own content (a name and fromMessageId), or from an issue or a campaign as it is written now (a name and fromSendingId). With templateId, saves what you pass and needs the `revision` you read: stale_revision means somebody saved since, so read it again. A draft with problems is saved and its checks name them. Nothing is sent from a draft: publish_email_template does that. A purpose does not change after creation.',
       inputSchema: {
         emailDatabaseId,
         templateId: templateId.optional(),
         revision: z.int().min(0).optional().describe('Required with templateId.'),
         starter: z.string().optional().describe('For a creation: the id of a starter of list_email_templates, such as receipt.'),
         fromMessageId: z.string().optional().describe('For a creation: a transactional message sent with inline content, in place of content and values. Its values become expected values with empty examples. Refused when its content is no longer kept.'),
+        fromSendingId: z.string().optional().describe('For a creation: an issue (iss_…) or a campaign (cmp_…), in place of content and starter. Its words are copied; later changes to either leave the other as it is.'),
         purpose: z.enum(['campaign', 'newsletter', 'flow', 'transactional']).optional().describe('For a creation. transactional is what send requests use.'),
         name: z.string().min(1).max(200).optional(),
         key: z.string().optional().describe('What a backend names it by: lowercase letters, digits, - and _. Made from the name when left out.'),
@@ -152,11 +153,11 @@ export function registerEmailContentTools(server: McpServer, client: InletClient
       },
       annotations: write,
     },
-    async ({ emailDatabaseId: id, templateId: template, revision, starter, fromMessageId, purpose, ...body }) =>
+    async ({ emailDatabaseId: id, templateId: template, revision, starter, fromMessageId, fromSendingId, purpose, ...body }) =>
       guard(async () => {
-        if (template === undefined) return json(await client.request('POST', path(id, '/templates?body=markdown'), { ...body, starter, fromMessageId, purpose }));
+        if (template === undefined) return json(await client.request('POST', path(id, '/templates?body=markdown'), { ...body, starter, fromMessageId, fromSendingId, purpose }));
         if (revision === undefined) throw new InletError(400, 'validation_failed', 'Pass the revision you read with get_email_template, so that nobody’s work is overwritten.');
-        if (starter !== undefined || fromMessageId !== undefined || purpose !== undefined) throw new InletError(400, 'validation_failed', 'A starter, a message and a purpose are for a new template. Leave templateId out to create one.');
+        if (starter !== undefined || fromMessageId !== undefined || fromSendingId !== undefined || purpose !== undefined) throw new InletError(400, 'validation_failed', 'A starter, a message, a sending and a purpose are for a new template. Leave templateId out to create one.');
         return json(await client.request('PATCH', path(id, `/templates/${one(template)}?body=markdown`), { ...body, revision }));
       }),
   );

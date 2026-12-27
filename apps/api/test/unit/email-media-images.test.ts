@@ -213,7 +213,8 @@ describe('SVG, drawn to PNG', () => {
 
   it('stops a drawing made to take forever, and goes on with the next', async () => {
     const started = Date.now();
-    const slow = refusal(svg(`<path d="${'M0 0L100 100'.repeat(600_000)}" stroke="red"/>`));
+    // Dashed, it takes over a minute. The same path undashed takes about the ten seconds of the limit, on either side of it.
+    const slow = refusal(svg(`<path d="${'M0 0L100 100'.repeat(100_000)}" stroke="red" stroke-dasharray="1"/>`));
     const uses = Array.from({ length: 7 }, (_, i) => `<g id="a${i + 1}">${`<use href="#a${i}"/>`.repeat(10)}</g>`).join('');
     const nested = refusal(svg(`<defs><rect id="a0" width="5" height="5"/>${uses}</defs><use href="#a7"/>`));
     const fine = processMedia(svg('<rect width="9" height="9"/>'));

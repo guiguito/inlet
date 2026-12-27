@@ -2,7 +2,7 @@
 
 An email database holds the contacts of one product, the lists they agreed to be on, and the messages
 Inlet sends them through your own Amazon SES or Resend account. This guide is for whoever writes those
-messages or builds on them. Why it is built this way is in `DECISIONS.md`, section 37.
+messages or builds on them. Why it is built this way is in `DECISIONS.md`, sections 37 and 39.
 
 ## Content
 
@@ -110,6 +110,11 @@ what was typed and is reported, and the content cannot be sent until it is corre
 | `unsubscribe_url`, `web_version_url` | Marketing messages |
 | `preferences_url` | Marketing and service messages |
 | `confirm_url` | Confirmations, which must hold it |
+
+`{{web_version_url}}` opens the message as a page. The page is the same for everybody who received that edition, so it can be
+passed on: tags about the reader show their fallback or nothing, a condition about the reader takes its `else`, and links that
+act for one person are left out with their label. It keeps working when the message has been deleted. A click there is not counted
+as a click of the message.
 
 A tag that means nothing in a kind of message is refused rather than sent empty. Tags work in subjects,
 preheaders, texts, addresses, button labels and alternative texts.
@@ -250,7 +255,7 @@ A draft with problems is saved all the same, and says where each is. It cannot b
 
 **The purpose** (`transactional`, `campaign`, `newsletter`, `flow`) is chosen once. It decides which tags
 mean something, and only a transactional template has values and its own tracking: `clicks` and `opens`,
-counted in total and off by default. Campaigns and newsletters are sent from Release 11, flows from
+counted in total and off by default. One for newsletters may belong to a single one (`newsletterId`). Flows come with
 Release 12; their templates can be prepared now.
 
 **Deleting** a transactional template asks for its key. Requests that name it are refused afterwards.
@@ -270,6 +275,8 @@ The draft has every language the request gave. Each `{{value.…}}` becomes an e
 what the recipient was sent. What your code wrote in the text itself is copied as it is: send what is personal in `values`, and check the draft. The template stays when the message or its contact is deleted.
 `409 sending_state_conflict` when the message was sent with `storeContent: false`, or its content was removed since. A message sent with a template is refused: the answer names the template.
 
+`"fromSendingId": "cmp_…"` copies what is written in a [campaign](#campaigns), and `templateId` begins a campaign with a template: a copy each time, which later changes leave as it is.
+
 ### Starters
 
 `product-launch`, `founder-note`, `targeted-offer`, `win-back`, `weekly-digest`, `receipt`,
@@ -285,7 +292,7 @@ with a contact (`contactId`), with fields you type (`contact`), or with neither:
 Lovelace. `emptyValues` lists the tags that stay empty for that reader.
 
 A look can be tried before it is saved: `brand` takes what `POST …/brands` takes, in place of `brandId`, and stores nothing. With
-`"kind": "confirmation"`, `listId` shows the message with the name and the sender of that list.
+`"kind": "confirmation"`, or `"marketing"` for a welcome message, `listId` shows the message with the name and the sender of that list.
 
 The links that act for a reader, to unsubscribe, to confirm, to change preferences, lead nowhere in a
 preview, so that nobody can answer in someone's place.
@@ -352,6 +359,24 @@ the answer says which. A batch sends no message to anybody.
 An attribute is a text of 500 characters at most, a number, `true` or `false`, or a date with its time. A
 contact holds 100 of them and 50 tags; a database, 500 different attribute names.
 
+### What people did
+
+Your backend can report what a person did. It shows on their timeline, and [segments](#segments) and [goals](#goals-and-people-kept-back) read it:
+
+```bash
+curl -s -X POST "$API/events" -H "$AUTH" -H "$JSON" -d '{
+  "contact": {"userId": "user_1842"}, "name": "project_created",
+  "params": {"plan": "pro", "seats": 5}, "eventId": "project-9921", "occurredAt": "2027-03-01T09:12:00Z"}'
+# 202 {"eventId": "project-9921", "repeated": false}
+```
+
+- **Give an `eventId`**, and the request can be sent again when its answer is lost: `repeated` is then true, and the first one stands, even when the second says something else.
+- **The time is yours.** `occurredAt` is when it happened, now when you leave it out. A time to come, or older than events are kept, is refused.
+- **Somebody who is no contact** is `404 contact_not_found`. With `createContact: true` and an `address`, the contact is created, on no list: it receives nothing for it.
+  An old request sent again brings back a contact you deleted or erased since: its events went with it, and so did the `eventId` that would have told. Do not repeat requests about somebody you were asked to forget.
+- **A name** has small letters, digits and `_`. An email database holds 500, so put what varies in `params`, 25 at most. `GET …/event-names` lists them, with their parameters and their last use.
+- As many a minute as messages, counted apart. Events are kept 13 months, and go with their contact.
+
 ### When a person changes address
 
 The user ID says it is the same person. Sending their user ID with another address is refused with
@@ -379,6 +404,7 @@ unsubscribing leaves that list.
 | `doubleOptIn` | On unless you turn it off. The person confirms by a message, which proves that the address is theirs |
 | `alsoSubscribeTo` | Other lists that new subscribers of this one join at the same time |
 | `senderId` | Who its messages come from |
+| `welcomeOn` | Whether whoever joins receives [its welcome message](#the-welcome-message) |
 
 A contact on a list is in one of three states: `pending` until they confirm, `subscribed`, or `unsubscribed`.
 To change one contact:
@@ -437,6 +463,55 @@ everybody who joins.
 request is refused with `recipient_count_mismatch` and the number of people who would receive a message (a bulk
 action answers it as `recipients`). Repeat it as `confirmRecipientCount`. Those already subscribed, who left, who are
 suppressed or who were asked in the last hour are not in the number. A key needs key sending for it.
+
+### The welcome message
+
+A list, that of a newsletter included, can welcome whoever joins it. It is off until you switch it on:
+
+```bash
+curl -s "$API/lists/lst_…/welcome?body=markdown" -H "$AUTH"             # what it says, whether it is `on`, and its checks
+curl -s -X PATCH "$API/lists/lst_…" -H "$AUTH" -H "$JSON" -d '{"welcomeOn": true}'
+```
+
+It says what Inlet wrote, in 18 languages, until you save a draft and publish it, as you do for the confirmation: `PUT …/welcome`, then
+`POST …/welcome/publish`. A key may write the draft. It publishes it, or switches it on, only while key sending is on.
+
+- **Once for each person and list, for good.** Somebody who leaves and comes back does not get it again, nor does somebody who confirms a new address. A contact you delete
+  and create again is another person.
+- **When they are subscribed**: at once on a list that asks for nothing, and otherwise once they have confirmed. Each list sends its own, those of `alsoSubscribeTo` included.
+- **It is a marketing message.** It needs a sender with a postal address, can be left in one press, waits for the morning when quiet hours are on, and does not count toward the frequency cap.
+- **A batch, a bulk action and an import send none**, unless you ask with `sendWelcome: true` and the number of people in `confirmRecipientCount`, which the refusal gives. Those you ask to confirm
+  are welcomed once they have.
+- If it cannot be made any more, because its sender lost its postal address for example, people join all the same and receive none: its page says what is wrong.
+
+### What a key may cause
+
+With key sending off, a key writes to nobody by the hundred. It can still sign up your customers one at a time, and what follows by itself is counted: at most **100 people an hour and 500 a
+day**, over all the keys of the email database, receive a welcome message, or a question whether they want to come back (`askAgain`), because of its calls. An Admin can raise both (`keyLimits`).
+What a person does is never counted: a signed-in user who adds a contact, or a customer who confirms. So with double opt-in, 150 customers in an hour all get their confirmation and then their welcome.
+
+Beyond that the messages wait. The call succeeds, with `automaticMessagesHeld` in its answer, and your team is told once.
+
+```bash
+curl -s "$API/held" -H "$AUTH"                                          # {"messages": […], "people": 12, "recipients": 11, …}
+curl -s -X POST "$API/held/release" -H "Cookie: $SESSION" -H "$JSON" -d '{"all": true, "confirmRecipientCount": 11}'
+curl -s -X POST "$API/held/drop" -H "Cookie: $SESSION" -H "$JSON" -d '{"messageIds": ["msg_…"], "confirmRecipientCount": 1}'
+```
+
+On screen: Settings, Keys and agents, which also names the issues and campaigns held since key sending was turned off. The question before the switch says what it will hold, or what it does not let go.
+
+Only a signed-in Creator or Admin releases or drops them, with the exact number: `recipients` to release, `people` to drop. Whoever left the list meanwhile receives nothing,
+nor does somebody asked to come back who has come back since. **They wait until one of you decides**, however long that takes: a confirmation that waited leaves with a link that is good for seven days. A welcome that
+was dropped is not made again. Somebody whose question was dropped can be asked again. A question that waits stops nobody from asking for themselves: when they use a form, theirs leaves and the other is canceled.
+
+**Turning key sending off** also holds, at once, every issue and campaign that a key scheduled, released or resumed and that has messages left, those already released included, and the welcome messages a key
+asked for that have not left. A person confirms each campaign, with the number: one whose time has not come goes back to waiting for it. What a person updated, moved, confirmed, resumed or released is theirs, and goes on. A key that
+gave a person's campaign another plan, an end to its pause, or sent its failed messages again, made it leave, so it is held as well; one that only paused it did not. A person who does one of these three to a key's campaign
+does not take it over: its rest is held.
+
+**One that was paused is held too, and its pause does not come back.** Once a person confirms it, it leaves at once, also when you had paused it for a wrong text. Its page and the question before the act say so, and `held.details.paused` has
+it: `by` (`person` or `guard`), `until`, when it would have gone on by itself, and `figures`, what the [guard](#the-guard-on-a-campaign) found. After a pause of the guard you can also stop it and write to the others, without those it named. One held before Inlet kept this has no `paused`,
+which says nothing either way. To keep it waiting, do not confirm it.
 
 ## What your readers can do
 
@@ -558,6 +633,7 @@ contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 
 | `trackingChoice` | `equals`, `not_equals`, `one_of` with `unknown`, `granted`, `refused` |
 | `userId` | `exists`, `not_exists` |
 | `engagement` | `received`, `not_received`, with `days` or ever; `clicked`, `not_clicked`, `opened`, `not_opened`, `reached_goal`, with `days`. `list` and `sending` narrow it |
+| `event`, with its `name` and `days` | `performed`, `not_performed`; `times`, at least so many, 1 when left out |
 
 `one_of` takes an array in `value`. `before` and `after` take a time, `2026-12-24T09:00:00Z`, or a day.
 `within_last` and `more_than_ago` take `days` in place of `value`.
@@ -567,10 +643,11 @@ contact search, a bulk change or an export. A segment has 1 to 5 groups of 1 to 
 - **Text ignores case; a number compares with a number only.** `"3"` and `3` are two values. `fr` does not equal
   `fr-CA`: use `starts_with`.
 - **A mistake is refused, never read as "everyone".** `segment_invalid` gives the place of each one,
-  `groups.0.rules.2.key`. An attribute no contact ever had, or a list that does not exist, is a mistake. So is
+  `groups.0.rules.2.key`. An attribute no contact ever had, an event never reported, or a list that does not exist, is a mistake. So is
   "does not contain" with what the field can never hold, such as `@acme.com` in a domain, and "is not `"3"`" for an
   attribute that has only ever held numbers.
 - **Spaces around a name are ignored**, as when a contact is saved. An attribute is compared as it is.
+- **A scheduled campaign follows its segment** until its time. `usedBy` names those a change would reach; a key makes that change only with key sending on, and is answered `key_sending_disabled` otherwise.
 - **A segment whose list is deleted stops working** until you correct it. `problems` in `GET /segments` says so.
 
 **Opens and clicks are known of few people**: those who accepted individual tracking. `not_clicked` holds only for
@@ -603,7 +680,7 @@ refused: ask for the number again.
 | `action.do` | With | What it does |
 | --- | --- | --- |
 | `add_tags`, `remove_tags` | `tags` | |
-| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. With `sendConfirmations` in its place, [each is asked](#asking-people-to-confirm) |
+| `subscribe` | `list`, `consent` | `consent` says where these people agreed, and is kept on each. With `sendConfirmations` in its place, [each is asked](#asking-people-to-confirm). `sendWelcome` [welcomes](#the-welcome-message) those it subscribes |
 | `unsubscribe` | `list` | Records that they asked to leave: only they can come back |
 | `take_off` | `list` | Corrects a mistake of yours: you can put them back |
 | `delete` | | For an Admin. What each one left is remembered |
@@ -678,6 +755,8 @@ curl -s "$API/export/contacts?format=csv" -H "$AUTH" -o contacts.csv
 curl -s "$API/export/suppressions?format=csv" -H "$AUTH" -o suppressions.csv
 curl -s "$API/export/messages?sending=tpl_…&format=json" -H "$AUTH" -o receipts.json     # or sending=inline
 curl -s "$API/export/templates?format=json" -H "$AUTH" -o templates.json
+curl -s "$API/export/people?sending=cmp_…" -H "$AUTH" -o people.csv                       # an issue or a campaign: everybody it was for
+curl -s "$API/export/issues?newsletter=nwl_…&format=json" -H "$AUTH" -o issues.json
 curl -s "$API/contacts/ctc_…/export" -H "$AUTH" -o ada.json
 ```
 
@@ -788,7 +867,7 @@ curl -s -X POST "$API/messages/msg_…/resend" -H "$AUTH" -H "$JSON" -d '{"mayRe
 
 | State | What it means |
 | --- | --- |
-| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, or the release after a [restore](#after-a-backup-is-restored) |
+| `queued` | It waits. `waitingFor` says for what: its time, a retry, the connection, its domain, the quota, its turn, its [campaign](#campaigns), which is paused or held, its wave, the winner of the test of its campaign, or the release after a [restore](#after-a-backup-is-restored) |
 | `sending` | It is being handed to the provider |
 | `accepted` | The provider has it |
 | `delivered` | The recipient's server took it |
@@ -811,6 +890,263 @@ in all.
 
 `POST …/preflight` with a `content` and its `kind` says whether it could leave: the connection, the public
 address of the deployment, the domain, the sender, then every check of the content.
+
+## Newsletters
+
+On screen: Messages, Newsletters. `?tab=messages&panel=newsletters&open=nwl_…` opens one with its issues, and `open=iss_…` an issue. The calendar is there too.
+
+A newsletter is a list people join, and the issues you send to it. Creating one creates its list, public and with double opt-in, and gives it an address, `/n/{slug}`.
+
+```bash
+curl -s -X POST "$API/newsletters" -H "$AUTH" -H "$JSON" -d '{"name": "Harbour Notes", "timezone": "Europe/Paris", "defaultLanguage": "fr", "languages": ["en"]}'
+curl -s -X POST "$API/newsletters/nwl_…/issues" -H "$AUTH" -H "$JSON" -d '{
+  "name": "Les marées d’hiver", "content": {"fr": {"subject": "Les marées d’hiver", "preheader": "", "markdown": "Bonjour {{first_name | \"\"}}"}}}'
+curl -s -X POST "$API/sendings/iss_…/preflight" -H "$AUTH" -H "$JSON" -d '{}'                          # recipients: 812
+curl -s -X PUT "$API/sendings/iss_…/schedule" -H "$AUTH" -H "$JSON" -d '{"local": "2027-03-28T09:00", "confirmRecipientCount": 812}'
+```
+
+**An issue is sent as a [campaign](#campaigns) is**, with the same states, checks, waves, guard, tests and goals. What differs:
+
+- **It takes its list, its sender, its brand and its timezone from its newsletter.** Change them there. 9:00 is 9:00 by the clocks of the newsletter, wherever you are.
+- **Whoever has no edition in their language reads the default one of the newsletter.** `fr-CA` reads `fr`.
+- **The frequency cap and quiet hours apply when the newsletter says so** (`frequencyCap`, `quietHours`). Both are off when it is created. A key can switch them on, and only a person off.
+- **What the newsletter gives is fixed with the issue.** Change its name or its sender while an issue is scheduled, and the issue leaves as it was; it says `updateAvailable` until you update it. Another timezone moves nothing that is scheduled.
+
+**Its page** is at `/n/{newsletter}/{issue}`. The address is made of the title, and yours to change until the issue was published or sent. Then it stays, private or deleted, since readers may hold it.
+
+- It is public once its first message was accepted, so that a reader who passes it on is not answered 404 while the last wave waits.
+- `publish-web` publishes it without sending anything. You may still send it: the page then shows what was sent.
+- `"public": false` makes it private, at any time.
+- `web-page` corrects its text after the fact, at the next visit of each reader. The messages stay as they were, and the page says when it was corrected. `GET …/web-page` is its text as it is now: begin the next correction there.
+- A follow-up has no page: its readers open the one of the issue it follows. A test of two versions shows A until there is a winner.
+
+**Deleting an issue** that was sent takes it out of the archive and keeps its report, among those `archived=true` lists, until an Admin deletes that with `?report=true`. Its address is then free for another issue: whoever still holds a link to it would read that one.
+
+**Another address** for the newsletter redirects the former one, until another newsletter of the deployment takes it.
+
+### An issue on the web
+
+`/n/{newsletter}/{issue}` shows the title, the date, the reading time, the article and the other languages, then the latest issues. `pages` switches the rest, and `words` says it in your own words by language:
+
+| Switch | What it shows | Words |
+| --- | --- | --- |
+| `subscribeButton` | a button beside the brand, at the top | `subscribeButton` |
+| `middleCard` | a card in the middle of an article of some 150 words or more | `middleCard` |
+| `endCard` | a card at its end | `endCard` |
+| `shareBar` | copy the link, X, LinkedIn, email. The link carries `ref` | `shareBar` |
+| `ownButton` | a button of yours, which leads to an `http` or `https` address | `ownButton` |
+| `noindex` | asks search engines to leave the pages out | |
+
+- **It shows nothing about one reader.** Merge tags show their fallback or nothing, conditions about the reader take their `{% else %}`, and links such as `{{unsubscribe_url}}` go with their label. A picture inside such a link stays.
+- **An issue written as HTML loses its layout there**, and keeps its words, pictures, links and tables: the page has the look of your brand. "View in browser", in the message, shows it as you wrote it.
+- **The brand is the one you have now**, whatever the message was sent with.
+- **The feed** is `/n/{newsletter}/feed.xml?language=fr`, one for each language, with the last 25 issues whole. An issue without a French edition is in it in the default language. An issue keeps its identifier when its title, its address or your domain changes.
+- **The sharing image** is drawn from your logo, your colours and the title. A title in Chinese, Japanese or Korean is left off it.
+- **Signed in, you can open an issue that is not sent**, or is private, at its address: it says that it is a preview, and is not counted.
+
+### What the pages brought
+
+`GET …/newsletters/{id}/report?days=30` gives the readers gained and lost by day, and the way from a view to a subscription, by page, by card, by issue and by the site that led there.
+
+- **Events are counted, and not people.** There is no cookie, and nothing is derived from an address or a browser: two views may be one person's. Programs that say what they are, are left out.
+- **A subscription counts once it is confirmed**, where the list asks for it, for the page or the card it came from.
+- **Add `?ref=` to a link you publish**, such as `?ref=poster`: it is counted in place of the site that led there. Letters, digits, `.`, `-` and `_`.
+- Views and sign-ups are counted without a script. Presses and shares need the script of the page, and nothing else on it does.
+
+### The subscribe page and the embed
+
+People join at `/n/{slug}`. The page shows the brand, your headline and description, the form, the latest six public issues, which lead to their pages, and, when you switch it on (`pages.readerCount`), the number of readers. To put the form in a page of yours, use a frame:
+
+```html
+<iframe id="harbour-notes" src="https://inlet.example.com/n/harbour-notes/embed?language=en"
+        title="Subscribe to Harbour Notes" width="100%" height="480" style="border:0" loading="lazy"></iframe>
+<script>
+  window.addEventListener('message', function (event) {
+    var frame = document.getElementById('harbour-notes');
+    if (!frame || event.source !== frame.contentWindow) return;
+    var data = event.data;
+    if (!data || data.source !== 'inlet' || data.type !== 'height') return;
+    frame.style.height = data.height + 'px';
+  });
+</script>
+```
+
+or a plain form, in your own look, which Inlet answers with a page:
+
+```html
+<form method="post" action="https://inlet.example.com/n/harbour-notes/subscribe?language=en">
+  <label>Email address <input type="email" name="email" required></label>
+  <label>First name <input name="first_name"></label>
+  <button>Subscribe</button>
+</form>
+```
+
+- **`embedding` says who may frame it**: `anywhere`, `nowhere`, or `listed` with `embedOrigins`. A plain form works from any site.
+- **`?language=` chooses the language** among those of the newsletter; without it, that of the browser. `words` holds your own words by language; what you leave out is said in Inlet's.
+- **`asks` says what the form asks** beside the address: `firstName`, `language` (when the newsletter has several), `trackingConsent`. A name and a language are written on a new contact only, since a form does not prove who filled it. A first name that is a web address is left out.
+- **The answer is the same for everybody.** Whoever is new or had left receives a confirmation, whoever is subscribed already a message that says so, at most once a day, and a suppressed address nothing. The page tells none of it.
+- **A sign-up that meets an import or a bulk action writing the same contact** is tried again after the answer, three times in half a minute. One that is given up, or was waiting as the server stopped, is lost: the server's log counts it, and the person has to subscribe again. When the database itself fails, the page says that nothing was changed.
+- **The box for tracking starts empty.** Whoever ticks it is asked again on the page of the confirmation, beside the same words, in a box that is empty too: the tick there is the agreement, and confirming without it agrees to nothing. Without double opt-in the first tick counts, for a new contact only. A plain form of yours cannot carry this box: use the page or the embed.
+- **`asks` and the words can change while somebody reads.** A box ticked beside words you have changed since is not counted.
+- Neither needs a script or sets a cookie. The only script of the embed tells its height.
+
+`POST …/newsletters/{id}/preview` answers the HTML of a page or a message with words you have not saved (`{"what": "reader", "language": "fr", "words": {…}}`), for a frame that runs no script. With an `issueId` and a `correction` of a `title` and a `content`, it is the page of that issue as it would be corrected.
+
+The page, the embed and the form answer 404 while `pages.subscribe` is off, and while the list of the newsletter is private.
+
+**Deleting a newsletter** takes an Admin and its exact name. Its pages answer 404 at once, and its list, its issues and their reports go with it. It is refused while an issue, or a campaign to its list, is scheduled or under way. `deletion-impact` says all of it before.
+
+## Campaigns
+
+On screen: Messages, Campaigns. `?tab=messages&panel=campaigns&open=cmp_…` opens one, written until it leaves and then with its waves, its figures and what its state allows.
+
+A campaign is one message to many people: the subscribers of a list, or, on the `service` stream, the people who use your product. You write it, count
+who it is for, and send it at once or at a time.
+
+```bash
+curl -s -X POST "$API/campaigns" -H "$AUTH" -H "$JSON" -d '{
+  "name": "Offline mode", "listId": "product-updates",
+  "content": {"en": {"subject": "Work without a network", "preheader": "New today", "markdown": "Hello {{first_name | \"there\"}},\n\nYou can now work offline."}},
+  "audience": {"tags": ["pro"], "exclude": {"sendings": ["cmp_…"]}}}'
+curl -s -X POST "$API/sendings/cmp_…/preflight" -H "$AUTH" -H "$JSON" -d '{}'                          # recipients: 1204
+curl -s -X POST "$API/sendings/cmp_…/test" -H "$AUTH" -H "$JSON" -d '{"to": ["you@example.com"]}'
+curl -s -X PUT "$API/sendings/cmp_…/schedule" -H "$AUTH" -H "$JSON" \
+  -d '{"local": "2027-03-28T09:00", "timezone": "Europe/Paris", "confirmRecipientCount": 1204}'
+```
+
+**The audience** is a list, narrowed by a saved segment (`segmentId`) or by `rules`, by `tags` of which each person has one, and by who is left out: `lists`, `segments`, `tags`, or
+`sendings` they received already, with those that followed them. When a list or a segment it names is gone the campaign cannot be sent. It never means everybody. Neither can be deleted while a campaign that is
+scheduled or under way uses it.
+
+**You confirm a number.** Sending, scheduling, moving, updating and confirming repeat the exact number of people who would receive it now. When it has changed, because somebody edited the segment or joined the list, the act is refused with the new one and
+nothing leaves. A key does none of these while key sending is off: a person does.
+
+| State | What it means | What you can do |
+| --- | --- | --- |
+| `draft` | Being written | Send, schedule |
+| `scheduled` | It leaves at its time, as it was when you scheduled it | Move, update, unschedule |
+| `held` | It waits for you, and `held` says why | Confirm, schedule again or unschedule while nothing has left, stop |
+| `sending` | It has started; between two waves too | Release or hold a wave, send again what failed, pause, stop |
+| `paused` | No message leaves: you paused it, or the guard did | Resume, send again what failed, stop |
+| `sent` | Nothing is left to send, and at least one message was accepted | Follow up, duplicate, archive |
+| `stopped` | It was ended early, and what had not left is `canceled`; or nothing was accepted and some messages are `unknown` | Follow up, duplicate, archive |
+| `failed` | No message was accepted | Back to a draft, duplicate |
+
+**What is scheduled does not change while you type.** The campaign says `changesNotInVersion`, and `updateAvailable` when its brand, its sender or the name of its list changed. `update-scheduled` puts what is
+written now in its place. If the time comes first, the scheduled version leaves, and your changes become a draft of their own, which `changes` of the campaign names.
+
+**At its time everything is looked at again.** The campaign is held, and nothing leaves, when a check fails (`preflight_failed`) or when the audience has grown by more than a tenth or by more than ten people, whichever is
+larger (`audience_grew`). `held.details` has the checks, or both numbers. Confirm the present number and it leaves at once. Held for a week with nothing sent, it is a draft again.
+
+**The people are fixed when it starts.** Who joins afterwards is not added. Who leaves the list, is suppressed or is deleted before their turn is skipped.
+
+**Pausing** stops new messages within five seconds, and `until` resumes it by itself. **Stopping** is for good. Once started, only the plan, the guard and the end of a pause can change.
+
+**A service campaign** goes to people whatever their lists, suppressions aside. Only a signed-in Admin sends one, with `promotesNothing: true`: "This message concerns how these people use the product and promotes nothing."
+
+**A [goal](#goals-and-people-kept-back)** counts who did something afterwards, and a holdout tells whether the campaign is why.
+
+**A [test of two versions](#two-versions-and-which-one-is-better)** goes to some of them first, and the others receive the winner.
+
+### Waves
+
+A campaign leaves at once, or in waves, by its `plan`:
+
+```bash
+# 5%, 15%, 30%, then everyone left, each four hours after the one before was handed over
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" \
+  -d '{"revision": 3, "plan": {"steps": [{"percent": 5}, {"percent": 15}, {"percent": 30}, {"rest": true}], "release": "by_itself", "everyMinutes": 240}}'
+# the next wave now, of the size you say
+curl -s -X POST "$API/sendings/cmp_…/release" -H "$AUTH" -H "$JSON" -d '{"percent": 15, "wave": 2, "confirmRecipientCount": 180}'
+```
+
+- **A step** is a `percent` of everybody it was drawn for, or a number of `people`. `release` is `by_itself` or `by_hand`, for the plan or for one step. A first step by hand waits for you too: nothing leaves when you press Send.
+- **Sent at once, more than 2,000 people begin with a tenth**, 500 at least, and the rest follows 30 minutes after the last of them was attempted. `skipFirstTenth: true` sends to everybody.
+- **`{"warmup": true}` follows the [warm-up](#warming-up-a-domain) of the domain**: each day a wave of what is left of its volume. Where none runs, it leaves at once.
+- **A wave leaves by itself only when the guard found nothing and at least 80% of the messages accepted so far were reported delivered or bounced.** When they were not two hours after the last one was accepted, the campaign is held: "No news of 412 of 500 messages. Check that events arrive." Confirm it to go on all the same. It is held too when none was accepted because they failed.
+- **You may release it now, or hold it** (`/hold`), which stops nothing that was released. A wave you release waits for no news: look at `guard` and `news` first.
+- **The time between two waves counts from the last message of the first to leave**: where some waited for the morning, from the morning.
+- **Edit the plan at any time**: wave 3 takes step 3 of the plan as it is when it leaves.
+
+### The guard on a campaign
+
+It watches each campaign, and pauses it when at least 10 messages and more than 2% of those accepted bounced for good, or at least 5 and more than 0.1% of those delivered were reported as spam. The limits are those of the email database, or the campaign's own `guard`, which may only be
+stricter. `paused.figures` says which was passed, by how much, and names up to three domains and three imports whose own share passes the limit.
+
+Then **resume** it, and the guard judges only what is accepted from then on (a next wave you had put on hold stays on hold); **stop** it; or stop it and write to those it had not reached, without those sources: `/follow-up` with `{"what": "not_released", "excludeCause": true}`. `guardCause` of the campaign says beforehand which, as the guard found it when it paused. `audience.exclude` takes `imports` and `domains` in any campaign.
+
+### Not too often, and not at night
+
+`PATCH …/limits`, by an Admin. Both are off until you switch them on, and are about marketing messages only: receipts, service messages, confirmations and tests leave whatever they say.
+
+```bash
+curl -s -X PATCH "$API/limits" -H "$AUTH" -H "$JSON" -d '{"frequencyCap": {"messages": 2, "days": 7}, "quietHours": {"from": "22:00", "to": "08:00"}}'
+```
+
+- **The frequency cap** is the most messages one person receives in so many days, to the second. Every campaign counts, and the issues of the newsletters that choose it. A message counts once, from its last attempt, also when nobody knows whether it arrived; one the provider refused does not, nor one through the test connection.
+- **Whoever is over it is skipped**, and told apart: `leftOut.frequency_cap` before you send, `skippedFrequencyCap` for each wave afterwards. Write to them later with `/follow-up` and `{"what": "capped"}`.
+- **The number you confirm leaves them out.** They are looked at again at their turn, and those the cap has freed by then receive it, up to a tenth or ten people more than you confirmed. The others stay for the follow-up. For a campaign you schedule, the number is of who the cap leaves at that time, as far as is known now.
+- **An Admin may exempt a campaign** (`capExempt`), before it starts. It still counts for the next one. When somebody else, or a key, changes its content, test, audience or list, the exemption goes.
+- **In quiet hours a message waits** until they end, to the minute, on the clocks of its recipient, or of the email database when the contact has no timezone. It is never dropped. The next wave does not wait for them, unless nobody at all was reached yet: then it waits for the news of the first ones. What already waits when you change the hours leaves when it was going to.
+- **A key may only make them stricter**: no more messages, in no fewer days; a night that holds all of the present one; and switching either on. While quiet hours are on it cannot change the timezone of the email database.
+- **Messages must be kept for as long as the cap looks back**: 28 days for one month of retention, 59 for two, 89 for three.
+- **A contact you delete takes their count along.** Added again, they are somebody new.
+
+### Two versions, and which one is better
+
+Write what differs in version B: its `subjects`, by language, its `senderName`, or its whole `content`. Version A is the campaign as written.
+
+```bash
+# 40% of the people, half and half; a day after the last of them left, the better share of people who reached the goal
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" -d '{"revision": 5, "test": {"what": "subject", "b": {"subjects": {"en": "Your week in Harbour"}},
+  "sharePercent": 40, "splitPercent": 50, "choose": {"by": "goal", "afterHours": 24}}}'
+# or, with "choose": "person", the default, when you have seen enough
+curl -s -X POST "$API/sendings/cmp_…/choose-variant" -H "$AUTH" -H "$JSON" -d '{"winner": "b"}'
+curl -s "$API/campaigns/cmp_…" -H "$AUTH"
+# "test": {"size": 400, "waiting": true, "winner": null, "decidesAt": "…", "figures": {"a": {…}, "b": {…}},
+#   "goal": {"a": {"count": 9, "of": 196}, "b": {"count": 24, "of": 197}, "difference": 0.076, "low": 0.020, "high": 0.134, "clear": true}}
+```
+
+- **The test leaves first**, in one wave or in the first ones of the plan: with 20% tested and a plan of 5, 15, 30 and the rest, two waves are the test. Nobody else receives anything until there is a winner, and a release beyond the test is refused. Then the plan goes on.
+- **A share is of those who can take part**: who reads a language that both versions are written in. The others wait too, and then receive the version there is in their language, whichever wins. Pre-flight names these languages, with their people.
+- **A person chooses** once the whole test was released, before a rule or without one. A winner does not change. Choosing does not end a pause, nor release a wave that waits for you.
+- **A rule** decides one hour to seven days after the last message of the test left, by `goal`, of the people whose message was delivered, or by `clicks`, of the people [tracked individually](#counting-opens-and-clicks). Pre-flight refuses one by clicks that expects fewer than 30 of them for either version.
+- **When the two cannot be told apart, or either has fewer than 30 people, version A leaves**, and `winnerBy` is `unclear`: "Not enough people to tell". Most small tests end so. Test on more people, or on something that changes more than a word.
+- **`test.figures` are of the test alone.** What leaves after the choice is counted in its waves and not there.
+- **A rule waits** while the campaign is paused, and while too little is heard of the test. When nothing is heard after two hours, a campaign that goes on by itself is held.
+- **A test of everybody** ends without a choice, which you may still record for the report. One so small that it rounds to nobody tests nothing: everybody receives A.
+- **Once started the test does not change.** A duplicate has the same test; a follow-up sends the version that won, or A when none was chosen, and tests nothing.
+
+### Goals, and people kept back
+
+What should people do after they read it? Your backend [reports it](#what-people-did), and the campaign counts who did:
+
+```bash
+curl -s -X PATCH "$API/campaigns/cmp_…" -H "$AUTH" -H "$JSON" -d '{"revision": 4, "holdoutPercent": 10,
+  "goal": {"source": "custom", "event": "project_created", "param": {"key": "plan", "operator": "equals", "value": "pro"}, "windowHours": 168}}'
+curl -s "$API/campaigns/cmp_…" -H "$AUTH"
+# "goal": {"reached": 212, "delivered": 4380, "share": 0.048, "medianMinutes": 1410, "until": "…", "final": false,
+#   "comparison": {"treated": {"count": 214, "of": 4500}, "heldOut": {"count": 19, "of": 500}, "difference": 0.0096, "low": -0.0118, "high": 0.0246, "clear": false}}
+```
+
+- **"After" is not "because of".** `reached` is who did it within `windowHours` of the acceptance of their message, one hour to 90 days, once each, at the time of the first event. `share` is of those delivered.
+- **A holdout says "because of".** `holdoutPercent`, 1 to 50, keeps back people drawn at random, who receive nothing. The comparison takes everybody drawn into each group, bounced or skipped included, or the two would not be alike. The time of both starts when the wave of their place is released.
+- **Whoever you delete or erase stays counted, and is nobody.** Their place remains in its group, with whether the goal was reached, under a mark made at random. Otherwise cleaning your list of those who bounced, whom only one of the groups has, would make the campaign look better than it was. They can reach no goal afterwards, though: cleaning out those who bounced while the window is still open slightly understates the effect.
+- **Read `clear` first.** False means not enough people to tell, whatever the difference looks like. Below 30 people in either group you get the counts alone. Ask beforehand: `POST …/campaigns/cmp_…/audience` with `{"compare": {"from": 0.10, "to": 0.12}}` says that each group needs 3,841 people, and how many it has.
+- **An event counts by its own time**, whenever it is reported, up to a day after the last window ends (`until`). Then the figures are kept as they are (`final`).
+- **Until then the messages are kept**, and a retention shorter than the window is refused.
+- **A follow-up** has a goal and figures of its own, and holds nobody back.
+- **A goal may be what people do in your product**: `{"source": "analytics", "event": "order_paid"}`, an event of the [linked analytics database](#in-the-funnels-of-your-product). It is found by the user ID of the contact and read every hour, so `refreshedAt` says how old the figures are. Whoever had no user ID when their wave
+  left is in neither side of the share or of the comparison, and `withoutUserId` counts them: an account opened afterwards may be the effect of the message. Its parameter is compared as that of a custom event, but for its type, which analytics does not keep: `"50"` is the number 50 when the goal gives a number.
+  While the event store is away the goal stays open past its time, a rule by goal waits, and `note` says so. Without a link such a campaign is refused; when the link goes, the figures stay as they are, for good, and a rule that needed them leaves the choice to a person.
+
+### Whoever it left
+
+**While it is under way or paused**, `/retry-failures` sends its `failed` messages again, once the cause is gone. Give the number of messages. One whose content is no longer kept cannot be sent again, and the answer counts it. Those that are `unknown` go again only with
+`mayReceiveTwice: true`: their people may receive it twice.
+
+**Once it is over** it is never started again. `/follow-up` writes a draft with the same content for those over the frequency cap (`capped`), those who joined the list since (`joined_since`), those it was stopped before (`not_released`) or those whose message failed or is unknown (`not_received`). You
+check, count and send it as any other. Two follow-ups of one campaign never write to the same person. What a follow-up left is reached by following it up. Deleting a campaign deletes all that follows it, drafts included, once none of it is under way: `followUps` says how many. A follow-up that was sent is not deleted alone: archive it.
 
 ## Connections, streams and senders
 
@@ -1052,7 +1388,7 @@ Links, unsubscribe pages and images lead to the address of your Inlet. With a li
    answers there. `problem` says what is wrong, and `POST …/link-domain/check` asks again.
 
 It is used from the first check that succeeds, for messages that leave from then on. **Links already sent keep the host they were sent with**, so an
-old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/` and `/m/` answer; the interface and the API do not.
+old link domain must go on answering for as long as people may open those messages. On a link domain only `/e/`, `/m/` and `/n/` answer; the interface and the API do not. Under `/n/` it shows the newsletters of the email databases that have it, and answers 404 for those of others; the address of your Inlet shows them all. A former link domain of yours goes on showing your newsletters only while no other email database has it.
 
 **Inlet looks at it again every day.** When it no longer finds itself there, twice in a row, it opens an incident, tells your Slack channel, and lets the links of new messages lead to
 the address of your Inlet (`INLET_PUBLIC_URL`). It looks again after a minute, then two, four and so on up to every hour, and uses the link domain again as soon as it is back. A message
@@ -1082,6 +1418,7 @@ curl -s "$API/reports/transactional/tpl_…" -H "$AUTH"
 curl -s "$API/reports/transactional" -H "$AUTH"            # every template, the most used first
 curl -s "$API/reports/label/order?preset=last7Days" -H "$AUTH"
 curl -s "$API/reports/confirmation/lst_…" -H "$AUTH"       # how the confirmations of a list went
+curl -s "$API/reports/campaign/cmp_…" -H "$AUTH"           # a campaign over its whole life; an issue is /reports/issue/iss_…
 curl -s "$API/overview?preset=thisMonth" -H "$AUTH"        # the whole, against the days before, and what needs you
 ```
 
@@ -1109,7 +1446,37 @@ nothing that was counted before.
 **The figures stay** when messages and their events are deleted, and after the template itself is. The first 100 recipient domains of a sending are told apart, beside
 the large mailbox providers, and the first 200 labels of the email database; the rest is counted together under an empty name.
 
+**Of an issue or a campaign** the report also has each wave with who released it and when, the test of two versions, the goal with its comparison, who was left out when its people were drawn, and what follows it. Whoever was held out has no message, and is in the comparison of the goal alone.
+
+- **Clicks in total are of no message.** They are told by version, language and link, and not by wave or recipient domain. Once the others receive the version that won, theirs cannot be told from those of the test: `test.counted` is null, and the comparison of the test counts people tracked individually alone.
+- **Its people, one by one**, with what became of each message: `…/export/people?sending=cmp_…`. It holds addresses, as the export of contacts does. The report, and its file, never do.
+- **Deleted, it goes with its report.** What it did stays in the days of the Overview and in the score.
+
+**Two sendings to the same people on one day** are seen in the calendar: `…/calendar?from=2027-03-01&to=2027-03-31`.
+
 **The test connection is apart.** Its messages are in no figure above. `?test=true` reads them, and `messagesOnTheOtherSide` says that there are some.
+
+### In the funnels of your product
+
+Link the email database to an analytics database of the same project, and what happens to messages joins what people do in the product:
+
+```bash
+curl -s -X PUT "$API/analytics-link" -H "$JSON" -b "$SESSION" -d '{"analyticsDatabaseId": "adb_…"}'   # signed in, as an Admin of both; null takes it away
+curl -s "$API/analytics-link" -H "$AUTH"
+# {"linked": {"analyticsDatabaseId": "adb_…", "name": "Usage", "since": "…", "waiting": {"events": 0, "since": null}, "refused": [{"code": "event_too_old", "events": 12, "lastAt": "…"}], "openGoals": []}}
+```
+
+On screen: Settings, General. `linked.openGoals` names the issues and campaigns whose goal a change would end.
+
+Each message of a contact with a user ID then makes background events of that user: `email_sent`, `email_delivered`, `email_clicked`, `email_bounced`, `email_complained` and `email_unsubscribed`, of the category `email`, with the parameters `sending`, `sendingKind`, `step`, `variant` and `list`. A funnel by user goes from `email_clicked` to
+`order_paid`; a cohort can begin with an email. They count in no active figure, as any background event.
+
+- **From then on.** What happened before the link is not copied.
+- **Clicks only of people who accept individual tracking**, a quarter of a minute later, once a machine is ruled out. Openings never. Tests, diagnostics and the test connection never.
+- **The six names are reserved while it is linked**: an SDK or a backend that sends one gets `invalid_event`. They count toward the event names of that database, and can be hidden, blocked or deleted there.
+- **Nothing waits for it.** While the event store is away or slow, mail, reports, unsubscribes and erasures go on, and the copy catches up. What was on its way for somebody erased at that moment is deleted once it has arrived; for somebody who withdraws from tracking, only clicks are, with the batch of the day. An event older than that database accepts by then is dropped and counted under `refused`, as is one whose name is blocked or finds no room.
+- **Whoever withdraws from tracking has their copied clicks deleted**, in one batch a day. So have those of a user ID you change or take off a contact. Changing or removing the link deletes them all.
+- **Erasing a person** by their user ID, with both databases chosen, takes everything. Deleting a contact stops the copy and leaves what is there, as events of your product.
 
 ### With the event store
 
@@ -1258,10 +1625,12 @@ Inlet-Webhook-Signature: v1=5d1e…
 | `contact.suppressed` | One more reason not to write to an address, which may be no contact's |
 | `message.accepted`, `message.delivered` | The provider took the message; the recipient's server did |
 | `message.bounced`, `message.complained`, `message.failed` | It was refused; reported as spam; or it did not leave, or was given up |
+| `sending.finished`, `sending.failed` | An issue or a campaign is over, by itself or stopped; or none of its messages was accepted |
+| `sending.paused`, `sending.held` | A person or the guard paused one; one waits for somebody, with its `reason` |
 | `message.clicked` | A person who agreed to individual tracking opened a link. Clicks counted in total name nobody, and are no event. When the person withdraws their agreement, clicks your program was not told of yet are deleted |
 
 `["*"]` asks for all of them, those of later versions included. [API.md](API.md#what-each-event-carries) shows the data of each. They carry IDs, the
-address and the user ID, because your program needs them to act. They never carry what a message says, the values it was made of, or a link that acts in the reader's place.
+address and the user ID, because your program needs them to act; those of an issue or a campaign carry figures, and nobody. They never carry what a message says, the values it was made of, or a link that acts in the reader's place.
 
 `filters` narrows an endpoint to some lists, streams or labels. A filter applies to the events that have what it names: with
 `{"listIds": ["lst_…"]}`, subscriptions and messages of other lists are left out, and `contact.created`, which is about no list, still comes if you asked for it.
@@ -1289,7 +1658,7 @@ database, and erasing a person, tell nothing; neither do tests and diagnostics, 
 ## How long things are kept
 
 ```bash
-curl -s -X PATCH "$API" -H "$AUTH" -H "$JSON" -d '{"retention": {"messageMonths": 13, "contentDays": 30, "eventDays": 90}}'
+curl -s -X PATCH "$API" -H "$AUTH" -H "$JSON" -d '{"retention": {"messageMonths": 13, "contentDays": 30, "eventDays": 90, "customEventMonths": 13}}'
 ```
 
 Those are the defaults. An Admin changes them, within the bounds of the deployment (`retentionBounds`).
@@ -1297,8 +1666,9 @@ Those are the defaults. An Admin changes them, within the bounds of the deployme
 | What | How long | What stays |
 | --- | --- | --- |
 | What a message said: its values, its subject, its inline content, its attachments | `contentDays` from its last attempt, 0 to 365 | The message, without them. It cannot be sent again, and its page says so |
-| Messages, with their events | `messageMonths` from the last attempt, 1 to 60 | Every figure of the reports, and that a contact received an issue or a campaign |
+| Messages, with their events | `messageMonths` from the last attempt, 1 to 60; those of a [campaign](#campaigns) that is not over, or whose goal is not, once it is | Every figure of the reports, and that a contact received an issue or a campaign |
 | Deliveries, clicks and the like, one by one, in PostgreSQL | `eventDays` | The figures, and the [event store's](#with-the-event-store) copy, 13 months |
+| [What your backend reported](#what-people-did) | `customEventMonths` from when it was reported, 1 to 60 | That a goal was reached, and the names of the events |
 | Provider events, records of the calls to the provider | 7 days | |
 | Webhook deliveries | 30 days | |
 | Contacts, consent, suppressions, reports, activity | Until you delete them | |
@@ -1313,7 +1683,7 @@ Somebody asks you to delete all you have about them. You need an Admin of the pr
 ```bash
 P=https://inlet.example.com/v1/projects/prj_…
 curl -s -X POST "$P/erasures/preview" -H "$AUTH" -H "$JSON" -d '{"kind": "address", "id": "ada@example.com"}'
-# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1}}],
+# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4}}],
 #  "userIds": ["user-1"], …}
 curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
   -d '{"kind": "address", "id": "ada@example.com", "confirm": "ada@example.com", "databases": ["eml_…"]}'
@@ -1322,12 +1692,12 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 `kind` may be `user`, with a user ID. In the interface it is in the settings of the project, and behind "erase them instead" where a contact is deleted.
 
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
-- **What goes.** The contact with its consent records; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
-  events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, `replyTo`, the examples of template values, and labels, whose figures stay under
-  a name such as `customer [erased-4f2a81c0]`. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
-- **Segments never grow.** A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
-- **What stays.** The figures. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
-- **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags and consent notes of other contacts, templates, senders and
+- **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
+  events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, the names, rules and goals of issues and campaigns, `replyTo`, the examples of template values, and labels, whose figures stay under
+  a name such as `customer [erased-4f2a81c0]`. The key of a campaign and the web address of an issue that were made of a name with the address become `offer-for-erased`, in `utm_campaign` too: the former address of that page answers 404, wherever it was shared. A campaign under way goes on with the new one. With several servers on one database, the others send and follow the former `utm_campaign` until they are restarted. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
+- **Segments never grow**, nor the audience of a campaign. A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
+- **What stays.** The figures, and a place in the audience of each campaign, which names nobody. And what the person left or was suppressed for, as a code made with the secret of the email database, which names nobody and only recognises the same address: an import or a key cannot subscribe them again.
+- **What it does not reach.** What was written about others, or for everybody, and names them: messages to other people and what a server answered about those, attributes, tags, consent notes and custom events of other contacts, templates, senders and
   webhooks. A user ID in a text or a label, since one may be `1`. The logs and lists of your mail provider; webhooks your programs received; files you exported; backups. The answer says so in `limits`.
 - What arrives afterwards is new: a message you send to the address the next day is in the log.
 
@@ -1345,6 +1715,16 @@ curl -s "$API/hold" -H "$AUTH"
 
 `lastActivityAt` says when the backup was last alive: messages due after it may have left already, and unsubscribes after it are lost. At the release, the messages that waited in the backup become `unknown`.
 None is sent by itself; a signed-in person sends a transactional one again when they know that it did not arrive. What was accepted since the restart leaves. A key can read this and cannot release.
+
+**Issues and campaigns** that were scheduled, under way, paused or held when the backup was taken are held from the first start on, as `restored_from_backup`, however long it takes. After the release, a signed-in person says of each whether it had left, which nothing here can know: look at the inbox of a reader, or at what your provider sent.
+
+```bash
+curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"hadLeft": true}'                                    # it had: it ends, and whoever it was for is recorded as unknown
+curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"hadLeft": false, "confirmRecipientCount": 4812}'   # it had not: it goes on, at its time if that has not come
+```
+
+One that was half sent goes on without writing to anybody twice: whoever the backup knows to have received it is not written to again, and a message that a provider may have taken as the backup was made stays `unknown`. When *some* of it left after the backup, nobody can tell to whom: say that it had left, and send a
+[follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. One that was paused goes on too, at once, and does not go back to its pause: its page says that it was, by whom, until when and what the guard had found (`held.details.paused`). Leave it unanswered to keep it waiting. The first answer stands: once somebody has given one, the other is refused, also when the server stopped halfway, and the same answer again finishes it. Stopping it answers nothing, so a follow-up of it then asks a signed-in person for `mayReceiveTwice`. **One that was still a draft may have been sent since**, and nothing says so.
 
 ## How the queue behaves
 

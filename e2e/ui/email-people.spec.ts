@@ -44,7 +44,7 @@ test('adds a contact, edits it, and is told who already has an address or a user
   // Empty, it says how to begin, and offers no public page: that is for a later release.
   await expect(page.getByText('No contacts yet')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Import a CSV' })).toBeVisible();
-  await expect(page.getByText(/subscribe page/i)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Share a subscribe page' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Add a contact' }).click();
   const dialog = page.getByRole('dialog');
@@ -243,6 +243,119 @@ test('imports a CSV with statuses: explains a word, warns of a column that is no
   await page.getByRole('link', { name: 'Past imports' }).click();
   await expect(page.getByTestId('import-row')).toContainText('people.csv');
   await expect(page.getByTestId('import-row')).toContainText('Finished');
+});
+
+test('an import asks its people to confirm, with the number', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'Import that writes');
+  const dialog = page.getByRole('dialog');
+  await signIn(page);
+  const begin = async (rows: string) => {
+    await page.goto(s.address(`&open=import&to=${s.listId}`));
+    await page.getByRole('tab', { name: 'Paste rows' }).click();
+    await page.getByRole('textbox').first().fill(rows);
+    await page.getByRole('button', { name: /^Read the/ }).click();
+    await expect(page.getByRole('radio', { name: 'They agreed already' })).toBeChecked();
+  };
+  const messages = async (sendingKind: string) => (await s.api<{ messages: { sendingKind: string }[] }>('/messages/search', {})).messages.filter((one) => one.sendingKind === sendingKind).length;
+
+  await begin('email\none@example.com\ntwo@example.com');
+  await page.getByRole('radio', { name: 'Ask each of them to confirm' }).click();
+  await page.getByRole('button', { name: 'Import 2 lines' }).click();
+  await expect(dialog).toContainText('Send a message to 2 people?');
+  expect(await messages('confirmation')).toBe(0);
+  // Its answer is lost: the page follows the import that began, and offers no second one.
+  let lost = false;
+  await page.route(/\/start$/, async (route) => (lost ? route.fallback() : ((lost = true), await route.fetch(), route.abort())));
+  await dialog.getByRole('button', { name: 'Import, and ask 2 people' }).click();
+  await expect(page.getByTestId('import-page')).toContainText('Done', { timeout: 20_000 });
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => messages('confirmation')).toBe(2);
+
+  // A welcome is offered where the list has one, off, and only beside a stated consent.
+  await begin('email\nthree@example.com\nfour@example.com\none@example.com');
+  await expect(page.getByRole('switch', { name: 'Send them the welcome message' })).toHaveCount(0);
+  await request.patch(`/v1/email-databases/${s.databaseId}/lists/${s.listId}`, { data: { doubleOptIn: false } });
+  for (const { id } of (await s.api<{ senders: { id: string }[] }>('/senders')).senders) await request.patch(`/v1/email-databases/${s.databaseId}/senders/${id}`, { data: { postalAddress: '1 Quay Street, Brest' } });
+  expect((await request.patch(`/v1/email-databases/${s.databaseId}/lists/${s.listId}`, { data: { welcomeOn: true } })).ok()).toBe(true);
+  await begin('email\nthree@example.com\nfour@example.com\none@example.com');
+  const welcome = page.getByRole('switch', { name: 'Send them the welcome message' });
+  await expect(welcome).not.toBeChecked();
+  await page.getByLabel('Where did they agree?').fill('Sign-up form, 2025');
+  await welcome.click();
+  await page.getByRole('button', { name: 'Import 3 lines' }).click();
+  await expect(dialog).toContainText('Send a message to 3 people?');
+  await dialog.getByRole('button', { name: 'Import, and welcome 3 people' }).click();
+  await expect(page.getByTestId('import-page')).toContainText('Done', { timeout: 20_000 });
+  await expect.poll(() => messages('welcome')).toBe(3);
+
+  // The same of a bulk action.
+  await s.api('/contacts', { address: 'five@example.com', tags: { add: ['old'] } });
+  await s.api('/contacts', { address: 'six@example.com', tags: { add: ['old'] } });
+  await page.goto(s.address('&tag=old'));
+  await expect(page.getByTestId('contact-row')).toHaveCount(2);
+  await page.getByTestId('contact-row').first().getByRole('checkbox').click();
+  await page.getByTestId('contact-row').last().getByRole('checkbox').click();
+  await page.getByRole('button', { name: 'Change them' }).click();
+  await page.getByRole('menuitem', { name: 'Subscribe to a list' }).click();
+  await dialog.getByLabel('List').selectOption({ label: 'Product updates' });
+  await dialog.getByLabel('Where did they agree?').fill('Sign-up form, 2024');
+  await expect(dialog.getByRole('button', { name: 'Subscribe 2 contacts' })).toBeEnabled();
+  await dialog.getByRole('switch', { name: 'Send them the welcome message' }).click();
+  await dialog.getByRole('button', { name: 'Subscribe them, and welcome 2 people' }).click();
+  await expect(dialog).toContainText('Finished.');
+  await expect.poll(() => messages('welcome')).toBe(5);
+});
+
+test('a segment of what an app reported, and of who received one campaign, is written on the page', async ({ page, request }) => {
+  const s = await seed(request, 'Events in segments');
+  for (const [address, times] of [['ada@example.com', 2], ['bob@example.com', 1], ['cy@example.com', 0]] as const) {
+    await s.api('/contacts', { address });
+    for (let n = 0; n < times; n += 1) await s.api('/events', { contact: { address }, name: 'order_paid', params: { total: 40 + n } });
+  }
+  await signIn(page);
+  await page.goto(s.address('&panel=segments&open=new-segment'));
+  await page.getByLabel('Name', { exact: true }).fill('Buyers');
+  const rule = page.getByTestId('segment-rule').first();
+  await rule.getByLabel('Field').selectOption({ label: 'What your app reported' });
+  await rule.getByLabel('Event', { exact: true }).fill('order_paid');
+  await expect(page.getByTestId('segment-total')).toHaveText('2 contacts');
+  await rule.getByLabel('At least so many times').fill('2');
+  await expect(page.getByTestId('segment-total')).toHaveText('1 contact');
+  await page.getByRole('button', { name: 'Create the segment' }).click();
+  await expect(page.getByRole('heading', { name: 'Buyers' })).toBeVisible();
+  const [made] = (await s.api<{ segments: { id: string; definition: { groups: { rules: unknown[] }[] } }[] }>('/segments')).segments;
+  expect(made!.definition.groups[0]!.rules).toEqual([{ field: 'event', name: 'order_paid', operator: 'performed', days: 30, times: 2 }]);
+  await page.reload();
+  await expect(rule.getByLabel('Event', { exact: true })).toHaveValue('order_paid');
+  await expect(rule.getByLabel('At least so many times')).toHaveValue('2');
+  // A name nobody reported is said, and so is one that cannot be.
+  await rule.getByLabel('Event', { exact: true }).fill('order_payed');
+  await expect(rule).toContainText('No event of this name was ever reported');
+
+  // One campaign alone, by its name.
+  const { senders } = await s.api<{ senders: { id: string }[] }>('/senders');
+  for (const { id } of senders) expect((await request.patch(`/v1/email-databases/${s.databaseId}/senders/${id}`, { data: { postalAddress: '1 Quay Street, 29200 Brest, France' } })).ok()).toBe(true);
+  await s.api('/contacts', { address: 'ada@example.com', subscriptions: [agreed] });
+  const campaign = await s.api<{ id: string }>('/campaigns', { name: 'Offline mode', listId: s.listId, content: { en: { format: 'blocks', subject: 'Offline mode', preheader: '', blocks: [{ type: 'text', text: 'It works without a network.' }] } } });
+  await s.api('/campaigns', { name: 'Still a draft', listId: s.listId });
+  await s.api(`/sendings/${campaign.id}/send`, { confirmRecipientCount: 1 });
+  await expect.poll(async () => (await s.api<{ startedAt: string | null }>(`/campaigns/${campaign.id}`)).startedAt).not.toBeNull();
+  await page.reload();
+  await rule.getByLabel('Field').selectOption({ label: 'Marketing messages' });
+  await rule.getByLabel('Condition').selectOption({ label: 'reached a goal' });
+  await rule.getByLabel('Of which messages').selectOption({ label: 'Offline mode' });
+  // One that has not begun has reached nobody, and the server refuses it.
+  await expect(rule.getByLabel('Of which messages').getByRole('option', { name: 'Still a draft' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Save the segment' }).click();
+  await expect(page.getByText('Segment saved.')).toBeVisible();
+  expect((await s.api<{ definition: { groups: { rules: unknown[] }[] } }>(`/segments/${made!.id}`)).definition.groups[0]!.rules).toEqual([{ field: 'engagement', operator: 'reached_goal', days: 30, sending: campaign.id }]);
+
+  // On the timeline of the contact.
+  const { contacts } = await s.api<{ contacts: { id: string }[] }>('/contacts/search', { search: 'ada' });
+  await page.goto(s.address(`&open=${contacts[0]!.id}`));
+  await expect(page.getByTestId('contact-timeline')).toContainText('order_paid');
+  await expect(page.getByTestId('contact-timeline')).toContainText('total: 41');
 });
 
 test('finds contacts, pages through them, and changes those a filter matches with the exact number', async ({ page, request }) => {

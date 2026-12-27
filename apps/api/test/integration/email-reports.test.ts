@@ -171,10 +171,10 @@ describe('email reports', () => {
       expect(behind.map(({ address }) => address)).toEqual(['ada@gmail.com', 'cleo@gmail.com']);
       const page = (await call('POST', '/export/messages', { sending: 'inline', limit: 1 })).json();
       expect((await call('POST', '/export/messages', { sending: 'inline', limit: 1, cursor: page.nextCursor })).json()).toMatchObject({ items: [{ address: 'cleo@gmail.com' }], nextCursor: null });
-      for (const path of ['/export/report', '/export/report?kind=transactional', '/export/report?kind=transactional&sending=inline&tag=x', '/export/contacts?kind=label', '/export/contacts?preset=today', '/reports/campaign/cmp_1', '/reports/transactional/inline?preset=never', '/reports/transactional/inline?from=2026-01-01', '/reports/transactional/inline?from=2026-02-30&to=2026-03-01', '/reports/transactional/inline?from=2026-02-02&to=2026-02-01', '/reports/transactional/inline?days=3', '/overview?test=true']) {
+      for (const path of ['/export/report', '/export/report?kind=transactional', '/export/report?kind=transactional&sending=inline&tag=x', '/export/contacts?kind=label', '/export/contacts?preset=today', '/reports/flow/flw_1', '/reports/transactional/inline?preset=never', '/reports/transactional/inline?from=2026-01-01', '/reports/transactional/inline?from=2026-02-30&to=2026-03-01', '/reports/transactional/inline?from=2026-02-02&to=2026-02-01', '/reports/transactional/inline?days=3', '/overview?test=true']) {
         expect((await call('GET', path)).statusCode, path).toBe(400);
       }
-      for (const path of ['/reports/transactional/tpl_none', '/reports/label/none', '/reports/confirmation/lst_none']) expect((await call('GET', path)).statusCode, path).toBe(404);
+      for (const path of ['/reports/transactional/tpl_none', '/reports/label/none', '/reports/confirmation/lst_none', '/reports/campaign/cmp_1', '/reports/issue/iss_1']) expect((await call('GET', path)).statusCode, path).toBe(404);
     });
   });
 
@@ -448,14 +448,14 @@ describe('email reports', () => {
     }
   });
 
-  it('serves the prompt that audits deliverability over HTTP too, and its tools answer (EM-157)', async () => {
+  it('serves the four prompts over HTTP too, and the tools of the audit answer (EM-157)', async () => {
     const { secret } = await createCredential(h, project, 'secret');
     const rpc = async (method: string, params: object) => {
       const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
       expect(answer.statusCode, answer.body).toBe(200);
       return answer.json().result;
     };
-    expect((await rpc('prompts/list', {})).prompts).toMatchObject([{ name: 'audit_email_deliverability', arguments: [{ name: 'emailDatabaseId', required: false }] }]);
+    expect((await rpc('prompts/list', {})).prompts).toMatchObject([{ name: 'draft_newsletter_issue' }, { name: 'review_newsletter_performance' }, { name: 'plan_email_campaign' }, { name: 'audit_email_deliverability', arguments: [{ name: 'emailDatabaseId', required: false }] }]);
     expect((await rpc('prompts/get', { name: 'audit_email_deliverability', arguments: { emailDatabaseId: id } })).messages[0].content.text).toContain(id);
     for (const name of ['get_email_overview', 'get_email_report', 'get_email_deliverability']) expect((await rpc('tools/call', { name, arguments: { emailDatabaseId: id } })).isError, name).toBeFalsy();
     const refused = await rpc('tools/call', { name: 'update_email_limits', arguments: { emailDatabaseId: id, bouncePercent: 3 } });

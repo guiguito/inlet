@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import type { InletClient } from './client.js';
+import { InletError, type InletClient } from './client.js';
 import { emailDatabaseId, guard, json } from './email-tools.js';
 
 /**
@@ -117,10 +117,12 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
     'send_email_test',
     {
       title: 'Send a test message',
-      description: 'To members of the project only, at the address they sign in with (list_members gives them): up to five, 50 a day in all. The subject begins with [Test], the links work and change nothing, and no report counts it. Pass a template, whose draft is sent unless you name a version, or content with its kind.',
+      description: 'To members of the project only, at the address they sign in with (list_members gives them): up to five, 50 a day in all. The subject begins with [Test], the links work and change nothing, and no report counts it. Pass `sending`, an issue or a campaign as it is written; or a template, whose draft is sent unless you name a version; or content with its kind.',
       inputSchema: {
         emailDatabaseId,
         to: z.array(z.string()).min(1).max(5),
+        sending: z.string().optional().describe('The ID of an issue or a campaign, in place of the rest.'),
+        variant: z.enum(['a', 'b']).optional().describe('With `sending`: of a test of two versions. Left out: a.'),
         template: z.string().optional().describe('The key or the ID.'),
         version: z.int().min(1).optional(),
         content: content.optional(),
@@ -132,7 +134,13 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
       },
       annotations: sends,
     },
-    async ({ emailDatabaseId: id, ...body }) => guard(async () => json(await client.request('POST', at(id, '/tests'), body))),
+    async ({ emailDatabaseId: id, sending, variant, to, language, contactId, ...body }) =>
+      guard(async () => {
+        const written = Object.values(body).some((value) => value !== undefined);
+        if (sending === undefined ? variant !== undefined : written) throw new InletError(400, 'validation_failed', 'Pass `sending` with `to`, `language`, `variant` and `contactId` alone, or a template or content without `sending` and `variant`.');
+        if (sending !== undefined) return json(await client.request('POST', at(id, `/sendings/${sending}/test`), { to, language, variant, contactId }));
+        return json(await client.request('POST', at(id, '/tests'), { to, language, contactId, ...body }));
+      }),
   );
 
   // --- Connections ----------------------------------------------------------------

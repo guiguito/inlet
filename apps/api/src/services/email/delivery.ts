@@ -3,8 +3,9 @@ import { newId, sanitizeText } from '@inlet/shared';
 import { RENDERER_VERSION } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailContacts, emailDatabases, emailSendBatches, emailStreamAssignments, type EmailBatchRequest, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailConnections, emailContacts, emailDatabases, emailSendBatches, emailSendings, emailStreamAssignments, type EmailBatchRequest, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { SecretUnreadableError } from '../../lib/secrets.js';
+import { capOf, overCap, quietEnds } from './cap.js';
 import { countFailures, endPauses, FAILURES_TO_PAUSE, gateOf, pauseByProvider, pauseDomain, pausedDomains, provedByMessage, resumeDomain, connectionWorks, tryDomain, type Gate } from './connection-state.js';
 import { lockEmailDatabase } from './databases.js';
 import { today as localToday } from './days.js';
@@ -17,7 +18,8 @@ import type { Capabilities, OutgoingMessage, Outcome, ProviderClient, SendResult
 import { bulkObstacles, callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from './provider-clients.js';
 import { withoutLinkTokens } from './public-tokens.js';
 import { emailPublicUrl } from './public-url.js';
-import { addsOutcome, afterOutcome, anyDue, backToQueue, bound, cancelation, claimMessages, lockMessages, recordMessageEvents, stillClaimed, writeMessages, type ClaimFilter, type MessageChange, type MessageEvent, type MessageFacts } from './states.js';
+import { heldSendings, maySend } from './sending-states.js';
+import { addsOutcome, afterOutcome, anyDue, backToQueue, bound, cancelation, claimMessages, holdRecipients, LASTING, lockMessages, recordMessageEvents, stillClaimed, writeMessages, type ClaimFilter, type MessageChange, type MessageEvent, type MessageFacts } from './states.js';
 import { renewConfirmations } from './subscriptions-confirmation.js';
 import { refusalsFor } from './suppressions.js';
 import { countTowardWarmup, uncountFromWarmup, warmupFull, warmupRoom } from './warmup-gate.js';
@@ -53,11 +55,11 @@ const callsAtOnce = (record: Capabilities, failures: number): number => {
 /** How long what a lane read of its connection is used again. A pause takes effect within it (EM-229 asks for five seconds). */
 const VIEW_MS = 500;
 /**
- * A look for marketing and service messages that found them all held back, by a pause or a warm-up, comes again after this many
+ * A look for marketing and service messages that found them all held back, by a pause of their domain or their sending or a warm-up, comes again after this many
  * times what it took, so that it uses a twentieth of PostgreSQL at most however many wait; or at once, when what holds them changed.
  *
  * ponytail: the first message of another domain waits that long too, at most `HELD_MOST_MS`, while the others are held. An
- * index by domain would find it, for one more entry with each message.
+ * index by domain would find it, for one more entry with each message. A wave that is released is looked for at once (`releasedMore`).
  */
 const HELD_TIMES = 20;
 const HELD_MOST_MS = 30_000;
@@ -76,13 +78,15 @@ export type LaneView = {
   unproven: string[];
   /** Domains whose warm-up plan has nothing left for today (EM-266). */
   warming: string[];
+  /** Issues and campaigns that are paused, held or being stopped (EM-229). */
+  heldSendings: string[];
 };
 
 export async function readLane(db: Db, connectionId: string): Promise<LaneView | null> {
   const [found] = await db.select({ database: emailDatabases, connection: emailConnections }).from(emailConnections).innerJoin(emailDatabases, eq(emailDatabases.id, emailConnections.emailDatabaseId)).where(eq(emailConnections.id, connectionId));
   if (!found) return null;
   const streams = await db.select({ stream: emailStreamAssignments.stream }).from(emailStreamAssignments).where(eq(emailStreamAssignments.connectionId, connectionId));
-  return { ...found, record: capabilitiesOf(found.connection), gate: gateOf(found.connection), streams: new Set(streams.map(({ stream }) => stream)), ...(await pausedDomains(db, connectionId)), warming: await warmupFull(db, connectionId, found.database.timezone) };
+  return { ...found, record: capabilitiesOf(found.connection), gate: gateOf(found.connection), streams: new Set(streams.map(({ stream }) => stream)), ...(await pausedDomains(db, connectionId)), warming: await warmupFull(db, connectionId, found.database.timezone), heldSendings: await heldSendings(db, found.database.id) };
 }
 
 type Lane = 'transactional' | 'bulk';
@@ -92,14 +96,14 @@ const PRIORITIES = { transactional: [[0, 'transactional'], [1, 'transactional']]
 const filtersOf = (view: LaneView, lane: Lane): ClaimFilter[] =>
   PRIORITIES[lane]
     // EM-215: where the provider tracks by domain, a marketing or service message waits until its own has been read.
-    .map(([priority, stream]) => ({ databaseId: view.database.id, connectionId: view.connection.id, priority, assigned: view.streams.has(stream), pausedDomains: lane === 'bulk' ? [...view.paused, ...view.bulkPaused, ...view.warming] : view.paused, onlyDomains: lane === 'bulk' ? view.record.tracking.offFor : undefined }))
+    .map(([priority, stream]) => ({ databaseId: view.database.id, connectionId: view.connection.id, priority, assigned: view.streams.has(stream), pausedDomains: lane === 'bulk' ? [...view.paused, ...view.bulkPaused, ...view.warming] : view.paused, onlyDomains: lane === 'bulk' ? view.record.tracking.offFor : undefined, heldSendings: lane === 'bulk' ? view.heldSendings : [] }))
     // Only transactional rows are ever bound to a connection their stream does not use.
     .filter((filter) => lane === 'transactional' || filter.assigned);
 
 /** What holds back messages of the bulk lane, or null when nothing does. */
 function heldBy(view: LaneView): string | null {
   const filters = filtersOf(view, 'bulk');
-  return filters.some(({ pausedDomains: held, onlyDomains }) => held.length > 0 || onlyDomains) ? JSON.stringify(filters) : null;
+  return filters.some(({ pausedDomains: held, onlyDomains, heldSendings: passedOver }) => held.length > 0 || passedOver.length > 0 || onlyDomains) ? JSON.stringify(filters) : null;
 }
 
 /** The start of the next day in UTC, when a daily quota renews. */
@@ -112,6 +116,9 @@ export function quotaLeft(connection: Pick<EmailConnectionRow, 'usageDay' | 'usa
   const used = record.daily.window === 'rolling' || connection.usageDay === today() ? connection.usageCount : 0;
   return Math.max(0, Math.floor(record.daily.messages * (bulk ? 1 - RESERVED : 1)) - used);
 }
+
+/** How many messages to many it takes a day. */
+export const bulkADay = (messages: number): number => Math.max(1, Math.floor(messages * (1 - RESERVED)));
 
 /** When a quota that is used up may be used again. */
 export const quotaRenewal = (connection: Pick<EmailConnectionRow, 'nextCheckAt'>, record: Capabilities): Date =>
@@ -185,6 +192,8 @@ export class Delivery {
   private readonly idle = new Map<string, () => void>();
   /** Bulk lanes whose last look found every message held back: by what, and until when that is believed. */
   private readonly held = new Map<string, { by: string; until: number }>();
+  /** Waves released since the start: a look that began before the last one does not say what is held. */
+  private releases = 0;
   private fileBytes = 0;
   private timer: NodeJS.Timeout | null = null;
   private looking: Promise<void> | null = null;
@@ -218,6 +227,13 @@ export class Delivery {
           this.nudge();
         }
       });
+  }
+
+  /** A wave was released, or a sending goes on: what the last look found says nothing any more. */
+  released(): void {
+    this.releases += 1;
+    this.held.clear();
+    this.nudge();
   }
 
   /** An orderly stop (EM-224): calls under way are answered and written, and what was only claimed goes back. */
@@ -346,11 +362,12 @@ export class Delivery {
         }
 
         const asked = performance.now();
+        const { releases } = this;
         const claim = await this.claim(view, lane, wanted);
         if (claim.rows.length === 0) {
           if (underWay.size === 0) {
             const by = bulk ? heldBy(view) : null;
-            if (by !== null) this.held.set(connectionId, { by, until: performance.now() + Math.min(HELD_MOST_MS, (performance.now() - asked) * HELD_TIMES) });
+            if (by !== null && releases === this.releases) this.held.set(connectionId, { by, until: performance.now() + Math.min(HELD_MOST_MS, (performance.now() - asked) * HELD_TIMES) });
             return;
           }
           // Not the answer alone: a slow one would hold back a receipt that is asked for meanwhile.
@@ -472,7 +489,10 @@ export class Delivery {
     const bulk = claim.rows[0]!.stream !== 'transactional';
     const now = new Date();
     await lockEmailDatabase(tx, database.id);
-    // Its row first, which a pause writes: whichever comes second sees the other (EM-229).
+    // EM-620: the people first, held until this is written, so that two sendings do not both pass.
+    const over = bulk ? await overCap(tx, database, claim.rows) : new Set<string>();
+    // Their rows first, which a pause writes: whichever comes second sees the other (EM-229).
+    const sendings = await sendingsOf(tx, claim.rows);
     const [current] = await tx.select().from(emailConnections).where(eq(emailConnections.id, connection.id)).for('no key update');
     await renewConfirmations(tx, database, claim.rows, now);
     const held = (await lockMessages(tx, claim.rows.map((row) => row.id))).filter((message) => stillClaimed(message, claim.leaseUntil));
@@ -505,12 +525,36 @@ export class Delivery {
       refused.add(id);
     };
     const mine = () => prepared.filter(({ row }) => facts.has(row.id) && !refused.has(row.id));
+    // EM-228: paused or held since the claim, it stays in the queue; stopped or gone, it never leaves.
+    for (const { row } of prepared.filter(({ row }) => facts.has(row.id) && !refused.has(row.id) && OF_SENDINGS.has(row.sendingKind))) {
+      const sending = sendings.get(row.sendingId ?? '');
+      if (sending && maySend(sending)) continue;
+      if (sending?.state === 'paused' || sending?.state === 'held') giveBack(row.id);
+      else {
+        changes.push({ before: facts.get(row.id)!, patch: { state: 'canceled', stateReason: 'sending_stopped', leaseExpiresAt: null } });
+        refused.add(row.id);
+      }
+      this.touch(connection.id);
+    }
     // The contact moved while its message was rendered for the old address (EM-023).
     for (const { row } of mine()) if (facts.get(row.id)!.addressNormalized !== row.addressNormalized) giveBack(row.id);
     // EM-251: they withdrew their agreement meanwhile. It is written again, to be counted in total.
     const tracked = mine().filter(({ outgoing: { request } }) => request.clicks === 'individual' || request.opens === 'individual');
     const granted = await grantedOf(tx, database, tracked.map(({ row }) => row));
     for (const { row } of tracked) if (!granted.has(row.contactId!)) giveBack(row.id);
+    if (bulk) {
+      const asked = new Set<string>();
+      for (const { row } of mine()) {
+        if (over.has(row.id) && sendings.get(row.sendingId ?? '')?.capExempt !== true) {
+          changes.push({ before: facts.get(row.id)!, patch: { state: 'skipped', stateReason: 'frequency_cap', leaseExpiresAt: null } });
+          refused.add(row.id);
+        } else if (!row.countsTowardCap || capOf(database) === null) continue;
+        else if (asked.has(row.contactId!)) giveBack(row.id); // Another one for the same person goes first, and counts for this one if it leaves.
+        else asked.add(row.contactId!);
+      }
+      // EM-621: by the clock of this moment, for the night may have begun since the claim.
+      for (const [id, until] of await quietEnds(tx, database, mine().map(({ row }) => row), new Date())) giveBack(id, until, 'quiet_hours');
+    }
     // EM-211: the pause of a domain has ended without anybody saying that it works, so one message finds out.
     for (const domain of view.toProve) {
       const own = mine().filter(({ row }) => row.senderDomain === domain);
@@ -636,6 +680,25 @@ export class Delivery {
   }
 }
 
+/** What has a sending. A flow has a state of its own (Release 12). */
+const OF_SENDINGS: ReadonlySet<string> = new Set(LASTING);
+
+/** Of these messages, the issues and campaigns by their ID, held until the attempt is recorded, in their order and before the connection. */
+async function sendingsOf(tx: Db, rows: readonly Pick<EmailMessageRow, 'sendingId' | 'sendingKind'>[]): Promise<Map<string, Pick<typeof emailSendings.$inferSelect, 'state' | 'heldReason'> & { capExempt: boolean }>> {
+  const ids = [...new Set(rows.flatMap(({ sendingId, sendingKind }) => (sendingId !== null && OF_SENDINGS.has(sendingKind) ? [sendingId] : [])))];
+  if (ids.length === 0) return new Map();
+  const found = await tx.select({ id: emailSendings.id, state: emailSendings.state, heldReason: emailSendings.heldReason, capExempt: sql<boolean>`coalesce((${emailSendings.version} ->> 'capExempt')::boolean, false)` }).from(emailSendings).where(inArray(emailSendings.id, ids)).orderBy(emailSendings.id).for('share');
+  return new Map(found.map(({ id, ...sending }) => [id, sending]));
+}
+
+/** EM-224: whether a batch with these messages may go again under its key: not while a sending of theirs is paused or held, and never once one is stopped or gone. */
+export async function mayRepeat(tx: Db, members: readonly Pick<EmailMessageRow, 'sendingId' | 'sendingKind'>[]): Promise<'yes' | 'later' | 'never'> {
+  const sendings = await sendingsOf(tx, members);
+  const own = members.filter(({ sendingKind }) => OF_SENDINGS.has(sendingKind)).map(({ sendingId }) => sendings.get(sendingId ?? ''));
+  if (own.some((sending) => !sending || sending.state === 'stopped')) return 'never';
+  return own.every((sending) => maySend(sending!)) ? 'yes' : 'later';
+}
+
 /** EM-251: of these messages, the contacts who agreed to be tracked one by one, where the email database does so at all. */
 async function grantedOf(db: Db, database: EmailDatabaseRow, rows: readonly Pick<EmailMessageRow, 'contactId' | 'stream'>[]): Promise<Set<string>> {
   if (database.trackClicks !== 'individual' && database.trackOpens !== 'individual') return new Set();
@@ -692,9 +755,11 @@ export async function settle(ctx: AppContext, view: LaneView, answers: readonly 
   const written = await ctx.db
     .transaction(async (tx) => {
       await lockEmailDatabase(tx, database.id);
+      const answered = answers.flatMap(({ batch }) => batch.messages.map(({ reference }) => reference));
+      await holdRecipients(tx, answered);
       await settleConnection(tx, view, answers, pacer);
 
-      const held = new Map((await lockMessages(tx, answers.flatMap(({ batch }) => batch.messages.map(({ reference }) => reference)))).map((message) => [message.id, message]));
+      const held = new Map((await lockMessages(tx, answered)).map((message) => [message.id, message]));
       const changes: MessageChange[] = [];
       const events: MessageEvent[] = [];
       for (const { batch, result } of answers) {
@@ -814,3 +879,5 @@ export function startDelivery(ctx: AppContext): () => Promise<void> {
 
 /** After the commit that queued a message, or that lets some leave: it does not wait for the next second. */
 export const nudgeDelivery = (ctx: AppContext): void => deliveries.get(ctx)?.nudge();
+/** After the commit that released a wave, or let a sending go on. */
+export const releasedMore = (ctx: AppContext): void => deliveries.get(ctx)?.released();

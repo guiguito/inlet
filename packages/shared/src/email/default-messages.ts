@@ -24,6 +24,15 @@ export function confirmationEdition(language: string): Extract<Edition, { format
 export const confirmationContent = (): Record<WordsLanguage, Edition> =>
   Object.fromEntries(WORDS_LANGUAGES.map((language) => [language, confirmationEdition(language)])) as Record<WordsLanguage, Edition>;
 
+/** What a list's welcome message begins as (EM-465). Of the kind `marketing`. */
+export function welcomeEdition(language: string): Extract<Edition, { format: 'blocks' }> {
+  const { subject, body } = wordsFor(language).words.welcomeMessage;
+  return { format: 'blocks', subject: fillWords(subject, { list: LIST }), preheader: '', blocks: [{ type: 'text', text: fillWords(body, { list: `**${LIST}**` }) }] };
+}
+
+export const welcomeContent = (): Record<WordsLanguage, Edition> =>
+  Object.fromEntries(WORDS_LANGUAGES.map((language) => [language, welcomeEdition(language)])) as Record<WordsLanguage, Edition>;
+
 /**
  * What a person already subscribed receives when their address is given again (EM-462). Of the kind
  * `service`: it links to the preference centre, and its footer does too.

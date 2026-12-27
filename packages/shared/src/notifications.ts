@@ -31,7 +31,18 @@ export type SlackContentLevel = (typeof SLACK_CONTENT_LEVELS)[number];
  * What an email database announces (Email EM-121, EM-123), each of which can be switched off. So can what a support
  * database announces, below. The other types announce one thing each, and are switched off as a whole.
  */
-export const EMAIL_NOTIFICATION_KINDS = ['email_connection_problem', 'email_domain_problem', 'email_transactional_guard', 'email_key_ceiling', 'email_webhook_disabled'] as const;
+export const EMAIL_NOTIFICATION_KINDS = [
+  'email_connection_problem',
+  'email_domain_problem',
+  'email_transactional_guard',
+  'email_key_ceiling',
+  'email_webhook_disabled',
+  'email_sending_finished',
+  'email_sending_paused',
+  'email_sending_held',
+  'email_sending_failed',
+  'email_automatic_held',
+] as const;
 export type EmailNotificationKind = (typeof EMAIL_NOTIFICATION_KINDS)[number];
 
 /** Customer Support SU-130, SU-132. The others are added with what they announce. */

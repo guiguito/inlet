@@ -268,7 +268,10 @@ test('however much was written since, all of it is there before one can send', a
   await send(page).click();
   await expect(box(page).getByRole('alert')).toContainText('230 entries were written');
   await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(231);
-  await expect(timeline(page).getByText('Entry 1', { exact: true })).toBeInViewport();
+  // From the first that was not read. On a slow machine the first three are on screen, and so read, for a moment before the rest is there: it goes on from the fourth then.
+  const firstInView = () =>
+    timeline(page).evaluate((region) => [...region.querySelectorAll('[data-kind="message"]')].findIndex((row) => row.getBoundingClientRect().bottom > region.getBoundingClientRect().top + 24));
+  await expect.poll(firstInView).toBeLessThanOrEqual(4);
   // Not read to the end yet: it is refused again.
   await send(page).click();
   await expect(box(page).getByRole('alert')).toBeVisible();

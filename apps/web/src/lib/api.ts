@@ -414,7 +414,7 @@ function databaseBase(databaseId: string): string {
 // --- Email (Release 10) ------------------------------------------------------------
 
 export type EmailKeyLimits = { addressesPerDay: number; criticalAddressesPerDay: number; automaticPerHour: number; automaticPerDay: number };
-export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number };
+export type EmailRetention = { messageMonths: number; contentDays: number; eventDays: number; customEventMonths: number };
 export type EmailTrackingMode = 'off' | 'total' | 'individual';
 
 export type EmailDatabase = {
@@ -450,6 +450,7 @@ export type EmailDatabasePatch = {
 export type EmailDeletionImpact = {
   contacts: number;
   subscribedContacts: number;
+  newsletters: number;
   messages: number;
   sendingsInProgress: number;
   unsubscribeLinksUntil: string | null;

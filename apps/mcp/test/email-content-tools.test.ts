@@ -112,6 +112,9 @@ describe('the email content tools', () => {
     expect(calls).toHaveLength(4);
     await call('save_email_template', { name: 'Paid', fromMessageId: 'msg_1' });
     expect(calls.at(-1)!.body).toEqual({ name: 'Paid', fromMessageId: 'msg_1' });
+    expect((await call('save_email_template', { templateId: 'receipt', revision: 1, fromSendingId: 'cmp_1' })).isError).toBe(true);
+    await call('save_email_template', { name: 'Autumn', fromSendingId: 'cmp_1' });
+    expect(calls.at(-1)!.body).toEqual({ name: 'Autumn', fromSendingId: 'cmp_1' });
   });
 
   it('destroys only what is named exactly, and says what would be lost (FD-022, EM-424, EM-432)', async () => {

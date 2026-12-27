@@ -16,6 +16,10 @@ export type Part =
   /** A condition: the first branch whose test holds, else `else`. */
   | { if: Array<[Test, Part[]]>; else: Part[] };
 
+/** What Inlet's footer begins with in a compiled layout, and each of its lines: how `renderForWeb` finds them. */
+export const FOOTER_START = '<td class="i-mu"';
+export const FOOTER_LINE = '<p style="margin:0 0 8px">';
+
 /** Text of HTML and quoted attributes; plain text and headers; a component, a mailbox and a number in an address. */
 export type Escape = 'html' | 'text' | 'url' | 'mailto' | 'tel';
 

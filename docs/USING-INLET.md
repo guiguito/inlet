@@ -1221,7 +1221,7 @@ by the rewritten rules from the next fetch.
 An email database holds the people your product writes to and what each agreed to receive. Create one from
 the project page with **New email database**. While it is empty it opens on **People**, where you bring your contacts in; afterwards on
 **Messages**. It works at once on a test connection that delivers nothing; **Delivery** takes you from there to
-[your first real message](#sending-real-mail). Newsletters, campaigns and automatic series come with later releases. [EMAIL.md](EMAIL.md) is the same
+[your first real message](#sending-real-mail). Your backend sends receipts and alerts through it, and you send [newsletters](#publishing-a-newsletter) and [campaigns](#sending-a-campaign). Automatic series come with a later release. [EMAIL.md](EMAIL.md) is the same
 for whoever writes the code.
 
 Five words are enough to begin:
@@ -1293,6 +1293,42 @@ What it said opens on a press, because it is somebody's mail: its pictures load 
 **Send again** makes a new message; when nobody knows whether the first arrived, you are told that the person may receive it twice.
 **Save as a template** makes a draft of a message whose text your code wrote itself, with its values as expected values and none of what this person was sent. Look for a name written in the text
 itself: it is copied, and stays when the message is deleted. A message sent with a template has **Open its template** instead.
+
+### Publishing a newsletter
+
+**Messages → Newsletters → New newsletter.** A name, and the address of its pages; the timezone decides what "Thursday at 9:00" means. Creating one creates its list.
+
+1. **Settings** has its sender, its look, its languages and the words of its pages, beside what readers will see. A language you do not translate is said in Inlet's words. **Save** when it is right.
+2. **Share** has the address of the subscribe page, and two pieces of code for your own site: a frame that sizes itself, and a plain form. Whoever subscribes is asked to confirm, unless you turned that off on the list.
+3. **Write an issue.** The editor is the one of templates. Look at it as a message and **On the web**, read the checks, and **Send a test** to yourself.
+4. **Send** or **Schedule**. The button says to how many people: "Schedule for 812 people". If that number changes before you press, nothing leaves and you read the new one.
+5. The issue has its page, and is in the archive and the feed, as soon as the first message has left. The page of the newsletter says what each issue did, and what its pages brought.
+
+| To | Do this |
+| --- | --- |
+| Move a scheduled issue | **Change the time**, or **Back to draft** |
+| Change what a scheduled issue says | Type: it is saved beside. Nothing of it leaves until you press **Update the scheduled version** |
+| Publish without sending | **Publish it on the web**. You may still send it later |
+| Correct an issue that was sent | **Correct its page**. The messages stay as they were, and the page says when it was corrected |
+| Keep an issue out of the archive | Switch **Public** off, on its page. It works before and after it is sent. Whoever received it can still open it from their message |
+| Greet whoever joins | **Write the welcome message** in the settings, publish it, then switch **Welcome whoever joins** on. Each person receives it once |
+| See what leaves on the same day | **Calendar**. It compares lists: two lists may hold the same person |
+
+The figures of the pages count visits and not visitors: Inlet does not know who reads.
+
+### Sending a campaign
+
+**Messages → Campaigns → New campaign.** Say who it is for: a list, narrowed by a segment or tags, without the people you choose to leave out. The number follows as you choose, with who is left out and why. Then write it, and **Send** or **Schedule**.
+
+- **In waves** sends to a few first, such as 5%, then 15%, 30% and everyone left, four hours apart. A wave leaves by itself only while nothing is wrong. Even at once, more than 2,000 people begin with a first tenth.
+- **The guard** pauses a campaign when too many messages bounce or are reported as spam, and the page says where they came from. If it was an old import, press **Go on in a copy without them**.
+- **Test two versions** sends each to a part of the people; the others receive the better one, which you choose or a rule does. With few people the answer is often "Not enough people to tell", and version A leaves.
+- **Set a goal** counts who did something afterwards, such as opening the feature you wrote about. **Hold some people out** sends them nothing, so that you can compare: without it you know who did it after your message, not because of it.
+- **Pause**, **Hold the next wave** and **Stop** are on its page. Stopping is for good. Afterwards **Follow it up** writes to those it did not reach, and never twice to the same person without asking you.
+
+**On hold** means that it waits for you, and the page says why: more people than you confirmed, a check that failed, no news from the provider. Read it, put it right, and confirm.
+
+A **service** campaign tells people something about their use of the product, such as an incident or a change of terms, whatever their lists. Only an Admin sends one, and confirms that it promotes nothing.
 
 ### Bringing your contacts in
 
@@ -1413,6 +1449,28 @@ how many days, and see every day's volume before you start. Marketing and servic
 plan shows how many more may be sent today, and you can pause it, begin the next day at once, or end it. A plan does not go back a day. Ending it, or making it only
 warn, lets everything that waits leave: the question says how many.
 
+### How often, and at night
+
+The same page has two limits for marketing messages. **Limit how often one person is written to** skips whoever has received so many in so many days: a campaign says how many
+it will skip before you send it. **Let people sleep** keeps a message that would arrive at night for the morning of whoever it is for. Both are off until an Admin turns them on.
+
+### What waits for a person
+
+An API key may put people on a list, and the list may welcome them. When keys cause more of these messages than their limits, the messages wait, and Slack, the Overview and the
+page of the list say so. **Settings → Keys and agents → What waits for a person** shows who they are for: a Creator sends them or drops them, all or chosen, and the button has the number of
+people. Whoever left meanwhile receives nothing. Turning **Let keys and agents send to many people** off also holds the issues and campaigns that a key was sending, and the question names them. Turning it on
+again lets none of that go: read each, then decide.
+
+### Clicks and purchases in one funnel
+
+**Settings → General → Linked analytics database** copies what happens to messages, from then on, to an analytics database of the same project. The link needs an Admin of both. Changing it deletes the copied clicks, and names the
+issues and campaigns whose goal would end.
+
+### What each mailbox provider did, week by week
+
+**Delivery → Health → By recipient domain** draws how many messages each large provider took, delivered, refused or reported in the last 90 days. A line that jumps under **Refused for good** says who changed their mind, and when. It
+needs the event store that analytics uses, and says so without it.
+
 ### Telling your own programs
 
 **Settings → Webhooks** sends a signed request to a program of yours when somebody subscribes or leaves, or a message bounces. Whoever runs
@@ -1430,7 +1488,7 @@ has the events and a function that checks the signature.
 ### After a restore from a backup
 
 A yellow panel over every page says that nothing is sent. Waiting loses nothing, so take the time to read it. It gives the last activity in the backup: people who
-unsubscribed after it are not known here. If you have them elsewhere, import them under **Suppressions** first, and erase again whoever was erased since. Then an Admin presses **Release it** and types the label shown. What waited in the backup may have left
+unsubscribed after it are not known here. If you have them elsewhere, import them under **Suppressions** first, and erase again whoever was erased since. Then an Admin presses **Release it** and types the label shown. The panel also names the issues and campaigns that the backup brought back. Releasing sends none of them: open each and say whether it had left. What waited in the backup may have left
 already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says how the operator starts a restored server.
 
 ### Who may do what
@@ -1440,7 +1498,8 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 | Read, search and export | Yes | Yes | Yes |
 | Add, edit, import, subscribe; write lists and segments; suppress | | Yes | Yes |
 | Write and publish templates, brands and confirmation messages; add pictures; send a message, cancel one, send one again | | Yes | Yes |
-| Delete contacts, lift a suppression | | | Yes |
+| Write, send, schedule, pause and stop issues and campaigns; create a newsletter and change it | | Yes | Yes |
+| Delete contacts, lift a suppression; delete a newsletter, or the report of what was sent; send a service campaign; set the cap and the quiet hours, and exempt a campaign | | | Yes |
 | See the health, the domains and their records, the activity; inspect a domain | Yes | Yes | Yes |
 | Add domains and senders, plan a warm-up, check or pause a connection, send a diagnostic message | | Yes | Yes |
 | Connect a provider, replace a credential, resume a connection, choose the streams, webhooks, tracking, retention | | | Yes |
@@ -1623,7 +1682,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 228 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
+It authenticates with a secret server key and exposes 263 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

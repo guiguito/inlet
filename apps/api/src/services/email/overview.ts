@@ -6,12 +6,14 @@ import { listAssignments } from './connections.js';
 import { isHeld } from './hold.js';
 import { readLists } from './lists.js';
 import { isSimulated } from './provider-clients.js';
+import { sendingAttention } from '../email-slack-message.js';
 import { ratesOf, sumCounters, trackedIn, trackedOf, within } from './reports.js';
 import { readIncidents, readReputation } from './reputation.js';
+import { readSendings } from './sending-reports.js';
 
-/** The Overview (EM-104). Release 11 adds the sendings in progress, scheduled and last. The test connection is in none of it (EM-202). */
+/** The Overview (EM-104). The test connection is in none of it (EM-202). */
 
-export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'webhook'; subjectId: string; name: string | null; message: string; since: Date | null };
+export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending'; subjectId: string; name: string | null; message: string; since: Date | null };
 
 /** What a person should look at: connections and domains as they stand, and the conditions that are open beside them. */
 async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promise<Attention[]> {
@@ -40,7 +42,9 @@ async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promi
         case 'events_missing': return say(kind, text(figures.connection), `${Number(figures.messages).toLocaleString('en-US')} messages left and nothing came back about them. Check that its events reach Inlet.`);
         case 'guard': return say(kind, null, `Over seven days, ${Number(figures.count).toLocaleString('en-US')} of ${Number(figures.messages).toLocaleString('en-US')} transactional messages ${figures.measure === 'bounces' ? 'bounced for good' : 'were reported as spam'}, above the limit of ${String(figures.limitPercent)}%. Nothing was stopped.`);
         case 'key_ceiling': return say(kind, null, `An API key reached ${Number(figures.reached).toLocaleString('en-US')} of the ${Number(figures.ceiling).toLocaleString('en-US')} different people it may write to in a day.`);
+        case 'automatic_held': return say(kind, null, 'Automatic messages that API keys caused wait for somebody to send them or drop them.');
         case 'webhook': return say(kind, text(figures.webhook), 'It failed for three days and is sent nothing more. Correct it, then resume it.');
+        case 'sending_paused': case 'sending_held': return say('sending', text(figures.sending), sendingAttention(kind, figures));
         // The others are told of the domains above. Here, one that works and whose mail a few receivers refused, and the host of the links (EM-246), which is no sending domain.
         case 'domain': return figures.about === 'authentication' || figures.about === 'link_domain' ? [{ about: figures.about === 'link_domain' ? 'link_domain' : 'domain', subjectId: id, name: text(figures.domain), message: text(figures.message) ?? '', since: openedAt }] : [];
         default: return [];
@@ -58,7 +62,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
   const before = rangeBefore(range);
   const real = (of: DayRange) => sql`${within(database.id, 'total', of)} and not c.on_test_connection`;
   const instants = instantsOf(range, database.timezone);
-  const [[now], [then], days, versions, people, lists, daily, reputation, attention, assignments, connections] = await Promise.all([
+  const [[now], [then], days, versions, people, lists, daily, reputation, attention, assignments, connections, sendings] = await Promise.all([
     sumCounters(db, real(range)),
     sumCounters(db, real(before)),
     sumCounters(db, real(range), { day: sql`c.day`, stream: sql`c.stream` }),
@@ -74,6 +78,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
     readAttention(ctx, database),
     listAssignments(db, database.id),
     db.select({ id: emailConnections.id, provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.emailDatabaseId, database.id)),
+    readSendings(db, database.id),
   ]);
   const moved = (list: string, earlier: boolean) => {
     const row = daily.rows.find((one) => one.list_id === list && one.before === earlier);
@@ -94,6 +99,7 @@ export async function readOverview(ctx: AppContext, database: EmailDatabaseRow, 
       total: people.rows[0]!.total, added: people.rows[0]!.added,
       lists: lists.map(({ id, name, counts }) => ({ id, name, subscribed: counts.subscribed, ...moved(id, false), before: moved(id, true) })),
     },
+    sendings,
     reputation: reputation.overall,
     attention,
     onTestConnection: assignments.filter(({ connectionId }) => connections.some((one) => one.id === connectionId && isSimulated(one))).map(({ stream }) => stream),

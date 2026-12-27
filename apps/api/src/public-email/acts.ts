@@ -44,11 +44,15 @@ async function databaseRow(db: Db, id: string): Promise<EmailDatabaseRow | null>
   return row ?? null;
 }
 
+/** The database a token names, whose secret it is then checked with. Not believed yet, and PostgreSQL refuses a null character. */
+export async function databaseOf(ctx: AppContext, token: string): Promise<EmailDatabaseRow | null> {
+  const id = databaseOfLinkToken(token);
+  return id && /^eml_\w{1,40}$/.test(id) ? databaseRow(ctx.db, id) : null;
+}
+
 /** What a link of a message leads to, or null when Inlet did not write it for this purpose. */
-export async function openLink(ctx: AppContext, purpose: LinkPurpose, token: string): Promise<OpenLink | null> {
-  const databaseId = databaseOfLinkToken(token);
-  // What a token names is not believed yet, and PostgreSQL refuses a null character.
-  const database = databaseId && /^eml_\w{1,40}$/.test(databaseId) ? await databaseRow(ctx.db, databaseId) : null;
+export async function openLink(ctx: AppContext, purpose: Exclude<LinkPurpose, 'web'>, token: string): Promise<OpenLink | null> {
+  const database = await databaseOf(ctx, token);
   const link = database && readLinkToken(database, purpose, token);
   if (!database || !link) return null;
   const holders = await ctx.db.select().from(emailContacts).where(heldAddress(database.id, link.addressHash));
@@ -323,7 +327,7 @@ async function heldConfirmation(tx: Db, { contact, database }: OpenConfirmation,
 }
 
 /** EM-035, EM-036: once, for the list and those the page named. What follows is the person's, whoever had asked (EM-153). */
-export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string, shown: { wording: string; language: string; pageAddress: string }): Promise<OpenConfirmation['state']> =>
+export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string, shown: { wording: string; language: string; pageAddress: string; /** Its box for individual tracking, where it had one, was ticked. */ tracking: boolean }): Promise<OpenConfirmation['state']> =>
   contactTransaction(ctx, async (tx) => {
     const now = await heldConfirmation(tx, open, secret);
     if (now?.state !== 'open') return now?.state ?? 'over';
@@ -333,9 +337,14 @@ export const confirm = (ctx: AppContext, open: OpenConfirmation, secret: string,
       database, contact, list,
       proof: {
         source: confirmation.source, actor: NOBODY, placement: confirmation.placement, wordingVersion: confirmation.wordingVersion, wording: confirmation.wording ?? shown.wording, language: confirmation.language ?? shown.language,
-        pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId,
+        pageAddress: confirmation.pageAddress ?? shown.pageAddress, requestedAt: confirmation.requestedAt, messageId: confirmation.messageId, issueId: confirmation.issueId,
       },
     });
+    // EM-463, EM-032: their own tick, beside these words, and nothing less: a refusal ends by it alone.
+    if (shown.tracking && confirmation.trackingWording !== null) {
+      const { source, placement, wordingVersion, language, pageAddress, requestedAt, messageId } = confirmation;
+      await chooseTracking(tx, contact, 'granted', { source, actor: NOBODY, placement, wordingVersion, wording: confirmation.trackingWording, language, pageAddress, requestedAt, messageId });
+    }
     return 'confirmed';
   });
 
@@ -345,9 +354,9 @@ export const askAgain = (ctx: AppContext, open: OpenConfirmation, secret: string
     const now = await heldConfirmation(tx, open, secret);
     if (now?.state !== 'expired') return;
     const { confirmation, contact, list, database } = now;
-    const { source, placement, wordingVersion, wording, language, pageAddress } = confirmation;
+    const { source, placement, wordingVersion, wording, language, pageAddress, trackingWording, issueId } = confirmation;
     // EM-051: suppressed since. The page does not tell, as past the limits.
     const { reason } = await optOutsOf(tx, database.id, contact.addressHash);
     if (reason !== null && reason !== 'unsubscribed_all') return;
-    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress } });
+    await requestConfirmation(tx, { database, contact, list, returning: true, proof: { source, actor: NOBODY, placement, wordingVersion, wording, language, pageAddress, trackingWording, issueId } });
   });

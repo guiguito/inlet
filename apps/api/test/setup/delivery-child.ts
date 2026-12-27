@@ -6,12 +6,13 @@ import { MalwareScanner } from '../../src/lib/malware.js';
 import { Storage } from '../../src/lib/storage.js';
 import { Delivery } from '../../src/services/email/delivery.js';
 import { deliveryTimings } from '../../src/services/email/delivery-timings.js';
+import { drainSendings } from '../../src/services/email/sending-runner.js';
 import { adapters } from '../../src/services/email/providers/registry.js';
 import { killAdapter, KILL_TIMINGS } from './kill-adapter.js';
 
 /**
  * The real worker in a process of its own, which kills itself at one point (Email Delivery section 6).
- * `point` is `before-commit:<n>` or `after-commit:<n>`, of the nth transaction of the queue, or `answered:<n>`,
+ * `point` is `before-commit:<n>` or `after-commit:<n>`, of the nth transaction of the runner of sendings and then of the queue, or `answered:<n>`,
  * between the nth answer and its record. At the points of the provider, the test kills it.
  */
 const { databaseUrl, point, capabilities } = JSON.parse(process.argv[2]!) as { databaseUrl: string; point: string; capabilities: object };
@@ -45,6 +46,7 @@ db.transaction = (async (work: Parameters<typeof transaction>[0], ...rest: []) =
   return result;
 }) as typeof db.transaction;
 
+await drainSendings(ctx);
 await new Delivery(ctx).drain();
 await pool.end();
 process.exit(0);

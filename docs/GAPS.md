@@ -51,9 +51,19 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | A regression may go untold | When a reply taken back in the same ten seconds restores the wait that the crash had ended |
 | An MCP tool drops an argument it does not know | At the top level, for every tool of the server, without a word. Inside an object, those of support refuse it |
 
+## Email
+
+| Gap | What it means |
+| --- | --- |
+| The words in 18 languages were not read by a fluent person | [One section for each language](plans/email-release-11-words.md) to read, for newsletters. Those of Release 10 were not read either |
+| No message was looked at in Gmail, Apple Mail, Outlook and Yahoo | EM-404 asks for it before a release that changes how messages are made |
+| A sign-up may be lost | When something writes the same contact for more than half a minute, or the server stops while one waits. Its log counts it, nobody is told, and the person has to subscribe again |
+| An event of somebody erased may come back to a linked analytics database | Only when ClickHouse hangs on a copy for longer than the erasure takes (DECISIONS 39.10). It has a user ID and no address; erasing the ID again removes it |
+| The check of a link domain does not notice that a proxy keeps `/n/` back | It asks for an address under `/e/`. The pages of newsletters then answer whatever the proxy says |
+
 ## Documents
 
-The PRDs in `docs/prd` are ahead of their Notion pages since December 25, 2026:
+The PRDs in `docs/prd` are ahead of their Notion pages since December 25, 2026. What each page of Email, and UX Analytics and Foundations for it, has to take is in [the acceptance document of Release 11](plans/email-release-11-acceptance.md#7-notion-pending). The others:
 
 - Customer Support: status, SU-004, SU-012, SU-015, SU-017, SU-072, SU-082, SU-085, SU-100 to SU-104, SU-110, SU-141, SU-142, SU-153, SU-162, SU-163, SU-165, SU-167 to SU-169, sections 5.7, 7.2, 7.4, 8.1, 8.3, 9.4, 12 and 13.
 - Crash Reports: CR-122. UX Analytics: AN-128, AN-205.

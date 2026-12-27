@@ -1,19 +1,22 @@
 import { and, desc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import {
-  GMAIL_NOTICE, GMAIL_POSTMASTER_URL, GUARD, GUARD_MEASURES, judgeGuard, ledgerEffect, REPUTATION, scoreReputation, type GuardFigures, type GuardLimits, type GuardVerdict, type LedgerEffect, type Reputation, type ReputationFigures,
+  clockOf, FREQUENCY_CAP, GMAIL_NOTICE, GMAIL_POSTMASTER_URL, GUARD, GUARD_MEASURES, judgeGuard, ledgerEffect, minutesOf, QUIET_HOURS_PROPOSED, REPUTATION, scoreReputation, type GuardFigures, type GuardLimits, type FrequencyCap, type GuardVerdict, type LedgerEffect, type QuietHours, type Reputation, type ReputationFigures,
 } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases, emailDomains, emailIncidents, type EmailDatabaseRow } from '../../db/schema.js';
+import { leastDaysInMonths } from '../../env.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { addDays } from '../analytics-query.js';
 import { recordEmailActivity } from './activity.js';
+import { capKept, capOf, nightKept, nightOf } from './cap.js';
 import type { Figure } from './counters.js';
+import { effectiveEmailRetention } from './databases.js';
 import { dayStart, today, type DayRange } from './days.js';
 import { statusOf } from './domain-inspection.js';
 import { guardBack, guardCrossed } from './notices.js';
-import { ratesOf, sumCounters, within } from './reports.js';
+import { namesOf, ratesOf, sumCounters, within } from './reports.js';
 
 /**
  * Deliverability (EM-260, EM-261, EM-270 to EM-272): the score of each sending domain and of the whole, the ledger, and the
@@ -118,9 +121,9 @@ export async function readReputation(db: Db, database: EmailDatabaseRow, now = D
 
 // --- The ledger (EM-271) --------------------------------------------------------------------
 
-export type LedgerEntry = { sendingKind: string; sendingId: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: { delivery: number | null; hardBounce: number | null; complaint: number | null; unsubscribe: number | null } };
+export type LedgerEntry = { sendingKind: string; sendingId: string | null; /** Of an issue or a campaign, unless it is deleted. */ sendingName: string | null; lastDay: string; effect: LedgerEffect; accepted: number; rates: { delivery: number | null; hardBounce: number | null; complaint: number | null; unsubscribe: number | null } };
 
-/** Newest first: by the last day anything of it was accepted. Release 11 adds the names of issues and campaigns. */
+/** Newest first: by the last day anything of it was accepted. */
 export async function readLedger(db: Db, database: EmailDatabaseRow, now = Date.now()): Promise<LedgerEntry[]> {
   const range = lastDays(database, REPUTATION.days, now);
   const real = sql`${within(database.id, 'total', range)} and not c.on_test_connection`;
@@ -129,13 +132,14 @@ export async function readLedger(db: Db, database: EmailDatabaseRow, now = Date.
     sumCounters(db, real, { sending: SENDING('c') }),
     db.execute<{ sending: string; day: string }>(sql`select ${SENDING('c')} as sending, max(c.day)::text as day from email_counters c where ${real} and c.accepted > 0 group by 1`),
   ]);
+  const names = new Map<string, string>((await Promise.all((['issue', 'campaign'] as const).map((kind) => namesOf(db, database.id, kind, [...judged].filter(([, one]) => one.kind === kind).map(([id]) => id))))).flatMap((some) => [...some]));
   const last = new Map(days.rows.map(({ sending, day }) => [sending, day]));
   return whole
     .filter((row) => row.accepted > 0)
     .map((row): LedgerEntry => {
       const one = judged.get(row.sending)!;
       const rates = ratesOf(row);
-      return { sendingKind: one.kind, sendingId: row.sending || null, lastDay: last.get(row.sending) ?? range.to, effect: ledgerEffect(one), accepted: row.accepted, rates: { delivery: rates.delivery!.value, hardBounce: rates.hardBounce!.value, complaint: rates.complaint!.value, unsubscribe: rates.unsubscribe!.value } };
+      return { sendingKind: one.kind, sendingId: row.sending || null, sendingName: names.get(row.sending) ?? null, lastDay: last.get(row.sending) ?? range.to, effect: ledgerEffect(one), accepted: row.accepted, rates: { delivery: rates.delivery!.value, hardBounce: rates.hardBounce!.value, complaint: rates.complaint!.value, unsubscribe: rates.unsubscribe!.value } };
     })
     .sort((a, b) => (a.lastDay === b.lastDay ? b.accepted - a.accepted : a.lastDay < b.lastDay ? 1 : -1));
 }
@@ -182,23 +186,67 @@ export async function watchTransactional(ctx: AppContext, stopping: () => boolea
 
 // --- Sending limits (`/limits`) --------------------------------------------------------------------
 
+const clocks = (night: Readonly<QuietHours> | null) => night && { from: clockOf(night.from), to: clockOf(night.to) };
+
 export const limitsView = (database: EmailDatabaseRow) => ({
+  frequencyCap: capOf(database),
+  quietHours: clocks(nightOf(database)),
+  proposed: { frequencyCap: FREQUENCY_CAP.proposed, quietHours: clocks(QUIET_HOURS_PROPOSED)! },
   guard: { ...guardLimitsOf(database), defaults: { bouncePercent: GUARD.bounces.defaultPercent, complaintPercent: GUARD.complaints.defaultPercent }, maximums: { bouncePercent: GUARD.bounces.maxPercent, complaintPercent: GUARD.complaints.maxPercent }, minimums: { bounces: GUARD.bounces.minimum, complaints: GUARD.complaints.minimum }, windowDays: GUARD.windowDays },
 });
 
-/** The matrix of 7.2: an Admin, and a key to make them stricter only. Release 11 adds the frequency cap and the quiet hours. */
-export async function updateLimits(ctx: AppContext, databaseId: string, principal: Principal, patch: { guard?: { [K in keyof GuardLimits]?: number | undefined } | undefined }): Promise<EmailDatabaseRow> {
+export type LimitsPatch = {
+  guard?: { [K in keyof GuardLimits]?: number | undefined } | undefined;
+  /** Null: no cap, no quiet hours. */
+  frequencyCap?: FrequencyCap | null | undefined;
+  quietHours?: { from: string; to: string } | null | undefined;
+};
+
+const looser = (what: string) => apiError('insufficient_scope', `Only a signed-in Admin can loosen ${what}. An API key can make it stricter.`);
+
+/** The matrix of 7.2: an Admin, and a key to make them stricter only (`cap.ts` says what that is). What a request repeats without changing is no change. */
+export async function updateLimits(ctx: AppContext, databaseId: string, principal: Principal, patch: LimitsPatch): Promise<EmailDatabaseRow> {
+  const byKey = principal.kind === 'credential';
   return ctx.db.transaction(async (tx) => {
     const [database] = await tx.select().from(emailDatabases).where(eq(emailDatabases.id, databaseId)).for('no key update');
     if (!database) throw apiError('email_database_not_found', 'That email database does not exist.');
-    const before = guardLimitsOf(database);
-    const after = { bouncePercent: patch.guard?.bouncePercent ?? before.bouncePercent, complaintPercent: patch.guard?.complaintPercent ?? before.complaintPercent };
-    if (after.bouncePercent === before.bouncePercent && after.complaintPercent === before.complaintPercent) return database;
-    if (principal.kind === 'credential' && (after.bouncePercent > before.bouncePercent || after.complaintPercent > before.complaintPercent)) {
-      throw apiError('insufficient_scope', 'Only a signed-in Admin can loosen the guard. An API key can make it stricter.');
+    const set: Partial<typeof emailDatabases.$inferInsert> = {};
+    const record = (kind: 'guard_limits_changed' | 'cap_changed' | 'quiet_hours_changed', before: unknown, after: unknown) => recordEmailActivity(tx, { databaseId, kind, principal, details: { before, after } });
+
+    const guard = guardLimitsOf(database);
+    const asked = { bouncePercent: patch.guard?.bouncePercent ?? guard.bouncePercent, complaintPercent: patch.guard?.complaintPercent ?? guard.complaintPercent };
+    if (asked.bouncePercent !== guard.bouncePercent || asked.complaintPercent !== guard.complaintPercent) {
+      if (byKey && (asked.bouncePercent > guard.bouncePercent || asked.complaintPercent > guard.complaintPercent)) throw looser('the guard');
+      Object.assign(set, { guardBouncePercent: asked.bouncePercent, guardComplaintPercent: asked.complaintPercent });
+      await record('guard_limits_changed', guard, asked);
     }
-    await recordEmailActivity(tx, { databaseId, kind: 'guard_limits_changed', principal, details: { before, after } });
-    const [row] = await tx.update(emailDatabases).set({ guardBouncePercent: after.bouncePercent, guardComplaintPercent: after.complaintPercent, updatedAt: new Date() }).where(eq(emailDatabases.id, databaseId)).returning();
+
+    const { frequencyCap: cap } = patch;
+    const capped = capOf(database);
+    if (cap !== undefined && (cap?.messages !== capped?.messages || cap?.days !== capped?.days)) {
+      if (byKey && !capKept(capped, cap)) throw looser('the frequency cap');
+      // EM-140: what has been deleted is not counted.
+      const kept = leastDaysInMonths(effectiveEmailRetention(database, ctx.env.limits).messageMonths);
+      if (cap !== null && cap.days > kept) {
+        const message = `Messages are kept ${kept} days at the least, and the cap counts those it can still see. Look back ${kept} days at most, or keep messages longer first.`;
+        throw apiError('setting_out_of_bounds', message, [{ path: 'frequencyCap.days', code: 'setting_out_of_bounds', message }]);
+      }
+      Object.assign(set, { capMessages: cap?.messages ?? null, capDays: cap?.days ?? null });
+      await record('cap_changed', capped, cap);
+    }
+
+    if (patch.quietHours !== undefined) {
+      const before = nightOf(database);
+      const night = patch.quietHours && { from: minutesOf(patch.quietHours.from), to: minutesOf(patch.quietHours.to) };
+      if (night?.from !== before?.from || night?.to !== before?.to) {
+        if (byKey && !nightKept(before, night)) throw looser('quiet hours');
+        Object.assign(set, { quietFrom: night?.from ?? null, quietTo: night?.to ?? null });
+        await record('quiet_hours_changed', clocks(before), clocks(night));
+      }
+    }
+
+    if (Object.keys(set).length === 0) return database;
+    const [row] = await tx.update(emailDatabases).set({ ...set, updatedAt: new Date() }).where(eq(emailDatabases.id, databaseId)).returning();
     return row!;
   });
 }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ChevronDownIcon, FileUpIcon, PlusIcon, SlidersHorizontalIcon, UsersIcon } from 'lucide-react';
+import { ChevronDownIcon, FileUpIcon, PlusIcon, Share2Icon, SlidersHorizontalIcon, UsersIcon } from 'lucide-react';
 import { emailApi, type BulkTarget, type Contact, type ContactFilter } from '@/lib/email';
+import { newslettersApi } from '@/lib/email-newsletters';
 import { formatDateTime, formatRelative, languageName, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { EmptyState } from '@/components/empty-state';
@@ -75,6 +76,17 @@ export function ContactsPanel() {
       </Link>
     </Button>
   );
+  // EM-461, hub 8.1: that of the first newsletter, or the way to make one.
+  const newsletters = useQuery({ queryKey: peopleKey(database.id, 'newsletters'), queryFn: () => newslettersApi.all(database.id), enabled: canEdit && found.data?.total === 0 });
+  const [first] = newsletters.data ?? [];
+  const share = (
+    <Button variant="outline" size="sm" asChild>
+      <Link to={to({ tab: 'messages', panel: 'newsletters', open: first?.id ?? 'new-newsletter', on: first ? 'share' : null })}>
+        <Share2Icon />
+        Share a subscribe page
+      </Link>
+    </Button>
+  );
   const dialogs = (
     <>
       {adding ? <AddContactDialog onClose={() => setAdding(false)} /> : null}
@@ -102,7 +114,7 @@ export function ContactsPanel() {
           title="No contacts yet"
           description={
             canEdit
-              ? 'A contact is one person at one address. Add one, import the CSV another tool gave you, or let your backend create them: POST /contacts in the API documentation.'
+              ? 'A contact is one person at one address. Add one, import the CSV another tool gave you, share a subscribe page, or let your backend create them: POST /contacts in the API documentation.'
               : 'A contact is one person at one address. A Creator or Admin adds them.'
           }
           action={
@@ -110,6 +122,7 @@ export function ContactsPanel() {
               <div className="flex flex-wrap justify-center gap-2">
                 {add}
                 {importLink}
+                {share}
               </div>
             ) : undefined
           }

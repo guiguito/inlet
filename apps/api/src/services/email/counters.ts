@@ -170,7 +170,8 @@ export async function moveCounters(tx: Db, changes: readonly { before: Counted |
     }
   };
 
-  const same = (a: Counted, b: Counted) => a.onTestConnection === b.onTestConnection && a.recipientDomain === b.recipientDomain && a.language === b.language;
+  // Every part of the key that a change may move: a message gets its wave when it is released, and its version when one has won.
+  const same = (a: Counted, b: Counted) => a.onTestConnection === b.onTestConnection && a.recipientDomain === b.recipientDomain && a.language === b.language && a.wave === b.wave && a.variant === b.variant;
   for (const { before, after } of changes) {
     const one = (after ?? before)!;
     if (one.sendingKind === 'test' || one.sendingKind === 'diagnostic') continue;

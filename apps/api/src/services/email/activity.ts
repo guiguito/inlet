@@ -1,7 +1,7 @@
 import { and, desc, eq, lt } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailActivity, projectCredentials, users } from '../../db/schema.js';
+import { emailActivity, emailSendings, projectCredentials, users } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 
@@ -15,8 +15,10 @@ export const EMAIL_ACTIVITY_KINDS = [
   'contacts_bulk', 'import_finished', 'import_failed', 'confirmation_published',
   'webhook_created', 'webhook_changed', 'webhook_secret_rotated', 'webhook_paused', 'webhook_resumed', 'webhook_disabled', 'webhook_deleted',
   'domain_added', 'domain_changed', 'domain_paused', 'domain_resumed', 'domain_deleted', 'link_domain_changed', 'provider_suppressions_read',
-  'guard_limits_changed', 'warmup_started', 'warmup_changed', 'warmup_ended',
+  'guard_limits_changed', 'cap_changed', 'quiet_hours_changed', 'warmup_started', 'warmup_changed', 'warmup_ended',
   'restore_released',
+  'sending_sent', 'sending_scheduled', 'sending_unscheduled', 'sending_updated', 'sending_confirmed', 'sending_paused', 'sending_resumed', 'sending_stopped', 'sending_finished', 'sending_failed', 'sending_held', 'sending_retried', 'wave_released', 'variant_chosen', 'analytics_linked', 'newsletter_deleted',
+  'welcome_published', 'welcome_switched', 'automatic_released', 'automatic_dropped',
 ] as const;
 
 export type EmailActivityKind = (typeof EMAIL_ACTIVITY_KINDS)[number];
@@ -49,14 +51,15 @@ export async function recordEmailActivity(
 /** Newest first, a page at a time. An actor whose account or key is gone keeps its ID and has no name. */
 export async function listEmailActivity(ctx: AppContext, databaseId: string, page: { before?: number | undefined; limit: number }) {
   const rows = await ctx.db
-    .select({ entry: emailActivity, userName: users.displayName, keyLabel: projectCredentials.label })
+    .select({ entry: emailActivity, userName: users.displayName, keyLabel: projectCredentials.label, sendingName: emailSendings.name })
     .from(emailActivity)
     .leftJoin(users, eq(users.id, emailActivity.actorUserId))
     .leftJoin(projectCredentials, eq(projectCredentials.id, emailActivity.actorCredentialId))
+    .leftJoin(emailSendings, eq(emailSendings.id, emailActivity.subjectId))
     .where(and(eq(emailActivity.emailDatabaseId, databaseId), page.before === undefined ? undefined : lt(emailActivity.id, page.before)))
     .orderBy(desc(emailActivity.id))
     .limit(page.limit + 1);
-  const activity = rows.slice(0, page.limit).map(({ entry, userName, keyLabel }) => ({
+  const activity = rows.slice(0, page.limit).map(({ entry, userName, keyLabel, sendingName }) => ({
     id: entry.id,
     kind: entry.kind as EmailActivityKind,
     actor: entry.actorUserId
@@ -65,6 +68,7 @@ export async function listEmailActivity(ctx: AppContext, databaseId: string, pag
         ? { kind: 'key' as const, id: entry.actorCredentialId, name: keyLabel }
         : null,
     subjectId: entry.subjectId,
+    sendingName,
     details: entry.details,
     createdAt: entry.createdAt,
   }));

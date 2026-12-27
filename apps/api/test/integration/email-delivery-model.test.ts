@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import type { AppContext } from '../../src/context.js';
-import type { Db } from '../../src/db/index.js';
 import { emailConnections, emailContacts, emailMessages, emailSendBatches } from '../../src/db/schema.js';
 import { contactTransaction } from '../../src/services/email/contacts-transaction.js';
 import { removeContact } from '../../src/services/email/contacts.js';
@@ -17,6 +15,7 @@ import { asAdmin, createProject } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { BATCHES_WITH_KEYS, FAKE_CAPABILITIES, installFakeProvider, type FakeCall } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
+import { mortal } from '../setup/interrupted.js';
 import { connectFake, countersAndTruth, databaseRow, marketingVersion, messagesOf, stageBulk } from '../setup/mail.js';
 
 /**
@@ -96,34 +95,6 @@ describe('the queue against a model', () => {
     await h.ctx.db.execute(sql`drop table if exists model_moves`);
     await h.close();
   });
-
-  /** A process that dies: at its nth transaction, before it or right after its commit, and is never heard of again. */
-  function mortal(at: number, afterCommit: boolean): AppContext {
-    let [dead, n] = [false, 0];
-    const alive = () => {
-      if (dead) throw new Error('This process is dead.');
-    };
-    const { db } = h.ctx;
-    const transaction = async (work: (tx: Db) => Promise<unknown>) => {
-      alive();
-      n += 1;
-      const last = n === at;
-      if (last && !afterCommit) dead = true;
-      alive();
-      const result = await db.transaction(async (tx) => work(tx as unknown as Db));
-      if (last) dead = true;
-      alive();
-      return result;
-    };
-    const mine = new Proxy(db, {
-      get: (target, name) => {
-        if (name === 'transaction') return transaction;
-        const value = Reflect.get(target, name) as unknown;
-        return typeof value === 'function' ? (...args: unknown[]) => (alive(), (value as (...all: unknown[]) => unknown).apply(target, args)) : value;
-      },
-    });
-    return { ...h.ctx, db: mine };
-  }
 
   async function play(seed: number): Promise<{ wrong: string[]; states: Record<string, number>; taken: number }> {
     const random = randomOf(seed);
@@ -262,7 +233,7 @@ describe('the queue against a model', () => {
     const acts: [number, () => Promise<unknown>][] = [
       [5, () => new Delivery(h.ctx).drain()],
       [2, () => Promise.all([new Delivery(h.ctx).drain(), new Delivery(h.ctx).drain()])],
-      [3, () => new Delivery(mortal(1 + below(12), chance(0.5))).drain().catch(() => undefined)],
+      [3, () => new Delivery(mortal(h.ctx, 1 + below(12), chance(0.5))).drain().catch(() => undefined)],
       [6, () => later(pick([31_000, 61_000, 3 * MINUTE, 6 * MINUTE, 16 * MINUTE, HOUR]))],
       [1, () => later(pick([5 * HOUR, 12 * HOUR, 23 * HOUR]))],
       [4, async () => {

@@ -11,7 +11,7 @@ import type { EmailDatabaseRow } from '../../db/schema.js';
  * says whose secret to check with.
  */
 
-export type LinkPurpose = 'unsubscribe' | 'preferences' | 'confirm';
+export type LinkPurpose = 'unsubscribe' | 'preferences' | 'confirm' | 'web';
 
 export type LinkSubject = {
   /** Null for an address that is no contact. */
@@ -30,12 +30,16 @@ export type LinkSubject = {
 const sign = (database: Pick<EmailDatabaseRow, 'signingSecret'>, purpose: LinkPurpose, payload: string): Buffer =>
   createHmac('sha256', database.signingSecret).update(`link:${purpose}:${payload}`).digest();
 
-export function writeLinkToken(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, purpose: LinkPurpose, subject: LinkSubject): string {
-  const payload = Buffer.from(JSON.stringify([database.id, subject.contactId, subject.addressHash, subject.listId, subject.sendingId, subject.messageId, subject.test ? 1 : 0]), 'utf8').toString('base64url');
-  return `${payload}.${sign(database, purpose, payload).toString('base64url')}`;
+export function writeLinkToken(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, purpose: Exclude<LinkPurpose, 'web'>, subject: LinkSubject): string {
+  return write(database, purpose, [database.id, subject.contactId, subject.addressHash, subject.listId, subject.sendingId, subject.messageId, subject.test ? 1 : 0]);
 }
 
 type Payload = [string, string | null, string, string | null, string | null, string | null, 0 | 1];
+
+function write(database: Pick<EmailDatabaseRow, 'signingSecret'>, purpose: LinkPurpose, fields: Payload): string {
+  const payload = Buffer.from(JSON.stringify(fields), 'utf8').toString('base64url');
+  return `${payload}.${sign(database, purpose, payload).toString('base64url')}`;
+}
 
 function parse(token: string): { payload: string; signature: string; fields: Payload } | null {
   const [payload, signature, ...rest] = token.split('.');
@@ -52,24 +56,46 @@ function parse(token: string): { payload: string; signature: string; fields: Pay
 /** The database a token names, to read its secret with. Nothing of it is believed before `readLinkToken`. */
 export const databaseOfLinkToken = (token: string): string | null => parse(token)?.fields[0] ?? null;
 
-/** What a link acts on, or null when it was not signed for this purpose by this database. */
-export function readLinkToken(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, purpose: LinkPurpose, token: string): LinkSubject | null {
+/** The fields of a token, or null when it was not signed for this purpose by this database. */
+function read(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, purpose: LinkPurpose, token: string): Payload | null {
   const parsed = parse(token);
   if (!parsed || parsed.fields[0] !== database.id) return null;
   const given = Buffer.from(parsed.signature, 'base64url');
   const expected = sign(database, purpose, parsed.payload);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  const [, contactId, addressHash, listId, sendingId, messageId, test] = parsed.fields;
+  return given.length === expected.length && timingSafeEqual(given, expected) ? parsed.fields : null;
+}
+
+/** What a link acts on. */
+export function readLinkToken(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, purpose: Exclude<LinkPurpose, 'web'>, token: string): LinkSubject | null {
+  const fields = read(database, purpose, token);
+  if (!fields) return null;
+  const [, contactId, addressHash, listId, sendingId, messageId, test] = fields;
   return { contactId, addressHash, listId, sendingId, messageId, test: test === 1 };
 }
 
-const PATHS = { unsubscribe: '/e/u/', preferences: '/e/p/', confirm: '/e/c/' } as const satisfies Record<LinkPurpose, string>;
+/**
+ * What "view in browser" shows (EM-466): an edition, the same address for everybody who received it, so that a page passed on
+ * names nobody and stays when retention has deleted the message. A message whose content is its own, a test, is named itself.
+ */
+export type WebVersion = { contentVersionId: string; variant: string | null; language: string; listId: string | null } | { messageId: string };
+
+export const writeWebToken = (database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, shown: WebVersion): string =>
+  write(database, 'web', 'messageId' in shown ? [database.id, shown.messageId, '', null, null, null, 0] : [database.id, null, shown.contentVersionId, shown.listId, shown.variant, shown.language, 0]);
+
+export function readWebToken(database: Pick<EmailDatabaseRow, 'id' | 'signingSecret'>, token: string): WebVersion | null {
+  const fields = read(database, 'web', token);
+  if (!fields) return null;
+  const [, messageId, contentVersionId, listId, variant, language] = fields;
+  return messageId !== null ? { messageId } : { contentVersionId, listId, variant, language: language! };
+}
+
+const PATHS = { unsubscribe: '/e/u/', preferences: '/e/p/', confirm: '/e/c/', web: '/e/w/' } as const satisfies Record<LinkPurpose, string>;
 
 /**
  * EM-092: words from outside without the links that act for a reader. A filter that refuses a message often
  * quotes the address it dislikes, and the log shows its words to everybody who may read it.
  */
-export const withoutLinkTokens = (words: string): string => words.replace(/\/e\/([upclo])\/[\w-]+(?:\.[\w-]+)*/g, '/e/$1/…');
+export const withoutLinkTokens = (words: string): string => words.replace(/\/e\/([upclow])\/[\w-]+(?:\.[\w-]+)*/g, '/e/$1/…');
 
 /** The path of a public page of hub 7.1; `emailPublicUrl` puts the host before it. */
 export const linkPath = (purpose: LinkPurpose, token: string): string => `${PATHS[purpose]}${token}`;

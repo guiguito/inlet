@@ -23,8 +23,8 @@ jobs:
     name: Typecheck, unit, integration and end-to-end
     runs-on: ubuntu-latest
     # One after the other, on a fast laptop, the integration suite takes 19 minutes and the end-to-end one 17. A hosted
-    # runner is slower: how much is not measured since Email came, so this leaves room.
-    timeout-minutes: 120
+    # runner is slower: 68 to 93 minutes in all before newsletters and campaigns came, so this leaves room.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 

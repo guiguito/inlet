@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useBlocker } from 'react-router';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 
@@ -18,6 +18,7 @@ export function AskBeforeLeaving({
   stay = 'Keep editing',
   onLeave,
   save,
+  leaving,
 }: {
   when: boolean;
   lost: ReactNode;
@@ -27,6 +28,8 @@ export function AskBeforeLeaving({
   onLeave?: () => void;
   /** Of an editor that saves by itself: tried first, and nobody is asked once it answers true. */
   save?: () => Promise<boolean>;
+  /** Whether the question is on screen, for a save that would go somewhere by itself: one goes where one was going. */
+  leaving?: RefObject<boolean>;
 }) {
   // The state stays with its entry of the history, so going back to it is a move like another.
   const blocker = useBlocker(({ historyAction, nextLocation }) => when && (historyAction === 'POP' || nextLocation.state?.settled !== true));
@@ -37,6 +40,11 @@ export function AskBeforeLeaving({
     return () => window.removeEventListener('beforeunload', ask);
   }, [when]);
   const blocked = blocker.state === 'blocked';
+  if (leaving) leaving.current = blocked;
+  // Saved while the question was on screen: nothing is lost any more, and one goes where one was going.
+  useEffect(() => {
+    if (blocked && !when && !save) blocker.proceed?.();
+  }, [blocked, when]);
   const [refused, setRefused] = useState(false);
   const now = useRef({ blocker, save });
   now.current = { blocker, save };

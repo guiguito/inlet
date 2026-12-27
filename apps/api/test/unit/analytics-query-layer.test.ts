@@ -120,7 +120,7 @@ describe('the filter compiler (AN-062)', () => {
     expect(noSkip.events(new SqlParams())).toBe('1');
     expect(noSkip.installations(new SqlParams())).toBe('1');
     const skip = new ReadSkip({
-      erasures: [{ installationIds: ['0192f5a0-0000-7000-8000-0000000000aa'], userId: 'u-1', at: '2026-09-20 10:00:00.000' }],
+      erasures: [{ installationIds: ['0192f5a0-0000-7000-8000-0000000000aa'], userId: 'u-1', at: '2026-09-20 10:00:00.000', credentialId: null }],
       deletedNameIds: [42],
     });
     const p = new SqlParams();

@@ -83,7 +83,10 @@ export type ContactChange = {
 };
 export type WrittenContact = { outcome: 'created' | 'updated' | 'unchanged'; contact: ContactDetail };
 
-export type TimelineEntry = { at: string; kind: 'message' | 'event' | 'subscription' | 'tracking'; details: Record<string, string | number | boolean | null> };
+type TimelineDetails = Record<string, string | number | boolean | null>;
+export type TimelineEntry =
+  | { at: string; kind: 'message' | 'event' | 'subscription' | 'tracking'; details: TimelineDetails }
+  | { at: string; kind: 'custom_event'; details: { eventId: string; name: string; params: TimelineDetails } };
 
 export type ContactLinks = {
   userId: string | null;
@@ -93,7 +96,7 @@ export type ContactLinks = {
   profiles: { analyticsDatabaseId: string; analyticsDatabaseName: string; lastSeen: string }[];
 };
 
-export type ContactMessage = { id: string; subject: string | null; sendingKind: string; stream: string; state: string; reason: string | null; test: boolean; stateAt: string; createdAt: string };
+export type ContactMessage = { id: string; subject: string | null; storeContent: boolean; contentRemovedAt: string | null; sendingName: string | null; sendingKind: string; stream: string; state: string; reason: string | null; test: boolean; stateAt: string; createdAt: string };
 
 export type EmailList = {
   id: string;
@@ -104,15 +107,19 @@ export type EmailList = {
   senderId: string | null;
   public: boolean;
   doubleOptIn: boolean;
+  /** EM-465: whoever joins receives its welcome message. */
+  welcomeOn: boolean;
   alsoSubscribeTo: string[];
+  /** EM-030: the newsletter that gives it its name, its description and its sender, and with which alone it is deleted. */
+  newsletterId: string | null;
   counts: Record<SubscriptionState, number>;
   createdAt: string;
 };
-export type EmailListChange = Partial<Pick<EmailList, 'name' | 'description' | 'translations' | 'senderId' | 'public' | 'doubleOptIn' | 'alsoSubscribeTo' | 'key'>>;
+export type EmailListChange = Partial<Pick<EmailList, 'name' | 'description' | 'translations' | 'senderId' | 'public' | 'doubleOptIn' | 'welcomeOn' | 'alsoSubscribeTo' | 'key'>>;
 
 export type EmailSender = { id: string; label: string; fromName: string; fromAddress: string; sample: boolean };
 
-export type Segment = { id: string; name: string; description: string; definition: SegmentDefinition; problems: SegmentProblem[]; createdAt: string; updatedAt: string };
+export type Segment = { id: string; name: string; description: string; definition: SegmentDefinition; problems: SegmentProblem[]; /** Those that wait for their time (EM-068). */ usedBy: { id: string; kind: 'issue' | 'campaign'; name: string }[]; createdAt: string; updatedAt: string };
 export type SegmentPreview = { total: number; contacts: Contact[]; tracking: { contacts: number; acceptTracking: number; rules: { path: string; contacts: number }[] } | null };
 
 export type Suppression = { address: string; reason: SuppressionReason; inForce: boolean; note: string | null; source: EmailSource; contactId: string | null; createdAt: string };
@@ -125,7 +132,7 @@ export type BulkAction =
 export type BulkTarget = { contactIds: string[] } | { filter: ContactFilter };
 export type BulkAnswer = {
   contacts: number;
-  /** With `sendConfirmations`: how many would receive a message now (EM-151). */
+  /** With `sendConfirmations` or `sendWelcome`: how many would receive a message now (EM-151). */
   recipients: number | null;
   started: boolean;
   changed: number;
@@ -165,6 +172,8 @@ export type ImportStart = {
   consent?: string;
   /** EM-024: ask each person instead of stating where they agreed, with the exact number of them. */
   sendConfirmations?: true;
+  /** Beside a consent: those it subscribes receive the welcome message of their lists, where it is on. */
+  sendWelcome?: true;
   confirmRecipientCount?: number;
   statuses?: Record<string, ImportStatus>;
   reason?: SuppressionReason;
@@ -193,7 +202,7 @@ export const emailApi = {
   contactMessages: (id: string, contactId: string, cursor?: string) =>
     request<{ messages: ContactMessage[]; nextCursor: string | null }>(at(id, '/messages/search'), { method: 'POST', body: { contactId, limit: 10, ...(cursor ? { cursor } : {}) } }),
   contactExportHref: (id: string, contactId: string) => at(id, `/contacts/${contactId}/export`),
-  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; sendConfirmations?: true; confirmRecipientCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
+  bulk: (id: string, body: BulkTarget & { action: BulkAction; confirmContactCount?: number; sendConfirmations?: true; sendWelcome?: true; confirmRecipientCount?: number; cursor?: string }) => request<BulkAnswer>(at(id, '/contacts/bulk'), { method: 'POST', body }),
 
   attributes: (id: string) => request<{ attributes: { key: string; types: string[] }[] }>(at(id, '/attributes')).then((answer) => answer.attributes),
   tags: (id: string) => request<{ tags: { tag: string; contacts: number }[] }>(at(id, '/tags?limit=200')).then((answer) => answer.tags),
@@ -226,7 +235,7 @@ export const emailApi = {
   },
   import: (id: string, importId: string) => request<ImportDetail>(at(id, `/imports/${importId}`)),
   startImport: (id: string, importId: string, body: ImportStart) => request<ImportDetail>(at(id, `/imports/${importId}/start`), { method: 'POST', body }),
-  imports: (id: string, cursor?: string) => request<{ imports: EmailImport[]; nextCursor: string | null }>(at(id, `/imports${query({ cursor, limit: '25' })}`)),
+  imports: (id: string, cursor?: string, limit = 25) => request<{ imports: EmailImport[]; nextCursor: string | null }>(at(id, `/imports${query({ cursor, limit: String(limit) })}`)),
   importProblems: (id: string, importId: string, cursor?: string) => request<{ problems: ImportProblem[]; nextCursor: string | null }>(at(id, `/imports/${importId}/problems${query({ cursor, limit: '100' })}`)),
 
   exportHref: (id: string, what: 'contacts' | 'suppressions', format: 'csv' | 'json', filter: Omit<ContactFilter, 'search'> = {}) => at(id, `/export/${what}${query({ format, ...filter })}`),

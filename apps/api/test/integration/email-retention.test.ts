@@ -151,16 +151,58 @@ describe('the retention of messages', () => {
     fake.answer = ({ messages }) => (messages[0]!.to.address === 'p3@example.com' ? every(messages, { outcome: 'rejected', diagnostic: 'no' }) : undefined);
     await deliver(h.ctx);
     const [row] = await messagesOf(h.ctx, id);
+    // The acceptance has written them. One is older, the other is missing: whichever wrote it first, it is there once.
+    expect(await count('email_recipients')).toBe(2);
+    await h.ctx.db.execute(sql`delete from email_recipients`);
     await h.ctx.db.execute(sql`insert into email_recipients (contact_id, sending_id, sending_kind, received_at) values (${row!.contactId}, 'cmp_1', 'campaign', '2025-01-01')`);
     await send();
     await deliver(h.ctx);
     await age('14 months', (await messagesOf(h.ctx, id)).map((one) => one.id));
+    // Those of the campaign stay until it is over, the refused one too; the receipt does not.
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(3);
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
     await runEmailRetention(h.ctx);
     expect(await count('email_messages')).toBe(0);
     const facts = await h.ctx.db.execute<{ contact_id: string; year: number }>(sql`select contact_id, extract(year from received_at)::int as year, sending_id, list_id is not null as listed from email_recipients order by contact_id`);
     expect(facts.rows).toHaveLength(2);
     expect(facts.rows[0]).toMatchObject({ contact_id: row!.contactId, year: 2025 });
     expect(facts.rows[1]).toMatchObject({ sending_id: 'cmp_1', listed: true });
+  });
+
+  it('a goal still open keeps its messages', async () => {
+    const version = await marketingVersion(h.ctx, id, senderId);
+    await stageBulk(h.ctx, id, 'mail.example.com', version, 2);
+    await deliver(h.ctx);
+    await age('14 months', (await messagesOf(h.ctx, id)).map((one) => one.id));
+    const goal = { source: 'custom', event: 'order_paid', windowHours: 2_160 };
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now(), version = ${JSON.stringify({ goal })}::jsonb, goal_until = now() + interval '1 day'`);
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(2);
+    // Nor may the period be made shorter than it.
+    expect(errorCode(await call('PATCH', '', { retention: { messageMonths: 1, contentDays: 30 } }))).toBe('setting_out_of_bounds');
+    await h.ctx.db.execute(sql`update email_sendings set goal_figures = '{}'`);
+    await runEmailRetention(h.ctx);
+    expect(await count('email_messages')).toBe(0);
+    expect(await count('email_recipients')).toBe(2);
+  });
+
+  it('holds the contacts before their messages, as a deletion does, so that neither waits for the other', async () => {
+    await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, senderId), 3);
+    await deliver(h.ctx);
+    const rows = await messagesOf(h.ctx, id);
+    await age('14 months', rows.map((one) => one.id));
+    await h.ctx.db.execute(sql`update email_sendings set state = 'sent', finished_at = now()`);
+    const deletion = await h.handle.pool.connect();
+    await deletion.query('begin');
+    await deletion.query('select 1 from email_contacts where id = $1 for update', [rows[1]!.contactId]);
+    const pass = runEmailRetention(h.ctx);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await deletion.query('select 1 from email_messages where contact_id = $1 for update nowait', [rows[1]!.contactId]);
+    await deletion.query('commit');
+    deletion.release();
+    await pass;
+    expect(await count('email_messages')).toBe(0);
   });
 
   it('deletes events by the retention of each email database, and a month whole once all are past it', async () => {

@@ -57,6 +57,27 @@ export async function warmupRoom(tx: Db, connectionId: string, senderDomain: str
   return plan === null || plan.advisory ? null : warmupLeft(plan);
 }
 
+/**
+ * EM-611: the size of a wave that follows the warm-up of the domain a frozen content leaves from: what is left of today's volume or, when nothing
+ * is, a whole day's, which waits for the next. Null without a plan, or once it is over. `begin` takes the plan's row and begins its day: in the
+ * transaction of a release alone.
+ */
+export async function warmupWave(db: Db, { emailDatabaseId, stream, contentVersionId }: { emailDatabaseId: string; stream: string | null; contentVersionId: string | null }, begin = false, now = new Date()): Promise<number | null> {
+  if (stream === null || contentVersionId === null) return null;
+  const [found] = await db
+    .select({ plan: emailWarmups, database: emailDatabases, domain: emailDomains })
+    .from(emailWarmups)
+    .innerJoin(emailDomains, eq(emailDomains.id, emailWarmups.domainId))
+    .innerJoin(emailDatabases, eq(emailDatabases.id, emailWarmups.emailDatabaseId))
+    .where(and(ne(emailWarmups.state, 'ended'), eq(emailDatabases.id, emailDatabaseId),
+      sql`${emailDomains.connectionId} = (select connection_id from email_stream_assignments where email_database_id = ${emailDatabaseId} and stream = ${stream}::inlet_email_stream)`,
+      sql`${emailDomains.name} = (select lower(split_part(sender ->> 'address', '@', 2)) from email_content_versions where id = ${contentVersionId})`));
+  if (!found) return null;
+  const plan = begin ? await planOf(db, found.domain.connectionId, found.domain.name, now) : found.plan;
+  if (plan === null) return null;
+  return (plan.dayDate === today(found.database, now.getTime()) && warmupLeft(plan)) || plan.volumes[plan.day - 1]!;
+}
+
 /** EM-268: messages of any stream were attempted from this domain. In the transaction that records the attempt. */
 export async function countTowardWarmup(tx: Db, connectionId: string, senderDomain: string, now: Date, messages: number): Promise<void> {
   const plan = await planOf(tx, connectionId, senderDomain, now);

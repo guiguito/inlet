@@ -1,5 +1,6 @@
 import { domainToAscii } from './address.js';
 import type { Item, Part } from './parts.js';
+import { withLinkParams } from './sendings.js';
 import { isControl, isLinkTag, type ContentProblem, type Mark, type ProblemCode, type ValueMark } from './tags.js';
 
 /** Addresses of links and images (EM-408), from every format. */
@@ -110,11 +111,26 @@ export function safeAddress(value: string, schemes: readonly string[] = ['https:
 /** The links and problems of one template while it is compiled. */
 export interface LinkBook {
   links: TemplateLink[];
+  /** EM-606: added to every link to a site, but one marked to be left alone. */
+  params?: Readonly<Record<string, string>> | undefined;
   report: (problem: ContentProblem) => void;
 }
 
 /** Where an address stands, worked out only to report it. */
 type Place = () => Omit<ContentProblem, 'code' | 'message'>;
+
+/** No source holds it: `maskTags` replaces it. */
+const VALUE = '\uFDD1';
+
+type PartsAddress = Extract<Address, { kind: 'parts' }>;
+
+/** EM-606: the address with the parameters, where its values stay as they are. */
+function withParams(address: PartsAddress, params: Readonly<Record<string, string>>): PartsAddress {
+  const values = address.text.filter((one) => typeof one !== 'string');
+  const [first, ...others] = withLinkParams(address.text.map((one) => (typeof one === 'string' ? one : VALUE)).join(''), params).split(VALUE);
+  const text: Item[] = [first!, ...others.flatMap((literal, index) => [values[index]!, literal])];
+  return { ...address, text, html: text.map((one) => (typeof one === 'string' ? escapeHtml(one) : one)) };
+}
 
 /** Registers a link and gives its two forms: an attribute of HTML, and its address as plain text. */
 export function linkParts(address: Address, book: LinkBook, untracked: boolean, place: Place, attribute = 'href'): { html: Part[]; text: (before: string, after: string) => Part[] } {
@@ -122,6 +138,7 @@ export function linkParts(address: Address, book: LinkBook, untracked: boolean, 
     book.report({ ...place(), code: address.code, message: address.message });
     return { html: [], text: () => [] };
   }
+  if (address.kind === 'parts' && book.params && !untracked) address = withParams(address, book.params);
   const link = book.links.length;
   if (address.kind === 'whole') {
     book.links.push({ address: address.written, trackable: false });

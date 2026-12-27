@@ -1,6 +1,6 @@
 import type { ValueGiven } from '@/lib/email-messages';
 
-/** What a backend copies to send a message and to add a contact (EM-080), with the addresses and the IDs of this database. */
+/** What a backend copies to send a message, to add a contact and to report what one did (EM-080, EM-630), with the addresses and the IDs of this database. */
 
 const json = (value: unknown, indent = 2) => JSON.stringify(value, null, indent);
 /** Inside single quotes for a shell. */
@@ -64,6 +64,11 @@ export function emailSamples({ origin, databaseId, template, list }: { origin: s
         ? 'Sent again with the same address, it updates the contact. If the list asks for a confirmation, the person receives it and is subscribed once they press Confirm. When they agreed on your own form already, add "consent": "Sign-up form of example.com" beside "list", in the same braces.'
         : 'There is no list yet, so this creates the contact alone.',
       snippets: sample(api, '/contacts', { address: 'ada@example.com', userId: 'user-1', firstName: 'Ada', attributes: { plan: 'pro' }, ...(list ? { subscriptions: [{ list }] } : {}) }),
+    },
+    {
+      what: 'Report what a contact did',
+      note: 'It is on the timeline of the contact, and segments and the goals of campaigns read it. Nothing is sent. Repeated with the same eventId, it is recorded once: make it from what happened, such as the order. The contact exists already, or add "createContact": true, which puts them on no list.',
+      snippets: sample(api, '/events', { contact: { address: 'ada@example.com' }, name: 'order_paid', params: { total: 42, currency: 'EUR' }, eventId: 'order-A-1042-paid' }),
     },
   ];
 }

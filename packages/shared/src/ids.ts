@@ -27,7 +27,7 @@ export const ID_PREFIXES = {
   analyticsCohort: 'aco',
   configDatabase: 'cfg',
   configCondition: 'cnd',
-  // --- Email (Release 10, Email PRD section 9.1; docs/plans/email-release-10.md) ---
+  // --- Email (Email PRD section 9.1) ---
   emailDatabase: 'eml',
   emailContact: 'ctc',
   emailList: 'lst',
@@ -45,6 +45,9 @@ export const ID_PREFIXES = {
   emailSendBatch: 'ebt',
   emailWarmup: 'wup',
   emailIncident: 'inc',
+  emailNewsletter: 'nwl',
+  emailIssue: 'iss',
+  emailCampaign: 'cmp',
   webhookEndpoint: 'whk',
   webhookDelivery: 'whd',
   // --- Customer Support (Release 13, Customer Support PRD section 9.3) ---

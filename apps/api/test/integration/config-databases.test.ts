@@ -501,6 +501,7 @@ describe('config databases', () => {
         await admin.query(`drop database if exists ${name}`);
         await admin.end();
       }
-    });
+      // `drop database` waits for a checkpoint: PostgreSQL writes to disk whatever the suites before left in memory.
+    }, 120_000);
   });
 });
