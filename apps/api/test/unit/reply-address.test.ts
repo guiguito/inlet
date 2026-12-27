@@ -52,6 +52,9 @@ describe('taking one out of a text', () => {
     ['folded before the @', `To: ${local}\r\n\t@${DOMAIN}`, `To: ${R}`],
     ['broken as quoted-printable is', `${a}=\r\n${b}=40in.=\r\nexample.com`, R],
     ['broken in a quoted text', `> ${a}\n> ${b}@${DOMAIN}`, `> ${R}`],
+    ['broken between brackets in a quoted text', `> Reply-To: <${a}\n> ${b}@${DOMAIN}>`, `> Reply-To: <${R}>`],
+    ['broken after a space', `${a} \n${b}@${DOMAIN} ${a}  \r\n> ${b}`, `${R} ${R}`],
+    ['at a domain in mixed case', ['In.Example.Com', 'IN.Example.com', 'in.Example.com', 'iN.eXample.cOm'].map((name) => `<${local}@${name}>`).join(' '), Array(4).fill(`<${R}>`).join(' ')],
     ['broken in the quoted text of a page', `&gt; ${a}\n&gt; ${b}@${DOMAIN}`, `&gt; ${R}`],
     ['with the entities of HTML for the @', `${local}&#64;${DOMAIN} ${local}&#x40;${DOMAIN} ${local}&commat;in&#46;example&period;com ${local}&#0000064;${DOMAIN} ${local}&#64${DOMAIN}`, `${R} ${R} ${R} ${R} ${R}`],
     ['with entities in it, zero-padded, without a semicolon or escaped twice', `&#114;${local.slice(1)} &#x0072;${local.slice(1)} &amp;#114;${local.slice(1)}`, `${R} ${R} ${R}`],
@@ -62,7 +65,7 @@ describe('taking one out of a text', () => {
     ['with a letter after it', `${local}a ${local}Thanks ${local}7`, `${R}a ${R}Thanks ${R}7`],
     ['at another domain', `${local}@example.com ${local}@in.example.community`, `${R} ${R}`],
     ['at a domain in its own letters', `${local}@help.münchen.example ${local}@help.xn--mnchen-3ya.example`, `${R} ${R}`],
-    ['with the next sentence against it', `${address}.Thanks ${address}On Monday`, `${R}.Thanks ${R}On Monday`],
+    ['with the next sentence against it', `${address}.Thanks ${address}On Monday ${address}- yes`, `${R}.Thanks ${R}On Monday ${R}- yes`],
     ['at the end of a line', `${address}\nthanks`, `${R}\nthanks`],
     ['several against each other', `${local}${local}`, `${R}${R}`],
   ])('%s', (_, text, expected) => {
@@ -89,7 +92,7 @@ describe('taking one out of a text', () => {
   });
 
   it('reads five million characters made to slow it down in a moment', () => {
-    for (const piece of ['r', 'r\n ', '%25', '%2572', 'raaaaaaaaaaaaaaaaaaaaaaaaaa', '=\r\n', 'r\n> ', '=   ', '&#0000000', '&amp;', '<a ', '<a r>', '\u200b', '%E2%80%8B', 'r&#114']) {
+    for (const piece of ['r', 'r\n ', '%25', '%2572', 'raaaaaaaaaaaaaaaaaaaaaaaaaa', '=\r\n', 'r\n> ', '=   ', '&#0000000', '&amp;', '<a ', '<a r>', '\u200b', '%E2%80%8B', 'r&#114', 'r ', 'r \n', '<a\n>']) {
       const text = piece.repeat(Math.ceil(5_000_000 / piece.length));
       const begun = performance.now();
       expect(clean(text) === text).toBe(true);

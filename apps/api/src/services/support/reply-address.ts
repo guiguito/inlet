@@ -10,7 +10,7 @@ import { sha256 } from '../../lib/crypto.js';
 type Holder = Pick<SupportDatabaseRow, 'secret'>;
 
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
-/** 26 characters of base32, of 130 bits, under the secret of the database. `what` keeps apart what is derived for one purpose from another. */
+/** 26 characters of base32, 130 bits, under the secret of the database; a reply address keeps 22 of them, 110 bits. `what` keeps apart what is derived for one purpose from another. */
 export function derived({ secret }: Holder, what: string): string {
   const digest = createHmac('sha256', secret).update(what).digest();
   const bits = [...digest].map((byte) => byte.toString(2).padStart(8, '0')).join('');
@@ -53,7 +53,8 @@ const lower = (c: number): number => (c >= 65 && c <= 90 ? c + 32 : c);
 const ESCAPE = /[%=](?:25|3d){0,3}([0-9a-f]{2})|(=[ \t]*\r?\n)|&(?:amp;){0,3}(?:#0*(\d{1,7});?|#x0*([0-9a-f]{1,6});?|(shy);?|([a-z]{2,16});)|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/iy;
 const NEXT_BYTE = /[%=](?:25|3d){0,3}([89ab][0-9a-f])/iy;
 const NAMED: Record<string, number> = { commat: AT, period: 46, gt: GREATER, newline: LF, tab: TAB, nbsp: 0xa0, zwnj: 0x200c, zwj: 0x200d, lrm: 0x200e, rlm: 0x200f, zerowidthspace: 0x200b, nobreak: 0x2060 };
-const TAG = /<(?:!--|\/?[a-z])[^<>]{0,2000}>/iy;
+/** A `>` that begins a line is the mark of a quoted text, and ends no tag. */
+const TAG = /<(?:!--|\/?[a-z])[^<>]{0,2000}(?<!\n[ \t]*)>/iy;
 
 /** The character at `at`, and where the next one begins. */
 type Unit = { code: number; next: number };
@@ -89,8 +90,8 @@ function tagEnd(text: string, at: number): number {
   return TAG.test(text) ? TAG.lastIndex : -1;
 }
 
-/** In small letters or in capitals throughout: a word that stands against it is most often written otherwise. */
-const HOST = /^@(?:[\p{Ll}\p{Lo}\p{M}\p{N}]+(?:[.-]+[\p{Ll}\p{Lo}\p{M}\p{N}]+)*|[\p{Lu}\p{N}]+(?:[.-]+[\p{Lu}\p{N}]+)*)/u;
+/** In any case; but one of two names or more in small letters ends at the first capital, which begins a word that stands against it. */
+const HOST = /^@(?:[\p{Ll}\p{Lo}\p{M}\p{N}]+(?:-+[\p{Ll}\p{Lo}\p{M}\p{N}]+)*(?:\.[\p{Ll}\p{Lo}\p{M}\p{N}]+(?:-+[\p{Ll}\p{Lo}\p{M}\p{N}]+)*)+|[\p{L}\p{M}\p{N}]+(?:[.-]+[\p{L}\p{M}\p{N}]+)*)/u;
 /** Where the domain ends of an address whose local part ends at `end`: there, when none follows. */
 function domainEnd(text: string, end: number, to: number): number {
   const unit: Unit = { code: 0, next: end };
@@ -115,6 +116,15 @@ function domainEnd(text: string, end: number, to: number): number {
 }
 /** What a header, a quoted text or an indented one puts before the rest of a line. */
 const isMargin = (c: number): boolean => c === SPACE || c === TAB || c === 0xa0 || c === GREATER;
+
+/** Whether blanks alone are left on the line, which are then passed over. */
+function endsLine(text: string, unit: Unit): boolean {
+  let at = unit.next;
+  while (text.charCodeAt(at) === SPACE || text.charCodeAt(at) === TAB) at += 1;
+  if (text.charCodeAt(at) !== LF && text.charCodeAt(at) !== CR) return false;
+  unit.next = at;
+  return true;
+}
 
 function find(text: string, from: number, to: number, found: [number, number][]): void {
   const codes = new Uint8Array(32);
@@ -148,6 +158,7 @@ function find(text: string, from: number, to: number, found: [number, number][])
       found.push([starts[first & 31]!, unit.next]);
       run = 0;
     } else if (code === LF || code === CR) line = true;
+    else if (run > 0 && !line && (code === SPACE || code === TAB) && endsLine(text, unit)) continue;
     else if (!isInvisible(code) && !(line && isMargin(code))) {
       run = 0;
       line = false;
