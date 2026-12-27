@@ -143,7 +143,7 @@ export async function deleteSupportDatabase(ctx: AppContext, database: SupportDa
   try {
     await ctx.db.transaction(async (tx) => {
       await purgeSupportFiles(tx, sql`select ${database.id}`);
-      await cancelSupportMessages(tx, database.id);
+      await cancelSupportMessages(tx, database.id, 'support_database_deleted');
       await deleteNotificationRows(tx, sql`select ${database.id}`);
       const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
       if (!deleted[0]) throw notFound();

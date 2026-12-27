@@ -142,8 +142,13 @@ export async function linkChannel(ctx: AppContext, principal: Principal, databas
 
 // --- Unlinking -------------------------------------------------------------------------------------------
 
-/** Refused with the replies that would be lost, unless the caller accepts that. The databases are locked against any other write. */
+/**
+ * Refused with the replies that would be lost, unless the caller accepts that. The databases are locked against any other write, and what they have in the
+ * queue is held here before it is counted: it is not handed to a provider between this and what the caller does with it.
+ */
 export async function assertNoRepliesWaiting(tx: Db, databaseIds: SQL, accepted: boolean): Promise<number> {
+  await tx.execute(sql`select id from email_databases where id in (select m.email_database_id from support_emails e join email_messages m on m.id = e.message_id where e.support_database_id in (${databaseIds}) and ${QUEUED}) order by id for key share`);
+  await tx.execute(sql`select m.id from support_emails e join email_messages m on m.id = e.message_id where e.support_database_id in (${databaseIds}) and ${QUEUED} order by m.id for update of m`);
   const waiting = await repliesWaiting(tx, databaseIds);
   if (waiting > 0 && !accepted) {
     const many = `${waiting.toLocaleString('en-US')} ${waiting === 1 ? 'reply waits' : 'replies wait'} to leave by email`;
@@ -153,13 +158,14 @@ export async function assertNoRepliesWaiting(tx: Db, databaseIds: SQL, accepted:
 }
 
 /** SU-004: what a support database has in the email queue does not leave. The caller holds that database. */
-export async function cancelSupportMessages(tx: Db, databaseId: string): Promise<void> {
+export async function cancelSupportMessages(tx: Db, databaseId: string, reason: 'support_unlinked' | 'support_database_deleted'): Promise<void> {
   const { rows } = await tx.execute<{ id: string; email: string }>(sql`
-    select m.id, m.email_database_id as email from support_emails e join email_messages m on m.id = e.message_id where e.support_database_id = ${databaseId} and m.state in ('pending', 'queued', 'sending')`);
+    select m.id, m.email_database_id as email from support_emails e join email_messages m on m.id = e.message_id where e.support_database_id = ${databaseId} and ${QUEUED}`);
   if (rows.length === 0) return;
   await tx.execute(sql`select id from email_databases where id = any(${sql.param([...new Set(rows.map(({ email }) => email))])}::text[]) order by id for key share`);
-  await changeMessages(tx, rows.map(({ id }) => id), (message) => cancelation(message, 'support_unlinked'));
+  await changeMessages(tx, rows.map(({ id }) => id), (message) => cancelation(message, reason));
 }
+const QUEUED = sql`m.state in ('pending', 'queued', 'sending')`;
 
 /** `why` of a delivery that ended because its channel did. */
 export const CHANNEL_CLOSED = 'channel_closed';
@@ -170,9 +176,13 @@ export const CHANNEL_CLOSED = 'channel_closed';
  */
 async function closeChannel(tx: Db, databaseId: string, principal: Principal, { accepted, gone }: { accepted: boolean; gone: boolean }): Promise<void> {
   const repliesLost = await assertNoRepliesWaiting(tx, sql`select ${databaseId}`, accepted);
-  await cancelSupportMessages(tx, databaseId);
-  const ended = (state: 'failed' | 'unknown', which: SQL) => tx.execute(sql`
-    update support_deliveries d set state = ${state}, reason = ${CHANNEL_CLOSED}, state_at = now() where d.support_database_id = ${databaseId} and d.channel = 'email' and d.state = 'waiting' and ${which}`);
+  await cancelSupportMessages(tx, databaseId, 'support_unlinked');
+  const waiting = sql`d.support_database_id = ${databaseId} and d.channel = 'email' and d.state = 'waiting'`;
+  // What the log knows already, and the pass has not carried over yet: nobody can ask the log later.
+  if (gone) await tx.execute(sql`
+    update support_deliveries d set state = (case m.state when 'accepted' then 'sent' when 'skipped' then 'failed' else m.state::text end)::inlet_support_delivery_state, reason = m.state_reason, state_at = m.state_at
+    from email_messages m where m.id = d.message_id and ${waiting} and m.state in ('accepted', 'delivered', 'bounced', 'failed', 'skipped')`);
+  const ended = (state: 'failed' | 'unknown', which: SQL) => tx.execute(sql`update support_deliveries d set state = ${state}, reason = ${CHANNEL_CLOSED}, state_at = now() where ${waiting} and ${which}`);
   await ended('failed', sql`(d.message_id is null or exists (select 1 from email_messages m where m.id = d.message_id and m.state = 'canceled'))`);
   if (gone) await ended('unknown', sql`true`);
   const addresses = (await tx.delete(supportAddresses).where(eq(supportAddresses.supportDatabaseId, databaseId))).rowCount ?? 0;

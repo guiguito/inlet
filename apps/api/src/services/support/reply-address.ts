@@ -1,5 +1,4 @@
 import { createHmac } from 'node:crypto';
-import { domainToUnicode } from 'node:url';
 import type { SupportDatabaseRow } from '../../db/schema.js';
 import { sha256 } from '../../lib/crypto.js';
 
@@ -18,7 +17,22 @@ export function derived({ secret }: Holder, what: string): string {
   return Array.from({ length: 26 }, (_, i) => BASE32[parseInt(bits.slice(i * 5, i * 5 + 5), 2)]).join('');
 }
 
-export const replyAddress = (database: Holder, participantId: string, domain: string): string => `r${derived(database, `reply:${participantId}`)}@${domain}`;
+const KEYED = 22;
+/** Four characters that anybody can compute from the 22 before them: by these a text tells an address of ours from another long word. Cheap, since a text may hold millions of candidates. */
+function checkOf(code: (i: number) => number): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < KEYED; i += 1) hash = Math.imul(hash ^ code(i), 0x01000193);
+  hash = Math.imul(hash ^ (hash >>> 15), 0x2c1b3c6d);
+  return (hash ^ (hash >>> 12)) >>> 12;
+}
+const checkCode = (check: number, i: number): number => BASE32.charCodeAt((check >>> (15 - 5 * i)) & 31);
+
+/** `r`, 110 bits under the secret of the database, and their check. */
+export function replyAddress(database: Holder, participantId: string, domain: string): string {
+  const keyed = derived(database, `reply:${participantId}`).slice(0, KEYED);
+  const check = checkOf((i) => keyed.charCodeAt(i));
+  return `r${keyed}${String.fromCharCode(...[0, 1, 2, 3].map((i) => checkCode(check, i)))}@${domain}`;
+}
 
 /** `support_participants.reply_hash`: of the local part alone, so that an answer finds its person when the receiving domain of the link has changed since. */
 export const replyHash = (localPart: string): string => sha256(localPart.toLowerCase());
@@ -28,30 +42,135 @@ export const isReplyLocal = (localPart: string): boolean => /^r[a-z2-7]{26}$/i.t
 
 // --- Taking them out ---------------------------------------------------------------------------------
 
-/** What a link or quoted-printable writes for a character: `%40`, `%2540`, `=40`. */
-const escaped = (codes: string) => `[%=](?:25){0,3}(?:${codes})`;
-/** Where a header, quoted-printable or a quoted text goes on to the next line. */
-const FOLD = String.raw`(?:=?\r?\n[ \t]*(?:>[ \t]*)*)?`;
-const CHARACTER = `(?:[a-z2-7]|${escaped('3[2-7]|[46][1-9a-f]|[57][0-9a]')})`;
-const written = (char: string): string => {
-  const code = char.codePointAt(0)!;
-  const encoded = [...Buffer.from(char)].map((byte) => escaped(byte.toString(16).padStart(2, '0'))).join('');
-  const literal = /[a-z0-9]/i.test(char) ? char : `\\u{${code.toString(16)}}`;
-  const named = { '@': '|&commat;', '.': '|&period;' }[char] ?? '';
-  return `(?:${literal}|${encoded}|&#${code};|&#x${code.toString(16)};${named})`;
-};
-/** Not in the middle of a longer address. What else may stand in one, such as a quote or an underscore, is taken for what is around it. */
-const BEGINS = String.raw`(?<![a-z0-9.+\-])`;
-/** Such as `%3C`, whose last letter is none of an address. */
-const AFTER_ENCODED = String.raw`(?<=[%=](?:25){0,3}(?!3[0-9]|[46][1-9a-f]|[57][0-9a]|2[bde])[0-9a-f]{2})`;
+const LENGTH = 27;
+const [R, AT, LF, CR, TAB, SPACE, GREATER, LESS] = [114, 64, 10, 13, 9, 32, 62, 60];
+/** Nothing is seen there: a soft hyphen, the zero-width and directional characters, variation selectors. */
+const isInvisible = (c: number): boolean => c === 0xad || c === 0x34f || c === 0x61c || c === 0x180e || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || (c >= 0xfe00 && c <= 0xfe0f) || c === 0xfeff;
+const isBase32 = (c: number): boolean => (c >= 97 && c <= 122) || (c >= 50 && c <= 55);
+const lower = (c: number): number => (c >= 65 && c <= 90 ? c + 32 : c);
+
+/** What a link, quoted-printable, HTML or a string of a program writes for a character, escaped again or not. */
+const ESCAPE = /[%=](?:25|3d){0,3}([0-9a-f]{2})|(=[ \t]*\r?\n)|&(?:amp;){0,3}(?:#0*(\d{1,7});?|#x0*([0-9a-f]{1,6});?|(shy);?|([a-z]{2,16});)|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/iy;
+const NEXT_BYTE = /[%=](?:25|3d){0,3}([89ab][0-9a-f])/iy;
+const NAMED: Record<string, number> = { commat: AT, period: 46, gt: GREATER, newline: LF, tab: TAB, nbsp: 0xa0, zwnj: 0x200c, zwj: 0x200d, lrm: 0x200e, rlm: 0x200f, zerowidthspace: 0x200b, nobreak: 0x2060 };
+const TAG = /<(?:!--|\/?[a-z])[^<>]{0,2000}>/iy;
+
+/** The character at `at`, and where the next one begins. */
+type Unit = { code: number; next: number };
+function readUnit(text: string, at: number, unit: Unit): void {
+  unit.code = text.charCodeAt(at);
+  unit.next = at + 1;
+  if (unit.code !== 37 && unit.code !== 61 && unit.code !== 38 && unit.code !== 92) return;
+  ESCAPE.lastIndex = at;
+  const found = ESCAPE.exec(text);
+  if (!found) return;
+  unit.next = ESCAPE.lastIndex;
+  const [, byte, soft, decimal, hex, shy, name, u, x] = found;
+  if (soft !== undefined || shy !== undefined) unit.code = 0xad;
+  else if (decimal !== undefined) unit.code = Number(decimal);
+  else if (name !== undefined) unit.code = NAMED[name.toLowerCase()] ?? 0;
+  else if (byte === undefined) unit.code = parseInt((hex ?? u ?? x)!, 16);
+  else {
+    unit.code = parseInt(byte, 16);
+    // UTF-8, of which the characters that nobody sees have two or three bytes.
+    const more = unit.code < 0xc2 ? 0 : unit.code < 0xe0 ? 1 : unit.code < 0xf0 ? 2 : 0;
+    if (more > 0) unit.code &= more === 1 ? 0x1f : 0x0f;
+    for (let i = 0; i < more; i += 1) {
+      NEXT_BYTE.lastIndex = unit.next;
+      const next = NEXT_BYTE.exec(text);
+      if (!next) return void (unit.code = 0);
+      unit.code = (unit.code << 6) | (parseInt(next[1]!, 16) & 0x3f);
+      unit.next = NEXT_BYTE.lastIndex;
+    }
+  }
+}
+function tagEnd(text: string, at: number): number {
+  TAG.lastIndex = at;
+  return TAG.test(text) ? TAG.lastIndex : -1;
+}
+
+/** In small letters or in capitals throughout: a word that stands against it is most often written otherwise. */
+const HOST = /^@(?:[\p{Ll}\p{Lo}\p{M}\p{N}]+(?:[.-]+[\p{Ll}\p{Lo}\p{M}\p{N}]+)*|[\p{Lu}\p{N}]+(?:[.-]+[\p{Lu}\p{N}]+)*)/u;
+/** Where the domain ends of an address whose local part ends at `end`: there, when none follows. */
+function domainEnd(text: string, end: number, to: number): number {
+  const unit: Unit = { code: 0, next: end };
+  let written = '';
+  const ends: number[] = [];
+  let line = false;
+  for (let at = end; at < to && written.length < 255; at = unit.next) {
+    if (written === '' && text.charCodeAt(at) === LESS && (unit.next = tagEnd(text, at)) !== -1) continue;
+    readUnit(text, at, unit);
+    const { code } = unit;
+    if (isInvisible(code)) continue;
+    // A line goes on before the @, and not in the domain, after which another begins.
+    if (written === '' && (code === LF || code === CR)) line = true;
+    else if (written === '' && line && isMargin(code)) continue;
+    else if (written === '' ? code === AT : code === 45 || code === 46 || (code < 0x10000 && /[\p{L}\p{M}\p{N}]/u.test(String.fromCharCode(code)))) {
+      written += String.fromCharCode(code);
+      ends.push(unit.next);
+    } else break;
+  }
+  const host = HOST.exec(written);
+  return host ? ends[host[0].length - 1]! : end;
+}
+/** What a header, a quoted text or an indented one puts before the rest of a line. */
+const isMargin = (c: number): boolean => c === SPACE || c === TAB || c === 0xa0 || c === GREATER;
+
+function find(text: string, from: number, to: number, found: [number, number][]): void {
+  const codes = new Uint8Array(32);
+  const starts = new Int32Array(32);
+  const unit: Unit = { code: 0, next: from };
+  /** How many characters of base32 came one after the other. */
+  let run = 0;
+  let line = false;
+  for (let at = from; at < to; at = unit.next) {
+    if (text.charCodeAt(at) === LESS) {
+      const end = tagEnd(text, at);
+      if (end !== -1 && end <= to) {
+        // A word goes on after it, and an attribute may hold a whole address.
+        if (end - at > LENGTH) find(text, at + 1, end - 1, found);
+        unit.next = end;
+        continue;
+      }
+    }
+    readUnit(text, at, unit);
+    const code = lower(unit.code);
+    if (isBase32(code)) {
+      line = false;
+      codes[run & 31] = code;
+      starts[run & 31] = at;
+      run += 1;
+      const first = run - LENGTH;
+      if (first < 0 || codes[first & 31] !== R) continue;
+      const check = checkOf((i) => codes[(first + 1 + i) & 31]!);
+      if (![0, 1, 2, 3].every((i) => codes[(first + 1 + KEYED + i) & 31] === checkCode(check, i))) continue;
+      unit.next = domainEnd(text, unit.next, to);
+      found.push([starts[first & 31]!, unit.next]);
+      run = 0;
+    } else if (code === LF || code === CR) line = true;
+    else if (!isInvisible(code) && !(line && isMargin(code))) {
+      run = 0;
+      line = false;
+    }
+  }
+}
 
 /**
- * Every reply address of this domain becomes "reply address", in any case, folded or percent-encoded. The domain is that of the link
- * when it was written: for a message that arrived, the one it arrived at. Text alone: what is in base64 is decoded first.
+ * Every reply address becomes "reply address", with its domain when one follows: wherever it stands, in any case, folded, escaped, or with tags and
+ * characters that nobody sees in it. The local part alone is the secret, since any receiving domain of the project takes it. Its check says that it is one
+ * of ours, so one long word in a million that begins with r is taken for one, and nothing else is. Text alone: what is in base64 is decoded first.
  */
-export function withoutReplyAddresses(text: string, domain: string): string {
-  const names = [...new Set([domain, domainToUnicode(domain) || domain])].map((name) => [...name].map(written).join(FOLD)).join('|');
-  const address = new RegExp(`(?:${BEGINS}|${AFTER_ENCODED})((?:r|${escaped('[57]2')})${`${FOLD}${CHARACTER}`.repeat(26)})${FOLD}${written('@')}${FOLD}(?:${names})(?![a-z0-9-])`, 'giu');
-  // The words of one line and an address on the next may have the right length together. One in two hundred of ours has no digit, and is let through when it is broken so.
-  return text.replace(address, (found, local: string) => (local.includes('\n') && !/[2-7]/.test(local) ? found : 'reply address'));
+export function withoutReplyAddresses(text: string): string {
+  const found: [number, number][] = [];
+  find(text, 0, text.length, found);
+  if (found.length === 0) return text;
+  let kept = '';
+  let end = 0;
+  for (const [from, to] of found.sort((one, other) => one[0] - other[0] || other[1] - one[1])) {
+    // One in the attribute of a tag that stands in another.
+    if (to <= end) continue;
+    kept += `${text.slice(end, from)}reply address`;
+    end = to;
+  }
+  return kept + text.slice(end);
 }

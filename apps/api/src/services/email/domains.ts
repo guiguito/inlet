@@ -3,7 +3,7 @@ import { newId } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, emailDomains, type EmailConnectionRow, type EmailDatabaseRow, type EmailDomainRow } from '../../db/schema.js';
+import { emailConnections, emailDatabases, emailDomains, emailStreamAssignments, type EmailConnectionRow, type EmailDatabaseRow, type EmailDomainRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { SecretUnreadableError } from '../../lib/secrets.js';
 import type { Principal } from '../access.js';
@@ -17,6 +17,7 @@ import { domainProblem, domainRecovered, forgetDomainTrouble } from './notices.j
 import { callSignal, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from './provider-clients.js';
 import { ProviderRefusal, type DomainOperations, type ProviderClient, type ProviderDomain } from './providers/contract.js';
 import { adapterOf } from './providers/registry.js';
+import { supportUsing } from './senders.js';
 import { grouped } from './suppressions.js';
 
 /**
@@ -228,6 +229,9 @@ export async function deleteDomain(ctx: AppContext, database: EmailDatabaseRow, 
       order by stream nulls last, s.label limit 1`);
     const sender = used.rows[0];
     if (sender) throw apiError('sending_state_conflict', sender.stream ? `The ${sender.stream} stream sends from ${row.name}, with the sender ${sender.label}. Give the stream another sender or another connection first.` : `The sender ${sender.label} has its address on ${row.name}. Change or delete the sender first.`);
+    const [transactional] = await tx.select({ connectionId: emailStreamAssignments.connectionId }).from(emailStreamAssignments).where(and(eq(emailStreamAssignments.emailDatabaseId, database.id), eq(emailStreamAssignments.stream, 'transactional')));
+    const [support] = transactional?.connectionId === row.connectionId ? (await supportUsing(tx, principal, database.id)).filter(({ domain }) => domain === row.name) : [];
+    if (support) throw apiError('sending_state_conflict', `${support.who.replace(/^./, (first) => first.toUpperCase())} replies from ${row.name}. Choose another sender there, or give the transactional stream another connection, first.`);
     const waiting = await tx.execute(sql`
       select 1 from email_messages m where m.email_database_id = ${database.id} and m.state in ('pending', 'queued') and m.sender_domain = ${row.name}
         and (m.connection_id = ${row.connectionId} or exists (select 1 from email_stream_assignments a where a.email_database_id = m.email_database_id and a.stream = m.stream and a.connection_id = ${row.connectionId})) limit 1`);

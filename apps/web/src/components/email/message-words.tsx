@@ -24,7 +24,7 @@ export const MESSAGE_STATES: Record<MessageState, { words: string; tone: Tone; e
 export const stateWords = (state: string) => MESSAGE_STATES[state as MessageState]?.words ?? inWords(state);
 const WHY: Record<string, string> = {
   canceled: 'by your team', connection_deleted: 'its connection was deleted', address_changed: 'the address changed', content_invalid: 'its content could not be made', rejected: 'refused by the provider', retries_exhausted: 'every attempt failed', authentication: 'refused for its authentication',
-   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer', dropped: 'dropped by your team', asked_again: 'a newer one took its place', not_waiting: 'nobody had an answer to give any more',
+   suppressed: 'suppressed', not_subscribed: 'not subscribed', marketing_paused: 'marketing paused', frequency_cap: 'over the frequency cap', contact_deleted: 'contact deleted', restored_from_backup: 'restored from a backup', content_expired: 'its content was not to be kept longer', dropped: 'dropped by your team', asked_again: 'a newer one took its place', not_waiting: 'nobody had an answer to give any more', support_unlinked: 'its support database was unlinked', support_database_deleted: 'its support database was deleted',
 };
 export const whyWords = (reason: string) => WHY[reason] ?? inWords(reason).toLowerCase();
 export const EVENT_WORDS: Record<string, string> = {

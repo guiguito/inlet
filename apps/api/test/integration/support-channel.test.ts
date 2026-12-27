@@ -274,6 +274,18 @@ describe('the email channel', () => {
       await ok(move());
     });
 
+    it('keeps the sending domain that its replies leave from, on the connection they leave through', async () => {
+      await h.ctx.db.execute(sql`insert into email_connections (id, email_database_id, name, provider, state) values ('ecn_other', ${emailId}, 'Other', 'fake', 'ready')`);
+      for (const [id, connection, name] of [['edm_here', connectionId, 'news.example.com'], ['edm_other', 'ecn_other', 'news.example.com']]) await h.ctx.db.execute(sql`insert into email_domains (id, email_database_id, connection_id, name, state) values (${id}, ${emailId}, ${connection}, ${name}, 'verified')`);
+      const news = (await ok(mail('POST', '/senders', { label: 'News', fromName: 'News', fromAddress: 'a@news.example.com' }), 201)).id;
+      await ok(byAdmin('PUT', '/channel', { ...link, senderId: news }));
+      expect(await refused(mail('DELETE', '/domains/edm_here'), 409, 'sending_state_conflict')).toBe('The support database Support replies from news.example.com. Choose another sender there, or give the transactional stream another connection, first.');
+      await ok(mail('DELETE', '/domains/edm_other'));
+      await h.ctx.db.execute(sql`insert into email_domains (id, email_database_id, connection_id, name, state) values ('edm_other', ${emailId}, 'ecn_other', 'news.example.com', 'verified')`);
+      await ok(byAdmin('PUT', '/channel', link));
+      await ok(mail('DELETE', '/domains/edm_here'));
+    });
+
     it('keeps its receiving domain (EM-247), and is counted when the email database is to be deleted (EM-004)', async () => {
       await ok(add(), 201);
       await refused(mail('DELETE', `/receiving-domains/${link.receivingDomainId}`), 409, 'sending_state_conflict');
@@ -354,6 +366,34 @@ describe('the email channel', () => {
       expect(await deliveries()).toEqual([['msg_reply_1', 'failed', 'channel_closed'], ['msg_reply_2', 'unknown', 'channel_closed']]);
     });
 
+    it('takes what is known of each reply when the email database goes, before anybody has carried it over', async () => {
+      const states = ['accepted', 'bounced', 'canceled', 'delivered', 'failed', 'skipped', 'unknown'];
+      for (const state of states) await reply(state, states.indexOf(state) + 1);
+      await h.ctx.db.execute(sql`update email_messages set state_reason = 'mailbox_full', state_at = '2026-01-02T03:04:05Z' where state = 'bounced'`);
+      // Nothing waits: no loss has to be accepted.
+      await ok(mail('DELETE', ''));
+      expect((await deliveries()).map(([, state, reason]) => [state, reason])).toEqual([
+        ['sent', null], ['bounced', 'mailbox_full'], ['failed', 'channel_closed'], ['delivered', null], ['failed', null], ['failed', null], ['unknown', 'channel_closed'],
+      ]);
+      const [bounced] = await h.ctx.db.select().from(supportDeliveries).where(eq(supportDeliveries.state, 'bounced'));
+      expect(bounced!.stateAt.toISOString()).toBe('2026-01-02T03:04:05.000Z');
+    });
+
+    it.each(['channel', 'email database', 'project'] as const)('counts, for the %s, what it finds once the queue has let go of a message', async (what) => {
+      await reply('queued', 1);
+      const url = { channel: `${s.base}/channel`, 'email database': `/v1/email-databases/${emailId}`, project: `/v1/projects/${s.projectId}` }[what];
+      let answer: PromiseLike<Answer> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        // As the queue does: the email database, then the message, which it hands to the provider.
+        await tx.execute(sql`select id from email_databases where id = ${emailId} for key share`);
+        await tx.execute(sql`update email_messages set state = 'sending', batch_id = 'ebt_1' where id = 'msg_reply_1'`);
+        answer = Promise.resolve(asAdmin(h, 'DELETE', url));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await tx.execute(sql`select id from email_databases where id = ${emailId} for key share`);
+      });
+      await ok(answer!);
+    });
+
     it('is not done by a deletion that is refused for a sending', async () => {
       await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft) values ('cmp_1', ${emailId}, 'campaign', 'Spring', 'sending', '{}')`);
       await refused(mail('DELETE', '?acceptLosingReplies=true'), 409, 'email_sending_in_progress');
@@ -376,7 +416,7 @@ describe('the email channel', () => {
       await reply('queued', 1);
       await reply('sending', 2);
       await ok(byAdmin('DELETE', '', { confirm: 'Support' }));
-      expect(await messages()).toEqual([['msg_reply_1', 'canceled', 'support_unlinked'], ['msg_reply_2', 'sending', null]]);
+      expect(await messages()).toEqual([['msg_reply_1', 'canceled', 'support_database_deleted'], ['msg_reply_2', 'sending', null]]);
     });
   });
 

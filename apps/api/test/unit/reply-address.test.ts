@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { isReplyLocal, replyAddress, replyHash, withoutReplyAddresses } from '../../src/services/support/reply-address.js';
+import { derived, isReplyLocal, replyAddress, replyHash, withoutReplyAddresses as clean } from '../../src/services/support/reply-address.js';
 
 /** The addresses that say which conversation an answer is for (SU-067): whoever has one can write there. */
 
@@ -8,6 +8,7 @@ const DOMAIN = 'in.example.com';
 const ours = { secret: 'a-secret-of-one-database' };
 const address = replyAddress(ours, 'prt_ana', DOMAIN);
 const [local] = address.split('@') as [string];
+const [a, b] = [local.slice(0, 11), local.slice(11)];
 
 describe('deriving one', () => {
   it('is the letter r and 26 characters of base32 in lower case, the same each time', () => {
@@ -20,66 +21,83 @@ describe('deriving one', () => {
   it('is another for another person, and for another database', () => {
     const all = [address, replyAddress(ours, 'prt_ben', DOMAIN), replyAddress({ secret: 'another' }, 'prt_ana', DOMAIN)];
     expect(new Set(all).size).toBe(3);
+    expect(new Set(Array.from({ length: 2_000 }, (_, i) => replyAddress(ours, `prt_${i}`, DOMAIN))).size).toBe(2_000);
   });
 
   it('is found by the local part alone, whatever its case and its domain', () => {
     expect(replyAddress(ours, 'prt_ana', 'elsewhere.example.org').split('@')[0]).toBe(local);
     expect(replyHash(local)).toBe(createHash('sha256').update(local).digest('hex'));
     expect(replyHash(local.toUpperCase())).toBe(replyHash(local));
-    expect(replyHash(local)).not.toContain(local);
   });
 });
 
 describe('taking one out of a text', () => {
-  const clean = (text: string) => withoutReplyAddresses(text, DOMAIN);
   const percent = (text: string) => [...text].map((char) => `%${char.charCodeAt(0).toString(16)}`).join('');
-  const half = `${local.slice(0, 11)}\r\n ${local.slice(11)}@${DOMAIN}`;
+  const between = (what: string) => [...local].join(what);
+  const R = 'reply address';
 
   it.each([
-    ['plain', `Write to ${address}.`, 'Write to reply address.'],
-    ['in capitals', `<${address.toUpperCase()}>`, '<reply address>'],
-    ['twice', `${address}, ${address}`, 'reply address, reply address'],
-    ['as the header of a quoted message', `Reply-To: "Harbour" <${address}>`, 'Reply-To: "Harbour" <reply address>'],
-    ['in a link', `<a href="mailto:${address}?subject=x">`, '<a href="mailto:reply address?subject=x">'],
-    ['with its @ encoded', `https://x.example/?to=${local}%40${DOMAIN}&a=1`, 'https://x.example/?to=reply address&a=1'],
-    ['encoded twice', `u=mailto%253A${local}%2540${DOMAIN}`, 'u=mailto%253Areply address'],
-    ['encoded whole', `u=${percent(address)}%20x`, 'u=reply address%20x'],
-    ['after an encoded character', `%3C${local}%40${DOMAIN}%3E`, '%3Creply address%3E'],
-    ['folded as a header is', `To: ${half}`, 'To: reply address'],
-    ['folded before the @', `To: ${local}\r\n\t@${DOMAIN}`, 'To: reply address'],
-    ['broken as quoted-printable is', `${local.slice(0, 5)}=\r\n${local.slice(5)}=40in.=\r\nexample.com`, 'reply address'],
-    ['broken in a quoted text', `> ${local.slice(0, 9)}\n> ${local.slice(9)}@${DOMAIN}`, '> reply address'],
-    ['as HTML writes it', `${local}&#64;${DOMAIN} ${local}&#x40;${DOMAIN} ${local}&commat;in&#46;example&period;com`, 'reply address reply address reply address'],
-    ['between quotes and marks', `'${address}' _${address}_ *${address}* \`${address}\``, "'reply address' _reply address_ *reply address* `reply address`"],
-    ['with the next sentence against it', `${address}.Thanks`, 'reply address.Thanks'],
+    ['plain', `Write to ${address}.`, `Write to ${R}.`],
+    ['in capitals', `<${address.toUpperCase()}>`, `<${R}>`],
+    ['in any mix of them', [...local].map((char, i) => (i % 2 ? char : char.toUpperCase())).join(''), R],
+    ['as a name beside itself', `"${local}" <${address}>`, `"${R}" <${R}>`],
+    ['where a program says who wrote', `On Mon, ${local} <${address}> wrote:`, `On Mon, ${R} <${R}> wrote:`],
+    ['alone between brackets', `<${local}> (${local})`, `<${R}> (${R})`],
+    ['in a link', `<a href="mailto:${address}?subject=x">${address}</a>`, `<a href="mailto:${R}?subject=x">${R}</a>`],
+    ['in a link of a word', `Hello<a class="x" href="https://x.example/?to=${local}%40${DOMAIN}">here</a>`, `Hello<a class="x" href="https://x.example/?to=${R}">here</a>`],
+    ['encoded twice', `u=mailto%253A${local}%2540${DOMAIN}`, `u=mailto%253A${R}`],
+    ['encoded whole', `u=${percent(address)}%20x`, `u=${R}%20x`],
+    ['after an encoded character', `%3C${local}%40${DOMAIN}%3E`, `%3C${R}%3E`],
+    ['folded as a header is', `To: ${a}\r\n ${b}@${DOMAIN}`, `To: ${R}`],
+    ['folded before the @', `To: ${local}\r\n\t@${DOMAIN}`, `To: ${R}`],
+    ['broken as quoted-printable is', `${a}=\r\n${b}=40in.=\r\nexample.com`, R],
+    ['broken in a quoted text', `> ${a}\n> ${b}@${DOMAIN}`, `> ${R}`],
+    ['broken in the quoted text of a page', `&gt; ${a}\n&gt; ${b}@${DOMAIN}`, `&gt; ${R}`],
+    ['with the entities of HTML for the @', `${local}&#64;${DOMAIN} ${local}&#x40;${DOMAIN} ${local}&commat;in&#46;example&period;com ${local}&#0000064;${DOMAIN} ${local}&#64${DOMAIN}`, `${R} ${R} ${R} ${R} ${R}`],
+    ['with entities in it, zero-padded, without a semicolon or escaped twice', `&#114;${local.slice(1)} &#x0072;${local.slice(1)} &amp;#114;${local.slice(1)}`, `${R} ${R} ${R}`],
+    ['with invisible characters', ['\u00ad', '\u200b', '\u200d', '\u2060', '\ufeff', '&shy;', '&shy', '&#173;', '&zwnj;', '&ZeroWidthSpace;', '%E2%80%8B', '=C2=AD'].map(between).join(' '), Array(12).fill(R).join(' ')],
+    ['with tags in it and before the @', `${a}<wbr>${b}<wbr/>@${DOMAIN} <b>${a}</b><span style="color: red">${b}</span>@${DOMAIN}`, `${R} <b>${R}`],
+    ['escaped in a string', `\\u003c${address}\\u003e \\n${local}\\n ${a}\\u200b${b}\\u0040${DOMAIN}`, `\\u003c${R}\\u003e \\n${R}\\n ${R}`],
+    ['with anything before it', `-${address} ...${address} x${address} 7${address} my.${address} my%2D${address} rrr${address}`, `-${R} ...${R} x${R} 7${R} my.${R} my%2D${R} rrr${R}`],
+    ['with a letter after it', `${local}a ${local}Thanks ${local}7`, `${R}a ${R}Thanks ${R}7`],
+    ['at another domain', `${local}@example.com ${local}@in.example.community`, `${R} ${R}`],
+    ['at a domain in its own letters', `${local}@help.münchen.example ${local}@help.xn--mnchen-3ya.example`, `${R} ${R}`],
+    ['with the next sentence against it', `${address}.Thanks ${address}On Monday`, `${R}.Thanks ${R}On Monday`],
+    ['at the end of a line', `${address}\nthanks`, `${R}\nthanks`],
+    ['several against each other', `${local}${local}`, `${R}${R}`],
   ])('%s', (_, text, expected) => {
     expect(clean(text)).toBe(expected);
-    expect(clean(text).toLowerCase()).not.toContain(local);
   });
 
   it.each([
-    ['another address of the domain', `hello@${DOMAIN}`],
-    ['one that is longer', `x${local}@${DOMAIN} ${local}a@${DOMAIN} my.${local}@${DOMAIN} my-${local}@${DOMAIN} my%2D${local}@${DOMAIN}`],
-    ['words that end like one', `customer${'abcdefghijklmnopqrstuvwxyz'}@${DOMAIN}`],
-    ['a letter that is not base32', `${local.replace(/.$/, '1')}@${DOMAIN}`],
-    ['one of another domain', `${local}@example.com ${local}@in.example.community ${local}@xin.example.com`],
-    ['a dot that is another character', `${local}@inxexample.com`],
-    ['a line of words before another address', `regards\nsomethingonlyletters@${DOMAIN}`],
+    ['another address', `hello@${DOMAIN} customerabcdefghijklmnopqrstuvwxyz@${DOMAIN} representativesdepartmentxx@${DOMAIN}`],
+    ['words over two lines', `regards\nsomethingonlyletters@${DOMAIN}`],
+    ['one with a character that is not its own', `${local.replace(/.$/, (last) => (last === 'a' ? 'b' : 'a'))}@${DOMAIN}`],
+    ['one that is cut in two by a space', `${a} ${b}`],
+    ['a tag, an entity and an escape that are not whole', 'a < b && c &#; %4 =4 \\u00 <'],
     ['nothing', ''],
   ])('leaves %s', (_, text) => {
     expect(clean(text)).toBe(text);
   });
 
-  it('knows a domain written in its own letters', () => {
-    expect(withoutReplyAddresses(`${local}@help.münchen.example ${local}@help.xn--mnchen-3ya.example`, 'help.xn--mnchen-3ya.example')).toBe('reply address reply address');
+  it('leaves long words that look like one: hexadecimal, base32 and base64', () => {
+    const words = Array.from({ length: 20_000 }, (_, i) => {
+      const digest = createHash('sha512').update(String(i)).digest();
+      return `r${derived(ours, `other:${i}`)} r${digest.toString('hex')} ${digest.toString('base64')}`;
+    }).join('\n');
+    expect(clean(words)).toBe(words);
   });
 
   it('reads five million characters made to slow it down in a moment', () => {
-    for (const piece of ['r', 'r\n ', '%25', '%2572', 'raaaaaaaaaaaaaaaaaaaaaaaaaa', '=\r\n', 'r\n> ']) {
+    for (const piece of ['r', 'r\n ', '%25', '%2572', 'raaaaaaaaaaaaaaaaaaaaaaaaaa', '=\r\n', 'r\n> ', '=   ', '&#0000000', '&amp;', '<a ', '<a r>', '\u200b', '%E2%80%8B', 'r&#114']) {
       const text = piece.repeat(Math.ceil(5_000_000 / piece.length));
       const begun = performance.now();
-      expect(withoutReplyAddresses(text, DOMAIN)).toBe(text);
+      expect(clean(text) === text).toBe(true);
       expect(performance.now() - begun, JSON.stringify(piece)).toBeLessThan(3_000);
     }
-  });
+    const many = `${address} `.repeat(120_000);
+    const begun = performance.now();
+    expect(clean(many)).toBe(`${R} `.repeat(120_000));
+    expect(performance.now() - begun).toBeLessThan(3_000);
+  }, 60_000);
 });
