@@ -1,11 +1,22 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { ProviderRefusal, type EventRequest, type EventSetUp, type ProviderAccount, type ProviderEvent, type ReceivedEvent } from './contract.js';
+import { domainToASCII } from 'node:url';
+import { sanitizeText } from '@inlet/shared';
+import { ProviderRefusal, type EventRequest, type EventSetUp, type ProviderAccount, type ProviderEvent, type Reason, type ReceivedEvent, type ReceivedNotice } from './contract.js';
 import { dateOf, fieldsOf, NoAnswer, ResendError, textOf, type ResendApi } from './resend-api.js';
 
 /** What Resend reports (EM-230, EM-231, EM-235, EM-293): posts it signs, and what it still knows of those Inlet missed. */
 
 /** Those Inlet needs, and no opening or click: the provider's tracking is off (EM-215). */
 export const RESEND_EVENTS = ['email.sent', 'email.delivered', 'email.delivery_delayed', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed'];
+
+/**
+ * EM-297: told of a message that arrived. Never among those above: a webhook that lacks one of them proves no event, and
+ * marketing would stop on every connection there is.
+ */
+export const RECEIVED_EVENT = 'email.received';
+/** The domains whose mail this connection receives, as `setUp` of `resend-receive.ts` stored them. */
+export const receivingDomains = ({ receivingDomains: names }: Record<string, unknown>): string[] => (Array.isArray(names) ? names.filter((name) => typeof name === 'string' && name !== '') : []);
+const wantedEvents = (settings: Record<string, unknown>): string[] => (receivingDomains(settings).length > 0 ? [...RESEND_EVENTS, RECEIVED_EVENT] : RESEND_EVENTS);
 
 /** The tag that carries `OutgoingMessage.reference`. Every event of a message has its tags. */
 export const REFERENCE_TAG = 'inlet_message';
@@ -17,7 +28,7 @@ const referenceOf = (tags: unknown): string | null => textOf(Array.isArray(tags)
 const WINDOW_MS = 5 * 60_000;
 
 /** The Svix scheme: HMAC-SHA256 of `id.timestamp.body`. Several signatures while a secret is being replaced. */
-export function readPost(signingSecret: string | null, { headers, body, now }: EventRequest): ReceivedEvent[] | null {
+export function readPost({ signingSecret, settings }: Pick<ProviderAccount, 'signingSecret' | 'settings'>, { headers, body, now }: EventRequest): ReceivedEvent[] | null {
   const header = (name: string) => (typeof headers[name] === 'string' ? headers[name] : '');
   const id = header('svix-id');
   const timestamp = header('svix-timestamp');
@@ -32,7 +43,10 @@ export function readPost(signingSecret: string | null, { headers, body, now }: E
   });
   if (!proven) return null;
   try {
-    return [{ eventId: id, payload: kept(JSON.parse(body.toString('utf8'))) }];
+    const payload: unknown = JSON.parse(body.toString('utf8'));
+    const { type, data } = fieldsOf(payload);
+    const notice = type === RECEIVED_EVENT ? noticeOf(fieldsOf(data), receivingDomains(settings)) : null;
+    return [{ eventId: id, payload: kept(payload), ...(notice ? { notice } : {}) }];
   } catch {
     return null;
   }
@@ -52,6 +66,32 @@ function kept(payload: unknown): Record<string, unknown> {
   const reference = referenceOf(tags);
   if (reference === null) return { type, created_at, data: { email_id, bounce: { type: fieldsOf(bounce).type, subType: fieldsOf(bounce).subType } } };
   return { type, created_at, data: { email_id, to, tags: { [REFERENCE_TAG]: reference }, bounce, failed, suppressed } };
+}
+
+/** Of an ID that goes in the address of a call. */
+const ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+/**
+ * A message that arrived, from its event, from the list or from its own page, which say the same but for `received_for`: the
+ * address a forwarded one came to, which the list leaves out. Null when it is for none of these domains, and nothing of it is
+ * then kept: it is the mail of another application of the account (EM-247).
+ */
+export function noticeOf(told: Record<string, unknown>, domains: readonly string[]): ReceivedNotice | null {
+  const { email_id, id = email_id, from, to, cc, bcc, received_for, subject, created_at } = told;
+  if (typeof id !== 'string' || !ID.test(id)) return null;
+  const addresses = [received_for, to, cc, bcc].flat().flatMap((one) => bare(one) ?? []).map((one) => sanitizeText(one).trim());
+  const recipients = [...new Set(addresses.filter((one) => one.includes('@') && domains.includes(domainToASCII(one.split('@').at(-1)!))))];
+  if (recipients.length === 0) return null;
+  return {
+    providerMessageId: id,
+    recipients,
+    // Resend repeats a header of that name, and says nothing of the envelope.
+    returnPath: null,
+    from: typeof from === 'string' ? sanitizeText(from) : null,
+    subject: typeof subject === 'string' ? sanitizeText(subject) : null,
+    receivedAt: dateOf(created_at) ?? new Date(),
+    locator: { id },
+  };
 }
 
 // --- Its meaning -------------------------------------------------------------------
@@ -109,7 +149,36 @@ export async function findWebhook(api: ResendApi, account: ProviderAccount, sign
   return found ? { id: String(found.id), endpoint: found.endpoint, status: found.status, events: Array.isArray(found.events) ? found.events.map(String) : [] } : null;
 }
 
-export const missingEvents = (webhook: Webhook): string[] => RESEND_EVENTS.filter((event) => !webhook.events.includes(event));
+const missingEvents = (webhook: Webhook): string[] => RESEND_EVENTS.filter((event) => !webhook.events.includes(event));
+
+/** EM-203: why no event of this account would arrive, or be believed. */
+export async function webhookState(api: ResendApi, account: ProviderAccount, signal: AbortSignal): Promise<{ webhook: Webhook | null; problem: Reason | null }> {
+  const webhook = await findWebhook(api, account, signal);
+  return { webhook, problem: webhookProblem(webhook, account) ?? (await secretProblem(api, account, webhook!, signal)) };
+}
+
+function webhookProblem(webhook: Webhook | null, { eventAddress, signingSecret }: ProviderAccount): Reason | null {
+  if (!webhook) return { code: 'webhook_missing', message: `No webhook of this account posts to ${eventAddress ?? 'this connection'}. Set up the events.` };
+  if (webhook.endpoint !== eventAddress) return { code: 'webhook_address', message: 'The webhook posts to an earlier address of this deployment. Set up the events again.' };
+  if (webhook.status !== 'enabled') return { code: 'webhook_disabled', message: 'The webhook is off: Resend turns off one that fails for days. Set up the events again, or turn it on in Resend.' };
+  const missing = missingEvents(webhook);
+  if (missing.length > 0) return { code: 'webhook_events_missing', message: `The webhook does not post ${missing.join(', ')}. Set up the events again, or select them in Resend.` };
+  if (signingSecret === null) return { code: 'signing_secret_missing', message: 'Events cannot be proven without the signing secret of the webhook. Set up the events, or copy it from Resend.' };
+  return null;
+}
+
+/** Copied wrong, or replaced in Resend since: every event would be refused. */
+async function secretProblem(api: ResendApi, { signingSecret }: ProviderAccount, { id }: Webhook, signal: AbortSignal): Promise<Reason | null> {
+  const secret = (await api.call('GET', `/webhooks/${encodeURIComponent(id)}`, { signal })).signing_secret;
+  if (typeof secret !== 'string' || secret === signingSecret) return null;
+  return { code: 'signing_secret_wrong', message: 'The signing secret here is not the one of the webhook, so its events are refused. Set up the events again, or copy it from Resend.' };
+}
+
+/** Apart from the problems above: events go on arriving without it. */
+export const receivedProblem = (webhook: Webhook | null): Reason | null =>
+  webhook && !webhook.events.includes(RECEIVED_EVENT)
+    ? { code: 'webhook_receiving_missing', message: `The webhook does not post ${RECEIVED_EVENT}, so Inlet is not told of mail as it arrives. Select it in Resend, on the page of the webhook, or set up receiving again if Inlet created the webhook.` }
+    : null;
 
 /**
  * EM-293. The account may serve other applications: the one webhook ever changed is the one whose ID
@@ -123,7 +192,7 @@ export function webhookSetUp(api: ResendApi, account: ProviderAccount): EventSet
     run: async (signal) => {
       if (!address.startsWith('https://')) throw new ProviderRefusal('Resend posts events to a public HTTPS address only, and INLET_PUBLIC_URL is not one.');
       return refusals(async () => {
-        const wanted = { endpoint: address, events: RESEND_EVENTS };
+        const wanted = { endpoint: address, events: wantedEvents(account.settings) };
         const found = await findWebhook(api, account, signal);
         if (!found) {
           const made = await api.call('POST', '/webhooks', { signal, body: wanted });
@@ -132,7 +201,7 @@ export function webhookSetUp(api: ResendApi, account: ProviderAccount): EventSet
         const ours = found.id === account.settings.webhookId;
         if (ours) await api.call('PATCH', `/webhooks/${encodeURIComponent(found.id)}`, { signal, body: { ...wanted, status: 'enabled' } });
         else if (found.status !== 'enabled' || missingEvents(found).length > 0) {
-          throw new ProviderRefusal(`A webhook that Inlet did not create already posts to this address, and it is off or lacks an event. In Resend, turn it on and select ${RESEND_EVENTS.join(', ')}, or delete it and try again.`);
+          throw new ProviderRefusal(`A webhook that Inlet did not create already posts to this address, and it is off or lacks an event. In Resend, turn it on and select ${wanted.events.join(', ')}, or delete it and try again.`);
         }
         const read = await api.call('GET', `/webhooks/${encodeURIComponent(found.id)}`, { signal });
         return answer(found.id, textOf(read.signing_secret), ours);

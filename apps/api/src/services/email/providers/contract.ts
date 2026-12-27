@@ -124,6 +124,8 @@ export type ReceivedEvent = {
   eventId: string;
   /** JSON. Kept seven days, and read by `interpretEvent`. */
   payload: unknown;
+  /** Set when it tells of a message that arrived for a receiving domain of this connection: it is then for the ledger of what arrives, and is not stored as an event. */
+  notice?: ReceivedNotice;
 };
 
 export const PROVIDER_EVENTS = ['accepted', 'delayed', 'delivered', 'bounced', 'complained', 'suppressed', 'failed', 'informational'] as const;

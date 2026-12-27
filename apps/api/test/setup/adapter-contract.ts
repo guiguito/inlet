@@ -38,8 +38,12 @@ export type AdapterFixture = {
   events: EventCase[];
   /** For one that receives mail, with an account set up for it. */
   receiving?: {
-    /** A message arrives, and the provider tells of it. */
-    arrives: (mail: { original: Buffer; recipients: string[]; returnPath: string; verdicts: Verdicts }) => void | Promise<void>;
+    /** A message arrives, and the provider tells of it: in a queue, or in the post that is answered here. */
+    arrives: (mail: { original: Buffer; recipients: string[]; returnPath: string; verdicts: Verdicts }) => void | Omit<EventRequest, 'now'> | Promise<void>;
+    /** What it does not tell of a message. */
+    untold?: { returnPath?: true; verdicts?: (keyof Verdicts)[] };
+    /** It has no way to delete a message, so `forget` does nothing. */
+    keeps?: true;
     /** The provider loses what it holds. */
     loses: () => void;
     /** It refuses the credential, for what it holds. Absent where there is none. */
@@ -237,42 +241,48 @@ export function adapterContract(name: string, open: () => AdapterFixture | Promi
       const arrived = async (skip: (why: string) => never) => {
         const fixture = await open();
         if (!fixture.receiving) return skip(`${name} receives nothing here`);
-        await fixture.receiving.arrives({ original, recipients, returnPath: '', verdicts });
-        const receive = connect(fixture).receive!;
-        const { notices, done } = await receive.pull!(signal());
-        return { fixture, receiving: fixture.receiving, receive, notices, done };
+        const post = await fixture.receiving.arrives({ original, recipients, returnPath: '', verdicts });
+        const client = connect(fixture);
+        const receive = client.receive!;
+        /** From the queue, or from the post, which comes again until it is answered well. */
+        const told = async () => (post ? { notices: client.readEvents({ ...post, now: new Date() })!.flatMap(({ notice }) => notice ?? []), done: async () => undefined } : receive.pull!(signal()));
+        const { notices, done } = await told();
+        return { fixture, receiving: fixture.receiving, receive, notices, done, told, posted: Boolean(post) };
       };
 
       it('tells of each recipient of the envelope, and can be told so again until that is stored', async ({ skip }) => {
-        const { fixture, receive, notices, done } = await arrived(skip);
+        const { fixture, receiving, notices, done, told, posted } = await arrived(skip);
         expect(notices.flatMap((one) => one.recipients).sort()).toEqual([...recipients].sort());
         expect(new Set(notices.map(({ providerMessageId }) => providerMessageId)).size).toBe(1);
-        expect(notices[0]).toMatchObject({ providerMessageId: expect.stringMatching(/./), returnPath: '', receivedAt: expect.any(Date) });
+        expect(notices[0]).toMatchObject({ providerMessageId: expect.stringMatching(/./), returnPath: receiving.untold?.returnPath ? null : '', receivedAt: expect.any(Date) });
         fixture.reappears?.();
-        const again = await receive.pull!(signal());
+        const again = await told();
         expect(again.notices).toEqual(notices);
         await done();
         await again.done();
+        if (posted) return;
         fixture.reappears?.();
-        expect((await receive.pull!(signal())).notices).toEqual([]);
+        expect((await told()).notices).toEqual([]);
       });
 
       it('gives the original byte for byte with the verdicts, from a notice that was stored, and after the queue forgot it', async ({ skip }) => {
-        const { receive, notices, done } = await arrived(skip);
+        const { receiving, receive, notices, done } = await arrived(skip);
         await done();
+        const expected = { ...verdicts, ...Object.fromEntries((receiving.untold?.verdicts ?? []).map((name) => [name, 'unknown'])) };
         const [notice] = notices;
         const stored = { ...(JSON.parse(JSON.stringify(notice)) as typeof notice)!, receivedAt: notice!.receivedAt };
         for (let time = 0; time < 2; time += 1) {
           const fetched = await receive.fetch(stored, signal());
           expect(fetched.original.equals(original)).toBe(true);
-          expect(fetched.verdicts).toEqual(verdicts);
+          expect(fetched.verdicts).toEqual(expected);
         }
       });
 
       it('forgets a message, twice without an error, and then says that it is gone', async ({ skip }) => {
-        const { receive, notices } = await arrived(skip);
+        const { receiving, receive, notices } = await arrived(skip);
         await receive.forget(notices[0]!, signal());
         await receive.forget(notices[0]!, signal());
+        if (receiving.keeps) return void expect((await receive.fetch(notices[0]!, signal())).original.equals(original)).toBe(true);
         await expect(receive.fetch(notices[0]!, signal())).rejects.toMatchObject({ name: 'ReceivingFailure', reason: 'gone' });
       });
 
@@ -294,7 +304,7 @@ export function adapterContract(name: string, open: () => AdapterFixture | Promi
         }
         if (receiving.refuses) {
           receiving.refuses();
-          for (const work of [receive.fetch, receive.forget]) {
+          for (const work of receiving.keeps ? [receive.fetch] : [receive.fetch, receive.forget]) {
             const error = await work(notices[0]!, signal()).catch((one: unknown) => one);
             expect(error).toMatchObject({ name: 'ReceivingFailure', reason: 'denied' });
             for (const secret of Object.values(fixture.account.credential)) expect((error as Error).message).not.toContain(secret);

@@ -10,7 +10,7 @@ import { createResendAdapter, resendAdapter } from '../../src/services/email/pro
 import { RESEND_EVENTS } from '../../src/services/email/providers/resend-events.js';
 import { asAdmin, createProject } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
-import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, proxyPage, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
+import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, mailOf, proxyPage, receivedEvent, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { deliver, marketingVersion, messagesOf, settleEvents, stageBulk, stateCounts } from '../setup/mail.js';
 
@@ -96,6 +96,23 @@ describe('a Resend connection', () => {
 
     // Its name and its limits change, the webhook it created is still known.
     expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toEqual({ dailyLimit: 100, webhookId: webhook!.id });
+  });
+
+  it('is told of mail that arrives: nothing changes without a receiving domain, and with one it is never answered and lost (SU-054)', async () => {
+    const { connectionId } = await connect();
+    const secret = String(fake.webhooks[0]!.signing_secret);
+    const arrived = receivedEvent(mailOf('em_1', { to: ['help@in.example.com'] }));
+    expect((await post(connectionId, 'msg_1', arrived, secret)).json()).toEqual({ received: 1 });
+    await settleEvents(h.ctx);
+    expect(await h.ctx.db.select().from(emailProviderEvents)).toMatchObject([{ eventId: 'msg_1', payload: null, processedAt: expect.any(Date) }]);
+
+    // Until the ledger is there (Task 5) it is refused, so that Resend posts it again, and is not among the events.
+    await h.ctx.db.execute(sql`update email_connections set settings = settings || '{"receivingDomains": ["in.example.com"]}' where id = ${connectionId}`);
+    expect((await post(connectionId, 'msg_2', arrived, secret)).statusCode).toBe(500);
+    expect((await post(connectionId, 'msg_3', receivedEvent(mailOf('em_2', { to: ['cy@client.example'] })), secret)).statusCode).toBe(200);
+    expect((await h.ctx.db.select().from(emailProviderEvents)).map(({ eventId }) => eventId).sort()).toEqual(['msg_1', 'msg_3']);
+    // What the set-up stored stays when a person changes a setting.
+    expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toMatchObject({ receivingDomains: ['in.example.com'], dailyLimit: 100 });
   });
 
   it('accepts 99 of a hundred with an invalid address among them, each once (EM-223, EM-291)', async () => {

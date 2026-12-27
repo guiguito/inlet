@@ -24,7 +24,8 @@ export class ResendError extends Error {
 
 /** No answer. `unsent`: the request surely never left (EM-211). */
 export class NoAnswer extends Error {
-  constructor(message: string, readonly unsent: boolean) {
+  /** `tooLarge`: it answered, with more than is read, and would again. */
+  constructor(message: string, readonly unsent: boolean, readonly tooLarge = false) {
     super(message);
     this.name = 'NoAnswer';
   }
@@ -35,15 +36,18 @@ const ANSWER_BYTES_MOST = 50_000_000;
 const BETWEEN_CALLS_MS = 500;
 const CALL_LIMIT_MS = 10_000;
 
-async function textOfAnswer(response: IncomingMessage): Promise<string> {
+export class TooLarge extends Error {}
+
+/** The body of an answer. Stops, and closes the connection, once there is more of it than `most`. */
+export async function bytesOf(response: IncomingMessage, most: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of response as AsyncIterable<Buffer>) {
     bytes += chunk.length;
-    if (bytes > ANSWER_BYTES_MOST) throw new Error('The answer is too large.');
+    if (bytes > most) throw new TooLarge('The answer is too large.');
     chunks.push(chunk);
   }
-  return Buffer.concat(chunks).toString('utf8');
+  return Buffer.concat(chunks, bytes);
 }
 
 type Reader = (path: string) => Promise<Record<string, unknown>>;
@@ -87,14 +91,15 @@ export class ResendApi {
         call.on('error', reject);
         call.end(options.body === undefined ? undefined : JSON.stringify(options.body));
       });
-      const text = await textOfAnswer(response);
+      const text = (await bytesOf(response, ANSWER_BYTES_MOST)).toString('utf8');
       const limit = Number(response.headers['ratelimit-limit'] ?? Number.NaN);
       if (limit >= 1) this.ratePerSecond = limit;
       return { status: response.statusCode ?? 0, headers: response.headers, body: objectOf(text) };
     } catch (error) {
       const { code } = error as { code?: unknown };
-      const what = options.signal.aborted ? 'did not answer in time' : `could not be reached${typeof code === 'string' ? ` (${code})` : ''}`;
-      throw new NoAnswer(written ? `Resend ${what}, after the request had begun to leave.` : `Resend ${what}. Nothing was sent to it.`, !written);
+      const tooLarge = error instanceof TooLarge;
+      const what = tooLarge ? 'answered with more than Inlet reads' : options.signal.aborted ? 'did not answer in time' : `could not be reached${typeof code === 'string' ? ` (${code})` : ''}`;
+      throw new NoAnswer(written ? `Resend ${what}, after the request had begun to leave.` : `Resend ${what}. Nothing was sent to it.`, !written, tooLarge);
     }
   }
 
@@ -117,18 +122,18 @@ export class ResendApi {
         try {
           return await this.call('GET', path, { signal: AbortSignal.any([stopping, AbortSignal.timeout(CALL_LIMIT_MS)]) });
         } catch (error) {
-          const passes = error instanceof NoAnswer || (error instanceof ResendError && (error.status === 429 || error.status >= 500));
+          const passes = (error instanceof NoAnswer && !error.tooLarge) || (error instanceof ResendError && (error.status === 429 || error.status >= 500));
           if (!passes || wait > 60_000) throw error;
         }
       }
     };
   }
 
-  /** Every page of a list, as Resend orders it: the newest first. */
-  async *pages(path: string, read: Reader): AsyncGenerator<Record<string, unknown>[]> {
+  /** Every page of a list, as Resend orders it: the newest first. `filter` is more of the query, `&name=value`. */
+  async *pages(path: string, read: Reader, filter = ''): AsyncGenerator<Record<string, unknown>[]> {
     let after = '';
     for (;;) {
-      const { data, has_more: more } = await read(`${path}?limit=100${after}`);
+      const { data, has_more: more } = await read(`${path}?limit=100${filter}${after}`);
       const items = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
       yield items;
       const last = items.at(-1)?.id;

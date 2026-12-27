@@ -8916,6 +8916,19 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **The policy asks for what is used** (EM-200), so not for ses:ListReceiptRuleSets and DescribeReceiptRule, nor for reading the settings of a bucket.
 - **40 MB and 64 KB**: SES adds headers to what it stores, and its limit is for what was sent.
 
+### 38.35 Stage C: receiving through Resend (EM-210, EM-212, EM-247, EM-297, SU-051, SU-054, SU-055)
+
+- **The receiving domains of a connection are in its settings**, `receivingDomains`, which `setUp` answers as SES's answers its queue: the post is read before any table is, and must keep nothing of the mail of another application. A setting that no form has, like `webhookId`.
+- **`email.received` is not among the events a webhook must post.** One without it stays complete, its events are believed and marketing goes on. With a receiving domain, its absence is a reason of the check and not its state (as 38.34). The set-up adds it to the webhook Inlet created; in one that a person made, they select it.
+- **A post gives an event with a `notice`,** and `receiveEvents` keeps the two apart: a notice never becomes a row of `email_provider_events`. Until the ledger is there one is answered 500, so that Resend posts it again. *Rejected*: storing the event and reading the notice from it later, which would keep addresses where only what is needed is kept (EM-293), and for seven days.
+- **The recipients are those of `received_for`, `to`, `cc` and `bcc` on a receiving domain.** Resend does not say what the envelope held; the live check has to say which of them names the address after a forward. The return path is null.
+- **The address of the original is taken for one that anybody chose.** https on port 443, a name and not a number, no redirect, no key, 40 MB and 64 KB counted while reading, and a lookup that refuses if any address is not of the Internet. That lookup is the connection's own, so the name cannot lead elsewhere in between, and the connection is never one that was open already. *Rejected*: a list of hosts, since Resend documents no more than "CloudFront", and its real host is still to be seen.
+- **A refused address is asked for again once** (403: it lasts an hour). Any other answer is to be tried again; only Resend's own 404 is `gone`, and only its own refusal of the key `denied`.
+- **`missed` reads the list to its end**, since its order is not promised, and opens each message whose `to` and `cc` name no receiving domain: the list leaves out `received_for`, and those are the forwarded ones.
+- **The domain has to be in the Resend account.** Inlet switches receiving on and creates no domain there: a plan counts them. Ending it switches receiving off, and leaves the webhook, whose event then brings nothing. A domain that only receives cannot be switched off (Resend keeps one capability on), and is named for a person to delete.
+- **Resend drops mail until it has found the MX record itself**, so the check says that apart from what DNS says. Inlet does not ask it to look, which may put the whole domain back to pending, its sending with it: a person does, once the record is there.
+- **`forget` does nothing**: no deletion is documented. The form says that mail stays there for 30 days.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

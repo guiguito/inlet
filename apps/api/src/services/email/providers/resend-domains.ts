@@ -76,6 +76,12 @@ export function providerDomain(domain: Record<string, unknown>): ProviderDomain 
   };
 }
 
+/** One domain with its records, as Resend answers it. Null when the account has none of that name. */
+export async function domainNamed(api: ResendApi, name: string, signal: AbortSignal): Promise<Record<string, unknown> | null> {
+  const found = (await api.all('/domains', signal)).find((one) => nameOf(one) === name);
+  return found ? api.call('GET', `/domains/${encodeURIComponent(String(found.id))}`, { signal }) : null;
+}
+
 /** Null for what the account no longer has, in Resend's own words and not a proxy's. */
 const existing = <T>(work: () => Promise<T>): Promise<T | null> => refusals(() => work().catch((error: unknown) => {
   if (error instanceof ResendError && error.status === 404 && error.code !== '') return null;

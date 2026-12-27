@@ -1,12 +1,15 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import type { Capabilities, CheckResult, OutgoingMessage, Outcome, ProviderAccount, ProviderAdapter, ProviderForm, Reason, SendResult } from './contract.js';
+import type { Agent } from 'node:https';
+import type { LookupFunction } from 'node:net';
+import type { Capabilities, CheckResult, OutgoingMessage, Outcome, ProviderAdapter, ProviderForm, Reason, SendResult } from './contract.js';
 import { mailbox } from './headers.js';
 import { dateOf, NoAnswer, RESEND_ORIGIN, ResendApi, ResendError, type Answer } from './resend-api.js';
 import { nameOf, providerDomain, RESEND_REGIONS, resendDomains, resendSuppressions, tracks } from './resend-domains.js';
-import { findWebhook, interpretResendEvent, missedResendEvents, missingEvents, readPost, REFERENCE_TAG, RESEND_EVENTS, webhookSetUp, type Webhook } from './resend-events.js';
+import { interpretResendEvent, missedResendEvents, readPost, receivedProblem, receivingDomains, RECEIVED_EVENT, REFERENCE_TAG, RESEND_EVENTS, webhookSetUp, webhookState } from './resend-events.js';
+import { KEY_CANNOT_RECEIVE, mayOnlySend, RECEIVES, resendReceiving } from './resend-receive.js';
 
 /**
- * Resend (EM-290 to EM-296), through its HTTP API. Batches of a hundred, taken or refused whole, under a
+ * Resend (EM-290 to EM-297), through its HTTP API. Batches of a hundred, taken or refused whole, under a
  * key remembered for a day; signed webhooks; tracking by domain. Its documentation was read on December 24, 2026.
  */
 
@@ -20,6 +23,7 @@ const assumed: Capabilities = {
   daily: { messages: null, window: 'utc_day' },
   tracking: { control: 'domain', state: 'unverified' },
   keepsUnsubscribeHeaders: true,
+  // Not with a key that may only send, which a check finds.
   receives: false,
   messageBytes: 40_000_000,
   // No limit is documented. Inlet writes two.
@@ -31,7 +35,9 @@ const form: ProviderForm = {
   notes: [
     // EM-296.
     'Resend keeps account data in the United States whatever region sends the mail.',
-    'An API key that may only send is enough to send. With it, Inlet cannot read domains, suppressions or missed events, and cannot create the webhook.',
+    'An API key that may only send is enough to send. With it, Inlet cannot read domains, suppressions or missed events, and cannot create the webhook, nor receive mail.',
+    // EM-297. No deletion is documented.
+    'Mail that this connection receives stays at Resend for 30 days. Resend gives no way to delete it sooner, and counts it in the quotas.',
     'The rate and the quotas belong to the whole Resend team: other applications that use it share them.',
   ],
   fields: [
@@ -45,11 +51,11 @@ const form: ProviderForm = {
   credentialSteps: ['In Resend, open API Keys and press Create API Key.', 'Give it a name, such as Inlet, and the permission Full access, or Sending access if Inlet may only send.', 'Copy the key, which begins with re_. Resend shows it once.'],
   permissions: [
     { feature: 'Sending', permissions: ['Sending access'] },
-    { feature: 'Domains, tracking, suppressions, missed events and creating the webhook', permissions: ['Full access'] },
+    { feature: 'Domains, tracking, suppressions, missed events, creating the webhook and receiving mail', permissions: ['Full access'] },
   ],
   policy: null,
   domainHelp: 'In Resend, open Domains and add yours. Create the records it shows at your DNS provider, press Verify, and turn open and click tracking off.',
-  eventAddressHelp: `In Resend, add a webhook with this address and select ${RESEND_EVENTS.join(', ')}. Then copy its signing secret into the settings. With a full-access key, Inlet does it for you.`,
+  eventAddressHelp: `In Resend, add a webhook with this address and select ${RESEND_EVENTS.join(', ')}. Then copy its signing secret into the settings. With a full-access key, Inlet does it for you. To receive mail through this connection, select ${RECEIVED_EVENT} too.`,
 };
 
 // --- Sending -------------------------------------------------------------------------
@@ -148,39 +154,25 @@ function notChecked(error: unknown): CheckResult {
   throw error;
 }
 
-/** EM-203: why no event of this account would arrive, or be believed. */
-function webhookProblem(webhook: Webhook | null, { eventAddress, signingSecret }: ProviderAccount): Reason | null {
-  if (!webhook) return { code: 'webhook_missing', message: `No webhook of this account posts to ${eventAddress ?? 'this connection'}. Set up the events.` };
-  if (webhook.endpoint !== eventAddress) return { code: 'webhook_address', message: 'The webhook posts to an earlier address of this deployment. Set up the events again.' };
-  if (webhook.status !== 'enabled') return { code: 'webhook_disabled', message: 'The webhook is off: Resend turns off one that fails for days. Set up the events again, or turn it on in Resend.' };
-  const missing = missingEvents(webhook);
-  if (missing.length > 0) return { code: 'webhook_events_missing', message: `The webhook does not post ${missing.join(', ')}. Set up the events again, or select them in Resend.` };
-  if (signingSecret === null) return { code: 'signing_secret_missing', message: 'Events cannot be proven without the signing secret of the webhook. Set up the events, or copy it from Resend.' };
-  return null;
-}
-
 const named = (names: string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
 
 // --- The adapter ------------------------------------------------------------------------
 
-/** `origin` is for tests, which have a server of their own; no setting reaches it (EM-207). */
-export const createResendAdapter = ({ origin = RESEND_ORIGIN }: { origin?: string } = {}): ProviderAdapter => ({
+/** For tests, which have a server of their own; no setting reaches them (EM-207). `lookup` and `agent` are of the download of an original. */
+export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { origin?: string; lookup?: LookupFunction; agent?: Agent } = {}): ProviderAdapter => ({
   assumed,
   form: () => form,
   connect: (account) => {
     const { settings, signingSecret } = account;
     const api = new ResendApi(origin, account.credential.apiKey ?? '');
 
-    /** Copied wrong, or replaced in Resend since: every event would be refused. */
-    const secretProblem = async ({ id }: Webhook, signal: AbortSignal): Promise<Reason | null> => {
-      const secret = (await api.call('GET', `/webhooks/${encodeURIComponent(id)}`, { signal })).signing_secret;
-      if (typeof secret !== 'string' || secret === signingSecret) return null;
-      return { code: 'signing_secret_wrong', message: 'The signing secret here is not the one of the webhook, so its events are refused. Set up the events again, or copy it from Resend.' };
-    };
-
     /** EM-290, EM-293, EM-294. `own`: the domains Inlet has here. The account may have others, whose tracking is the choice of another application. */
     const checkConnection = async (signal: AbortSignal, own: readonly string[] = []): Promise<CheckResult> => {
       const reasons: Reason[] = [];
+      /** Said, and no more: the state is that of sending, which a fault of receiving does not touch. */
+      const ofReceiving: Reason[] = [];
+      const receiving = receivingDomains(settings).length > 0;
+      let receives: Capabilities['receives'] = RECEIVES;
       let tracking: Pick<Capabilities['tracking'], 'state' | 'offFor'> = { state: settings.trackingOff === true ? 'off' : 'unverified' };
       let proof: 'signature' | null = signingSecret === null ? null : 'signature';
       let team: string | undefined;
@@ -195,35 +187,39 @@ export const createResendAdapter = ({ origin = RESEND_ORIGIN }: { origin?: strin
         if (!domains.some((domain) => providerDomain(domain).state === 'verified' || domain.status === 'partially_failed' || domain.status === 'partially_verified')) {
           reasons.push({ code: 'no_verified_domain', message: 'No domain is verified on this account, so Resend lets it write to its owner’s address only. Add a domain.' });
         }
-        const webhook = await findWebhook(api, account, signal);
-        const problem = webhookProblem(webhook, account) ?? (await secretProblem(webhook!, signal));
+        const { webhook, problem } = await webhookState(api, account, signal);
+        const untold = receiving ? receivedProblem(webhook) : null;
+        if (untold) ofReceiving.push(untold);
         if (problem) {
           proof = null;
           reasons.push(problem);
         }
       } catch (error) {
         // Resend knows the key, and it may only send.
-        if (!(error instanceof ResendError && error.status === 401 && error.code === 'restricted_api_key')) return notChecked(error);
+        if (!mayOnlySend(error)) return notChecked(error);
+        receives = false;
+        if (receiving) ofReceiving.push(KEY_CANNOT_RECEIVE);
         reasons.push({ code: 'sending_only', message: 'This API key may only send. Inlet cannot read the domains, the suppressions, the tracking or missed events, nor whether the webhook is there. A key with full access can.' });
         if (signingSecret === null) reasons.push({ code: 'signing_secret_missing', message: 'No event can arrive: add a webhook in Resend with the address of this connection, and copy its signing secret into the settings.' });
       }
       const daily = typeof settings.dailyLimit === 'number' ? settings.dailyLimit : null;
       return {
         state: reasons.length === 0 ? 'ready' : 'limited',
-        reasons,
-        capabilities: { ...assumed, events: { arrive: 'webhook', proof }, rate: { messages: null, calls: api.ratePerSecond }, daily: { messages: daily, window: 'utc_day' }, tracking: { control: 'domain', ...tracking }, ...(team ? { account: team } : {}) },
+        reasons: [...reasons, ...ofReceiving],
+        capabilities: { ...assumed, receives, events: { arrive: 'webhook', proof }, rate: { messages: null, calls: api.ratePerSecond }, daily: { messages: daily, window: 'utc_day' }, tracking: { control: 'domain', ...tracking }, ...(team ? { account: team } : {}) },
       };
     };
 
     return {
       send: (messages, options) => send(api, settings, messages, options),
       checkConnection,
-      readEvents: (request) => readPost(signingSecret, request),
+      readEvents: (request) => readPost(account, request),
       interpretEvent: interpretResendEvent,
       missedEvents: (since, signal) => missedResendEvents(api, account, since, signal),
       domains: resendDomains(api, settings),
       suppressions: resendSuppressions(api),
       setUpEvents: webhookSetUp(api, account),
+      receive: resendReceiving(api, account, download),
     };
   },
 });

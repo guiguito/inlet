@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import https from 'node:https';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect as connectTo, type AddressInfo, type LookupFunction } from 'node:net';
 
 /**
  * Resend's HTTP API, as its documentation of December 2026 describes it: the routes the adapter calls, its
@@ -11,7 +12,7 @@ export const FULL_KEY = 're_full_0123456789abcdef';
 export const SENDING_KEY = 're_sending_0123456789abcdef';
 
 export type Sent = { id: string; reference: string | null; body: Record<string, unknown> };
-type Reply = { status: number; body?: unknown; /** In place of JSON. */ html?: string; headers?: Record<string, string> };
+type Reply = { status: number; body?: unknown; /** In place of JSON. */ html?: string | Buffer; headers?: Record<string, string> };
 type Request = { method: string; path: string; key: string | null; auth: string; body: unknown; headers: IncomingMessage['headers'] };
 type Item = Record<string, unknown> & { id: string };
 
@@ -50,6 +51,12 @@ export class FakeResend {
   events: Item[] = [];
   emails: Item[] = [];
   suppressions: Item[] = [];
+  /** Mail that arrived, with its original: what `receivedMail` makes. */
+  received: Item[] = [];
+  /** The addresses of originals given so far. Each is good until `expire`. */
+  private signatures = 0;
+  private expired = 0;
+  expire = (): void => void (this.expired = this.signatures);
   private readonly keys = new Map<string, { body: string; reply: Reply | null }>();
   private server: Server | null = null;
 
@@ -81,9 +88,17 @@ export class FakeResend {
     response.end(reply.html ?? (reply.body === undefined ? '' : JSON.stringify(reply.body)));
   }
 
+  /** Where the originals are: another host, on https, that `throughFake` leads back here. */
+  private original(url: URL): Reply {
+    const mail = this.received.find(({ id }) => id === url.pathname.split('/').at(-1));
+    if (Number(url.searchParams.get('Signature')) <= this.expired) return { status: 403, html: '<Error><Code>AccessDenied</Code></Error>' };
+    return mail ? { status: 200, html: mail.original as Buffer, headers: { 'content-type': 'binary/octet-stream' } } : { status: 404, html: 'NoSuchKey' };
+  }
+
   private async answer(request: Request, text: string): Promise<Reply | 'lost'> {
     const { method, auth, headers } = request;
     const url = new URL(request.path, this.origin);
+    if (headers.host === DOWNLOADS) return this.original(url);
     const sends = method === 'POST' && (url.pathname === '/emails' || url.pathname === '/emails/batch');
     if (!headers['user-agent']) return failure(403, 'validation_error', 'error code: 1010');
     if (auth !== `Bearer ${FULL_KEY}` && auth !== `Bearer ${SENDING_KEY}`) return failure(sends ? 401 : 400, 'validation_error', 'API key is invalid');
@@ -126,8 +141,20 @@ export class FakeResend {
     return { status: 200, body: { object: 'list', has_more: from + limit < items.length, data: items.slice(from, from + limit) } };
   }
 
+  private receivedMail(url: URL, id: string | undefined): Reply {
+    if (id === undefined) {
+      const since = Date.parse(url.searchParams.get('start_date') ?? '1970-01-01');
+      return this.page(this.received.filter(({ created_at }) => Date.parse(String(created_at)) >= since).map(({ original, authentication, received_for, ...rest }) => rest as Item), url);
+    }
+    const mail = this.received.find((one) => one.id === id);
+    if (!mail) return failure(404, 'not_found', 'Email not found');
+    const { original, ...rest } = mail;
+    return { status: 200, body: { object: 'email', html: null, text: 'Hello', headers: {}, ...rest, raw: { download_url: `https://${DOWNLOADS}/receiving/raw/${id}?Signature=${(this.signatures += 1)}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() } } };
+  }
+
   private manage({ method, body }: Request, url: URL): Reply {
     const [area, id, inner, innerId] = url.pathname.slice(1).split('/').map(decodeURIComponent);
+    if (area === 'emails' && id === 'receiving') return this.receivedMail(url, inner);
     const lists: Record<string, Item[]> = { domains: this.domains, webhooks: this.webhooks, suppressions: this.suppressions, emails: this.emails };
     const items = lists[area!];
     if (!items) return failure(404, 'not_found', 'The requested endpoint does not exist.');
@@ -154,10 +181,36 @@ export class FakeResend {
       return event ? { status: 200, body: { object: 'webhook_event', ...event } } : failure(404, 'not_found', 'Not found');
     }
     if (method === 'DELETE') items.splice(at, 1);
-    if (method === 'PATCH') Object.assign(item, fields);
+    if (method === 'PATCH') {
+      const capabilities = { ...(item.capabilities as object), ...(fields.capabilities as object) } as { sending?: string; receiving?: string };
+      if (fields.capabilities && capabilities.sending === 'disabled' && capabilities.receiving === 'disabled') return failure(422, 'validation_error', 'At least one capability must be enabled.');
+      const records = (item.records as { record: string }[] | undefined)?.filter(({ record }) => record !== 'Receiving MX');
+      Object.assign(item, fields, fields.capabilities ? { capabilities, records: capabilities.receiving === 'enabled' ? [...records!, receivingRecord(String(item.name))] : records } : {});
+    }
     return { status: 200, body: method === 'GET' ? item : { id: item.id, ...(method === 'DELETE' ? { deleted: true } : {}) } };
   }
 }
+
+export const DOWNLOADS = 'd1234.cloudfront.example';
+/** Leads what goes to `DOWNLOADS` to this server, after the name is resolved as it would be. */
+export const throughFake = (fake: Pick<FakeResend, 'origin'>): https.Agent =>
+  Object.assign(new https.Agent(), {
+    createConnection: ({ host, lookup }: { host: string; lookup: LookupFunction }, done: (error: Error | null, socket?: unknown) => void) =>
+      void lookup(host, { all: true }, (error) => (error ? done(error) : done(null, connectTo(Number(new URL(fake.origin).port), '127.0.0.1')))),
+  });
+/** A name that resolves to these addresses. */
+export const resolvesTo = (...addresses: string[]): LookupFunction => (_host, _options, done) => done(null, addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
+
+/** One message that arrived, as `GET /emails/receiving/{id}` answers it. */
+export const mailOf = (id: string, more: Record<string, unknown> = {}): Item => ({
+  id, from: 'ada@example.org', to: ['help@in.example.com'], cc: [], bcc: [], received_for: [], reply_to: [], subject: 'The window', message_id: `<${id}@example.org>`, created_at: '2026-11-22T23:41:11.894Z',
+  authentication: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, attachments: [], original: Buffer.from('From: ada@example.org\r\n\r\nHello'), ...more,
+});
+/** What Resend posts of it. */
+export const receivedEvent = ({ id, original, authentication, reply_to, ...data }: Item): Record<string, unknown> => ({ type: 'email.received', created_at: '2026-11-22T23:41:12.126Z', data: { email_id: id, ...data } });
+
+/** As the page of the event `domain.updated` shows it. */
+export const receivingRecord = (name: string, status = 'pending'): Record<string, unknown> & { record: string } => ({ record: 'Receiving MX', name, type: 'MX', ttl: 'Auto', status, value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10 });
 
 /** As `GET /domains/{id}` answers them, relative to the registrable domain. */
 export const recordsOf = (name: string, status: string): Record<string, unknown>[] => {
