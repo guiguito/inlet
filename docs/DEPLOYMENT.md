@@ -340,6 +340,7 @@ in memory on the API process (see Health and observability).
 | `INLET_SUPPORT_TAGS_MAX` | `200` | 10 to 2,000 | Tags in one support database |
 | `INLET_SUPPORT_SAVED_REPLIES_MAX` | `500` | 10 to 5,000 | Saved replies in one support database |
 | `INLET_SUPPORT_BLOCKS_MAX` | `1000` | 10 to 100,000 | Blocked people in one support database |
+| `INLET_SUPPORT_ADDRESSES_MAX` | `10` | 1 to 100 | Support addresses in one support database |
 | `INLET_LIMIT_SUPPORT_OPENS_PER_HOUR` | `5` | 1 to 1,000 | Support conversations one person opens in an hour |
 | `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M` | `30` | 1 to 10,000 | Support messages one person sends in five minutes |
 | `INLET_LIMIT_SUPPORT_UPLOADS_PER_HOUR` | `20` | 1 to 10,000 | Images one person uploads to support in an hour |

@@ -2995,7 +2995,7 @@ POST   /v1/email-databases/{id}/hold/release         {label}, a signed-in Admin 
 GET    /v1/email-databases/{id}/analytics-link       the linked analytics database, how far the copy is, what was refused
 PUT    /v1/email-databases/{id}/analytics-link       {analyticsDatabaseId | null}, a signed-in Admin of both only
 GET    /v1/email-databases/{id}/deletion-impact
-DELETE /v1/email-databases/{id}
+DELETE /v1/email-databases/{id}                      ?acceptLosingReplies=true when replies of a linked support database wait
 GET|PUT|DELETE /v1/email-databases/{id}/members[/{userId}]
 GET|POST       /v1/email-databases/{id}/invitations, …/invitations/{invitationId}/revoke
 GET|PATCH      /v1/email-databases/{id}/slack-notifications, POST …/slack-notifications/test
@@ -3729,12 +3729,22 @@ GET               /v1/support-databases/{id}/attachments/{attachmentId}
 GET|POST          /v1/support-databases/{id}/blocks, DELETE …/blocks/{blockId}
 GET|POST          /v1/support-databases/{id}/tags, PATCH|DELETE …/tags/{tagId}
 GET|POST          /v1/support-databases/{id}/saved-replies, PATCH|DELETE …/saved-replies/{savedReplyId}
+GET|PUT|DELETE    /v1/support-databases/{id}/channel                          the linked email database: {emailDatabaseId, senderId, receivingDomainId}; ?acceptLosingReplies=true
+GET|POST          /v1/support-databases/{id}/addresses                        support addresses: {address, name, tagIds?}
+PATCH|DELETE      /v1/support-databases/{id}/addresses/{addressId}            {name?, tagIds?, forwarding?: true}
+POST              /v1/support-databases/{id}/addresses/{addressId}/test       a message that says whether mail to it arrives
 GET|PATCH         /v1/support-databases/{id}/members/me                       the name people see, a member only
 GET               /v1/support-databases/{id}/export                           ?format=json|csv, a file
 POST              /v1/support-databases/{id}/export                           the JSON a page at a time
 POST              /v1/support-databases/{id}/export/person                    {kind: user | installation | address, id}
 POST              /v1/projects/{projectId}/support-conversations/find         {userIds?, installationIds?, sessionIds?, addresses?}
 ```
+
+**The email channel** is read by a Viewer or a key and changed by a signed-in Admin, never a key. Linking takes an Admin of the email database too; unlinking does not. `channel` answers `linked`, null when nothing
+is, with the `sender`, the `receivingDomain` and the `problems` of now, and `repliesWaiting`. `name` is null for who cannot open the email database. Unlinking, and deleting the email database or the project, is refused with
+`support_replies_pending` while replies wait to leave by email, unless `acceptLosingReplies=true`: they then fail in their conversations. A Creator or a key may ask for the test of an address, whose `test.receivedAt`
+says when it came back. `forwarding: true` says that its page was opened to set up forwarding: until `automaticMailUntil`, 24 hours later, automatic mail opens a conversation there, so that the confirmation of a
+mailbox provider is seen.
 
 Members, invitations and Slack settings are those of the other databases, under `/v1/support-databases/{id}`. The kinds of announcement are in `supportKinds`. `contentLevel` begins at
 `link_only`; `answers` adds the first 300 characters of what the person wrote, and `answers_with_email` is refused.

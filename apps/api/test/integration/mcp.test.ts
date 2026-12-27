@@ -319,6 +319,9 @@ describe('the support tools', () => {
     'GET /attachments/{attachmentId}': 'get_conversation gives its address, and no tool the content of a file (SU-153).',
     'GET /export': 'The same export as a file: export_conversations reads it a page at a time.',
     'GET /conversations/{conversationId}/proposal': 'get_conversation answers with it.',
+    'GET /channel': 'Not yet: Task 17 of stage C.',
+    'GET /addresses': 'Not yet: list_support_addresses, Task 17 of stage C.',
+    'POST /addresses/{addressId}/test': 'Not yet: test_support_address, Task 17 of stage C.',
   };
   /** What the matrix refuses to a key (7.3), with a body that reaches the refusal. */
   const REFUSED: Record<string, object | undefined> = {
@@ -332,6 +335,11 @@ describe('the support tools', () => {
     'GET /members/me': undefined,
     'PATCH /members/me': { shownName: null },
     'POST project/user-tokens/revoke': undefined,
+    'PUT /channel': { emailDatabaseId: 'eml_x', senderId: 'snd_x', receivingDomainId: 'rcd_x' },
+    'DELETE /channel': undefined,
+    'POST /addresses': { address: 'x@in.example.com', name: 'x' },
+    'PATCH /addresses/{addressId}': { name: 'x' },
+    'DELETE /addresses/{addressId}': undefined,
   };
 
   it('has an agent call each of them, which together reach every route a key may call, and answers no secret', { timeout: 60_000 }, async () => {

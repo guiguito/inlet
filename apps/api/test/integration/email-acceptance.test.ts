@@ -391,8 +391,6 @@ describe('Release 10 acceptance', () => {
 
   // --- 7.3 -----------------------------------------------------------------------------
 
-  /** Codes 7.3 names whose cause is a later release's: `support_replies_pending` needs a linked support database (Release 13). */
-  const LATER_CODES = ['support_replies_pending'];
   /** Section 7.3 and 8.3 of the PRD, read from it, so that what is asked and what is tested cannot part. */
   const prd = readFileSync(new URL('../../../../docs/prd/email.md', import.meta.url), 'utf8');
   const section = (from: string, to: string) => prd.slice(prd.indexOf(from), prd.indexOf(to, prd.indexOf(from)));
@@ -445,6 +443,14 @@ describe('Release 10 acceptance', () => {
     };
     await cause('provider_refused', as('POST', '/domains', { connectionId: at.connectionId, domain: 'refused.example.com' }));
     await cause('preflight_failed', as('POST', `/sendings/${at.campaignId}/send`, { confirmRecipientCount: 0 }));
+    const { id: desk } = (await admin('POST', `/v1/projects/${projectId}/support-databases`, { name: 'Desk' })).json();
+    const supportBase = `/v1/support-databases/${desk}`;
+    await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) values ('rcd_desk', ${id}, ${at.connectionId}, 'in.example.com')`);
+    expect((await admin('PUT', `${supportBase}/channel`, { emailDatabaseId: id, senderId: at.senderId, receivingDomainId: 'rcd_desk' })).statusCode).toBe(200);
+    const { conversationId, entryId } = (await admin('POST', `${supportBase}/conversations`, { from: 'team', userId: 'user-ada', subject: 'Hello', markdown: 'Hello' })).json();
+    await h.ctx.db.execute(sql`insert into support_deliveries (entry_id, participant_id, channel, support_database_id) select ${entryId}, id, 'email', ${desk} from support_participants where conversation_id = ${conversationId}`);
+    await cause('support_replies_pending', as('DELETE', ''));
+    expect((await admin('DELETE', supportBase, { confirm: 'Desk' })).statusCode).toBe(200);
     await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, list_id) values ('cmp_1', ${id}, 'campaign', 'Spring', 'sending', '{}', ${at.listId})`);
     await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, at.senderId!), 1);
     await cause('list_in_use', as('DELETE', `/lists/${at.listId}?confirm=Product%20updates`));
@@ -481,12 +487,11 @@ describe('Release 10 acceptance', () => {
 
     const asked = [...section('### 7.3', '## 8.').matchAll(/^\| (`.*?) \| ([\d, ]+) \|/gm)].flatMap(([, codes, statuses]) => codes!.split(', ').map((code, i): [string, number] => [code.replaceAll('`', ''), Number(statuses!.split(', ')[i] ?? statuses!.split(', ')[0])]));
     expect(asked.length).toBeGreaterThan(25);
-    for (const code of LATER_CODES) expect(ERROR_STATUS).not.toHaveProperty(code);
     // No route of an email database is a client's, the only one that answers
     // `…_inaccessible` for the other types. A segment that takes 20 seconds: `email-segments.test.ts`.
-    const elsewhere = [...LATER_CODES, 'email_database_inaccessible', 'query_limit_exceeded'];
+    const elsewhere = ['email_database_inaccessible', 'query_limit_exceeded'];
     expect(asked.filter(([code]) => !elsewhere.includes(code)).toSorted()).toEqual([...seen].toSorted());
-    for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible' && !LATER_CODES.includes(one))) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
+    for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible')) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
   });
 
   // --- 8.3 -----------------------------------------------------------------------------

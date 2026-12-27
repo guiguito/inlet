@@ -61,6 +61,11 @@ async function recordAndAnnounce(tx: Db, databaseId: string, kind: ActivityKind,
   return id;
 }
 
+/** SU-130: that the email channel stopped working, or with null that it works again. */
+export async function announceChannel(tx: Db, databaseId: string, code: string | null): Promise<void> {
+  await recordAndAnnounce(tx, databaseId, 'support_channel_problem', code === null ? { kind: 'channel_recovered', principal: null } : { kind: 'channel_problem', principal: null, details: { code } });
+}
+
 /** Longer than from one conversation of a selection to the next. */
 const SELECTION_GAP = sql`clock_timestamp() + interval '5 seconds'`;
 

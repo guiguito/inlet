@@ -2,7 +2,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportAttachments, supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import { supportAddresses, supportAttachments, supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
 import type { OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
@@ -11,6 +11,7 @@ import { actorOf } from '../config-databases.js';
 import { invalidField, personOnly, readLanguage } from '../email/databases.js';
 import { deleteNotificationRows } from '../projects.js';
 import { recordSupportActivity } from './activity.js';
+import { cancelSupportMessages } from './channel.js';
 import { forgetSupportDatabase } from './proof.js';
 import { purgeSupportFiles } from './uploads.js';
 import { inDatabase } from './timeline.js';
@@ -119,7 +120,7 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
 }
 
 export const SUPPORT_DELETION_NOTICE =
-  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first.';
+  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first. A mailbox that forwards to one of its support addresses goes on forwarding, and nobody receives that mail: end it there.';
 
 /** SU-004, FD-008. An image no entry holds is nobody's to miss, and is not counted. */
 export async function supportDeletionImpact(db: Db, databaseId: string) {
@@ -132,7 +133,8 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
     .from(c)
     .where(and(eq(c.supportDatabaseId, databaseId), isNull(c.mergedInto)));
   const attachments = await db.$count(supportAttachments, and(eq(supportAttachments.supportDatabaseId, databaseId), isNotNull(supportAttachments.entryId)));
-  return { ...counts!, attachments, notice: SUPPORT_DELETION_NOTICE };
+  const addresses = await db.select({ address: supportAddresses.address }).from(supportAddresses).where(eq(supportAddresses.supportDatabaseId, databaseId)).orderBy(supportAddresses.address);
+  return { ...counts!, attachments, addresses: addresses.map(({ address }) => address), notice: SUPPORT_DELETION_NOTICE };
 }
 
 /** SU-004: the row takes everything with it by cascade but the notification rows and the files. */
@@ -141,6 +143,7 @@ export async function deleteSupportDatabase(ctx: AppContext, database: SupportDa
   try {
     await ctx.db.transaction(async (tx) => {
       await purgeSupportFiles(tx, sql`select ${database.id}`);
+      await cancelSupportMessages(tx, database.id);
       await deleteNotificationRows(tx, sql`select ${database.id}`);
       const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
       if (!deleted[0]) throw notFound();

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { canonicalLanguage, canonicalTimezone } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
@@ -12,6 +12,7 @@ import {
   emailSenders,
   emailStreamAssignments,
   emailStreamEnum,
+  supportDatabases,
   type EmailDatabaseRow,
 } from '../../db/schema.js';
 import { daysInMonths, leastDaysInMonths, type OperatorLimits } from '../../env.js';
@@ -302,6 +303,14 @@ const UNSUBSCRIBE_LINK_DAYS = 60;
 export const EMAIL_DELETION_NOTICE =
   'Deleting removes the contacts and their consent, the lists, the content, the newsletters with their public pages, the messages and their reports, the connections with their credentials, the webhooks, the memberships, invitations and notification settings. People who receive earlier messages can no longer unsubscribe through their links, and the images of those messages disappear. The conversations of the support databases linked to it stay, without the originals of their emails. The suppressions and opt-outs go too: export them first, and carry them to any tool that writes to these people next. That export cannot name a contact you deleted: only a keyed hash of the address was kept, to refuse it here.';
 
+/** EM-005: how many replies of these support databases wait to leave by email, and were handed to no provider. `databaseIds` is a subquery. */
+export async function repliesWaiting(db: Db, databaseIds: SQL): Promise<number> {
+  const { rows } = await db.execute<{ n: number }>(sql`
+    select count(distinct d.entry_id)::int as n from support_deliveries d left join email_messages m on m.id = d.message_id
+    where d.support_database_id in (${databaseIds}) and d.channel = 'email' and d.state = 'waiting' and (d.message_id is null or m.state in ('pending', 'queued') or (m.state = 'sending' and m.batch_id is null))`);
+  return rows[0]!.n;
+}
+
 /** EM-004 to EM-006, FD-008. */
 export async function emailDeletionImpact(ctx: AppContext, database: EmailDatabaseRow) {
   const figures = await ctx.db.execute<{ contacts: string; subscribed: string; newsletters: string; messages: string }>(sql`
@@ -328,11 +337,15 @@ export async function emailDeletionImpact(ctx: AppContext, database: EmailDataba
     .orderBy(desc(emailCounters.day))
     .limit(1);
   const row = figures.rows[0]!;
+  // EM-004, EM-005: how many, and not which: their names are for their own members.
+  const linked = eq(supportDatabases.emailDatabaseId, database.id);
   return {
     contacts: Number(row.contacts),
     subscribedContacts: Number(row.subscribed),
     newsletters: Number(row.newsletters),
     messages: Number(row.messages),
+    supportDatabases: await ctx.db.$count(supportDatabases, linked),
+    supportRepliesWaiting: await repliesWaiting(ctx.db, sql`select id from support_databases where ${linked}`),
     sendingsInProgress: await emailSendingsInProgress(ctx.db, sql`select ${database.id}`),
     /** The day from which the unsubscribe links of the last marketing messages are no longer required; null when none is recent. */
     unsubscribeLinksUntil: marketing ? new Date(Date.parse(`${marketing.day}T00:00:00Z`) + UNSUBSCRIBE_LINK_DAYS * 86_400_000).toISOString().slice(0, 10) : null,
@@ -366,9 +379,13 @@ export async function lockEmailDatabase(tx: Db, databaseId: string, strength: 'k
   if (locked.rows.length === 0) throw apiError('email_database_not_found', 'That email database does not exist.');
 }
 
-export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): Promise<void> {
+/** False, and nothing is deleted, while a support database is linked: `deleteLinkedEmailDatabase` of services/support/channel.ts, which the route calls, unlinks them first. */
+export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): Promise<boolean> {
   const ids = sql`select ${databaseId}`;
-  await ctx.db.transaction(async (tx) => {
+  const deleted = await ctx.db.transaction(async (tx) => {
+    // Whoever links one waits for this lock, and then finds no email database.
+    await tx.execute(sql`select id from email_databases where id = ${databaseId} for update`);
+    if ((await tx.execute(sql`select 1 from support_databases where email_database_id = ${databaseId} limit 1`)).rows.length > 0) return false;
     await recordEmailRemoval(tx, ids);
     await assertNoEmailSendingInProgress(tx, ids);
     await deleteNotificationRows(tx, ids);
@@ -376,6 +393,8 @@ export async function deleteEmailDatabase(ctx: AppContext, databaseId: string): 
     await queueClickRemoval(tx, databaseId, null);
     const deleted = await tx.delete(emailDatabases).where(eq(emailDatabases.id, databaseId)).returning({ id: emailDatabases.id });
     if (!deleted[0]) throw apiError('email_database_not_found', 'That email database does not exist.');
+    return true;
   });
-  forgetTrackedLinks();
+  if (deleted) forgetTrackedLinks();
+  return deleted;
 }

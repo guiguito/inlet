@@ -9,7 +9,6 @@ import { EMAIL_ACTIVITY_KINDS, listEmailActivity } from '../../services/email/ac
 import {
   changesEmailSettings,
   createEmailDatabase,
-  deleteEmailDatabase,
   effectiveEmailKeyLimits,
   effectiveEmailRetention,
   emailDeletionImpact,
@@ -19,7 +18,8 @@ import {
 } from '../../services/email/databases.js';
 import { isHeld, readHold, releaseHold } from '../../services/email/hold.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
-import { createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
+import { deleteLinkedEmailDatabase } from '../../services/support/channel.js';
+import { acceptLosingRepliesQuery, createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
 
 /**
  * Email databases (Email PRD 6.1, 7.1 and 7.2). Registered without a prefix, as the config
@@ -130,6 +130,8 @@ const deletionImpactSchema = z.object({
   subscribedContacts: z.int().describe('Contacts subscribed to at least one list.'),
   newsletters: z.int().describe('Their public pages answer 404 at once.'),
   messages: z.int().describe('Messages kept.'),
+  supportDatabases: z.int().describe('EM-004: support databases linked to it, which lose their email channel.'),
+  supportRepliesWaiting: z.int().describe('EM-005: replies of theirs that wait to leave. Above 0, deletion is refused with `support_replies_pending` unless their loss is accepted.'),
   sendingsInProgress: z.int().describe('EM-005: above 0, deletion is refused with `email_sending_in_progress`.'),
   unsubscribeLinksUntil: z
     .string()
@@ -387,15 +389,16 @@ export function emailDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Email databases'],
           summary: 'Permanently delete an email database',
           description:
-            'EM-004. Database or project Admin. Refused with `email_sending_in_progress` while a sending is in progress. Nothing of it can be read from then on, and its public pages and links stop resolving at once; its files, its messages and their events are erased from storage in the minutes that follow. Nothing is deleted at the mail provider. As for the other types, the HTTP route takes no confirmation; the interface and the MCP tool `delete_email_database` ask for the exact name (FD-022).',
+            'EM-004. Database or project Admin. Refused with `email_sending_in_progress` while a sending is in progress, and with `support_replies_pending` while replies of a linked support database wait to leave, unless `acceptLosingReplies=true`. Those support databases are unlinked, and keep their conversations. Nothing of it can be read from then on, and its public pages and links stop resolving at once; its files, its messages and their events are erased from storage in the minutes that follow. Nothing is deleted at the mail provider. As for the other types, the HTTP route takes no confirmation; the interface and the MCP tool `delete_email_database` ask for the exact name (FD-022).',
           params: databaseIdParam,
-          response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(401, 403, 404, 409) },
+          querystring: acceptLosingRepliesQuery,
+          response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(400, 401, 403, 404, 409, 503) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireEmailDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        await deleteEmailDatabase(ctx, database.id);
+        await deleteLinkedEmailDatabase(ctx, principal, database.id, request.query.acceptLosingReplies === 'true');
         return { deleted: true as const };
       },
     );

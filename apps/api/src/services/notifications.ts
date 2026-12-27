@@ -42,7 +42,7 @@ import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-sl
 import { buildConfigSlackMessage } from './config-slack-message.js';
 import { countsOf } from './email/reports.js';
 import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-message.js';
-import { buildSupportSlackMessage, type SupportDatabaseNews } from './support-slack-message.js';
+import { buildSupportSlackMessage, type ChannelProblem, type SupportDatabaseNews } from './support-slack-message.js';
 import type { Principal } from './access.js';
 import { recordSupportActivity } from './support/activity.js';
 import { endOf, shareDatabase } from './support/timeline.js';
@@ -757,7 +757,7 @@ type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_o
 type ActivityKind = Exclude<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied'>;
 
 /** The inbox of a support database, at a conversation or a view. */
-const supportInboxUrl = (ctx: AppContext, databaseId: string, at = ''): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/support-databases/${databaseId}?tab=inbox${at}`;
+const supportInboxUrl = (ctx: AppContext, databaseId: string, at = '', tab = 'inbox'): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/support-databases/${databaseId}?tab=${tab}${at}`;
 
 const sends = ({ enabled, webhookUrl, mutedKinds }: SlackNotificationRow, kind: SupportNotificationKind): boolean => enabled && webhookUrl !== null && !mutedKinds.includes(kind);
 
@@ -810,7 +810,7 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
   if (!found || !sends(found.settings, kind)) return 'nothing';
   const { details, subject, databaseId, databaseName, settings } = found;
   const send = (view: string, about: SupportDatabaseNews) =>
-    about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view), settings }) };
+    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : 'channels'), settings }) };
   const c = supportConversations;
   const mine = eq(c.supportDatabaseId, databaseId);
   switch (kind) {
@@ -820,6 +820,8 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
       return send('&view=unassigned', { kind, count: Number(details.count), accessRemoved: details.reason === 'access_removed' });
     case 'support_held':
       return send('&view=filtered', { kind, count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, 'held'))) });
+    case 'support_channel_problem':
+      return send('', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
     case 'support_proposals_waiting':
       return send('', { kind, count: await ctx.db.$count(c, and(mine, isNull(c.filteredReason), sql`${c.id} in (select conversation_id from support_proposals)`)) });
   }

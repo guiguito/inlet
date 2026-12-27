@@ -329,6 +329,7 @@ export const OPERATOR_LIMITS = {
   supportTagsMax: { env: 'INLET_SUPPORT_TAGS_MAX', default: 200, min: 10, max: 2_000 },
   supportSavedRepliesMax: { env: 'INLET_SUPPORT_SAVED_REPLIES_MAX', default: 500, min: 10, max: 5_000 },
   supportBlocksMax: { env: 'INLET_SUPPORT_BLOCKS_MAX', default: 1_000, min: 10, max: 100_000 },
+  supportAddressesMax: { env: 'INLET_SUPPORT_ADDRESSES_MAX', default: 10, min: 1, max: 100 },
   /** SU-041: the client routes, per person (a device or a verified user ID). */
   supportOpensPerHour: { env: 'INLET_LIMIT_SUPPORT_OPENS_PER_HOUR', default: 5, min: 1, max: 1_000 },
   supportMessagesPerFiveMinutes: { env: 'INLET_LIMIT_SUPPORT_MESSAGES_PER_5M', default: 30, min: 1, max: 10_000 },

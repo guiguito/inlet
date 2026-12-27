@@ -342,6 +342,14 @@ describe('the library of a support database', () => {
         conversations_exported: [{ format: 'csv' }, 'Conversations were exported as CSV.'],
         person_exported: [{}, 'The conversations of one person were exported.'],
         person_erased: [{ conversations: 2 }, 'A person was erased, with 2 conversations.'],
+        channel_linked: [{}, 'Email was linked, and replies may leave by it.'],
+        channel_changed: [{}, 'The sender or the receiving domain of the email channel was changed.'],
+        channel_unlinked: [{ addresses: 2, repliesLost: 1, reason: 'email_database_deleted' }, 'Email was unlinked, since its email database was deleted. 2 support addresses went with it, and 1 reply that had not left.'],
+        address_added: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was added.'],
+        address_changed: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was changed.'],
+        address_deleted: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was deleted.'],
+        channel_problem: [{ code: 'receiving_domain' }, 'The email channel stopped working. Mail to a receiving domain that is used here does not arrive.'],
+        channel_recovered: [{}, 'The email channel works again.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
         expect(supportActivityWords(kind, examples[kind][0])).toBe(examples[kind][1]);

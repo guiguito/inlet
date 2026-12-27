@@ -2,9 +2,9 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailBrands, emailDomains, emailSenders, emailStreamAssignments, type EmailDatabaseRow, type EmailMessageRow, type EmailSenderRow } from '../../db/schema.js';
+import { emailBrands, emailDomains, emailSenders, emailStreamAssignments, supportDatabases, type EmailDatabaseRow, type EmailMessageRow, type EmailSenderRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
-import type { Principal } from '../access.js';
+import { supportDatabaseRoleOf, type Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
 import { lockEmailDatabase } from './databases.js';
 import { openSendingsSql } from './sending-states.js';
@@ -89,15 +89,23 @@ export async function updateSender(ctx: AppContext, database: EmailDatabaseRow, 
   return readSender(ctx, database.id, senderId);
 }
 
-/** EM-201: what `assignStream` refuses, a change of the address does not bring in by the back door. */
+/** The support databases whose replies come from a sender of this email database (Customer Support SU-050), each named to who may open it. */
+export async function supportUsing(tx: Db, principal: Principal, databaseId: string): Promise<{ senderId: string; domain: string; who: string }[]> {
+  const rows = await tx.select({ support: supportDatabases, senderId: emailSenders.id, domain: emailSenders.fromDomain }).from(supportDatabases).innerJoin(emailSenders, eq(emailSenders.id, supportDatabases.emailSenderId)).where(eq(emailSenders.emailDatabaseId, databaseId)).orderBy(asc(supportDatabases.name));
+  const using = [];
+  for (const { support, ...sender } of rows) using.push({ ...sender, who: (await supportDatabaseRoleOf(tx, principal, support)) === null ? 'a support database that you cannot open' : `the support database ${support.name}` });
+  return using;
+}
+
+/** EM-201: what `assignStream` refuses, a change of the address does not bring in by the back door: of a default sender, nor of one that a support database replies from. */
 async function assertVerifiedWhereDefault(tx: Db, senderId: string, domain: string): Promise<void> {
   const missing = await tx.execute<{ name: string }>(sql`
     select c.name from email_stream_assignments a join email_connections c on c.id = a.connection_id
-    where a.default_sender_id = ${senderId} and not exists (select 1 from email_domains d where d.connection_id = c.id and d.name = ${domain} and d.state = 'verified') limit 1`);
-  if (missing.rows[0]) throw apiError('domain_not_verified', `${domain} is not verified on ${missing.rows[0].name}, whose stream uses this sender by default.`, [{ path: 'fromAddress', code: 'domain_not_verified', message: 'Verify the domain there first.' }]);
+    where (a.default_sender_id = ${senderId} or (a.stream = 'transactional' and c.provider <> 'test' and exists (select 1 from support_databases s where s.email_sender_id = ${senderId}))) and not exists (select 1 from email_domains d where d.connection_id = c.id and d.name = ${domain} and d.state = 'verified') limit 1`);
+  if (missing.rows[0]) throw apiError('domain_not_verified', `${domain} is not verified on ${missing.rows[0].name}, which messages from this sender leave through.`, [{ path: 'fromAddress', code: 'domain_not_verified', message: 'Verify the domain there first.' }]);
 }
 
-/** EM-245: not the default of a stream, nor one a message still waits to leave with. */
+/** EM-245: not the default of a stream, nor that of a support database, nor one a message still waits to leave with. */
 export async function deleteSender(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, senderId: string): Promise<void> {
   assertPersonForSenders(principal);
   await ctx.db.transaction(async (tx) => {
@@ -106,6 +114,8 @@ export async function deleteSender(ctx: AppContext, database: EmailDatabaseRow, 
     if (!sender) throw apiError('not_found', 'That sender does not exist.');
     const streams = await tx.select({ stream: emailStreamAssignments.stream }).from(emailStreamAssignments).where(eq(emailStreamAssignments.defaultSenderId, senderId));
     if (streams.length > 0) throw apiError('sending_state_conflict', `${sender.label} is the default sender of the ${streams.map(({ stream }) => stream).join(' and ')} stream. Choose another one there first.`);
+    const support = (await supportUsing(tx, principal, database.id)).filter((one) => one.senderId === senderId);
+    if (support.length > 0) throw apiError('sending_state_conflict', `${support.map(({ who }) => who).join(' and ').replace(/^t|^a/, (letter) => letter.toUpperCase())} ${support.length === 1 ? 'replies' : 'reply'} from ${sender.label}. Choose another sender there first.`);
     // One that waits for its time, or that has begun and has no message yet, is in no queue. The version is what will be sent.
     const { rows: [used] } = await tx.execute<{ name: string; kind: string; state: string }>(sql`select name, kind, state from email_sendings where email_database_id = ${database.id} and ${openSendingsSql} and version ->> 'senderId' = ${senderId} limit 1`);
     if (used) throw apiError('sending_state_conflict', `The ${used.kind} ${used.name} is ${used.state} and leaves from ${sender.label}. Give it another sender, or delete this one once it is over.`);

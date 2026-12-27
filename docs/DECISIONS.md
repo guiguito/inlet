@@ -8975,6 +8975,22 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **The check of a Resend account opens the pages of at most five domains before it says that none is verified,** those of Inlet first: the list has one word for a domain, which a lost receiving record changes, and no records.
 - **Two tools, to list and to check.** Adding, setting up and deleting are a signed-in Admin's (Email 7.2).
 
+### 38.39 Stage C: the link and the addresses (SU-003, SU-050, SU-052, SU-053, SU-067, SU-130, EM-004, EM-005, EM-245)
+
+- **To link takes an Admin of both databases, to unlink an Admin of the support database alone.** Whoever lost their rights on the email database must still be able to end the channel. Never a key, for either.
+- **Another email database is linked only once the first is unlinked.** *Rejected*: doing both in one request, which would delete the support addresses without a word.
+- **What a reader of the support database learns of the email database** is what people see of it: the sender, the receiving domain, and which of four things does not work, in Inlet's own words. Its name is for who may open it, and the name of a connection or a provider's reason stands in the email database alone. In the other direction, an impact counts the support databases, and a refusal names one to who may open it.
+- **A key derived for each purpose from the one secret of the database**: `reply:` and the participant, `test:` and the address with the time.
+- **No support address has the form of a reply address** (`r` and 26 characters of base32), or it could take what is for a conversation.
+- **A reply address is found on the receiving domains of the project alone,** whichever: the link may have changed since, and another project's mail is not ours to put in a conversation.
+- **Taking reply addresses out leans to taking.** A quote, an underscore or the first word of the next sentence against the address does not save it; a letter, a digit, a dot, a hyphen or a plus before it makes it another address. Broken over two lines it needs a digit, or the last word of a line and an ordinary address on the next could be taken for one: one of our addresses in two hundred has none.
+- **Unlinking locks the support database against every write,** and not against settings alone: a reply queued at that moment would be neither counted nor ended.
+- **The deletion of an email database unlinks its support databases first, in a transaction of its own.** The deletion may take a minute, and whoever opened a conversation meanwhile would wait for it with a connection of the pool. What refuses the deletion is asked before anything is unlinked. The cost: a server that stops between the two leaves an email database that is there and unlinked. *Rejected*: one transaction, which would also lock in the opposite order of a reply being queued.
+- **Of what is with the provider when the email database goes, nobody will tell**: `unknown`. What was not handed over has `failed`, with the reason `channel_closed`.
+- **The test of an address is a diagnostic message of the email database** (EM-205), bound to the connection of its transactional stream. *Rejected*: a message of the kind `support`, whose content is made from conversations. Its subject holds a keyed token of the address and the time, so one that comes back after another was sent is a test all the same, and nobody can make one up.
+- **A fault of the channel is looked for each minute**, in what the email side knows already: its connection, the domain of its sender, and its open incidents about the receiving domains used here. One incident at a time, whatever else fails meanwhile. What is wrong when somebody links is on their screen, and is not announced, nor is its end (`channel_problem` without `channel_problem_since`). A message that was given up is no fault of the channel: its entry says so.
+- **`INLET_SUPPORT_ADDRESSES_MAX`,** 10 by default, since SU-005 lets the operator change it.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

@@ -63,6 +63,10 @@ describe('while a support database is being deleted', () => {
     await h.ctx.db.execute(sql`update support_idempotency_keys set expires_at = now() - interval '1 hour'`);
     // Its use was written a day ago, so the next one is written again.
     for (const { id: device } of await h.ctx.db.update(supportDevices).set({ lastUsedAt: new Date(Date.now() - 86_400_000) }).returning()) forgetDevice(device);
+    const { id: emailDatabaseId } = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/email-databases`, { name: 'Mail' })).json();
+    await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select 'rcd_1', ${emailDatabaseId}, id, 'in.example.com' from email_connections where email_database_id = ${emailDatabaseId}`);
+    await h.ctx.db.execute(sql`update support_databases set email_database_id = ${emailDatabaseId}, receiving_domain_id = 'rcd_1', email_sender_id = (select id from email_senders where email_database_id = ${emailDatabaseId}) where id = ${s.databaseId}`);
+    await h.ctx.db.execute(sql`insert into support_addresses (id, support_database_id, receiving_domain_id, address, name) values ('sad_1', ${s.databaseId}, 'rcd_1', 'hello@in.example.com', 'Hello')`);
     const writes: Record<string, () => PromiseLike<{ statusCode: number; json: () => any; body: string; headers: Record<string, unknown> }>> = {
       open: () => s.client('POST', '/conversations', message()),
       openWithToken: () => s.client('POST', '/conversations', message(), { token }),
@@ -93,6 +97,13 @@ describe('while a support database is being deleted', () => {
       role: () => admin('PUT', `/members/${lea.id}`, { role: 'admin' }),
       slack: () => admin('PATCH', '/slack-notifications', { contentLevel: 'answers' }),
       exported: () => admin('POST', '/export', {}),
+      linkChannel: () => admin('PUT', '/channel', { emailDatabaseId, senderId: 'snd_x', receivingDomainId: 'rcd_x' }),
+      unlinkChannel: () => admin('DELETE', '/channel'),
+      addAddress: () => admin('POST', '/addresses', { address: 'x@in.example.com', name: 'x' }),
+      changeAddress: () => admin('PATCH', '/addresses/sad_1', { name: 'y' }),
+      deleteAddress: () => admin('DELETE', '/addresses/sad_1'),
+      testAddress: () => admin('POST', '/addresses/sad_1/test'),
+      deleteItsEmailDatabase: () => asAdmin(h, 'DELETE', `/v1/email-databases/${emailDatabaseId}`),
     };
     await whileDeleting(async () => {
       const begun = Date.now();
@@ -100,7 +111,7 @@ describe('while a support database is being deleted', () => {
       expect((await asAdmin(h, 'GET', '/v1/projects')).statusCode).toBe(200);
       const said = (await answers).map(([name, answer]) => [name, answer.statusCode, answer.json().error?.code]);
       expect(said).toEqual(Object.keys(writes).map((name) => [name, 503, 'support_busy']));
-      // Twenty-nine at once share nine connections.
+      // Thirty-six at once share nine connections.
       expect(Date.now() - begun).toBeLessThan(6_000);
       expect((await writes.say!()).headers['retry-after']).toBeDefined();
     });

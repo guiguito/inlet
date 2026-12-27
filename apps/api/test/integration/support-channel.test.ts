@@ -1,0 +1,558 @@
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { emailMessages, notificationDeliveries, supportActivity, supportAddresses, supportConversations, supportDatabases, supportDeliveries, supportParticipants } from '../../src/db/schema.js';
+import { Delivery } from '../../src/services/email/delivery.js';
+import { registerConsumer, takeMail } from '../../src/services/email/inbound/mail.js';
+import { receivingDomainProblem, receivingDomainRecovered } from '../../src/services/email/notices.js';
+import { MailPulls } from '../../src/services/email/provider-pulls.js';
+import { runNotificationBatch } from '../../src/services/notifications.js';
+import { arrivedAt, channelOf, replyAddressee, watchChannels } from '../../src/services/support/channel.js';
+import { replyAddress, replyHash } from '../../src/services/support/reply-address.js';
+import { asAdmin, createProject, withKey } from '../setup/api.js';
+import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
+import { FAKE_CAPABILITIES, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
+import { createHarness, type Harness } from '../setup/harness.js';
+import { connectFake } from '../setup/mail.js';
+import { mailFrom, Mailroom, receivingDomain } from '../setup/mailroom.js';
+import { addMember, setupSupport, type Call, type Member, type SupportSetup } from '../setup/support.js';
+
+/** The link of a support database to an email database, its addresses, and what keeps them from working (SU-050, SU-052, SU-053, SU-067, SU-130). */
+
+const DOMAIN = 'in.example.com';
+const HELLO = `hello@${DOMAIN}`;
+const CAPABILITIES = { ...FAKE_CAPABILITIES, receives: { spam: true, virus: true, dkimComparesFrom: true, largest: 40_000_000 } };
+type Answer = { statusCode: number; body: string; json: () => any };
+
+describe('the email channel', () => {
+  let h: Harness;
+  let s: SupportSetup;
+  let fake: FakeProvider;
+  let room: Mailroom;
+  let emailId: string;
+  let connectionId: string;
+  let senderId: string;
+  let link: { emailDatabaseId: string; senderId: string; receivingDomainId: string };
+
+  beforeAll(async () => {
+    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '' });
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await h.reset();
+    room = new Mailroom();
+    fake = installFakeProvider().use(CAPABILITIES);
+    fake.receive = () => room.operations();
+    s = await setupSupport(h);
+    emailId = await emailDatabase('Harbour letters');
+    ({ connectionId, senderId } = await connectFake(h.ctx, emailId, { capabilities: CAPABILITIES }));
+    await receivingDomain(h.ctx, emailId, connectionId, DOMAIN);
+    link = { emailDatabaseId: emailId, senderId, receivingDomainId: `rcd_${DOMAIN}` };
+  });
+
+  const emailDatabase = async (name: string, projectId = s.projectId) => (await asAdmin(h, 'POST', `/v1/projects/${projectId}/email-databases`, { name })).json().id as string;
+  const byAdmin: Call = (method, path, body) => asAdmin(h, method, `${s.base}${path}`, body);
+  const byKey: Call = (method, path, body) => withKey(h.app, s.secretKey, method, `${s.base}${path}`, body);
+  const mail = (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${emailId}${path}`, body);
+  const ok = async (answer: PromiseLike<Answer>, status = 200) => {
+    const { statusCode, body } = await answer;
+    expect(statusCode, body).toBe(status);
+    return body === '' ? null : JSON.parse(body);
+  };
+  const refused = async (answer: PromiseLike<Answer>, status: number, code: string) => {
+    const response = await answer;
+    expect([response.statusCode, response.json().error?.code], response.body).toEqual([status, code]);
+    return response.json().error.message as string;
+  };
+  const linked = () => ok(byAdmin('PUT', '/channel', link));
+  const add = (address = HELLO, more: object = {}, call: Call = byAdmin) => call('POST', '/addresses', { address, name: 'Hello', ...more });
+  const addresses = async (call: Call = byAdmin) => (await ok(call('GET', '/addresses'))).addresses as any[];
+  const row = async () => (await h.ctx.db.select().from(supportDatabases).where(eq(supportDatabases.id, s.databaseId)))[0]!;
+  const activity = async () => (await ok(byAdmin('GET', '/activity'))).activity as any[];
+  const anotherSupport = async () => `/v1/support-databases/${(await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/support-databases`, { name: 'Second desk' })).json().id}`;
+  const joinsEmail = (member: Member, role: string, id = emailId) => h.ctx.db.execute(sql`insert into email_database_memberships (email_database_id, user_id, role) values (${id}, ${member.id}, ${role}::inlet_role)`);
+
+  /** A reply to somebody at an address, as the email side holds it (Task 10). */
+  const reply = async (state: string | null, n = 1) => {
+    const { conversation } = await s.openAs();
+    const entry = await ok(byAdmin('POST', `/conversations/${conversation.id}/replies`, { markdown: 'Yes', lastSeen: 1 }), 201);
+    const [person] = await h.ctx.db.select().from(supportParticipants).where(eq(supportParticipants.conversationId, conversation.id));
+    const messageId = state === null ? null : `msg_reply_${n}`;
+    if (messageId !== null) {
+      await h.ctx.db.execute(sql`insert into email_messages (id, email_database_id, address, address_normalized, recipient_domain, sending_kind, stream, sender_domain, priority, state, batch_id)
+        values (${messageId}, ${emailId}, 'ana@example.org', 'ana@example.org', 'example.org', 'support', 'transactional', 'mail.example.com', 1, ${state}::inlet_email_message_state, ${state === 'sending' ? 'ebt_1' : null})`);
+      await h.ctx.db.execute(sql`insert into support_emails (message_id, support_database_id, kind, conversation_id, participant_id, entry_ids, sender, subject) values (${messageId}, ${s.databaseId}, 'reply', ${conversation.id}, ${person!.id}, ${`{${entry.id}}`}, '{}', 'Hello')`);
+    }
+    await h.ctx.db.insert(supportDeliveries).values({ entryId: entry.id, participantId: person!.id, channel: 'email', supportDatabaseId: s.databaseId, messageId });
+    return { entryId: entry.id as string, participantId: person!.id, conversationId: conversation.id, messageId };
+  };
+  const deliveries = async () => (await h.ctx.db.select().from(supportDeliveries).orderBy(supportDeliveries.messageId)).map(({ messageId, state, reason }) => [messageId, state, reason]);
+  const messages = async () => (await h.ctx.db.select().from(emailMessages).orderBy(emailMessages.id)).map(({ id, state, stateReason }) => [id, state, stateReason]);
+
+  describe('linking (SU-050)', () => {
+    it('names an email database, one of its senders and one of its receiving domains, and says how they are', async () => {
+      expect(await ok(byAdmin('GET', '/channel'))).toEqual({ linked: null, repliesWaiting: 0 });
+      const answer = await linked();
+      expect(answer).toEqual({
+        linked: {
+          emailDatabaseId: emailId, name: 'Harbour letters', testConnection: false, problems: [],
+          sender: { id: senderId, fromName: 'Harbour', fromAddress: 'hello@mail.example.com' },
+          receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', unknownMail: 0 },
+        },
+        repliesWaiting: 0,
+      });
+      expect(await ok(byKey('GET', '/channel'))).toEqual(answer);
+      expect((await activity())[0]).toMatchObject({ kind: 'channel_linked', subjectId: emailId, summary: 'Email was linked, and replies may leave by it.' });
+      // The same again is no change; another sender is one.
+      await linked();
+      const other = (await ok(mail('POST', '/senders', { label: 'Desk', fromName: 'Desk', fromAddress: 'desk@mail.example.com' }), 201)).id;
+      expect((await ok(byAdmin('PUT', '/channel', { ...link, senderId: other }))).linked.sender.fromAddress).toBe('desk@mail.example.com');
+      expect((await activity()).map(({ kind }) => kind)).toEqual(['channel_changed', 'channel_linked']);
+    });
+
+    it('cannot be made without a sender and a receiving domain of that database, nor with one of another project', async () => {
+      for (const missing of ['senderId', 'receivingDomainId', 'emailDatabaseId']) await refused(byAdmin('PUT', '/channel', { ...link, [missing]: undefined }), 400, 'validation_failed');
+      const second = await emailDatabase('Second');
+      await refused(byAdmin('PUT', '/channel', { ...link, emailDatabaseId: second }), 404, 'not_found');
+      const [own] = (await asAdmin(h, 'GET', `/v1/email-databases/${second}/senders`)).json().senders;
+      await refused(byAdmin('PUT', '/channel', { ...link, senderId: own.id }), 404, 'not_found');
+      await refused(byAdmin('PUT', '/channel', { emailDatabaseId: second, senderId: own.id, receivingDomainId: link.receivingDomainId }), 404, 'not_found');
+      const elsewhere = await emailDatabase('Elsewhere', await createProject(h, 'Other'));
+      await refused(byAdmin('PUT', '/channel', { ...link, emailDatabaseId: elsewhere }), 400, 'validation_failed');
+      expect(await row()).toMatchObject({ emailDatabaseId: null, emailSenderId: null, receivingDomainId: null });
+      // One at a time: its addresses would go with it.
+      await linked();
+      await refused(byAdmin('PUT', '/channel', { ...link, emailDatabaseId: second }), 400, 'validation_failed');
+    });
+
+    it('takes an Admin of both, and never a key', async () => {
+      const [ana, ben] = [await addMember(h, s, 'ana', 'admin'), await addMember(h, s, 'ben', 'creator')];
+      const secret = await refused(ana.call('PUT', '/channel', link), 404, 'email_database_not_found');
+      expect(secret).not.toContain('Harbour');
+      await joinsEmail(ana, 'creator');
+      await refused(ana.call('PUT', '/channel', link), 403, 'forbidden');
+      await joinsEmail(ben, 'admin');
+      await refused(ben.call('PUT', '/channel', link), 403, 'forbidden');
+      await refused(byKey('PUT', '/channel', link), 403, 'insufficient_scope');
+      expect((await row()).emailDatabaseId).toBeNull();
+      await h.ctx.db.execute(sql`update email_database_memberships set role = 'admin'`);
+      await ok(ana.call('PUT', '/channel', link));
+
+      const { id } = await ok(add(), 201);
+      for (const [method, path, body] of [['DELETE', '/channel'], ['POST', '/addresses', { address: `b@${DOMAIN}`, name: 'B' }], ['PATCH', `/addresses/${id}`, { name: 'B' }], ['DELETE', `/addresses/${id}`]] as const) {
+        await refused(byKey(method, path, body), 403, 'insufficient_scope');
+        await refused(ben.call(method, path, body), 403, 'forbidden');
+      }
+      // To end it takes no right on the other side: whoever lost theirs could not close the door.
+      await h.ctx.db.execute(sql`delete from email_database_memberships`);
+      await ok(ana.call('DELETE', '/channel'));
+    });
+
+    it('tells a reader who cannot open the email database what people see of it, and no more', async () => {
+      await linked();
+      await ok(add(), 201);
+      await h.ctx.db.execute(sql`update email_connections set state = 'failing', state_reasons = '[{"code": "refused", "message": "The key of account 4411 was withdrawn"}]'`);
+      const vic = await addMember(h, s, 'vic', 'viewer');
+      const seen = await ok(vic.call('GET', '/channel'));
+      expect(seen.linked).toMatchObject({ emailDatabaseId: emailId, name: null, sender: { fromAddress: 'hello@mail.example.com' }, problems: [{ code: 'connection_not_ready' }] });
+      const words = JSON.stringify([seen, await addresses(vic.call), await ok(vic.call('GET', '/activity'))]);
+      for (const hidden of ['Harbour letters', 'Fake account', '4411', connectionId, (await row()).secret]) expect(words).not.toContain(hidden);
+      await joinsEmail(vic, 'viewer');
+      expect((await ok(vic.call('GET', '/channel'))).linked.name).toBe('Harbour letters');
+      const nia = await addMember(h, s, 'nia', 'viewer', 'project');
+      expect((await ok(nia.call('GET', '/channel'))).linked.name).toBe('Harbour letters');
+    });
+  });
+
+  it('says what forbids sending, the test connection apart (SU-050)', async () => {
+    const problem = async () => (await channelOf(h.ctx.db, await row()))?.problem?.code ?? null;
+    expect(await channelOf(h.ctx.db, await row())).toBeNull();
+    await linked();
+    expect(await channelOf(h.ctx.db, await row())).toMatchObject({ emailDatabase: { id: emailId }, sender: { id: senderId }, connection: { id: connectionId }, domain: DOMAIN, problem: null });
+    await h.ctx.db.execute(sql`update email_domains set state = 'pending'`);
+    expect(await problem()).toBe('domain_not_verified');
+    await h.ctx.db.execute(sql`update email_connections set state = 'failing' where id = ${connectionId}`);
+    expect(await problem()).toBe('connection_not_ready');
+    // One paused until a known time takes the message, which waits.
+    await h.ctx.db.execute(sql`update email_domains set state = 'verified'`);
+    await h.ctx.db.execute(sql`update email_connections set state = 'paused', paused_by = 'provider', paused_until = now() + interval '1 hour' where id = ${connectionId}`);
+    expect(await problem()).toBeNull();
+    await h.ctx.db.execute(sql`update email_connections set paused_by = 'person', paused_until = null where id = ${connectionId}`);
+    expect(await problem()).toBe('connection_not_ready');
+    await h.ctx.db.execute(sql`update email_domains set state = 'pending'`);
+    await h.ctx.db.execute(sql`update email_stream_assignments set connection_id = (select id from email_connections where provider = 'test') where stream = 'transactional'`);
+    expect(await problem()).toBeNull();
+    expect((await ok(byAdmin('GET', '/channel'))).linked.testConnection).toBe(true);
+  });
+
+  describe('the support addresses (SU-052)', () => {
+    beforeEach(linked);
+
+    it('are at most ten, on a receiving domain of the linked database, each of one support database', async () => {
+      const made = await ok(add('Hello@IN.example.com', { name: ' Hello\nthere ' }), 201);
+      expect(made).toEqual({
+        id: expect.stringMatching(/^sad_/), address: HELLO, name: 'Hello there', tagIds: [], receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found' },
+        automaticMailUntil: expect.any(String), lastMailAt: null, test: null, createdAt: expect.any(String),
+      });
+      expect(await refused(add(), 409, 'support_address_taken')).toMatch(/already/);
+      await refused(add('hello@elsewhere.example.com'), 400, 'validation_failed');
+      await refused(add('hello'), 400, 'invalid_email_address');
+      // One of this form would take what is for a conversation.
+      await refused(add(replyAddress(await row(), 'prt_x', DOMAIN)), 400, 'validation_failed');
+
+      const second = await anotherSupport();
+      await refused(asAdmin(h, 'POST', `${second}/addresses`, { address: `second@${DOMAIN}`, name: 'x' }), 400, 'validation_failed');
+      await ok(asAdmin(h, 'PUT', `${second}/channel`, link));
+      const taken = await refused(asAdmin(h, 'POST', `${second}/addresses`, { address: HELLO, name: 'x' }), 409, 'support_address_taken');
+      expect(taken).not.toContain('"Support"');
+
+      const nine = await Promise.all(Array.from({ length: 12 }, (_, i) => add(`a${i}@${DOMAIN}`)));
+      expect(nine.map(({ statusCode }) => statusCode).toSorted()).toEqual([...Array(9).fill(201), ...Array(3).fill(409)]);
+      expect(await refused(add(`more@${DOMAIN}`), 409, 'support_limit_reached')).toContain('10');
+      expect(await addresses()).toHaveLength(10);
+      expect(await addresses(byKey)).toHaveLength(10);
+    });
+
+    it('have a name and tags, which change, and take automatic mail for 24 hours after their page is opened (SU-062)', async () => {
+      const tag = (await ok(byAdmin('POST', '/tags', { name: 'billing' }), 201)).id;
+      const { id } = await ok(add(HELLO, { tagIds: [tag, tag] }), 201);
+      await refused(byAdmin('PATCH', `/addresses/${id}`, { tagIds: ['tag_none'] }), 400, 'validation_failed');
+      expect(await ok(byAdmin('PATCH', `/addresses/${id}`, { name: 'Sales' }))).toMatchObject({ name: 'Sales', tagIds: [tag] });
+      // A tag that is deleted is passed over.
+      await ok(byAdmin('DELETE', `/tags/${tag}`));
+      expect((await addresses())[0]).toMatchObject({ name: 'Sales', tagIds: [] });
+
+      await h.ctx.db.execute(sql`update support_addresses set forwarding_opened_at = now() - interval '3 days'`);
+      expect(Date.parse((await addresses())[0].automaticMailUntil)).toBeLessThan(Date.now());
+      await ok(byAdmin('PATCH', `/addresses/${id}`, { name: 'Hello' }));
+      expect(Date.parse((await addresses())[0].automaticMailUntil)).toBeLessThan(Date.now());
+      const { automaticMailUntil } = await ok(byAdmin('PATCH', `/addresses/${id}`, { forwarding: true }));
+      expect(Math.abs(Date.parse(automaticMailUntil) - Date.now() - 86_400_000)).toBeLessThan(5_000);
+      await refused(byAdmin('PATCH', `/addresses/${id}`, {}), 400, 'validation_failed');
+
+      await refused(byAdmin('DELETE', '/addresses/sad_none'), 404, 'not_found');
+      const second = await anotherSupport();
+      await refused(asAdmin(h, 'DELETE', `${second}/addresses/${id}`), 404, 'not_found');
+      expect((await byAdmin('DELETE', `/addresses/${id}`)).statusCode).toBe(204);
+      expect(await addresses()).toEqual([]);
+      expect((await activity()).filter(({ kind }) => kind.startsWith('address_')).map(({ summary }) => summary)).toEqual([
+        `The support address ${HELLO} was deleted.`, `The support address ${HELLO} was changed.`, `The support address ${HELLO} was changed.`, `The support address ${HELLO} was added.`,
+      ]);
+    });
+  });
+
+  describe('what the link holds in the email database', () => {
+    beforeEach(linked);
+
+    it('keeps its sender from being deleted, and names its database to who may open it (EM-245)', async () => {
+      const other = (await ok(mail('POST', '/senders', { label: 'Desk', fromName: 'Desk', fromAddress: 'desk@mail.example.com' }), 201)).id;
+      await ok(byAdmin('PUT', '/channel', { ...link, senderId: other }));
+      expect(await refused(mail('DELETE', `/senders/${other}`), 409, 'sending_state_conflict')).toContain('The support database Support');
+      const eve = await addMember(h, s, 'eve', 'viewer');
+      await joinsEmail(eve, 'admin');
+      await h.ctx.db.execute(sql`delete from support_database_memberships where user_id = ${eve.id}`);
+      const [session] = [await h.app.inject({ method: 'POST', url: '/v1/auth/sign-in', payload: { email: 'eve@inlet.test', password: 'a-long-enough-password' } })];
+      const cookie = String(session.headers['set-cookie']).split(';')[0]!;
+      const told = await refused(h.app.inject({ method: 'DELETE', url: `/v1/email-databases/${emailId}/senders/${other}`, headers: { cookie } }), 409, 'sending_state_conflict');
+      expect(told).toContain('A support database that you cannot open');
+      expect(told).not.toContain('database Support');
+      await ok(byAdmin('PUT', '/channel', link));
+      expect((await mail('DELETE', `/senders/${other}`)).statusCode).toBeLessThan(300);
+    });
+
+    it('keeps the transactional stream from a connection where the sender’s domain is not verified (EM-201)', async () => {
+      await h.ctx.db.execute(sql`insert into email_connections (id, email_database_id, name, provider, state) values ('ecn_other', ${emailId}, 'Other', 'fake', 'ready')`);
+      await h.ctx.db.execute(sql`insert into email_domains (id, email_database_id, connection_id, name, state) values ('edm_other', ${emailId}, 'ecn_other', 'news.example.com', 'verified')`);
+      const news = (await ok(mail('POST', '/senders', { label: 'News', fromName: 'News', fromAddress: 'a@news.example.com' }), 201)).id;
+      const move = () => mail('PUT', '/streams/transactional', { connectionId: 'ecn_other', defaultSenderId: news });
+      expect(await refused(move(), 409, 'domain_not_verified')).toMatch(/mail\.example\.com of the support database Support/);
+      // Nor does its address move to a domain that is not verified there.
+      await h.ctx.db.execute(sql`update email_stream_assignments set default_sender_id = (select id from email_senders where sample) where stream <> 'transactional'`);
+      const desk = (await ok(mail('POST', '/senders', { label: 'Desk', fromName: 'Desk', fromAddress: 'desk@mail.example.com' }), 201)).id;
+      await ok(byAdmin('PUT', '/channel', { ...link, senderId: desk }));
+      await refused(mail('PATCH', `/senders/${desk}`, { fromAddress: 'desk@news.example.com' }), 409, 'domain_not_verified');
+      await h.ctx.db.execute(sql`insert into email_domains (id, email_database_id, connection_id, name, state) values ('edm_mail', ${emailId}, 'ecn_other', 'mail.example.com', 'verified')`);
+      await ok(move());
+    });
+
+    it('keeps its receiving domain (EM-247), and is counted when the email database is to be deleted (EM-004)', async () => {
+      await ok(add(), 201);
+      await refused(mail('DELETE', `/receiving-domains/${link.receivingDomainId}`), 409, 'sending_state_conflict');
+      await reply(null);
+      expect(await ok(mail('GET', '/deletion-impact'))).toMatchObject({ supportDatabases: 1, supportRepliesWaiting: 1 });
+      expect(await ok(byAdmin('GET', '/deletion-impact'))).toMatchObject({ addresses: [HELLO], notice: expect.stringContaining('forward') });
+    });
+  });
+
+  describe('unlinking (SU-050)', () => {
+    beforeEach(async () => {
+      await linked();
+      await ok(add(), 201);
+    });
+
+    it('is refused while replies wait to leave, until their loss is accepted, and leaves the conversations', async () => {
+      await reply('queued', 1);
+      await reply('sending', 2);
+      await reply('delivered', 3);
+      const { conversationId } = await reply(null, 4);
+      expect((await ok(byAdmin('GET', '/channel'))).repliesWaiting).toBe(2);
+      expect(await refused(byAdmin('DELETE', '/channel'), 409, 'support_replies_pending')).toMatch(/^2 replies .*acceptLosingReplies=true/);
+      expect([await addresses(), (await row()).emailDatabaseId]).toEqual([[expect.anything()], emailId]);
+
+      expect(await ok(byAdmin('DELETE', '/channel?acceptLosingReplies=true'))).toEqual({ linked: null, repliesWaiting: 0 });
+      expect(await row()).toMatchObject({ emailDatabaseId: null, emailSenderId: null, receivingDomainId: null, channelProblem: null });
+      expect(await addresses()).toEqual([]);
+      expect(await messages()).toEqual([['msg_reply_1', 'canceled', 'support_unlinked'], ['msg_reply_2', 'sending', null], ['msg_reply_3', 'delivered', null]]);
+      // One that is with the provider already is told of by the pass, as any other.
+      expect(await deliveries()).toEqual([['msg_reply_1', 'failed', 'channel_closed'], ['msg_reply_2', 'waiting', null], ['msg_reply_3', 'waiting', null], [null, 'failed', 'channel_closed']]);
+      expect((await byAdmin('GET', `/conversations/${conversationId}`)).statusCode).toBe(200);
+      expect((await activity())[0]).toMatchObject({ kind: 'channel_unlinked', details: { addresses: 1, repliesLost: 2 } });
+      // Nothing to end twice.
+      await ok(byAdmin('DELETE', '/channel'));
+      expect((await activity()).filter(({ kind }) => kind === 'channel_unlinked')).toHaveLength(1);
+    });
+
+    it('waits for no reply that has left, or was read in the application', async () => {
+      await reply('delivered');
+      await h.ctx.db.update(supportDeliveries).set({ state: 'sent' });
+      await reply(null, 2);
+      expect(await refused(byAdmin('DELETE', '/channel'), 409, 'support_replies_pending')).toMatch(/^1 reply waits/);
+      await h.ctx.db.update(supportDeliveries).set({ state: 'canceled' }).where(sql`message_id is null`);
+      await ok(byAdmin('DELETE', '/channel'));
+      expect((await deliveries()).map(([, state]) => state)).toEqual(['sent', 'canceled']);
+    });
+
+    it('lets the answers to earlier replies arrive, and says that the channel is closed', async () => {
+      const { participantId, conversationId } = await reply('delivered');
+      const [local] = replyAddress(await row(), participantId, DOMAIN).split('@') as [string];
+      await h.ctx.db.update(supportParticipants).set({ replyHash: replyHash(local) }).where(eq(supportParticipants.id, participantId));
+      const at = (recipient: string) => replyAddressee(h.ctx.db, recipient);
+      const found = { participantId, conversationId, supportDatabaseId: s.databaseId };
+      expect(await at(`${local}@${DOMAIN}`)).toEqual({ ...found, closed: false });
+      await ok(byAdmin('DELETE', '/channel'));
+      expect(await at(`${local}@${DOMAIN}`)).toEqual({ ...found, closed: true });
+      // On any receiving domain of the project, and on none of another's.
+      const other = await emailDatabase('Elsewhere', await createProject(h, 'Other'));
+      const [test] = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_connections where email_database_id = ${other}`)).rows;
+      await receivingDomain(h.ctx, other, test!.id, 'other.example.com');
+      await receivingDomain(h.ctx, emailId, connectionId, 'new.example.com');
+      expect(await at(`${local}@new.example.com`)).toEqual({ ...found, closed: true });
+      for (const nobody of [`${local}@other.example.com`, `${local}@example.com`, HELLO, `r${'a'.repeat(26)}@${DOMAIN}`]) expect(await at(nobody)).toBeNull();
+    });
+
+    it.each(['email database', 'project'] as const)('deleting the %s is refused in the same way (EM-005)', async (what) => {
+      await reply('queued', 1);
+      await reply('sending', 2);
+      const url = what === 'project' ? `/v1/projects/${s.projectId}` : `/v1/email-databases/${emailId}`;
+      expect(await refused(asAdmin(h, 'DELETE', url), 409, 'support_replies_pending')).toContain('acceptLosingReplies=true');
+      expect([(await row()).emailDatabaseId, (await messages())[0]![1]]).toEqual([emailId, 'queued']);
+      await ok(asAdmin(h, 'DELETE', `${url}?acceptLosingReplies=true`));
+      if (what === 'project') return expect(await h.ctx.db.$count(supportDatabases)).toBe(0);
+      expect(await row()).toMatchObject({ emailDatabaseId: null, emailSenderId: null, receivingDomainId: null });
+      expect(await h.ctx.db.$count(supportAddresses)).toBe(0);
+      expect(await h.ctx.db.$count(supportConversations)).toBe(2);
+      // Of the one that was leaving nobody will tell any more.
+      expect(await deliveries()).toEqual([['msg_reply_1', 'failed', 'channel_closed'], ['msg_reply_2', 'unknown', 'channel_closed']]);
+    });
+
+    it('is not done by a deletion that is refused for a sending', async () => {
+      await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft) values ('cmp_1', ${emailId}, 'campaign', 'Spring', 'sending', '{}')`);
+      await refused(mail('DELETE', '?acceptLosingReplies=true'), 409, 'email_sending_in_progress');
+      expect((await row()).emailDatabaseId).toBe(emailId);
+    });
+
+    it('meets a conversation being opened and one being linked, in no circle', async () => {
+      const second = await anotherSupport();
+      const answers = await Promise.all([
+        ...Array.from({ length: 5 }, () => s.client('POST', '/conversations', { messageId: crypto.randomUUID(), text: 'Hello' })),
+        asAdmin(h, 'PUT', `${second}/channel`, link), mail('DELETE', ''), byAdmin('PUT', '/channel', link), add(`b@${DOMAIN}`),
+      ]);
+      expect(answers.slice(0, 5).map(({ statusCode }) => statusCode)).toEqual(Array(5).fill(201));
+      expect(answers[6]!.statusCode, answers[6]!.body).toBe(200);
+      for (const { statusCode } of answers) expect(statusCode).toBeLessThan(500);
+      expect(await h.ctx.db.$count(supportDatabases, sql`email_database_id is not null or email_sender_id is not null or receiving_domain_id is not null`)).toBe(0);
+    });
+
+    it('a support database that is deleted takes its queued replies out of the queue (SU-004)', async () => {
+      await reply('queued', 1);
+      await reply('sending', 2);
+      await ok(byAdmin('DELETE', '', { confirm: 'Support' }));
+      expect(await messages()).toEqual([['msg_reply_1', 'canceled', 'support_unlinked'], ['msg_reply_2', 'sending', null]]);
+    });
+  });
+
+  describe('the test of an address (SU-053)', () => {
+    let id: string;
+    beforeEach(async () => {
+      await linked();
+      ({ id } = await ok(add(), 201));
+      took = [];
+      // In the place of support's own consumer (Task 8).
+      registerConsumer({
+        name: 'test',
+        claims: async (tx, recipient) => (await tx.$count(supportAddresses, eq(supportAddresses.address, recipient))) > 0,
+        take: async (ctx, one) => {
+          const arrived = await ctx.db.transaction((tx) => arrivedAt(tx, one.recipient, { subject: one.read?.subject ?? null, receivedAt: one.receivedAt }));
+          took.push(arrived!.test ? 'test' : 'mail');
+          return { outcome: 'entry' };
+        },
+        lost: async () => undefined,
+      });
+    });
+    let took: string[];
+    const test = (call: Call = byAdmin) => call('POST', `/addresses/${id}/test`);
+    /** What left comes to the receiving domain, and is dealt with. */
+    const comesBack = async (messageId: string, subject: string) => {
+      room.arrives(messageId, [HELLO], mailFrom('Harbour <hello@mail.example.com>', subject));
+      const pulls = new MailPulls(h.ctx);
+      await h.ctx.db.execute(sql`update email_connections set mail_read_at = null`);
+      await pulls.drain();
+      await pulls.stop();
+      await takeMail(h.ctx);
+    };
+
+    it('leaves through the channel, is known when it comes back, and is no conversation', async () => {
+      const sent = await ok(test());
+      expect(sent.test).toEqual({ sentAt: expect.any(String), receivedAt: null });
+      await new Delivery(h.ctx).drain();
+      expect(fake.accepted).toMatchObject([{ to: { address: HELLO }, from: { address: 'hello@mail.example.com' } }]);
+      const { subject } = fake.accepted[0]!;
+      await comesBack('m1', 'Another thing');
+      expect((await addresses())[0]).toMatchObject({ lastMailAt: expect.any(String), test: { receivedAt: null } });
+      await comesBack('m2', subject);
+      expect(took).toEqual(['mail', 'test']);
+      const [back] = await addresses();
+      expect(Date.parse(back.test.receivedAt)).toBeGreaterThanOrEqual(Date.parse(back.test.sentAt));
+
+      // Asked again meanwhile: the first is a test all the same, and says nothing of the second.
+      await ok(test());
+      await comesBack('m3', subject);
+      expect(took.at(-1)).toBe('test');
+      expect((await addresses())[0].test.receivedAt).toBeNull();
+      await new Delivery(h.ctx).drain();
+      await comesBack('m4', `Fwd: ${fake.accepted[1]!.subject.toUpperCase()}`);
+      expect((await addresses())[0].test.receivedAt).not.toBeNull();
+      expect(await h.ctx.db.$count(supportConversations)).toBe(0);
+      expect(JSON.stringify(await addresses())).not.toContain('inlet-test');
+    });
+
+    it('is not taken for that of another address, nor made up', async () => {
+      await ok(test());
+      await new Delivery(h.ctx).drain();
+      const { subject } = fake.accepted[0]!;
+      await ok(add(`sales@${DOMAIN}`), 201);
+      const arrives = (recipient: string, text: string | null) => h.ctx.db.transaction((tx) => arrivedAt(tx, recipient, { subject: text, receivedAt: new Date() }));
+      expect(await arrives(`sales@${DOMAIN}`, subject)).toMatchObject({ test: false });
+      expect(await arrives(HELLO, subject.replace(/[a-z2-7]{5}\)$/, 'aaaaa)'))).toMatchObject({ test: false });
+      expect(await arrives(HELLO, null)).toMatchObject({ address: { id }, test: false });
+      expect(await arrives(`nobody@${DOMAIN}`, subject)).toBeNull();
+      // What a mail server is slow to bring does not move the time back.
+      const { lastMailAt } = (await addresses())[0];
+      await h.ctx.db.transaction((tx) => arrivedAt(tx, HELLO, { subject: null, receivedAt: new Date(Date.now() - 3_600_000) }));
+      expect((await addresses())[0].lastMailAt).toBe(lastMailAt);
+    });
+
+    it('may be asked for by a key and by a Creator, and says why it cannot leave', async () => {
+      const [ben, vic] = [await addMember(h, s, 'ben', 'creator'), await addMember(h, s, 'vic', 'viewer')];
+      await ok(test(byKey));
+      await ok(test(ben.call));
+      await refused(test(vic.call), 403, 'forbidden');
+      await refused(byAdmin('POST', '/addresses/sad_none/test'), 404, 'not_found');
+      await h.ctx.db.execute(sql`update email_domains set state = 'pending'`);
+      await refused(test(), 409, 'domain_not_verified');
+      await h.ctx.db.execute(sql`update email_connections set state = 'failing', state_reasons = '[{"code": "refused", "message": "Account 4411"}]' where id = ${connectionId}`);
+      expect(await refused(test(ben.call), 409, 'connection_not_ready')).not.toMatch(/4411|Fake account/);
+      await h.ctx.db.execute(sql`update email_connections set state = 'ready' where id = ${connectionId}`);
+      await h.ctx.db.execute(sql`update email_domains set state = 'verified'`);
+      await ok(mail('POST', '/suppressions', { address: HELLO }));
+      const { test: before } = (await addresses())[0];
+      await refused(test(), 409, 'recipient_suppressed');
+      expect((await addresses())[0].test).toEqual(before);
+    });
+  });
+
+  describe('a fault of the channel (SU-130)', () => {
+    const queued = async () => (await h.ctx.db.select({ kind: notificationDeliveries.kind }).from(notificationDeliveries)).map(({ kind }) => kind);
+    const recorded = async () => (await h.ctx.db.select().from(supportActivity).orderBy(supportActivity.id)).filter(({ kind }) => /problem|recovered/.test(kind)).map(({ kind, details }) => [kind, details.code]);
+    const domain = { id: `rcd_${DOMAIN}`, emailDatabaseId: '', name: DOMAIN };
+    beforeEach(async () => {
+      domain.emailDatabaseId = emailId;
+      await h.ctx.db.execute(sql`insert into slack_notifications (feedback_database_id, enabled, webhook_url) values (${s.databaseId}, true, 'https://hooks.slack.com/services/T0/B0/x')`);
+    });
+    const lost = () => h.ctx.db.transaction((tx) => receivingDomainProblem(tx, domain, 'record', { code: 'mx_lost', message: 'It is gone.' }));
+    const found = () => h.ctx.db.transaction((tx) => receivingDomainRecovered(tx, domain, 'record'));
+    const fails = (state: string) => h.ctx.db.execute(sql`update email_connections set state = ${state}::inlet_email_connection_state where id = ${connectionId}`);
+
+    it('is announced once when it opens and once when it ends, whatever else fails meanwhile', async () => {
+      await linked();
+      await watchChannels(h.ctx);
+      expect(await queued()).toEqual([]);
+      await lost();
+      expect((await ok(byAdmin('GET', '/channel'))).linked.problems).toMatchObject([{ code: 'receiving_domain' }]);
+      await Promise.all([watchChannels(h.ctx), watchChannels(h.ctx)]);
+      await fails('failing');
+      await watchChannels(h.ctx);
+      await found();
+      await watchChannels(h.ctx);
+      expect(await recorded()).toEqual([['channel_problem', 'receiving_domain']]);
+      expect(await row()).toMatchObject({ channelProblem: 'receiving_domain', channelProblemSince: expect.any(Date) });
+      await fails('ready');
+      await Promise.all([watchChannels(h.ctx), watchChannels(h.ctx)]);
+      expect(await recorded()).toEqual([['channel_problem', 'receiving_domain'], ['channel_recovered', undefined]]);
+      expect(await queued()).toEqual(['support_channel_problem', 'support_channel_problem']);
+      expect(await row()).toMatchObject({ channelProblem: null, channelProblemSince: null });
+    });
+
+    it('is of what this support database uses: another domain or connection is not its own', async () => {
+      await linked();
+      await receivingDomain(h.ctx, emailId, connectionId, 'other.example.com');
+      await h.ctx.db.transaction((tx) => receivingDomainProblem(tx, { ...domain, id: 'rcd_other.example.com', name: 'other.example.com' }, 'record', { code: 'mx_lost', message: 'x' }));
+      const ofConnection = (id: string, about: string, code: string) => h.ctx.db.execute(sql`insert into email_incidents (id, email_database_id, kind, subject, figures) values (${`inc_${id}_${about}`}, ${emailId}, 'receiving', ${`${id} ${about}`}, ${JSON.stringify({ code })}::jsonb)`);
+      await ofConnection('ecn_other', 'reading', 'mail_unreadable');
+      // A message that was given up is told where it should have been.
+      await ofConnection(connectionId, 'lost', 'mail_lost');
+      await watchChannels(h.ctx);
+      expect(await recorded()).toEqual([]);
+      // An address there makes it one.
+      await ok(add('hello@other.example.com'), 201);
+      await ofConnection(connectionId, 'reading', 'mail_unreadable');
+      expect((await ok(byAdmin('GET', '/channel'))).linked.problems.map(({ code }: { code: string }) => code)).toEqual(['receiving_domain', 'mail_unreadable']);
+      await watchChannels(h.ctx);
+      expect(await recorded()).toEqual([['channel_problem', 'receiving_domain']]);
+    });
+
+    it('is no news to who has just linked it, nor when it is unlinked', async () => {
+      await fails('failing');
+      await linked();
+      await watchChannels(h.ctx);
+      await fails('ready');
+      await watchChannels(h.ctx);
+      expect(await recorded()).toEqual([]);
+      await fails('failing');
+      await watchChannels(h.ctx);
+      expect(await recorded()).toHaveLength(1);
+      await ok(byAdmin('DELETE', '/channel'));
+      await watchChannels(h.ctx);
+      expect(await recorded()).toHaveLength(1);
+    });
+
+    it('says in Slack what no longer works, without a name of the email database', async () => {
+      const sent: string[] = [];
+      const real = globalThis.fetch;
+      globalThis.fetch = (async (_: unknown, init: RequestInit) => (sent.push(String(init.body)), new Response('ok'))) as typeof fetch;
+      try {
+        await linked();
+        await lost();
+        await watchChannels(h.ctx);
+        await found();
+        await watchChannels(h.ctx);
+        await runNotificationBatch(h.ctx, { paceMs: 0 });
+      } finally {
+        globalThis.fetch = real;
+      }
+      expect(sent).toHaveLength(2);
+      expect(sent[0]).toMatch(/Email channel.*Support: .*does not arrive.*tab=channels/s);
+      expect(sent[1]).toMatch(/Email channel.*Support: .*works again/s);
+      for (const one of sent) expect(one).not.toMatch(/Harbour|Fake account/);
+    });
+  });
+});

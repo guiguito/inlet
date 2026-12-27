@@ -206,6 +206,7 @@ describe('support operator limits (FD-032, SU-005, SU-140)', () => {
       supportTagsMax: 200,
       supportSavedRepliesMax: 500,
       supportBlocksMax: 1_000,
+      supportAddressesMax: 10,
       supportOpensPerHour: 5,
       supportMessagesPerFiveMinutes: 30,
       supportUploadsPerHour: 20,

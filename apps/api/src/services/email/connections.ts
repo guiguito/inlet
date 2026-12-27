@@ -17,6 +17,7 @@ import { accountOf, bulkObstacles, callSignal, capabilitiesOf, clientOf, closeCl
 import { readSettings, type FormValues, type ReadSettings } from './provider-settings.js';
 import { ProviderRefusal, type CheckResult, type Reason } from './providers/contract.js';
 import { adapters } from './providers/registry.js';
+import { supportUsing } from './senders.js';
 import { cancelation, changeMessages } from './states.js';
 
 /**
@@ -394,7 +395,7 @@ export async function assignStream(ctx: AppContext, database: EmailDatabaseRow, 
       const obstacles = stream === 'transactional' ? [] : bulkObstacles(capabilitiesOf(connection));
       if (obstacles.length > 0) throw apiError('connection_not_ready', `${connection.name} cannot carry ${stream} messages. ${obstacles[0]!.message}`, obstacles.map(({ code, message }) => ({ path: 'connectionId', code, message })));
       if (sender.sample) throw apiError('domain_not_verified', 'The sample sender serves the test connection only. Choose a sender of your own as the default of this stream.', [{ path: 'defaultSenderId', code: 'sample_sender', message: 'Pass defaultSenderId.' }]);
-      const uses = [{ who: `the default sender ${sender.label}`, domain: sender.fromDomain }, ...(moves ? await othersUsing(tx, database.id, stream) : [])];
+      const uses = [{ who: `the default sender ${sender.label}`, domain: sender.fromDomain }, ...(moves ? await othersUsing(tx, database.id, stream) : []), ...(moves && stream === 'transactional' ? await supportUsing(tx, principal, database.id) : [])];
       const verified = new Set((await tx.select({ name: emailDomains.name }).from(emailDomains).where(and(eq(emailDomains.connectionId, connection.id), eq(emailDomains.state, 'verified'), inArray(emailDomains.name, uses.map(({ domain }) => domain))))).map(({ name }) => name));
       const missing = uses.filter(({ domain }) => !verified.has(domain));
       if (missing.length > 0) {

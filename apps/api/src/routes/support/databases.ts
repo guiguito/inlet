@@ -1,8 +1,10 @@
+import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { Role } from '@inlet/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
-import { supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import { emailReceivingStateEnum, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
 import { listAccessibleSupportDatabaseIds, requireProject, requireSupportDatabase } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import {
@@ -15,9 +17,13 @@ import {
   updateSupportDatabase,
 } from '../../services/support/databases.js';
 import { listSupportActivity, SUPPORT_ACTIVITY_KINDS } from '../../services/support/activity.js';
+import { createAddress, deleteAddress, linkChannel, listAddresses, readChannel, testAddress, unlinkChannel, updateAddress } from '../../services/support/channel.js';
+import { oneLine } from '../../services/support/client.js';
 import { shownNameSchema } from '../../services/support/library.js';
+import { CHANNEL_PROBLEMS } from '../../services/support-slack-message.js';
+import { personOnly } from '../../services/email/databases.js';
 import { pageSchema } from '../email/databases.js';
-import { createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
+import { acceptLosingRepliesQuery, createDatabaseBodySchema, databaseIdParam, errorsFor, projectIdParam } from '../schemas.js';
 
 /**
  * Support databases (Customer Support 6.1, 7.2 and 7.3). Registered without a prefix, as the email
@@ -65,8 +71,38 @@ const deletionImpactSchema = z.object({
   conversations: z.int(),
   waitingForTeam: z.int().describe('Those among them that wait for the team: `new` or `open`.'),
   attachments: z.int(),
+  addresses: z.array(z.string()).describe('Its support addresses, to which mailboxes may go on forwarding.'),
   notice: z.string(),
 });
+
+const receivingDomainSchema = z.object({ id: z.string(), name: z.string(), state: z.enum(emailReceivingStateEnum.enumValues).describe('Of its MX record. The record to create is on its page in the email database.') });
+const channelSchema = z.object({
+  linked: z
+    .object({
+      emailDatabaseId: z.string(),
+      name: z.string().nullable().describe('Null for who cannot open that email database.'),
+      sender: z.object({ id: z.string(), fromName: z.string(), fromAddress: z.string() }).describe('Who replies come from.'),
+      receivingDomain: receivingDomainSchema.extend({ unknownMail: z.int().describe('Messages that came to it for no address in use, deleted unread.') }).describe('The domain that the answers to replies come to.'),
+      testConnection: z.boolean().describe('Replies leave through the test connection, which delivers nothing.'),
+      problems: z.array(z.object({ code: z.enum(Object.keys(CHANNEL_PROBLEMS) as [keyof typeof CHANNEL_PROBLEMS]), message: z.string() })).describe('What does not work now. The email database says why.'),
+    })
+    .nullable(),
+  repliesWaiting: z.int().describe('Replies that wait to leave by email: above 0, unlinking is refused with `support_replies_pending` unless their loss is accepted.'),
+});
+const addressSchema = z.object({
+  id: z.string().describe('Prefixed sad_.'),
+  address: z.string(),
+  name: z.string(),
+  tagIds: z.array(z.string()).describe('Given to what it receives.'),
+  receivingDomain: receivingDomainSchema,
+  automaticMailUntil: z.date().describe('SU-062: until then automatic mail opens a conversation, so that the confirmation of a mailbox that forwards here is seen. Later it goes to Filtered.'),
+  lastMailAt: z.date().nullable().describe('When the last message came.'),
+  test: z.object({ sentAt: z.date(), receivedAt: z.date().nullable().describe('Null: it has not come back.') }).nullable().describe('The last test message.'),
+  createdAt: z.date(),
+});
+const addressName = z.string().overwrite(oneLine).min(1).max(100).describe('For the team.');
+const addressTags = z.array(z.string().max(64)).max(20).describe('IDs of tags. One that is deleted later is passed over.');
+const addressParam = databaseIdParam.extend({ addressId: z.string().min(1).max(64) });
 
 const activitySchema = z.object({
   id: z.int(),
@@ -197,6 +233,159 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const { cursor, limit } = request.query;
         return listSupportActivity(ctx, database.id, { before: cursor === undefined ? undefined : Number(cursor), limit });
+      },
+    );
+
+    /** Matrix 7.3: read by a Viewer, tested by a Creator or a key, changed by a signed-in Admin alone. */
+    const at = async (request: FastifyRequest, databaseId: string, role: Role, act?: string) => {
+      const principal = await requireManagementPrincipal(ctx, request);
+      const { database } = await requireSupportDatabase(ctx.db, principal, databaseId, role);
+      if (act !== undefined && principal.kind === 'credential') throw personOnly(act);
+      return { principal, database };
+    };
+
+    app.get(
+      '/support-databases/:databaseId/channel',
+      {
+        schema: {
+          tags,
+          summary: 'Read the email channel',
+          description: 'SU-050. Viewer or above. The linked email database, the sender replies come from, the receiving domain their answers come to, and what does not work.',
+          params: databaseIdParam,
+          response: { 200: channelSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'viewer');
+        return readChannel(ctx.db, principal, database.id);
+      },
+    );
+
+    app.put(
+      '/support-databases/:databaseId/channel',
+      {
+        schema: {
+          tags,
+          summary: 'Link an email database, or change the sender or the receiving domain',
+          description:
+            'SU-050. A signed-in Admin of this support database and of the email database, which is of the same project; never a key. The sender and the receiving domain are of that email database. Replies leave on its transactional stream. To link another email database, unlink this one first.',
+          params: databaseIdParam,
+          body: z.strictObject({ emailDatabaseId: z.string().min(1).max(64), senderId: z.string().min(1).max(64), receivingDomainId: z.string().min(1).max(64) }),
+          response: { 200: channelSchema, ...errorsFor(400, 401, 403, 404, 503) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'link an email database');
+        await linkChannel(ctx, principal, database, request.body);
+        return readChannel(ctx.db, principal, database.id);
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/channel',
+      {
+        schema: {
+          tags,
+          summary: 'Unlink the email database',
+          description:
+            'SU-050. A signed-in Admin of this support database; never a key. New mail and replies by email stop, and the support addresses are deleted; every conversation stays. Answers to replies already sent still arrive. `support_replies_pending` while replies wait to leave, unless `acceptLosingReplies=true`: they then fail in their conversations.',
+          params: databaseIdParam,
+          querystring: acceptLosingRepliesQuery,
+          response: { 200: channelSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'unlink the email database');
+        await unlinkChannel(ctx, principal, database.id, request.query.acceptLosingReplies === 'true');
+        return readChannel(ctx.db, principal, database.id);
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/addresses',
+      {
+        schema: {
+          tags,
+          summary: 'List the support addresses',
+          description: 'SU-052, SU-053. Viewer or above. Each with the time of the last message it received, and how its last test went.',
+          params: databaseIdParam,
+          response: { 200: z.object({ addresses: z.array(addressSchema) }), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const { database } = await at(request, request.params.databaseId, 'viewer');
+        return { addresses: await listAddresses(ctx.db, database.id) };
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/addresses',
+      {
+        schema: {
+          tags,
+          summary: 'Add a support address',
+          description: 'SU-052. A signed-in Admin; never a key. On a receiving domain of the linked email database. `support_address_taken` when it is one already, here or in another support database; `support_limit_reached` at the most a support database holds, 10 unless the operator changed it.',
+          params: databaseIdParam,
+          body: z.strictObject({ address: z.string().max(320), name: addressName, tagIds: addressTags.default([]) }),
+          response: { 201: addressSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'add a support address');
+        return reply.code(201).send(await createAddress(ctx, principal, database.id, request.body));
+      },
+    );
+
+    app.patch(
+      '/support-databases/:databaseId/addresses/:addressId',
+      {
+        schema: {
+          tags,
+          summary: 'Change a support address',
+          description: 'SU-052, SU-062. A signed-in Admin; never a key. Its name, its tags, or `forwarding: true` when its page is opened to set up forwarding, which lets automatic mail open conversations for 24 hours.',
+          params: addressParam,
+          body: z.strictObject({ name: addressName.optional(), tagIds: addressTags.optional(), forwarding: z.literal(true).optional() }).refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one change.'),
+          response: { 200: addressSchema, ...errorsFor(400, 401, 403, 404, 503) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'change a support address');
+        return updateAddress(ctx, principal, database.id, request.params.addressId, request.body);
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/addresses/:addressId',
+      {
+        schema: {
+          tags,
+          summary: 'Delete a support address',
+          description: 'SU-052. A signed-in Admin; never a key. Mail to it is deleted unread from then on, and counted. Its conversations stay.',
+          params: addressParam,
+          response: { 204: z.null(), ...errorsFor(401, 403, 404, 503) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'delete a support address');
+        await deleteAddress(ctx, principal, database.id, request.params.addressId);
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/addresses/:addressId/test',
+      {
+        schema: {
+          tags,
+          summary: 'Send a test message to a support address',
+          description: 'SU-053. Creator or Admin, or a key. It leaves as a reply would, and opens no conversation: `test.receivedAt` says when it came back. `connection_not_ready` or `domain_not_verified` when nothing can leave.',
+          params: addressParam,
+          response: { 200: addressSchema, ...errorsFor(401, 403, 404, 409, 429, 503) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'creator');
+        return testAddress(ctx, principal, database, request.params.addressId);
       },
     );
 
