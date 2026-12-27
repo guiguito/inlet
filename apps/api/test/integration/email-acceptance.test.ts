@@ -194,6 +194,12 @@ describe('Release 10 acceptance', () => {
       return made;
     };
     const working = () => h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, state_reasons = '[]'`);
+    /** A receiving domain on the test connection. */
+    const receiving = async () => {
+      await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select 'rcd_1', ${id}, id, 'help.example.com' from email_connections where email_database_id = ${id} and provider = 'test' on conflict do nothing`);
+      return { receivingDomainId: 'rcd_1' };
+    };
+    const testConnection = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_connections where email_database_id = ${id} and provider = 'test'`)).rows[0]!.id;
     return [
       // The email database, its settings, the shared routes.
       ['vkca', 'GET /'], ['-kca', 'PATCH /', { name: 'Harbour' }, { as: 'its name' }], ['-k-a', 'PATCH /', { timezone: 'Europe/Paris' }, { as: 'other settings' }], ['---a', 'PATCH /', { tracking: { opens: 'total' } }, { as: 'tracking' }],
@@ -282,6 +288,8 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /senders'], ['--ca', 'POST /senders', { label: 'a', fromName: 'a', fromAddress: 'z@mail.example.com' }], ['vkca', 'GET /senders/{senderId}'], ['--ca', 'PATCH /senders/{senderId}', { label: 'b' }], ['--ca', 'DELETE /senders/{senderId}', undefined, { path: async () => ({ senderId: await fresh.sender() }) }],
       ['vkca', 'GET /domains'], ['-kca', 'POST /domains', { connectionId: at.connectionId, domain: 'news.example.com' }], ['-kca', 'GET /connections/{connectionId}/domains'], ['vkca', 'GET /domains/{domainId}'], ['-kca', 'POST /domains/{domainId}/check'],
       ['-kca', 'DELETE /domains/{domainId}', undefined, { path: async () => ({ domainId: (await make('POST', '/domains', { connectionId: at.connectionId, domain: `d${(n += 1)}.example.com` })).id }) }], ['-kca', 'PUT /domains/{domainId}/return-path', { host: 'bounce.mail.example.com' }], ['--ca', 'POST /domains/{domainId}/resume'],
+      ['vkca', 'GET /receiving-domains'], ['---a', 'POST /receiving-domains', { connectionId: testConnection, domain: 'in.example.com' }], ['vkca', 'GET /receiving-domains/{receivingDomainId}', undefined, { path: receiving }], ['-kca', 'POST /receiving-domains/{receivingDomainId}/check', undefined, { path: receiving }],
+      ['---a', 'POST /receiving-domains/{receivingDomainId}/setup', { create: true }, { path: receiving }], ['---a', 'DELETE /receiving-domains/{receivingDomainId}', undefined, { path: receiving }],
       ['vkca', 'POST /inspect-domain', { domain: 'example.com' }], ['vkca', 'GET /link-domain'], ['---a', 'PUT /link-domain', { domain: null }], ['---a', 'POST /link-domain/check', undefined, { ok: [400] }],
       ['vkca', 'GET /deliverability'], ['vkca', 'GET /limits'], ['-k-a', 'PATCH /limits', { guard: { bouncePercent: 1 } }, { as: 'stricter' }], ['---a', 'PATCH /limits', { guard: { bouncePercent: 3 } }, { as: 'looser' }],
       ['-k-a', 'PATCH /limits', { frequencyCap: { messages: 2, days: 7 }, quietHours: { from: '22:00', to: '08:00' } }, { as: 'a cap and a night switched on' }],
@@ -502,6 +510,9 @@ describe('Release 10 acceptance', () => {
     'GET /export/{what}': 'The same export as a file: export_email_data reads it a page at a time.',
     'GET /messages/{messageId}/events': 'get_email_message answers with them.',
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
+    'GET /receiving-domains': 'Its tool comes with the screen (stage C of Customer Support, Task 6).',
+    'GET /receiving-domains/{receivingDomainId}': 'As the list.',
+    'POST /receiving-domains/{receivingDomainId}/check': 'As the list.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     'GET /newsletters/free-slug': 'For the form, which shows the address before it is saved. save_newsletter makes a free one from the name.',

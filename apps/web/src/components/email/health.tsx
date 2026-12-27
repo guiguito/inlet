@@ -407,6 +407,10 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
       return { title: 'Automatic messages wait for somebody', words: 'API keys caused more of them than they may, or key sending was turned off before they left.', way: toHeld };
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
+    case 'receiving_domain':
+      return { title: `Mail for ${text(figures.domain)} ${figures.about === 'provider' ? 'may not arrive' : 'no longer arrives'}`, words: text(figures.message) };
+    case 'receiving':
+      return { title: `Mail received through ${text(figures.connection)} is not read`, words: text(figures.message), way: connection };
     case 'sending_paused':
       return {
         title: `${text(figures.sending)} was paused by the guard`,

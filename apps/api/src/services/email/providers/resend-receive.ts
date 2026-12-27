@@ -157,7 +157,7 @@ export function resendReceiving(api: ResendApi, account: ProviderAccount, memory
     },
 
     setUp: (domain, others) => receivingSetUp(api, account, domain, others),
-    tearDown: (domain) => receivingTearDown(api, domain),
+    tearDown: (domain) => receivingTearDown(api, domain, domains),
 
     check: async (domain, signal) => {
       try {
@@ -268,7 +268,9 @@ function receivingSetUp(api: ResendApi, account: ProviderAccount, domain: string
 }
 
 /** The switch alone. The webhook goes on asking for the event, which brings nothing then, and may be for other domains. */
-function receivingTearDown(api: ResendApi, name: string): ReceivingTearDown {
+function receivingTearDown(api: ResendApi, name: string, domains: string[]): ReceivingTearDown {
+  // Whatever Resend goes on doing: a post about it is then told apart from ours.
+  const settings = { receivingDomains: domains.filter((one) => one !== name) };
   return {
     preview: async () => ({ resources: [switchOf(name)] }),
     run: (signal) => refusals(async () => {
@@ -276,14 +278,14 @@ function receivingTearDown(api: ResendApi, name: string): ReceivingTearDown {
       try {
         domain = await domainNamed(api, name, signal);
       } catch (error) {
-        if (mayOnlySend(error)) return { resources: [], left: [{ kind: `${switchOf(name).kind}, if it is on`, name }] };
+        if (mayOnlySend(error)) return { settings, resources: [], left: [{ kind: `${switchOf(name).kind}, if it is on`, name }] };
         throw error;
       }
-      if (!domain || !canReceive(domain)) return { resources: [], left: [] };
+      if (!domain || !canReceive(domain)) return { settings, resources: [], left: [] };
       // One capability has to stay on. Whether the domain itself goes is for a person.
-      if (fieldsOf(domain.capabilities).sending === 'disabled') return { resources: [], left: [{ kind: 'domain that only receives', name }] };
+      if (fieldsOf(domain.capabilities).sending === 'disabled') return { settings, resources: [], left: [{ kind: 'domain that only receives', name }] };
       await api.call('PATCH', `/domains/${encodeURIComponent(String(domain.id))}`, { signal, body: { capabilities: { receiving: 'disabled' } } });
-      return { resources: [switchOf(name)], left: [] };
+      return { settings, resources: [switchOf(name)], left: [] };
     }),
   };
 }

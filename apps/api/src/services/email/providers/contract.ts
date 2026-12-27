@@ -208,11 +208,12 @@ export type ReceivingSetUp = {
   preview: (signal: AbortSignal) => Promise<{ resources: Resource[]; template: string | null; templateSteps?: string[]; warnings: Reason[] }>;
   run: (signal: AbortSignal, made?: (resource: Resource) => void) => Promise<{ settings: Record<string, unknown>; resources: Resource[]; warnings: Reason[] }>;
 };
-/** The end of receiving for one domain. What has arrived stays, to be fetched. */
+/** The end of receiving for one domain. What has arrived stays, to be fetched. `left` is of the set of rules that is active and of Inlet's own: a rule in another set of the account is not looked for. */
 export type ReceivingTearDown = {
   preview: (signal: AbortSignal) => Promise<{ resources: Resource[] }>;
   /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does, or may not look for, as its `kind` then says; empty when it is over. */
-  run: (signal: AbortSignal) => Promise<{ resources: Resource[]; left: Resource[] }>;
+  /** `settings`: to be merged into those of the connection, as those of `setUp`; absent when none changes. */
+  run: (signal: AbortSignal) => Promise<{ settings?: Record<string, unknown>; resources: Resource[]; left: Resource[] }>;
 };
 
 /** The original is lost if it is forgotten before it is stored: `done` and `forget` are for after that, and each alone. */

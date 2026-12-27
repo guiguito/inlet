@@ -3,7 +3,7 @@ import { newId } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailContentVersions, emailDatabases, emailDomains, emailMessages, emailSenders, emailSendings, emailStreamAssignments, emailTemplates, emailTemplateVersions, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
+import { emailConnections, emailContentVersions, emailDatabases, emailDomains, emailMessages, emailReceivingDomains, emailSenders, emailSendings, emailStreamAssignments, emailTemplates, emailTemplateVersions, type EmailConnectionRow, type EmailDatabaseRow, type EmailMessageRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import { secretHint, SecretUnreadableError } from '../../lib/secrets.js';
 import type { Principal } from '../access.js';
@@ -162,7 +162,11 @@ export async function changeConnection(ctx: AppContext, database: EmailDatabaseR
     await recordEmailActivity(tx, { databaseId: database.id, kind: 'connection_changed', principal, subjectId: connectionId, details: { changed } });
     return patch.settings !== undefined;
   });
-  if (checked) await checkConnection(ctx, connectionId, { now: true });
+  if (checked) {
+    // Another region or account may give another record, and may not receive what this one does.
+    await ctx.db.update(emailReceivingDomains).set({ nextCheckAt: new Date() }).where(eq(emailReceivingDomains.connectionId, connectionId));
+    await checkConnection(ctx, connectionId, { now: true });
+  }
   return readConnection(ctx, database, connectionId);
 }
 
@@ -176,6 +180,8 @@ export async function deleteConnection(ctx: AppContext, database: EmailDatabaseR
     if (isSimulated(connection)) throw apiError('validation_failed', 'The test connection stays: it is where a sending can be tried without writing to anybody.');
     const used = (await listAssignments(tx, database.id)).filter((assignment) => assignment.connectionId === connectionId).map(({ stream }) => stream);
     if (used.length > 0) throw apiError('sending_state_conflict', `The ${used.join(' and ')} ${used.length === 1 ? 'stream leaves' : 'streams leave'} through ${connection.name}. Assign ${used.length === 1 ? 'it' : 'them'} another connection first.`);
+    const receives = await tx.select({ name: emailReceivingDomains.name }).from(emailReceivingDomains).where(eq(emailReceivingDomains.connectionId, connectionId)).orderBy(asc(emailReceivingDomains.name));
+    if (receives.length > 0) throw apiError('sending_state_conflict', `${connection.name} receives the mail of ${receives.map(({ name }) => name).join(', ')}. Delete ${receives.length === 1 ? 'this receiving domain' : 'these receiving domains'} first.`);
     const awaiting = await tx.execute<{ n: string }>(sql`
       select count(*) as n from email_messages
       where email_database_id = ${database.id} and connection_id = ${connectionId}
@@ -324,6 +330,19 @@ export async function checkDueConnections(ctx: AppContext, stopping: () => boole
   return due.length;
 }
 
+type Resources = EmailConnectionRow['providerResources'];
+/** What setting something up at the provider answered, or ending it: settings to merge, and the names of what is there now, and is `gone`. */
+export async function storeSetUp(ctx: AppContext, tx: Db, databaseId: string, connectionId: string, { settings, signingSecret, resources = [], gone = [] }: { settings?: Record<string, unknown> | undefined; signingSecret?: string | undefined; resources?: Resources; gone?: Resources }): Promise<void> {
+  const row = await findConnection(tx, databaseId, connectionId, true);
+  const same = (a: Resources[number]) => (b: Resources[number]) => a.kind === b.kind && a.name === b.name;
+  const providerResources = [...row.providerResources, ...resources].filter((one, index, all) => all.findIndex(same(one)) === index && !gone.some(same(one)));
+  const account = settings || signingSecret ? accountOf(ctx, row) : null;
+  await tx
+    .update(emailConnections)
+    .set({ ...(account ? { ...stored(ctx, connectionId, { ...account, settings: { ...account.settings, ...settings }, signingSecret: signingSecret ?? account.signingSecret }), updatedAt: new Date() } : {}), providerResources })
+    .where(eq(emailConnections.id, connectionId));
+}
+
 /** EM-283, EM-293: creates at the provider what brings events back, and stores what it answers. */
 export async function setUpEvents(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, connectionId: string, create: boolean) {
   const connection = await findConnection(ctx.db, database.id, connectionId);
@@ -331,18 +350,14 @@ export async function setUpEvents(ctx: AppContext, database: EmailDatabaseRow, p
   if (!operations) throw apiError('validation_failed', 'This provider has nothing to set up for events.');
   const preview = operations.preview();
   if (!create) return { ...preview, created: false };
-  const withThese = (row: EmailConnectionRow, more: EmailConnectionRow['providerResources']) => [...row.providerResources, ...more].filter((one, index, all) => all.findIndex((other) => other.kind === one.kind && other.name === one.name) === index);
   const before: EmailConnectionRow['providerResources'] = [];
   const made = await operations.run(callSignal(), (one) => before.push(one)).catch(async (error: unknown) => {
     // Refused half-way: what was created stays there, and is named when the connection goes.
-    if (before.length > 0) await ctx.db.transaction(async (tx) => tx.update(emailConnections).set({ providerResources: withThese(await findConnection(tx, database.id, connectionId, true), before) }).where(eq(emailConnections.id, connectionId)));
+    if (before.length > 0) await ctx.db.transaction((tx) => storeSetUp(ctx, tx, database.id, connectionId, { resources: before }));
     return refusedByProvider(error);
   });
   await ctx.db.transaction(async (tx) => {
-    const row = await findConnection(tx, database.id, connectionId, true);
-    const resources = withThese(row, made.resources);
-    const account = accountOf(ctx, row);
-    await tx.update(emailConnections).set({ ...stored(ctx, connectionId, { ...account, settings: { ...account.settings, ...made.settings }, signingSecret: made.signingSecret ?? account.signingSecret }), providerResources: resources, updatedAt: new Date() }).where(eq(emailConnections.id, connectionId));
+    await storeSetUp(ctx, tx, database.id, connectionId, made);
     await recordEmailActivity(tx, { databaseId: database.id, kind: 'connection_changed', principal, subjectId: connectionId, details: { changed: ['events'], created: made.resources.map(({ kind }) => kind) } });
   });
   await checkConnection(ctx, connectionId, { now: true });
@@ -353,7 +368,7 @@ export async function setUpEvents(ctx: AppContext, database: EmailDatabaseRow, p
 export function refusedByProvider(error: unknown): never {
   if (error instanceof ProviderRefusal) throw apiError('provider_refused', `The provider refused: ${error.message}`);
   const name = (error as { name?: string }).name;
-  if (name === 'TimeoutError' || name === 'AbortError') throw apiError('provider_refused', 'The provider did not answer in ten seconds. Try again.');
+  if (name === 'TimeoutError' || name === 'AbortError') throw apiError('provider_refused', 'The provider did not answer in time. Try again.');
   throw error;
 }
 

@@ -46,7 +46,7 @@ describe('a Resend connection', () => {
     await fake.stop();
   });
 
-  const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
   /** Added through the API, then with a verified domain, which piece 9 will write, and a sender on every stream. */
   const connect = async (settings: object = {}): Promise<{ connectionId: string; senderId: string }> => {
     const made = await call('POST', '/connections', { name: 'Resend', provider: 'resend', settings: { apiKey: FULL_KEY, ...settings } });
@@ -96,6 +96,23 @@ describe('a Resend connection', () => {
 
     // Its name and its limits change, the webhook it created is still known.
     expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toEqual({ dailyLimit: 100, webhookId: webhook!.id });
+  });
+
+  it('receives for a domain from its set-up until it is deleted, and for the others of the connection all the same (EM-247, EM-297)', async () => {
+    const { connectionId } = await connect();
+    fake.domains.push(domainOf('in.example.com'), domainOf('in.example.net'));
+    const added = [];
+    for (const domain of ['in.example.com', 'in.example.net']) {
+      const answer = await call('POST', '/receiving-domains', { connectionId, domain });
+      expect([answer.statusCode, answer.json().record], answer.body).toEqual([201, null]);
+      added.push(answer.json().id as string);
+      const done = await call('POST', `/receiving-domains/${added.at(-1)}/setup`, { create: true });
+      expect(done.json(), done.body).toMatchObject({ created: true, warnings: [], domain: { name: domain, record: { type: 'MX', value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10 } } });
+    }
+    expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.com', 'in.example.net'] });
+    expect((await call('DELETE', `/receiving-domains/${added[0]}`)).json()).toEqual({ deleted: true, remainsAtProvider: [], problem: null });
+    expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.net'] });
+    expect(fake.domains.map(({ capabilities }) => capabilities)).toMatchObject([{ receiving: 'disabled' }, { receiving: 'disabled' }, { receiving: 'enabled' }]);
   });
 
   it('is told of mail that arrives: nothing changes without a receiving domain, and with one it is never answered and lost (SU-054)', async () => {

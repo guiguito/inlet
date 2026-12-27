@@ -3,6 +3,7 @@ import { AnalyticsCopy, forgetCopiedClicks } from './analytics-link.js';
 import { checkDueConnections } from './connections.js';
 import { startDelivery } from './delivery.js';
 import { checkDueDomains } from './domains.js';
+import { checkDueReceivingDomains } from './inbound/domains.js';
 import { closeHeldNotices } from './automatic.js';
 import { forgetOldKeys } from './idempotency.js';
 import { checkDueLinkDomains } from './link-domain.js';
@@ -49,6 +50,7 @@ const passes: Pass[] = [
   { name: 'subscriptions nobody confirmed', intervalMs: HOUR, run: forgetUnconfirmed },
   { name: 'connection checks', intervalMs: 15_000, run: checkDueConnections },
   { name: 'domain checks', intervalMs: 15_000, run: checkDueDomains },
+  { name: 'receiving domain checks', intervalMs: 15_000, run: checkDueReceivingDomains },
   { name: 'link domain checks', intervalMs: 15_000, run: checkDueLinkDomains },
   { name: 'suppression lists of providers', intervalMs: 20_000, run: readDueSuppressions },
   { name: 'retention', intervalMs: 60_000, run: runEmailRetention },

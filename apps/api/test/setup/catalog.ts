@@ -20,11 +20,21 @@ export async function catalog(of: DbHandle): Promise<string[]> {
   return rows.map((row) => row.line);
 }
 
-/** Every row of these tables, without the columns named, which are those the upgrade adds. */
+/** The columns that 0004 (the email channel of Support) adds to a table there was: by table, since others have some of these names. */
+const ADDED_C: Record<string, string[]> = {
+  email_connections: ['mail_read_at'],
+  support_attachments: ['content_id'],
+  support_databases: ['email_database_id', 'email_sender_id', 'receiving_domain_id', 'email_delay_minutes', 'acknowledges', 'acknowledgements', 'common_signature', 'channel_problem', 'channel_problem_since', 'released_hold_label', 'hold_label', 'hold_since', 'hold_labels_in'],
+  support_entries: ['verdict', 'sender_address', 'automatic', 'folded_reason', 'folded_text', 'cc', 'html_key', 'inbound_id', 'email_message_id', 'left_out', 'signature'],
+  support_members: ['signature'],
+  support_participants: ['reply_hash', 'added_by', 'added_at', 'removed_at', 'merged_from'],
+};
+
+/** Every row of these tables, without the columns named and those of `ADDED_C`, which are those the upgrade adds. */
 export async function contents(of: DbHandle, tables: string[], added: string[]): Promise<Record<string, unknown[]>> {
   const out: Record<string, unknown[]> = {};
   for (const table of tables) {
-    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - $1::text[] as row from "${table}" t order by t::text`, [added]);
+    const { rows } = await of.pool.query<{ row: unknown }>(`select to_jsonb(t) - $1::text[] as row from "${table}" t order by t::text`, [[...added, ...(ADDED_C[table] ?? [])]]);
     out[table] = rows.map((one) => one.row);
   }
   return out;

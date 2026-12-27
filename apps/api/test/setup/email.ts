@@ -20,9 +20,12 @@ export async function fillEmailDatabase(db: Db, id: string, suffix = 'a') {
     sql`insert into email_welcomed (contact_id, list_id) select contact_id, list_id from email_subscriptions where contact_id = ${filled.contactId}`,
     sql`insert into email_page_counters (newsletter_id, language, placement, day, views) values (${at('nwl')}, 'en', 'page', current_date, 1)`,
     sql`insert into email_analytics_refusals (email_database_id, code, events, last_at) values (${id}, 'event_too_old', 1, now())`,
+    sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select ${at('rcd')}, ${id}, id, ${`${suffix}.help.example.com`} from email_connections where email_database_id = ${id} limit 1`,
+    // One message to two of its addresses: two rows, and one original.
+    ...['help', 'billing'].map((local) => sql`insert into email_inbound_mail (id, email_database_id, connection_id, provider_message_id, recipient, notice, storage_key, state, received_at) select ${at(`inm_${local}`)}, ${id}, id, ${at('em')}, ${`${local}@${suffix}.help.example.com`}, '{"from": "ada@example.com"}', ${`email/${id}/original.eml`}, 'fetched', now() from email_connections where email_database_id = ${id} limit 1`),
   ];
   for (const statement of statements) await db.execute(statement);
-  return filled;
+  return { ...filled, storageKeys: [...filled.storageKeys, `email/${id}/original.eml`] };
 }
 
 /** The same in the tables of Release 10, by the columns it knew, for a test of the upgrade from it. */

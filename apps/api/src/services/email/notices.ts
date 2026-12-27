@@ -13,7 +13,7 @@ import { emailIncidents } from '../../db/schema.js';
  * (EM-122), so a refusal that names a recipient is not passed here.
  */
 
-export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending_paused' | 'sending_held';
+export type IncidentKind = 'connection' | 'events_missing' | 'domain' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending_paused' | 'sending_held' | 'receiving_domain' | 'receiving';
 type Condition = { databaseId: string; kind: IncidentKind; subject: string };
 
 /** EM-123: the kind each is announced as, and switched off by. */
@@ -27,6 +27,8 @@ export const ANNOUNCED_AS: Record<IncidentKind, EmailNotificationKind> = {
   webhook: 'email_webhook_disabled',
   sending_paused: 'email_sending_paused',
   sending_held: 'email_sending_held',
+  receiving_domain: 'email_domain_problem',
+  receiving: 'email_connection_problem',
 };
 
 /** Those whose end is told at once: a domain is looked at again later each time it comes back (`refusedForAuthentication`), which counts its incidents, and each pause or hold of a sending is one that somebody has to end. */
@@ -138,6 +140,21 @@ export const linkDomainSubject = 'link_domain';
 export const linkDomainProblem = (tx: Db, databaseId: string, domain: string, message: string, meanwhile: string | null): Promise<boolean> =>
   opened(tx, { databaseId, kind: 'domain', subject: `${linkDomainSubject} ${domain}` }, { domain, about: 'link_domain', code: 'link_domain', message, meanwhile });
 export const linkDomainRecovered = (tx: Db, databaseId: string, domain: string): Promise<boolean> => closed(tx, { databaseId, kind: 'domain', subject: `${linkDomainSubject} ${domain}` });
+
+/**
+ * `email_domain_problem` too (EM-247): mail for a receiving domain that arrived does not any more. `record`: its MX record leads elsewhere, or
+ * is gone. `provider`: something stands in the way there. `forgetIncidents` with its ID when it is deleted.
+ */
+type ReceivingNamed = { id: string; emailDatabaseId: string; name: string };
+const receivingCondition = ({ id, emailDatabaseId }: ReceivingNamed, about: 'record' | 'provider'): Condition => ({ databaseId: emailDatabaseId, kind: 'receiving_domain', subject: `${id} ${about}` });
+export const receivingDomainProblem = (tx: Db, domain: ReceivingNamed, about: 'record' | 'provider', reason: { code: string; message: string }): Promise<boolean> =>
+  opened(tx, receivingCondition(domain, about), { domain: domain.name, about, code: reason.code, message: reason.message });
+export const receivingDomainRecovered = (tx: Db, domain: ReceivingNamed, about: 'record' | 'provider'): Promise<boolean> => closed(tx, receivingCondition(domain, about));
+
+/** `email_connection_problem` too (SU-053, SU-054): the mail a connection received cannot be read, or some of it was given up. */
+export const receivingProblem = (tx: Db, connection: { id: string; emailDatabaseId: string; name: string }, reason: { code: string; message: string }): Promise<boolean> =>
+  opened(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: connection.id }, { connection: connection.name, code: reason.code, message: reason.message });
+export const receivingRecovered = (tx: Db, connection: { id: string; emailDatabaseId: string }): Promise<boolean> => closed(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: connection.id });
 
 /** A domain somebody deletes, or a trouble that a graver one replaces: closed, and not announced. */
 export async function forgetDomainTrouble(tx: Db, domain: DomainNamed, about: readonly DomainTrouble[] = ['sending', 'verification', 'authentication', 'authentication_pause']): Promise<void> {

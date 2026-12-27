@@ -24,7 +24,7 @@ import { analyticsDatabases, projects, users } from './schema.js';
 import type { Separator } from '../services/email/import-csv.js';
 import type { ImportCounts, ImportPlan } from '../services/email/import-map.js';
 import type { DomainInspection } from '../services/email/domain-inspection.js';
-import type { Capabilities, DnsRecord } from '../services/email/providers/contract.js';
+import type { Capabilities, DnsRecord, Reason, ReceivedNotice, Verdicts } from '../services/email/providers/contract.js';
 import { cornerRadiusEnum, deliveryStatusEnum, embeddingEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
@@ -83,8 +83,8 @@ export const emailConsentStateEnum = pgEnum('inlet_email_consent_state', ['pendi
 export const emailSourceEnum = pgEnum('inlet_email_source', ['user', 'key', 'import', 'bulk', 'public_page', 'mail_client', 'complaint', 'bounce', 'provider']);
 /** EM-050, strongest first (EM-053): the enum's order is the order of strength. */
 export const emailSuppressionReasonEnum = pgEnum('inlet_email_suppression_reason', ['hard_bounce', 'complaint', 'manual', 'unsubscribed_all']);
-/** What produced a message (section 4, Sending). Nothing makes a `flow` before Release 12. */
-export const emailSendingKindEnum = pgEnum('inlet_email_sending_kind', ['transactional', 'confirmation', 'welcome', 'issue', 'campaign', 'flow', 'test', 'diagnostic', 'already_subscribed']);
+/** What produced a message (section 4, Sending). Nothing makes a `flow` before Release 12. `support`: a message of Customer Support, whose words are in `support_emails` and its timeline (SU-069). */
+export const emailSendingKindEnum = pgEnum('inlet_email_sending_kind', ['transactional', 'confirmation', 'welcome', 'issue', 'campaign', 'flow', 'test', 'diagnostic', 'already_subscribed', 'support']);
 /** EM-091, EM-220. */
 export const emailMessageStateEnum = pgEnum('inlet_email_message_state', [
   'pending',
@@ -117,6 +117,10 @@ export const emailBounceClassEnum = pgEnum('inlet_email_bounce_class', ['hard', 
 export const emailConnectionStateEnum = pgEnum('inlet_email_connection_state', ['ready', 'limited', 'paused', 'failing']);
 /** EM-241. */
 export const emailDomainStateEnum = pgEnum('inlet_email_domain_state', ['pending', 'verified', 'partial', 'failed']);
+/** EM-247, of the MX record alone. `pending`: never found yet. `lost`: it was found, and is not any more. */
+export const emailReceivingStateEnum = pgEnum('inlet_email_receiving_state', ['pending', 'found', 'lost']);
+/** SU-054. `stored`: told of. `fetched`: the original is in Inlet's storage. `done`: dealt with, by a consumer or because nobody claimed it. `failed`: given up, and handed over as lost. */
+export const emailInboundStateEnum = pgEnum('inlet_email_inbound_state', ['stored', 'fetched', 'done', 'failed']);
 /** EM-211: a batch's outcome; null while no answer is recorded. `split`: refused whole and sent again message by message (EM-223). */
 export const emailBatchOutcomeEnum = pgEnum('inlet_email_batch_outcome', ['answered', 'retry', 'paused', 'split', 'unknown']);
 export const emailTemplatePurposeEnum = pgEnum('inlet_email_template_purpose', ['campaign', 'newsletter', 'flow', 'transactional']);
@@ -895,6 +899,8 @@ export const emailConnections = pgTable(
     /** EM-227: messages attempted in the provider's quota day, counted here so that a restart keeps it. */
     usageDay: date('usage_day', { mode: 'string' }),
     usageCount: integer('usage_count').notNull().default(0),
+    /** SU-054: until when what the provider received is known here: when the last `missed` or the last pull that was answered began. Null: never. Written by the ledger (inbound/mail.ts). */
+    mailReadAt: time('mail_read_at'),
     createdAt,
     updatedAt,
   },
@@ -992,6 +998,54 @@ export const emailDomains = pgTable(
     uniqueIndex('email_domains_name_idx').on(table.connectionId, table.name),
     index('email_domains_db_idx').on(table.emailDatabaseId, table.name),
     index('email_domains_check_idx').on(table.nextCheckAt),
+  ],
+);
+
+/**
+ * EM-247: a domain whose mail one connection receives, of one email database in the deployment. Written by inbound/domains.ts,
+ * but for its last two figures, which the ledger moves.
+ */
+export const emailReceivingDomains = pgTable(
+  'email_receiving_domains',
+  {
+    id: text('id').primaryKey(),
+    emailDatabaseId: databaseId(),
+    connectionId: text('connection_id')
+      .notNull()
+      .references(() => emailConnections.id, { onDelete: 'cascade' }),
+    /** Lower case ASCII. */
+    name: text('name').notNull(),
+    state: emailReceivingStateEnum('state').notNull().default('pending'),
+    /** The MX record to create, as the provider gives it. Null while it gives none, as Resend before receiving is set up. */
+    mxHost: text('mx_host'),
+    mxPriority: integer('mx_priority'),
+    /** The MX records public DNS had at the last check that it answered, the first to be asked first. Null: it never answered. */
+    mxFound: jsonb('mx_found').$type<{ host: string; priority: number }[]>(),
+    /** The DNS zone that holds it, for the relative form of the record's name. Null: not known. */
+    zone: text('zone'),
+    /** What else keeps its mail from arriving, in the words of the adapter's `check`; empty when nothing does. Of the last time it learnt anything. */
+    problems: jsonb('problems').$type<Reason[]>().notNull().default([]),
+    /** When that was. Null: never. */
+    problemsReadAt: time('problems_read_at'),
+    /** When the last set-up began, and when what it answered was stored: mail that came in between was told of and not recognised, so `missed` is asked from the first. It keeps the earlier beginning when that set-up was not finished, or `mail_read_at` of the connection is not past it. Of every domain it was done for. */
+    setUpBeganAt: time('set_up_began_at'),
+    setUpAt: time('set_up_at'),
+    /** The first time the record was found, and the last. */
+    foundAt: time('found_at'),
+    lastFoundAt: time('last_found_at'),
+    lastCheckAt: time('last_check_at'),
+    nextCheckAt: timestamp('next_check_at', { withTimezone: true }).notNull().defaultNow(),
+    /** SU-053: the last message received at any of its addresses, and how many were for an address nobody uses, deleted unread. */
+    lastMailAt: time('last_mail_at'),
+    unknownMail: integer('unknown_mail').notNull().default(0),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [
+    uniqueIndex('email_receiving_domains_name_idx').on(table.name),
+    index('email_receiving_domains_db_idx').on(table.emailDatabaseId),
+    index('email_receiving_domains_connection_idx').on(table.connectionId),
+    index('email_receiving_domains_check_idx').on(table.nextCheckAt),
   ],
 );
 
@@ -1370,6 +1424,54 @@ export const emailProviderEvents = pgTable(
     index('email_provider_events_due_idx').on(table.nextAttemptAt).where(sql`${table.processedAt} is null`),
     index('email_provider_events_received_idx').on(table.emailDatabaseId, table.receivedAt),
     index('email_provider_events_message_idx').on(table.messageId).where(sql`${table.messageId} is not null`),
+  ],
+);
+
+/**
+ * SU-054: the ledger of what arrived, one row for each recipient of ours. Written by inbound/mail.ts alone, before the provider is
+ * answered, and kept 30 days like the original. The connection has no foreign key: what arrived stays when it is deleted.
+ */
+export const emailInboundMail = pgTable(
+  'email_inbound_mail',
+  {
+    id: text('id').primaryKey(),
+    emailDatabaseId: databaseId(),
+    connectionId: text('connection_id').notNull(),
+    providerMessageId: text('provider_message_id').notNull(),
+    /** Normalised. Of the envelope. */
+    recipient: text('recipient').notNull(),
+    /** What the provider told, but for what is in columns of its own: names the sender. Null once it is dealt with and the provider's copy is gone. */
+    notice: jsonb('notice').$type<Omit<ReceivedNotice, 'providerMessageId' | 'recipients' | 'receivedAt'>>(),
+    /** The provider's, with the original. Null before. */
+    verdicts: jsonb('verdicts').$type<Verdicts>(),
+    /** Of the original in Inlet's storage, one for all the rows of a message: it is purged with the last row that names it. Null before it is fetched, and once it is deleted. */
+    storageKey: text('storage_key'),
+    /** Of the original. */
+    bytes: integer('bytes'),
+    state: emailInboundStateEnum('state').notNull().default('stored'),
+    attempts: smallint('attempts').notNull().default(0),
+    /** The next try, or the end of the lease of who is at it. */
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    /** Why the last try failed, in words without an address. */
+    problem: text('problem'),
+    /** Who took it, such as `support`, for which of its databases, and what it made of it, in its own word. All null: nobody claimed it. */
+    consumer: text('consumer'),
+    consumerDatabaseId: text('consumer_database_id'),
+    outcome: text('outcome'),
+    /** When the provider's copy was deleted, or there was nothing more to try. Null: it still has to be. */
+    forgottenAt: time('forgotten_at'),
+    /** The provider's time. */
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull(),
+    /** Ours. The 24 hours of its tries and the 30 days it is kept are counted from here. */
+    createdAt,
+  },
+  (table) => [
+    uniqueIndex('email_inbound_mail_once_idx').on(table.connectionId, table.providerMessageId, table.recipient),
+    index('email_inbound_mail_due_idx').on(table.nextAttemptAt).where(sql`${table.state} in ('stored', 'fetched') or ${table.forgottenAt} is null`),
+    index('email_inbound_mail_db_idx').on(table.emailDatabaseId, table.createdAt),
+    index('email_inbound_mail_storage_idx').on(table.storageKey).where(sql`${table.storageKey} is not null`),
+    // How much one of a consumer's databases received in an hour and in a day.
+    index('email_inbound_mail_consumer_idx').on(table.consumerDatabaseId, table.createdAt).where(sql`${table.consumerDatabaseId} is not null`),
   ],
 );
 
@@ -1890,6 +1992,8 @@ export type EmailConnectionRow = typeof emailConnections.$inferSelect;
 export type EmailSenderRow = typeof emailSenders.$inferSelect;
 export type EmailStreamAssignmentRow = typeof emailStreamAssignments.$inferSelect;
 export type EmailDomainRow = typeof emailDomains.$inferSelect;
+export type EmailReceivingDomainRow = typeof emailReceivingDomains.$inferSelect;
+export type EmailInboundMailRow = typeof emailInboundMail.$inferSelect;
 export type EmailWarmupRow = typeof emailWarmups.$inferSelect;
 export type EmailIncidentRow = typeof emailIncidents.$inferSelect;
 export type EmailMessageRow = typeof emailMessages.$inferSelect;

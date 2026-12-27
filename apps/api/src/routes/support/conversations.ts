@@ -6,7 +6,7 @@ import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inle
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
 import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
-import type { SupportBlockRow, SupportConversationRow } from '../../db/schema.js';
+import { supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
@@ -84,7 +84,7 @@ const requesterSchema = z.object({
   id: z.string().describe('Prefixed prt_.'),
   name: z.string().nullable(),
   email: z.string().nullable(),
-  emailCertainty: z.enum(['claimed', 'vouched']).nullable().describe('`claimed`: typed by the person. `vouched`: given by the team’s backend.'),
+  emailCertainty: z.enum(supportEmailCertaintyEnum.enumValues).nullable().describe('`claimed`: typed by the person. `vouched`: given by the team’s backend. `verified`: they wrote from it, and their provider says so.'),
   userId: z.string().nullable(),
   userIdVerified: z.boolean().describe('False: the person claims that user ID. Do not disclose account details on that basis alone (SU-103).'),
 });
@@ -95,7 +95,7 @@ const conversationRowSchema = z.object({
   state: stateSchema,
   stateSince: z.date(),
   priority: z.enum(['normal', 'urgent']),
-  source: z.enum(['app', 'team', 'backend']),
+  source: z.enum(supportSourceEnum.enumValues),
   sourceLabel: z.string().nullable().describe('SU-074: where a backend says it comes from.'),
   language: z.string().nullable(),
   appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
@@ -185,7 +185,7 @@ const personHeldSchema = z.object({
   number: z.int(),
   subject: z.string(),
   createdAt: z.date(),
-  source: z.enum(['app', 'team', 'backend']),
+  source: z.enum(supportSourceEnum.enumValues),
   sourceLabel: z.string().nullable(),
   language: z.string().nullable(),
   appVersion: z.string().nullable(),
@@ -200,7 +200,7 @@ const personConversationSchema = personHeldSchema.extend({
       z.object({
         name: z.string().nullable(),
         email: z.string().nullable(),
-        emailCertainty: z.enum(['claimed', 'vouched']).nullable(),
+        emailCertainty: z.enum(supportEmailCertaintyEnum.enumValues).nullable(),
         userId: z.string().nullable(),
         userIdVerified: z.boolean(),
         deviceId: z.string().nullable(),

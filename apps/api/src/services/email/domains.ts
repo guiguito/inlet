@@ -55,7 +55,7 @@ export function readDomainName(input: string, path = 'domain'): string {
 // --- What an answer holds ----------------------------------------------------------------
 
 /** EM-240: some registrars add the zone themselves. Null while the zone is not known. */
-const relativeName = (name: string, zone: string | null): string | null => (zone === null ? null : name === zone ? '@' : name.endsWith(`.${zone}`) ? name.slice(0, -zone.length - 1) : null);
+export const relativeName = (name: string, zone: string | null): string | null => (zone === null ? null : name === zone ? '@' : name.endsWith(`.${zone}`) ? name.slice(0, -zone.length - 1) : null);
 
 export function inspectionView(inspection: DomainInspection) {
   const { proposedDmarc, ...rest } = inspection;

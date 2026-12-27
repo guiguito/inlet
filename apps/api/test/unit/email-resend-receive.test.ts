@@ -350,13 +350,13 @@ describe('setting it up, and ending it', () => {
 
   it('switches receiving off, and nothing else of the domain', async () => {
     fake.domains = [on(DOMAIN), on('only.example.com', { capabilities: { sending: 'disabled', receiving: 'enabled' } })];
-    const { receive } = connect(fake, { settings: { ...OURS, ...RECEIVING } });
-    expect(await receive!.tearDown(DOMAIN).run(signal())).toEqual({ resources: [{ kind: 'receiving on the domain', name: DOMAIN }], left: [] });
+    const { receive } = connect(fake, { settings: { ...OURS, receivingDomains: [DOMAIN, 'only.example.com'] } });
+    expect(await receive!.tearDown(DOMAIN).run(signal())).toEqual({ settings: { receivingDomains: ['only.example.com'] }, resources: [{ kind: 'receiving on the domain', name: DOMAIN }], left: [] });
     expect(changes()).toEqual([{ method: 'PATCH', path: `/domains/${fake.domains[0]!.id}`, body: { capabilities: { receiving: 'disabled' } } }]);
     expect(fake.domains[0]!.capabilities).toEqual({ sending: 'enabled', receiving: 'disabled' });
-    for (const gone of [DOMAIN, 'never.example.com']) expect(await receive!.tearDown(gone).run(signal())).toEqual({ resources: [], left: [] });
+    for (const gone of [DOMAIN, 'never.example.com']) expect(await receive!.tearDown(gone).run(signal())).toMatchObject({ resources: [], left: [] });
     // Resend refuses to switch off the last capability of a domain: a person deletes it.
-    expect(await receive!.tearDown('only.example.com').run(signal())).toEqual({ resources: [], left: [{ kind: 'domain that only receives', name: 'only.example.com' }] });
+    expect(await receive!.tearDown('only.example.com').run(signal())).toEqual({ settings: { receivingDomains: [DOMAIN] }, resources: [], left: [{ kind: 'domain that only receives', name: 'only.example.com' }] });
     expect(changes()).toHaveLength(1);
   });
 
@@ -405,7 +405,8 @@ describe('setting it up, and ending it', () => {
     expect(codes((await setUp.preview(signal())).warnings)).toEqual(['receiving_permission']);
     expect(codes(await receive.check(DOMAIN, signal()))).toEqual(['receiving_permission']);
     await expect(receive.missed!(new Date(0), signal())).rejects.toMatchObject({ reason: 'denied' });
-    expect((await receive.tearDown(DOMAIN).run(signal())).left).toEqual([{ kind: 'receiving on the domain, if it is on', name: DOMAIN }]);
+    // Inlet takes its mail no more, whatever Resend goes on doing.
+    expect(await receive.tearDown(DOMAIN).run(signal())).toEqual({ settings: { receivingDomains: [] }, resources: [], left: [{ kind: 'receiving on the domain, if it is on', name: DOMAIN }] });
   });
 
   it('says that Resend keeps the mail for 30 days, which Inlet cannot shorten', () => {

@@ -75,6 +75,7 @@ import { emailMediaRoutes, publicMediaRoute } from './routes/email/media.js';
 import { emailTemplateRoutes } from './routes/email/templates.js';
 import { emailConnectionRoutes } from './routes/email/connections.js';
 import { emailDomainRoutes } from './routes/email/domains.js';
+import { emailReceivingDomainRoutes } from './routes/email/receiving-domains.js';
 import { emailMessageRoutes } from './routes/email/messages.js';
 import { emailProviderEventRoutes } from './routes/email/provider-events.js';
 import { emailWebhookRoutes } from './routes/email/webhooks.js';
@@ -263,6 +264,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(emailConnectionRoutes(ctx));
       // Sending domains, the inspector and the link domain (EM-240 to EM-246, EM-273).
       await v1.register(emailDomainRoutes(ctx));
+      await v1.register(emailReceivingDomainRoutes(ctx));
       await v1.register(emailMessageRoutes(ctx));
       await v1.register(emailProviderEventRoutes(ctx));
       // Outbound webhooks (EM-130 to EM-132, Foundations FD-034).

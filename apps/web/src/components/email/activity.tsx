@@ -165,6 +165,9 @@ function sentence({ kind, details: d }: ActivityEntry, subject?: string): string
     case 'domain_paused': return `Marketing and service messages from ${name} were paused: receivers refuse its mail.`;
     case 'domain_resumed': return `Messages leave from ${name} again.`;
     case 'domain_deleted': return `The domain ${name} was deleted.`;
+    case 'receiving_domain_added': return `The receiving domain ${name} was added.`;
+    case 'receiving_domain_set_up': return `Receiving was set up for ${name}.`;
+    case 'receiving_domain_deleted': return `The receiving domain ${name} was deleted.`;
     case 'link_domain_changed': return d.after ? `The link domain is now ${t(d.after)}.` : 'Links lead to the address of this Inlet again.';
     case 'warmup_started': return `A warm-up of ${name} was started: ${n(d.firstVolume).toLocaleString()} to ${n(d.targetVolume).toLocaleString()} messages a day in ${n(d.days)} days.`;
     case 'warmup_changed': {

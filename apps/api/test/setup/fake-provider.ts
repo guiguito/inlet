@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { PROVIDER_EVENTS, type Capabilities, type CheckResult, type DomainOperations, type OutgoingMessage, type Outcome, type ProviderAdapter, type ProviderEvent, type SendOptions, type SendResult, type SuppressionOperations } from '../../src/services/email/providers/contract.js';
+import { PROVIDER_EVENTS, type Capabilities, type CheckResult, type DomainOperations, type OutgoingMessage, type Outcome, type ProviderAccount, type ProviderAdapter, type ProviderEvent, type ReceivingOperations, type SendOptions, type SendResult, type SuppressionOperations } from '../../src/services/email/providers/contract.js';
 import { adapters } from '../../src/services/email/providers/registry.js';
 
 /**
@@ -41,6 +41,7 @@ export class FakeProvider {
   /** Set before a connection is first used, for a provider that has them. */
   domains: DomainOperations | null = null;
   suppressions: SuppressionOperations | null = null;
+  receive: ((account: ProviderAccount) => ReceivingOperations) | null = null;
 
   use(change: Partial<Capabilities>): this {
     this.capabilities = { ...this.capabilities, ...change };
@@ -75,7 +76,7 @@ export class FakeProvider {
       eventAddressHelp: 'Post every event here.',
       domainHelp: 'Verify it at the fake provider.',
     }),
-    connect: ({ signingSecret }) => ({
+    connect: (account) => ({
       send: async (messages, options) => {
         const call: FakeCall = { messages, options, at: Date.now() };
         this.calls.push(call);
@@ -83,9 +84,11 @@ export class FakeProvider {
         return (await this.answer(call)) ?? this.accept(call);
       },
       ...(this.domains ? { domains: this.domains } : {}),
+      ...(this.receive ? { receive: this.receive(account) } : {}),
       ...(this.suppressions ? { suppressions: this.suppressions } : {}),
       checkConnection: async () => this.check(),
       readEvents: ({ headers, body, now }) => {
+        const { signingSecret } = account;
         const at = Number(headers['x-fake-time']);
         const given = Buffer.from(String(headers['x-fake-signature'] ?? ''), 'hex');
         if (!signingSecret || !Number.isFinite(at) || Math.abs(now.getTime() - at) > 5 * 60_000) return null;

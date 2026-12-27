@@ -1,4 +1,5 @@
 import { NOTIFICATION_LIMITS, escapeSlackText, truncateByCodePoint, type SlackContentLevel, type SupportNotificationKind } from '@inlet/shared';
+import type { SupportConversationRow } from '../db/schema.js';
 import type { SlackMessage } from './slack-message.js';
 
 /**
@@ -13,7 +14,7 @@ type AboutConversation = {
   number: number;
   /** The number of the one it was merged into since. */
   mergedInto: number | null;
-  source: 'app' | 'team' | 'backend';
+  source: SupportConversationRow['source'];
   tags: string[];
   /** The name their account shows to colleagues. */
   assignee: string | null;
@@ -40,7 +41,7 @@ export const SUPPORT_SLACK_HEADINGS: Record<SupportNotificationKind, string> = {
   support_held: 'Conversations held',
 };
 
-const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend' };
+const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend', email: 'by email', submission: 'from a submission' };
 
 /** On one line, cut before it is escaped, which grows it five times at most: a section stays under its 3,000 characters. */
 const said = (value: string, most: number): string => escapeSlackText(truncateByCodePoint(value.replace(/\s+/g, ' ').trim(), most));

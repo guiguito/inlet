@@ -432,6 +432,12 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/domains/edm_1/check`],
         ['POST', `/v1/email-databases/${id}/domains/edm_1/resume`],
         ['PUT', `/v1/email-databases/${id}/domains/edm_1/return-path`, { host: null }],
+        ['GET', `/v1/email-databases/${id}/receiving-domains`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains`, { connectionId: 'ecn_1', domain: 'help.example.com' }],
+        ['GET', `/v1/email-databases/${id}/receiving-domains/rcd_1`],
+        ['DELETE', `/v1/email-databases/${id}/receiving-domains/rcd_1`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains/rcd_1/check`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains/rcd_1/setup`, {}],
         ['POST', `/v1/email-databases/${id}/inspect-domain`, { domain: 'example.com' }],
         ['GET', `/v1/email-databases/${id}/link-domain`],
         ['PUT', `/v1/email-databases/${id}/link-domain`, { domain: null }],
@@ -462,7 +468,7 @@ describe('email databases', () => {
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|rcd|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);

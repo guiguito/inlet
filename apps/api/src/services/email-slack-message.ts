@@ -130,6 +130,12 @@ function words({ kind, subject, figures }: EmailSlackMessageInput['incident'], k
       const by = openedBy !== null ? ` by ${said(openedBy)}` : keyLabel !== null ? ` by the API key ${said(keyLabel)}` : '';
       return { opened: `${titled(figures.what, figures.sending)} is held${by}. ${waitsFor(figures, why)}`, over: `${titled(figures.what, figures.sending)} goes on.`, at: pageOf(figures.what, subject) };
     }
+    case 'receiving_domain':
+      return figures.about === 'provider'
+        ? { opened: `mail for ${said(figures.domain)} may not arrive. ${why}`, over: `nothing at the mail provider keeps the mail for ${said(figures.domain)} away any more.`, at: 'tab=delivery&panel=domains' }
+        : { opened: `mail for ${said(figures.domain)} no longer arrives. ${why}`, over: `mail for ${said(figures.domain)} arrives again.`, at: 'tab=delivery&panel=domains' };
+    case 'receiving':
+      return { opened: `mail received through ${said(figures.connection)} is not read, or not all of it. ${why}`, over: `mail received through ${said(figures.connection)} is read again.`, at: 'tab=delivery&panel=connections' };
     default:
       return {
         opened: `the webhook ${said(figures.webhook)} has failed since ${time(figures.since)}${figures.status ? `, last with HTTP ${Number(figures.status)}` : ''}, and is disabled. Its events wait, 30 days at most, until an Admin resumes it.`,
@@ -144,7 +150,7 @@ export function buildEmailSlackMessage(kind: EmailNotificationKind, input: Email
   const { opened, over, at } = words(incident, input.keyLabel, input.openedBy);
   const lines = [`${said(input.databaseName)}: ${resolution ? over : opened}`];
   if (resolution && incident.closedAt) lines.push(`It lasted ${durationText(incident.closedAt.getTime() - incident.openedAt.getTime())}.${input.endedBy ? ` Resumed by ${said(input.endedBy)}.` : ''}`);
-  return assemble(kind, settings, lines, `${input.databaseUrl}?${at}`);
+  return assemble(kind, settings, lines, `${input.databaseUrl}?${at}`, incident.kind === 'receiving_domain' ? 'Receiving domain' : undefined);
 }
 
 export type SendingEnd = { state: string; accepted: number; delivered: number; bounced: number; recipients: number; skipped: number; failed: number; unknown: number };
@@ -161,9 +167,9 @@ export function buildSendingEndedMessage(kind: EmailNotificationKind, input: Pic
   return assemble(kind, input.settings, [`${said(input.databaseName)}: ${titled(sending.kind, sending.name)} ${says}`], `${input.databaseUrl}?${pageOf(sending.kind, sending.id)}`);
 }
 
-function assemble(kind: EmailNotificationKind, settings: EmailSlackMessageInput['settings'], lines: readonly string[], link: string): SlackMessage {
+function assemble(kind: EmailNotificationKind, settings: EmailSlackMessageInput['settings'], lines: readonly string[], link: string, title = EMAIL_SLACK_HEADINGS[kind]): SlackMessage {
   // The heading is the operator's and may carry Slack markup on purpose, as for the other types.
-  const heading = settings.messageTitle?.trim() || EMAIL_SLACK_HEADINGS[kind];
+  const heading = settings.messageTitle?.trim() || title;
   return {
     text: heading,
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text: [`*${heading}*`, ...lines, `<${link}|Open in Inlet>`].join('\n') } }],

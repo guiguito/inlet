@@ -8929,6 +8929,20 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **Resend drops mail until it has found the MX record itself**, so `check(domain)` says that apart from what DNS says, and asks Resend to look again once DNS has the record. That interrupts neither sending nor receiving, and verified records stay verified (*Verify Domain* of its reference, read on December 27, 2026).
 - **Whether a domain sends is read from its sending records**, whatever word Resend has for the whole: a receiving MX that is lost makes it `temporary_failure`, and it goes on sending. Without those records in the answer, its word stands.
 - **`forget` does nothing**: no deletion is documented. The form says that mail stays there for 30 days.
+- **`tearDown` answers the settings without the domain**, also when Resend goes on receiving for it: what is posted about it is then not ours (Task 4).
+
+### 38.36 Stage C: receiving domains, and the schema of the stage (EM-247, SU-050 to SU-083)
+
+- **One migration, `0004_support_email.sql`,** which only adds. The unique index on `support_participants.reply_hash` is let through by its name in `migrations.test.ts`: the column is new, and null everywhere. `upgrade-to-support.test.ts` upgrades a database of Release 11, writes to it again as Release 11 does, and has it delete an email database that a support database is linked to: hence `on delete set null` for the three columns of the link.
+- **`state` is that of the MX record alone** (`pending`, `found`, `lost`), and what the provider has against the mail of a domain is in `problems`, as the adapter's `check` words it. Each has its own incident, of the kind `receiving_domain`. That of the provider opens only for a domain that had none: a missing right to look would otherwise be announced of one that receives.
+- **The record is in place when no other is asked before it, or beside it.** At one priority with another, half of the mail goes elsewhere. One behind it is a choice of the team's.
+- **The mail records it would replace are a warning** (`replaces`, `suggestedName`), read again at each check, and refuse nothing: nothing changes before the person changes DNS, which is when they have to see it.
+- **Each minute asks DNS alone.** The provider is asked when the record is there, when a person asks, and daily: SES takes one such question a second. DNS first, since Resend may be asked to look for the record. A DNS that does not answer takes nothing away. *Rejected*: the growing intervals of sending domains, since EM-247 says until it is found, and a DNS question costs nothing.
+- **Set-ups and ends of one connection take turns,** in the process: the settings of Resend and the policies of SES hold all its domains. *Rejected*: a lock in PostgreSQL, held for a minute with one of ten connections.
+- **A domain is deleted first and ended at the provider after,** whatever that comes to. What Inlet did not set up is not touched: receiving may be on there for another application.
+- **`name_conflict`** for a domain that has an owner. In another email database nothing is said of whose it is.
+- **The original of a message belongs to the ledger** (`email_inbound_mail.storage_key`), once for all the rows of a message, for its 30 days, and an entry names the row. *Rejected*: handing the key to a conversation, since two of them may have the same message.
+- **`support_submission_links` has no foreign key to the support database**: the submission's transaction writes there, and would wait for its deletion.
 
 ## 39. Release 11: Newsletters and Campaigns
 
