@@ -1,4 +1,4 @@
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Page, type Route } from '@playwright/test';
 import { Client } from 'pg';
 import { noSubject } from '../../apps/web/src/lib/email-messages';
 import { E2E } from '../env';
@@ -339,9 +339,13 @@ test('the switch of key sending says what it holds, and what it does not let go'
   await key.click();
   await expect(dialog(page)).toContainText('to everybody it can reach');
   expect((await s.api('')).keySending).toBe(false);
+  // What the page reads again comes late, as on a slow line: the keyboard goes back to the switch all the same.
+  const late = async (route: Route) => (route.request().method() === 'GET' && (await new Promise((resolve) => setTimeout(resolve, 1_500))), route.fallback());
+  await page.route('**/v1/**', late);
   await dialog(page).getByRole('button', { name: 'Let keys send' }).click();
   await expect(key).toBeChecked();
   await expect(key).toBeFocused();
+  await page.unroute('**/v1/**', late);
 
   const { id } = await s.write({ name: 'By an agent' });
   await s.byKey(`/sendings/${id}/schedule`, { local: '2031-03-04T09:00', timezone: 'UTC', confirmRecipientCount: 6 }, 'PUT');

@@ -315,7 +315,8 @@ export function KeySwitch() {
   return (
     <>
       <div className="flex items-center gap-3">
-        <Switch ref={control} id="key-sending" checked={database.keySending} disabled={!isAdmin || change.isPending} onCheckedChange={(checked) => (change.reset(), setAsking(checked))} />
+        {/* Not disabled while it changes: the question is over it, and what is disabled takes no focus when that closes. */}
+        <Switch ref={control} id="key-sending" checked={database.keySending} disabled={!isAdmin} onCheckedChange={(checked) => (change.reset(), setAsking(checked))} />
         <Label htmlFor="key-sending">Let keys and agents send to many people</Label>
       </div>
       <ConfirmDialog
