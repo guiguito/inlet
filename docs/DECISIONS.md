@@ -8899,6 +8899,17 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **Folding asks for proof at the end of the text.** `>` lines are folded only when nothing stands below them but a signature, and none stands further up. The headers Outlook writes are found by a sender, a date and a subject together. What is announced as forwarded is not folded, since it is what the person writes about: by a line above it, or from Outlook by a subject that begins with FW, TR, WG or RV. Nor is a message that would be folded whole. "-- " begins a signature of 15 lines at most, and "Sent from my iPhone" one only as the last line. *Known gaps*: an answer written between the lines of an Outlook quote has no mark in the text, and is folded with it; so is a message forwarded from Outlook whose own subject has no such prefix, since the block then looks like that of an answer.
 - **A message in HTML alone is converted by the parser's own converter**, whose time grows with the length alone, with `>` put before what a `<blockquote>` holds, so that both kinds are folded alike.
 
+### 38.34 Stage C: receiving through Amazon SES (EM-210, EM-212, EM-247, EM-289, SU-055)
+
+- **A queue of its own**, `inlet-{connectionId}-mail`, where EM-289 says that of the events. The reader of that one deletes what it does not know, so an image from before would delete mail. The reader of the mail deletes only the notices that were stored, and leaves what is not a receipt of its account, topic and bucket.
+- **The names are fixed, and the settings must hold them.** A queue or a bucket named otherwise is not read, nor one of another connection. The bucket is `inlet-{connectionId}-{accountId}` with `-` for `_`, which S3 does not take in a name. One that another account has under that name is refused, and every call to S3 names the account that must own it.
+- **The original stays in S3 until `forget`.** `done` forgets the notice in the queue alone. The verdicts are kept with the notice, in its `locator`: the original holds them too, among headers that the sender writes.
+- **One message to two receiving domains of a connection is told of twice**, since each has its rule: the same ID, one object, other recipients. *Rejected*: a prefix by domain in the bucket, since AWS's pages say in one place that the key in the notice is the message ID and in another that the prefix is a folder, and a wrong key would call the mail gone.
+- **`too_large` is a third reason of `ReceivingFailure`**, beside `gone` and `denied`: trying again would read 40 MB each time. A bucket that is missing is not `gone`: somebody can put it back.
+- **A fault of receiving is a reason of the check, and never its state.** The state is that of sending. The check looks for the queue, the bucket, the three rights on it, and a rule of the active set that writes to it: another set may be activated by anybody, and mail then stops without a word.
+- **A set of rules is activated last, once it holds the rule, and after asking again whether one is active.** SES has no way to do it only if none is: a moment remains between the two calls.
+- **The policy asks for what is used** (EM-200), so not for ses:ListReceiptRuleSets, DescribeReceiptRule and DeleteReceiptRule, nor for reading the settings of a bucket. Nothing deletes a rule yet: when a domain is deleted its rule goes on writing, and its objects expire after 30 days.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

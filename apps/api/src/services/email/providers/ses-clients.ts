@@ -1,12 +1,14 @@
 import http from 'node:http';
 import https from 'node:https';
+import { S3Client } from '@aws-sdk/client-s3';
+import { SESClient } from '@aws-sdk/client-ses';
 import { SESv2Client, type SESv2ClientConfig } from '@aws-sdk/client-sesv2';
 import { SNSClient } from '@aws-sdk/client-sns';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { ProviderRefusal, type ProviderAccount } from './contract.js';
 
 /**
- * The three AWS APIs the SES adapter calls (EM-207, EM-280). Each client is told everything it would
+ * The AWS APIs the SES adapter calls (EM-207, EM-280). Each client is told everything it would
  * otherwise look for in the environment and in `~/.aws`: neither may redirect a call or fill in a key.
  */
 
@@ -21,10 +23,10 @@ export function readQueueUrl(url: unknown): { url: string; region: string; accou
   return region && accountId && name ? { url: url as string, region, accountId, name } : null;
 }
 
-type Service = 'email' | 'sqs' | 'sns';
+type Service = 'email' | 'sqs' | 'sns' | 's3';
 type Credentials = { accessKeyId: string; secretAccessKey: string };
 export type SesOptions = {
-  /** For tests, which run a fake of the three APIs: in place of all their hosts. Never read from a setting. */
+  /** For tests, which run a fake of these APIs: in place of all their hosts. Never read from a setting. */
   endpoint?: string;
 };
 
@@ -50,6 +52,9 @@ export type SesClients = {
   ses: SESv2Client;
   sqs: SQSClient;
   sns: SNSClient;
+  /** The first version of the API of SES, for receipt rules: the second has none. */
+  rules: SESClient;
+  s3: S3Client;
   close: () => void;
 };
 
@@ -69,6 +74,9 @@ export function openClients({ settings, credential }: ProviderAccount, ambientAl
     // Without this the SDK calls the host in the queue's address.
     sqs: new SQSClient({ ...config('sqs'), useQueueUrlAsEndpoint: false }),
     sns: new SNSClient(config('sns')),
+    rules: new SESClient(config('email')),
+    // The rest of what it would look for in the environment.
+    s3: new S3Client({ ...config('s3'), useArnRegion: false, disableS3ExpressSessionAuth: true, sigv4aSigningRegionSet: [region], requestChecksumCalculation: 'WHEN_REQUIRED', responseChecksumValidation: 'WHEN_REQUIRED' }),
   };
   return { region, ...clients, close: () => Object.values(clients).forEach((client) => client.destroy()) };
 }

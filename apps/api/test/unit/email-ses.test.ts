@@ -371,7 +371,7 @@ describe('the check (EM-203, EM-284, EM-286)', () => {
 
   it('reads the quota, the rate and what is used of it, and finds the way of the events whole', async () => {
     const result = await check(await open());
-    expect(result).toEqual({ state: 'ready', reasons: [], usage: { messages: 120 }, capabilities: { ...assumed, events: { arrive: 'pull', proof: 'credential' }, rate: { messages: 14, calls: null }, daily: { messages: 50_000, window: 'rolling' }, tracking: { control: 'message', state: 'off' }, account: `${ACCOUNT}/${REGION}` } });
+    expect(result).toEqual({ state: 'ready', reasons: [], usage: { messages: 120 }, capabilities: { ...assumed, events: { arrive: 'pull', proof: 'credential' }, rate: { messages: 14, calls: null }, daily: { messages: 50_000, window: 'rolling' }, tracking: { control: 'message', state: 'off' }, receives: { spam: true, virus: true, dkimComparesFrom: true, largest: 40 * 1024 * 1024 }, account: `${ACCOUNT}/${REGION}` } });
   });
 
   it('asks whether it may send without a message that could leave', async () => {
@@ -621,6 +621,20 @@ describe('events through the queue (EM-231, EM-232, EM-283)', () => {
   });
 });
 
+/** Receiving, whole, on an account without a set of rules (email-ses-receive.test.ts looks at each step). */
+async function setUpReceivingTwice(fake: FakeSes): Promise<void> {
+  const { settings } = await connect(fake).receive!.setUp('in.example.com', []).run(signal());
+  fake.queues.get(`${NAME}-mail`)!.attributes.VisibilityTimeout = '1';
+  await connect(fake).receive!.setUp('in.example.com', []).run(signal());
+  const client = connect(fake, settings);
+  const receipt = fake.receipt(`${NAME}-mail`, String(settings.mailBucket));
+  fake.put(`${NAME}-mail`, receipt);
+  const { notices, done } = await client.receive!.pull!(signal());
+  await done();
+  await client.receive!.forget(notices[0]!, signal());
+  await client.checkConnection(signal());
+}
+
 describe('setting events up (EM-283)', () => {
   it('shows what it will create, creates it, closed to everybody else, and may be asked twice', async () => {
     const fake = await new FakeSes().open();
@@ -690,6 +704,7 @@ describe('setting events up (EM-283)', () => {
     await domains!.create('new.example.com', signal());
     await domains!.setReturnPath!({ name: 'new.example.com', providerId: null }, 'bounce.new.example.com', signal());
     for await (const page of suppressions!.list(signal())) for (const { address } of page) await suppressions!.remove(address, signal());
+    await setUpReceivingTwice(fake);
     const called = new Set(fake.calls.map((action) => action.toLowerCase()));
     expect([...called].filter((action) => !granted.has(action))).toEqual([]);
     // And nothing that is not used.

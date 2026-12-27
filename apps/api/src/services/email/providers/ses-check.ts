@@ -5,6 +5,7 @@ import type { Capabilities, CheckResult, Reason } from './contract.js';
 import { awsError, BAD_CREDENTIAL, deniedAction, isBadCredential, isDenied, isMissing, readQueueUrl, type SesClients } from './ses-clients.js';
 import type { SesQueue } from './ses-events.js';
 import { OVERRIDE_ACTION, requestOf } from './ses-send.js';
+import { receivesIn } from './ses-receive.js';
 import { PUBLISHED } from './ses-setup.js';
 
 /** What a connection to SES can do now, and what stands in its way (EM-203, EM-215, EM-284, EM-286). */
@@ -19,6 +20,7 @@ export const assumed: Capabilities = {
   daily: { messages: null, window: 'rolling' },
   tracking: { control: 'message', state: 'unverified' },
   keepsUnsubscribeHeaders: true,
+  // Only in some regions, which a check looks at.
   receives: false,
   // 40 MB once encoded, through this version of the API.
   messageBytes: 40_000_000,
@@ -124,6 +126,7 @@ export async function checkSes(clients: SesClients, account: CheckedAccount, mem
         rate: { messages: known ? limit(quota?.MaxSendRate) : assumed.rate.messages, calls: null },
         daily: { messages: limit(quota?.Max24HourSend), window: 'rolling' },
         tracking,
+        receives: receivesIn(region),
         ...(accountId ? { account: `${accountId}/${region}` } : {}),
       },
       ...(quota?.SentLast24Hours === undefined ? {} : { usage: { messages: Math.ceil(quota.SentLast24Hours) } }),

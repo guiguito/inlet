@@ -1,13 +1,14 @@
 import type { ProviderAdapter, ProviderForm, SettingsField } from './contract.js';
 import { openClients, QUEUE_URL, readQueueUrl, REGION, type SesOptions } from './ses-clients.js';
-import { assumed, checkSes, type SesMemory } from './ses-check.js';
+import { accountOfKey, assumed, checkSes, type SesMemory } from './ses-check.js';
 import { sesDomains, sesSuppressions } from './ses-domains.js';
 import { interpretSesEvent, SesQueue } from './ses-events.js';
+import { MAIL_BUCKET, receivingOf, receivingReasons, sesReceiving, type MailMemory } from './ses-receive.js';
 import { OVERRIDE_ACTION, OVERRIDE_REFUSED, sendOne } from './ses-send.js';
 import { eventSetUp } from './ses-setup.js';
 
 /**
- * Amazon SES (EM-280 to EM-288), through its API v2. No idempotency key, no batch for content we render, a quota of
+ * Amazon SES (EM-280 to EM-289), through its API v2, and v1 for receiving. No idempotency key, no batch for content we render, a quota of
  * any 24 hours, and events through a queue. Its documentation was read, and its answers looked at, on December 24, 2026.
  */
 
@@ -19,6 +20,8 @@ const IDENTITIES = 'arn:aws:ses:*:*:identity/*';
 const SETS = 'arn:aws:ses:*:*:configuration-set/inlet-*';
 const TOPICS = 'arn:aws:sns:*:*:inlet-*';
 const QUEUES = 'arn:aws:sqs:*:*:inlet-*';
+const BUCKETS = 'arn:aws:s3:::inlet-*';
+const OBJECTS = 'arn:aws:s3:::inlet-*/*';
 
 const FEATURES: { feature: string; statements: Statement[] }[] = [
   {
@@ -40,6 +43,20 @@ const FEATURES: { feature: string; statements: Statement[] }[] = [
       allow(['ses:CreateConfigurationSet', 'ses:CreateConfigurationSetEventDestination', 'ses:UpdateConfigurationSetEventDestination'], SETS),
       allow(['sns:CreateTopic', 'sns:SetTopicAttributes', 'sns:Subscribe'], TOPICS),
       allow(['sqs:CreateQueue', 'sqs:GetQueueUrl', 'sqs:SetQueueAttributes'], QUEUES),
+    ],
+  },
+  {
+    feature: 'Receiving mail',
+    statements: [allow(['ses:DescribeActiveReceiptRuleSet']), allow(['sqs:GetQueueAttributes', 'sqs:ReceiveMessage', 'sqs:DeleteMessage'], QUEUES), allow(['s3:ListBucket'], BUCKETS), allow(['s3:GetObject', 's3:DeleteObject'], OBJECTS)],
+  },
+  {
+    feature: 'Set up receiving, once for each domain: a CloudFormation template does it too',
+    statements: [
+      // Rules have no resource a policy could name.
+      allow(['ses:DescribeActiveReceiptRuleSet', 'ses:CreateReceiptRuleSet', 'ses:SetActiveReceiptRuleSet', 'ses:CreateReceiptRule', 'ses:UpdateReceiptRule']),
+      allow(['sns:CreateTopic', 'sns:SetTopicAttributes', 'sns:Subscribe'], TOPICS),
+      allow(['sqs:CreateQueue', 'sqs:GetQueueUrl', 'sqs:SetQueueAttributes'], QUEUES),
+      allow(['s3:CreateBucket', 's3:PutBucketPublicAccessBlock', 's3:PutLifecycleConfiguration', 's3:PutBucketPolicy'], BUCKETS),
     ],
   },
   { feature: 'Domains', statements: [allow(['ses:ListEmailIdentities']), allow(['ses:CreateEmailIdentity', 'ses:GetEmailIdentity', 'ses:PutEmailIdentityMailFromAttributes'], IDENTITIES)] },
@@ -65,7 +82,7 @@ const formOf = (ambientAllowed: boolean): ProviderForm => ({
     'A new AWS account is in the sandbox: 200 messages a day, to verified addresses only. Ask for production access in the SES console, for the region you choose here.',
     'SES gives no way to repeat a request safely. When it does not answer, a marketing message is not sent again: it stays unknown until an event settles it.',
     'The quota, the reputation and the suppression list belong to the whole account in the region: other applications that use it share them.',
-    'The policy covers configuration sets, topics and queues whose names begin with inlet-, as those Inlet creates. Name yours in it if you use others. In GovCloud, replace arn:aws: with arn:aws-us-gov:.',
+    'The policy covers configuration sets, topics, queues and buckets whose names begin with inlet-, as those Inlet creates. Name yours in it if you use others. In GovCloud, replace arn:aws: with arn:aws-us-gov:.',
   ],
   fields: [
     { name: 'region', label: 'Region', help: 'Where mail leaves from. Each region has its own domains, quota and sandbox. The AWS console shows its code beside its name.', kind: 'text', store: 'settings', required: true, pattern: REGION, placeholder: 'eu-west-1', options: Object.entries(REGIONS).map(([value, label]) => ({ value, label })) },
@@ -74,6 +91,8 @@ const formOf = (ambientAllowed: boolean): ProviderForm => ({
     { name: 'secretAccessKey', label: 'Secret access key', help: 'Shown once, when the access key is created. The password for SMTP is another one.', kind: 'text', store: 'credential', required: true, unless: 'ambient', pattern: '[A-Za-z0-9/+=]{16,256}' },
     { name: 'configurationSet', label: 'Configuration set', help: 'Set up events fills it in.', kind: 'text', store: 'settings', bySetUp: true, pattern: '[A-Za-z0-9_-]{1,64}', placeholder: 'inlet-…' },
     { name: 'queueUrl', label: 'Address of the event queue', help: 'Set up events fills it in. It belongs to the AWS account that sends. Inlet empties it, so it must serve this connection alone.', kind: 'text', store: 'settings', bySetUp: true, pattern: QUEUE_URL, placeholder: 'https://sqs.eu-west-1.amazonaws.com/123456789012/inlet-…' },
+    { name: 'mailQueueUrl', label: 'Address of the mail queue', help: 'Only to receive mail. Set up receiving fills it in, or it is an output of its template. It is another queue than that of the events.', kind: 'text', store: 'settings', bySetUp: true, pattern: QUEUE_URL, placeholder: 'https://sqs.eu-west-1.amazonaws.com/123456789012/inlet-…-mail' },
+    { name: 'mailBucket', label: 'Mail bucket', help: 'Only to receive mail. Set up receiving fills it in, or it is an output of its template. Inlet deletes each message there once it has stored it.', kind: 'text', store: 'settings', bySetUp: true, pattern: MAIL_BUCKET, placeholder: 'inlet-…-123456789012' },
   ],
   credentialSteps: [
     'In the AWS console, open IAM, then Policies. Press Create policy, choose JSON, and paste the policy below in place of what is there. Press Next, name it inlet, and create it.',
@@ -100,6 +119,8 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
     const queue = configurationSet !== null && readQueueUrl(queueUrl) ? new SesQueue(clients, { queueUrl: queueUrl!, configurationSet }) : null;
     const memory: SesMemory = { queue, tried: 'both', overrideRefusedAt: null, sendRefused: null };
     const { accessKeyId } = account.credential;
+    const receiving = receivingOf(account.connectionId, clients.region, account.settings);
+    const mail: MailMemory = { problem: null };
     return {
       send: async (messages, { signal, record = assumed }) => {
         const outcomes = await Promise.all(messages.map((message) => sendOne(clients, message, { configurationSet, trackingOff: record.tracking.control === 'message', signal })));
@@ -111,7 +132,11 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
         }
         return { outcomes };
       },
-      checkConnection: (signal) => checkSes(clients, { configurationSet, queueUrl, ...(accessKeyId ? { accessKeyId } : {}) }, memory, signal),
+      checkConnection: async (signal) => {
+        const [checked, reasons] = await Promise.all([checkSes(clients, { configurationSet, queueUrl, ...(accessKeyId ? { accessKeyId } : {}) }, memory, signal), receivingReasons(clients, receiving, account.settings, mail, signal)]);
+        // Said, and no more: the state is that of sending, which a fault of receiving does not touch.
+        return checked.state === 'ready' || checked.state === 'limited' ? { ...checked, reasons: [...checked.reasons, ...reasons] } : checked;
+      },
       // Nothing is posted: everything comes through the queue (EM-283).
       readEvents: () => null,
       interpretEvent: interpretSesEvent,
@@ -119,6 +144,7 @@ export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => (
       domains: sesDomains(clients),
       suppressions: sesSuppressions(clients),
       setUpEvents: eventSetUp(clients, account.connectionId),
+      receive: sesReceiving(clients, account.connectionId, receiving, mail, readQueueUrl(queueUrl)?.accountId ?? accountOfKey(accessKeyId)),
       close: clients.close,
     };
   },
