@@ -8962,6 +8962,16 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **One incident for each connection**: reading that fails for ten minutes, over at the first answer; mail given up, over at the next message fetched once a day has passed, so that somebody sees it.
 - **No setting of the operator is added.** The ceilings on what arrives belong to support, which is what they protect.
 
+### 38.38 Stage C: receiving domains on screen and for agents (EM-203, EM-247, EM-289, EM-297)
+
+- **The provider first, the MX record second,** in the order of the page and in its titles: with the record there and nobody to take the mail, what comes in between is refused.
+- **A domain that has mail is replaced by the subdomain in one act.** The first one is deleted when Inlet never set it up, since nothing was made for it, and stays otherwise. *Rejected*: hiding the record, since a team may mean to move its mail.
+- **What a set-up repairs is told from what it does not,** by the code of the reason: only the first brings the button back. Before the first set-up the page says "Not done yet", since the adapters' words say "again".
+- **`problemsReadAt` is answered,** since an empty `problems` of a provider that never answered is not the same as nothing missing.
+- **A region that cannot receive disables the form,** with its sentence, on the word of the last check, which is 15 minutes old at most.
+- **The check of a Resend account opens the pages of at most five domains before it says that none is verified,** those of Inlet first: the list has one word for a domain, which a lost receiving record changes, and no records.
+- **Two tools, to list and to check.** Adding, setting up and deleting are a signed-in Admin's (Email 7.2).
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

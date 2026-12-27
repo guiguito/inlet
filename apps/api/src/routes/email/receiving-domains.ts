@@ -27,6 +27,7 @@ const receivingDomainSchema = z.object({
   replaces: z.array(mailHost).describe('Mail of this domain goes there now, and would not any more. When it is not empty, use a subdomain that has no mail.'),
   suggestedName: z.string().nullable().describe('That subdomain.'),
   problems: z.array(reasonSchema).describe('What else keeps its mail from arriving, at the provider. Empty: nothing that is known.'),
+  problemsReadAt: z.date().nullable().describe('When the provider last said so. Null: it has not answered yet, and an empty `problems` means nothing.'),
   setUpAt: z.date().nullable().describe('When Inlet last set it up at the provider. Null: never, or a person did it there.'),
   lastMailAt: z.date().nullable(),
   unknownMail: z.int().describe('Messages to an address of this domain that nobody uses: deleted unread, and counted.'),

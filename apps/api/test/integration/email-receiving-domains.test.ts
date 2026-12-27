@@ -154,7 +154,7 @@ describe('receiving domains', () => {
     it('records it, and says that its record comes with the set-up', async () => {
       const connectionId = await connect();
       const added = await add(connectionId, ' Help.Example.COM. ');
-      expect(added).toMatchObject({ id: expect.stringMatching(/^rcd_/), connectionId, name: 'help.example.com', state: 'pending', record: null, found: [], replaces: [], suggestedName: null, setUpAt: null, unknownMail: 0, lastMailAt: null });
+      expect(added).toMatchObject({ id: expect.stringMatching(/^rcd_/), connectionId, name: 'help.example.com', state: 'pending', record: null, found: [], replaces: [], suggestedName: null, problemsReadAt: expect.any(String), setUpAt: null, unknownMail: 0, lastMailAt: null });
       expect(added.reason).toContain('Set up receiving');
       // Nothing was changed at the provider.
       expect(room.calls.filter((one) => /^(set up|end)/.test(one))).toEqual([]);

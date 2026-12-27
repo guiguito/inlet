@@ -326,6 +326,24 @@ describe('the check of a Resend account (EM-203, EM-290, EM-294)', () => {
     expect(codes(await check())).toEqual(['no_verified_domain']);
   });
 
+  it('asks for the page of a domain before it says that none is verified: the list has no records (EM-203, EM-297)', async () => {
+    const lost = (name: string, status: string) => domainOf(name, { status, records: [...recordsOf(name, 'verified'), receivingRecord(name, status)] });
+    for (const status of ['pending', 'temporary_failure', 'failed']) {
+      fake.domains = [lost('mail.example.com', status)];
+      expect(await check(), status).toMatchObject({ state: 'ready', reasons: [] });
+    }
+    // Those of Inlet first, and no more than a few: each is a question. One that is gone meanwhile is no fault of the key.
+    fake.domains = [...Array.from({ length: 8 }, (_, at) => domainOf(`old${at}.example.com`, { status: 'failed', records: recordsOf(`old${at}.example.com`, 'failed') })), lost('mail.example.com', 'pending')];
+    fake.requests.length = 0;
+    expect(await check({}, ['mail.example.com'])).toMatchObject({ state: 'ready', reasons: [] });
+    expect(fake.requests.filter(({ path }) => /^\/domains\/./.test(path))).toHaveLength(1);
+    fake.requests.length = 0;
+    expect(codes(await check())).toEqual(['no_verified_domain']);
+    expect(fake.requests.filter(({ path }) => /^\/domains\/./.test(path))).toHaveLength(5);
+    fake.instead = ({ path }) => (/^\/domains\/./.test(path) ? failure(404, 'not_found', 'Domain not found') : null);
+    expect(codes(await check())).toEqual(['no_verified_domain']);
+  });
+
   it('tells a refused key, a suspended one and no answer apart', async () => {
     expect(await check({ credential: { apiKey: 're_wrong' } })).toMatchObject({ state: 'failing', reasons: [{ code: 'credential_refused' }] });
     fake.instead = () => failure(403, 'suspended_api_key', 'This API key is suspended');

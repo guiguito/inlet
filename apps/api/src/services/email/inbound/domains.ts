@@ -82,6 +82,7 @@ export function receivingDomainView(row: EmailReceivingDomainRow) {
     replaces,
     suggestedName: replaces.length > 0 && !name.startsWith('help.') ? `help.${name}` : null,
     problems: row.problems,
+    problemsReadAt: row.problemsReadAt,
     setUpAt: row.setUpAt,
     lastMailAt: row.lastMailAt,
     unknownMail: row.unknownMail,

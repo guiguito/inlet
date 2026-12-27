@@ -3,9 +3,10 @@ import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckIcon, CircleAlertIcon, CircleCheckIcon, CircleDashedIcon, CirclePauseIcon, CopyIcon, TriangleAlertIcon, type LucideIcon } from 'lucide-react';
 import { ApiError } from '@/lib/api';
-import { deliveryApi, type Connection, type DnsName, type Domain, type DomainState, type Stream } from '@/lib/email-delivery';
+import { deliveryApi, type Connection, type DnsName, type Domain, type DomainState, type Resource, type Stream } from '@/lib/email-delivery';
 import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { CodeBlock } from '@/components/code-block';
 import { Button } from '@/components/ui/button';
 import { errorText, peopleKey, usePeople, usePlace } from './parts';
 
@@ -222,6 +223,68 @@ export function DnsRecord({ record, priority, title, state, explains }: { record
     </section>
   );
 }
+
+/** Which of the two names to paste, and what usually goes wrong. `zone`: the domain a registrar adds by itself, when it is known. */
+export function PasteHelp({ name, zone, short, of, children }: { /** Of a record, whole. */ name: string; zone: string | null; /** Whether the short names are shown. */ short: boolean; /** The domain in question. */ of: string; /** Other faults, as items. */ children?: ReactNode }) {
+  return (
+    <>
+      <p className="max-w-[84ch] text-sm">
+        <span className="font-medium">Which name to paste?</span>{' '}
+        {short ? 'Some providers add the domain to the name you type. If yours does, paste the short name, otherwise the whole one.' : 'The whole one, unless your provider adds the domain to the name you type. Then leave the domain off its end.'}
+      </p>
+      <details className="text-[13px]">
+        <summary className="text-muted-foreground">Still not found after an hour? What usually goes wrong</summary>
+        <ul className="mt-2 max-w-[84ch] list-disc space-y-1 pl-5">
+          <li className="break-words">The name ends with the domain twice, as in {name}.{zone ?? of}. Paste the short name instead.</li>
+          <li>The value of a CNAME or an MX got your domain added to its end. Put a dot after the value.</li>
+          {children}
+          {zone && zone !== of ? <li>It was created in a zone of its own for {of}, and the one in use is that of {zone}.</li> : null}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+/** What a set-up makes at the provider, named before it does (EM-283, EM-289). */
+export function SetUpResources({ resources }: { resources: Resource[] }) {
+  return (
+    <ul className="divide-y rounded-md border text-sm">
+      {resources.map(({ kind, name }) => (
+        <li key={`${kind} ${name}`} className="grid grid-cols-1 gap-x-4 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
+          <span className="first-letter:uppercase">{kind}</span>
+          <code className="break-all font-mono text-[12.5px]">{name}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+/** The same without the permission: what to do there, and at last where to put what it answers. */
+export function SetUpTemplate({ steps = [], template, last }: { steps: string[] | undefined; template: string; last: ReactNode }) {
+  return (
+    <details>
+      <summary className="text-sm font-medium">Create them yourself, with a template</summary>
+      <div className="space-y-3 pt-3 text-sm">
+        <ol className="list-decimal space-y-1 pl-5">
+          {steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+          <li>{last}</li>
+        </ol>
+        <CodeBlock code={template} label="the template" className="[&_pre]:max-h-80 [&_pre]:overflow-y-auto" />
+      </div>
+    </details>
+  );
+}
+/** What is left at the provider, for a person to delete there. */
+export const Remains = ({ remains }: { remains: Resource[] }) => (
+  <ul className="list-disc space-y-0.5 pl-5">
+    {remains.map(({ kind, name }) => (
+      <li key={`${kind} ${name}`} className="break-all">
+        {kind} {name}
+      </li>
+    ))}
+  </ul>
+);
 
 /** What was pressed has gone: the keyboard goes on from the title of what is open. */
 export const focusTitle = () => window.requestAnimationFrame(() => document.querySelector<HTMLElement>('main h2[tabindex="-1"]')?.focus());

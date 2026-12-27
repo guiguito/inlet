@@ -492,7 +492,7 @@ describe('Release 10 acceptance', () => {
   // --- 8.3 -----------------------------------------------------------------------------
 
   /** Tools 8.3 names whose feature is a later release's: they are listed nowhere yet. */
-  const LATER_TOOLS = /_email_flows?(_|$)|^get_email_reply_settings$|_receiving_domains?$/;
+  const LATER_TOOLS = /_email_flows?(_|$)|^get_email_reply_settings$/;
 
   async function rpc(method: string, params: Json, secret = key.secret) {
     const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
@@ -510,9 +510,7 @@ describe('Release 10 acceptance', () => {
     'GET /export/{what}': 'The same export as a file: export_email_data reads it a page at a time.',
     'GET /messages/{messageId}/events': 'get_email_message answers with them.',
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
-    'GET /receiving-domains': 'Its tool comes with the screen (stage C of Customer Support, Task 6).',
-    'GET /receiving-domains/{receivingDomainId}': 'As the list.',
-    'POST /receiving-domains/{receivingDomainId}/check': 'As the list.',
+    'GET /receiving-domains/{receivingDomainId}': 'list_email_receiving_domains holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     'GET /newsletters/free-slug': 'For the form, which shows the address before it is saved. save_newsletter makes a free one from the name.',
@@ -653,7 +651,7 @@ describe('Release 10 acceptance', () => {
     const permitted = [...new Set((await matrix(at, 'usr_x')).filter(([may]) => may.includes('k')).map(([, route]) => route))];
     const named = [...new Set([...section('### 8.3', '## 9.').matchAll(/`([a-z_]+)`/g).map(([, name]) => name!)].filter((name) => name.includes('_') && name !== 'eml_'))];
     const due = named.filter((name) => !LATER_TOOLS.test(name)).toSorted();
-    expect([named.length, due.length]).toEqual([122, 108]);
+    expect([named.length, due.length]).toEqual([122, 110]);
     const listed = (await rpc('tools/list', {})).tools as { name: string; annotations?: Json; description: string }[];
     const mine = listed.filter(({ name }) => /(^|_)(emails?|newsletters?)(_|$)/.test(name));
     expect(mine.map(({ name }) => name).toSorted()).toEqual(due);
@@ -799,6 +797,11 @@ describe('Release 10 acceptance', () => {
     const added = await tool('add_email_domain', { connectionId, domain: 'news.example.com' });
     await tool('check_email_domain', { domainId });
     await tool('inspect_email_domain', { domain: 'example.com' });
+    // A person adds it.
+    const { connections } = await tool('list_email_connections');
+    const { id: receivingDomainId } = await make('POST', '/receiving-domains', { connectionId: connections.find(({ test }: Json) => test).id, domain: 'help.example.com' });
+    expect(await tool('list_email_receiving_domains')).toMatchObject({ domains: [{ id: receivingDomainId, name: 'help.example.com' }] });
+    expect(await tool('check_email_receiving_domain', { receivingDomainId })).toMatchObject({ state: 'found', record: { type: 'MX' } });
     await tool('remove_email_domain', { domainId: added.id, confirm: 'news.example.com' });
     await tool('list_email_senders');
     await tool('get_email_deliverability');

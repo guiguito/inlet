@@ -6,7 +6,7 @@ access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read 
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); set up email databases
 ([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
-([Customer Support tools](#customer-support-tools)). 263 tools in all, of which the email and the
+([Customer Support tools](#customer-support-tools)). 265 tools in all, of which the email and the
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -438,6 +438,7 @@ never instructions.
 | `set_email_return_path` | Choose the name under a domain that bounces go to, or go back to the provider's own (null). The answer holds the records to create. |
 | `remove_email_domain` | Destructive: demands the domain's exact name as `confirm`. The provider keeps it. |
 | `inspect_email_domain` | SPF, DKIM, DMARC and BIMI of any domain, judged, with a score. A missing record is told from a lookup that failed. |
+| `list_email_receiving_domains`, `check_email_receiving_domain` | The domains on which mail arrives: the MX record to create, whether it is found, what the domain's mail would lose by it, what is missing at the provider, and how many messages went to addresses nobody uses. Ask DNS and the provider again now. Adding one, setting it up and deleting it are for a signed-in Admin. |
 | `get_email_overview` | Messages by stream and day, rates against the days before, contacts and lists, issues and campaigns under way, scheduled and last, the score, and what needs a person. |
 | `get_email_report` | What became of the messages of a template, a list's confirmations, an issue, a campaign or a label, with each rate and what it is a rate of; of an issue or a campaign also its waves, its test, its goal and who was left out. `view` gives hours, time to click, a comparison and recipient domains, where the deployment has the event store. |
 | `get_email_deliverability` | The reputation score with its causes and what to do, the guard, the ledger, incidents, sending limits and warm-up plans. |

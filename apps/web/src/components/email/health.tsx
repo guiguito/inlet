@@ -408,7 +408,7 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
     case 'webhook':
       return { title: `The webhook ${text(figures.webhook)} is disabled`, words: 'It failed for three days.', meanwhile: 'Its events wait, for 30 days at most, until an Admin resumes it.', way: isAdmin ? toSettings('webhooks') : undefined };
     case 'receiving_domain':
-      return { title: `Mail for ${text(figures.domain)} ${figures.about === 'provider' ? 'may not arrive' : 'no longer arrives'}`, words: text(figures.message) };
+      return { title: `Mail for ${text(figures.domain)} ${figures.about === 'provider' ? 'may not arrive' : 'no longer arrives'}`, words: text(figures.message), way: <DeliveryLink panel="domains" open={id}>Open the receiving domain</DeliveryLink> };
     case 'receiving':
       return { title: `Mail received through ${text(figures.connection)} is not read`, words: text(figures.message), way: connection };
     case 'sending_paused':

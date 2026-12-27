@@ -154,6 +154,25 @@ function notChecked(error: unknown): CheckResult {
   throw error;
 }
 
+/** How many pages of domains a check opens: each is a question, of an account that may have hundreds. */
+const DOMAINS_OPENED = 5;
+/**
+ * Whether a domain sends though the list does not say so: a record that is lost or looked for, and is not of sending, changes the one
+ * word the list has, and only the domain's own page has its records. Those of Inlet first.
+ */
+async function oneSends(api: ResendApi, domains: Record<string, unknown>[], own: readonly string[], signal: AbortSignal): Promise<boolean> {
+  const lost = domains.filter(({ status }) => status !== 'not_started').toSorted((a, b) => Number(own.includes(nameOf(b))) - Number(own.includes(nameOf(a))));
+  for (const { id } of lost.slice(0, DOMAINS_OPENED)) {
+    const page = await api.call('GET', `/domains/${encodeURIComponent(String(id))}`, { signal }).catch((error: unknown) => {
+      // Deleted since the list was read, which is no refusal of the key.
+      if (error instanceof ResendError && error.status === 404 && error.code !== '') return null;
+      throw error;
+    });
+    if (page && providerDomain(page).state === 'verified') return true;
+  }
+  return false;
+}
+
 const named = (names: string[]) => names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '');
 
 // --- The adapter ------------------------------------------------------------------------
@@ -185,7 +204,7 @@ export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { o
         const tracked = counted.filter(tracks).map(nameOf);
         tracking = { state: tracked.length > 0 ? 'on' : 'off', offFor: counted.map(nameOf).filter((name) => !tracked.includes(name)) };
         if (tracked.length > 0) reasons.push({ code: 'provider_tracking', message: `Resend tracks opens or clicks on ${named(tracked)}. Turn both off in the configuration of the domain, or this connection carries transactional messages only.` });
-        if (!domains.some((domain) => providerDomain(domain).state === 'verified' || domain.status === 'partially_failed' || domain.status === 'partially_verified')) {
+        if (!domains.some((domain) => providerDomain(domain).state === 'verified' || domain.status === 'partially_failed' || domain.status === 'partially_verified') && !(await oneSends(api, domains, own, signal))) {
           reasons.push({ code: 'no_verified_domain', message: 'No domain is verified on this account, so Resend lets it write to its owner’s address only. Add a domain.' });
         }
         const { webhook, problem } = await webhookState(api, account, signal);
