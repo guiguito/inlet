@@ -97,6 +97,26 @@ describe('the sender', () => {
     }
   });
 
+  it('has no sender when another reader may see a second From where the parser sees none', async () => {
+    const [victim, evil] = ['From: victim@bank.example', 'From: evil@evil.example'];
+    for (const head of [
+      `X-A: b\r${evil}\r\n${victim}`, `${victim}\r\njunk line\r\n${evil}`, `Content-Type: text/plain; charset=iso-8859-1\r\n${victim}\r\n\xa0${evil}`, `${victim}\r\n\xc2\xa0 ${evil}`, `${victim}\r\n\xc2\xa0${evil}`, `${victim}\r\n\xef\xbb\xbf${evil}`,
+      `${victim}\r\nFrom\xc2\xa0: evil@evil.example`, `${victim}\r\nFr\0om: evil@evil.example`, `${victim}\r\n\0${evil}`, `${victim}\r\nfrom\t: evil@evil.example`,
+      // Where the headers end for who takes LF or CR alone for a line, and not for who asks for CRLF.
+      `${victim}\n\nX-A: b\r\n${evil}`, `${victim}\r\n\r\r\n${evil}`, `${victim}\r\rX-A: b\r\n${evil}`,
+    ]) expect(await readMail(mail(head)), JSON.stringify(head)).toMatchObject({ from: null, fromName: null });
+    // No CRLF pair at all: the headers may be the whole of it.
+    expect((await readMail(Buffer.from(`${victim}\n\nX-A: b\r\n${evil}\r\n`))).from).toBeNull();
+  });
+
+  it('keeps the sender of an ordinary message, whatever its text and its folded headers say of others', async () => {
+    const body = 'Look at this.\n\nFrom: bob@example.net\nSubject: The window\n\nFrom: carol@example.net\n';
+    const head = 'Received: from a.example\n\tby b.example\nFrom: Ana\n <ana@example.org>\nSubject: Read this\n From: the shop\nDKIM-Signature: v=1; h=\n\tFrom:To:Subject\n\n';
+    for (const original of [head + body, (head + body).replace(/\n/g, '\r\n'), head.replace(/\n/g, '\r\n') + body, `From ana@example.org Sat Dec 12\n${head}${body}`]) {
+      expect(await readMail(Buffer.from(original))).toMatchObject({ from: { address: 'ana@example.org' }, fromName: 'Ana' });
+    }
+  });
+
   it('counts the addresses as they were written, whatever encoded words are said to hold', async () => {
     const false1 = '"=?cp850?Q?" <evil@evil.example>, "?=" <victim@bank.example>';
     const false2 = '=?cp850?Q?x <evil@evil.example>, ?= <victim@bank.example>';
@@ -239,6 +259,16 @@ describe('what a message holds', () => {
     ].join('')));
     expect(text.trim()).toBe('See the log.');
     expect(files.map(({ name, inline, bytes }) => [name, inline, bytes.toString()])).toEqual([['log.txt', true, 'line 1'], ['page.html', true, '<p>page</p>']]);
+  });
+
+  it('takes a text part with a file name for the text when there is no other', async () => {
+    const named = 'Content-Type: text/plain\r\nContent-Disposition: inline; filename="message.txt"';
+    expect(await readMail(mail(named, 'Hello.'))).toMatchObject({ text: expect.stringContaining('Hello.'), files: [] });
+    const part = (head: string, body: string) => `--b\r\n${head}\r\n\r\n${body}\r\n`;
+    const two = await readMail(mail('Content-Type: multipart/mixed; boundary=b', `${part(named, 'Hello.')}${part(named.replace('message', 'log'), 'line 1')}--b--`));
+    expect(two).toMatchObject({ text: expect.stringMatching(/^Hello\.\s*$/), files: [{ name: 'log.txt' }] });
+    // Said to be attached, it is a file in any case.
+    expect(await readMail(mail(named.replace('inline', 'attachment'), 'Hello.'))).toMatchObject({ text: '', files: [{ name: 'message.txt' }] });
   });
 
   it('holds nothing that PostgreSQL refuses', async () => {

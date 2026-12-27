@@ -16,6 +16,7 @@ export const MAIL_BYTES_MAX = 40 * 1024 * 1024;
 const LINES_MAX = 2_000_000;
 /** The text and the HTML together. Images written into the HTML count; what is beyond is nothing to read. */
 const TEXT_BYTES_MAX = 10 * 1024 * 1024;
+const HEADERS_BYTES_MAX = 2 * 1024 * 1024;
 const REFERENCES_MAX = 50;
 
 /** The message is beyond the limits, or its text cannot be read for certain. The original is what is left. */
@@ -119,18 +120,38 @@ async function textOfHtml(html: string): Promise<string> {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+const mayBeText = ({ contentType, contentDisposition }: Part) => /^text\/(?:plain|html)$/.test(contentType.parsed.value) && contentDisposition.parsed.value !== 'attachment';
+
+/** With a file name it is a file, shown in place or not. A name in Content-Type alone may be given to the body itself. */
+const isNamed = ({ contentType, contentDisposition }: Part) =>
+  contentDisposition.parsed.params.filename !== undefined || (contentDisposition.value !== '' && contentType.parsed.params.name !== undefined);
+
+/**
+ * How many senders any reader may see in the original. The parser ends the headers at a line that is none, takes a
+ * CR alone for a space, and keeps a name with an odd character apart, where a provider may do otherwise. Readers
+ * differ on where the headers end too: with a CRLF anywhere, the longest reading ends at a line that is empty for all.
+ */
+function sendersWritten(original: Buffer): number {
+  const start = original.toString('latin1', 0, HEADERS_BYTES_MAX);
+  const end = start.indexOf(start.includes('\r\n') ? '\r\n\r\n' : '\n\n');
+  // A line that begins with a space or a tab goes on with the one above. Every other character that is not ASCII is dropped.
+  return (end < 0 ? start : start.slice(0, end)).split(/[\r\n]+/).filter((line) => /^[^ \t]/.test(line) && /^[ \t]*from[ \t]*:/i.test(line.replace(/[^\t\x20-\x7E]/g, ''))).length;
+}
+
 /** Decides what is text before the parser decodes it, or converts the HTML beside it, which takes far more than reading it. */
 class Parser extends PostalMime {
   readonly texts = new Set<Part>();
   private textBytes = 0;
+  /** The text part that is the text whatever name it has, since there is no other. */
+  private only: Part | null | undefined;
 
   /** The parser asks this once for each part that holds no others. The types leave it out, as they do `root`. */
   isInlineTextNode(part: Part): boolean {
-    const { value, params } = part.contentType.parsed;
-    const disposition = part.contentDisposition;
-    // With a file name it is a file, shown in place or not. One in Content-Type alone may be given to the body itself.
-    const isFile = disposition.parsed.value === 'attachment' || disposition.parsed.params.filename !== undefined || (disposition.value !== '' && params.name !== undefined);
-    if (isFile || !/^text\/(?:plain|html)$/.test(value)) return false;
+    if (this.only === undefined) {
+      const texts = allParts((this as unknown as { root: Part }).root).filter(mayBeText);
+      this.only = texts.every(isNamed) ? (texts[0] ?? null) : null;
+    }
+    if (!mayBeText(part) || (isNamed(part) && part !== this.only)) return false;
     this.textBytes += part.content?.byteLength ?? 0;
     if (this.textBytes > TEXT_BYTES_MAX) throw new UnreadableMail('The text of the message is larger than 10 MB.');
     if (!isCertain(part)) throw new UnreadableMail('The charset of the message is not known.');
@@ -203,7 +224,7 @@ function firstWord(value: string): string {
 export async function readMail(original: Buffer): Promise<ReadMail> {
   if (original.length > MAIL_BYTES_MAX) throw new UnreadableMail('The message is larger than 40 MB.');
   for (let at = original.indexOf(10), lines = 0; at >= 0; at = original.indexOf(10, at + 1)) if (++lines > LINES_MAX) throw new UnreadableMail('The message has more than 2,000,000 lines.');
-  const parser = new Parser({ forceRfc822Attachments: true, maxPartCount: 10_000, maxNestingDepth: 256, maxHeadersSize: 2 * 1024 * 1024 });
+  const parser = new Parser({ forceRfc822Attachments: true, maxPartCount: 10_000, maxNestingDepth: 256, maxHeadersSize: HEADERS_BYTES_MAX });
   // Whatever goes wrong in there comes from the message, and would go wrong again.
   const email = await parser.parse(original).catch((cause: unknown) => {
     throw cause instanceof UnreadableMail ? cause : new UnreadableMail('The message could not be parsed.', { cause });
@@ -227,7 +248,7 @@ export async function readMail(original: Buffer): Promise<ReadMail> {
   // Addresses are taken from the header as it was written: whatever is changed before may make one or hide one.
   // The parser decodes encoded words after it has found them, in the names alone.
   const senders = named('from');
-  const found = senders.length === 1 ? addressParser(senders[0]!.value) : [];
+  const found = senders.length === 1 && sendersWritten(original) === 1 ? addressParser(senders[0]!.value) : [];
   // A domain in letters that were guessed is a guess too.
   const normalized = (address: string | undefined, header: Header) => (!address || (header.guessed && hasMore(address)) ? null : normalizeAddress(address));
   const from = found.length === 1 ? normalized(found[0]!.address, senders[0]!) : null;
