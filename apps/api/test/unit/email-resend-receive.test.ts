@@ -1,10 +1,11 @@
 import type { LookupFunction } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { bulkObstacles } from '../../src/services/email/provider-clients.js';
 import type { ProviderAccount, ProviderClient, ReceivedNotice, Verdicts } from '../../src/services/email/providers/contract.js';
 import { createResendAdapter } from '../../src/services/email/providers/resend.js';
 import { RESEND_EVENTS } from '../../src/services/email/providers/resend-events.js';
 import { adapterContract } from '../setup/adapter-contract.js';
+import { FakeDns } from '../setup/fake-dns.js';
 import { domainOf, DOWNLOADS, failure, FakeResend, FULL_KEY, mailOf, proxyPage, receivedEvent, receivingRecord, resendEvent, resolvesTo, SENDING_KEY, signPost, throughFake } from '../setup/fake-resend.js';
 
 /** Receiving through Resend (EM-297), against a local copy of its HTTP API. Nothing here leaves this machine. */
@@ -73,7 +74,7 @@ describe('what Resend tells of mail that arrived (EM-247, EM-297, SU-051)', () =
     expect(client.readEvents({ ...posted(receivedEvent(mailOf('em_1'))), headers: {}, now: new Date() })).toBeNull();
     // Nothing a database could refuse, no date that is none, and no ID that would lead elsewhere in the API.
     expect(noticeOf(client, { subject: 'a\u0000b', created_at: 'never' })).toMatchObject({ subject: 'ab', receivedAt: expect.any(Date) });
-    for (const id of ['../domains', '', 7]) expect(read(client, receivedEvent(mailOf('em_1', { id })))![0]!.notice).toBeUndefined();
+    for (const id of ['../domains', '', 7]) expect(read(client, receivedEvent(mailOf('em_1', { id })))![0]!.notice).toBeFalsy();
   });
 
   it('takes the recipients from received_for, to and cc, those on the receiving domain only', () => {
@@ -89,22 +90,30 @@ describe('what Resend tells of mail that arrived (EM-247, EM-297, SU-051)', () =
     const theirs = receivedEvent(mailOf('em_1', { to: ['cy@client.example'], from: 'eve@client.example' }));
     for (const [client, event] of [[connect(fake), theirs], [connect(fake, { settings: {} }), theirs], [connect(fake, { settings: {} }), receivedEvent(mailOf('em_1'))]] as const) {
       const [stored] = read(client, event)!;
-      expect(stored!.notice).toBeUndefined();
+      expect(stored!.notice).toBeFalsy();
       expect(JSON.stringify(stored)).not.toMatch(/client\.example|help@|ada@|window/);
       expect(client.interpretEvent(stored!.payload).type).toBe('informational');
     }
+    // Told apart where there is a receiving domain, for the ledger to count.
+    expect(read(connect(fake), theirs)![0]!.notice).toBeNull();
+    expect(read(connect(fake, { settings: {} }), theirs)![0]).not.toHaveProperty('notice');
+    expect(read(connect(fake), resendEvent('email.delivered', 'msg_1'))![0]).not.toHaveProperty('notice');
   });
 
   it('finds in the list what no event told of, whatever the order of the list', async () => {
     const at = (n: number) => new Date(Date.UTC(2026, 10, 22, 12, n)).toISOString();
-    const wanted = Array.from({ length: 130 }, (_, n) => mailOf(`em_${n}`, { created_at: at(n % 60) }));
+    fake.pageMost = 3;
+    const wanted = Array.from({ length: 6 }, (_, n) => mailOf(`em_${n}`, { created_at: at((n * 7) % 5) }));
+    // The list names one of its addresses, and only its page the other.
+    wanted[0] = mailOf('em_0', { created_at: at(0), received_for: ['reply+abc@in.example.com'] });
     // One that was forwarded, which the list does not say; one of another application; one from before, in the middle.
-    wanted.splice(40, 0, mailOf('em_forwarded', { created_at: at(1), to: ['support@example.com'], received_for: ['help@in.example.com'] }), mailOf('em_theirs', { created_at: at(1), to: ['cy@client.example'] }), mailOf('em_old', { created_at: '2026-11-22T10:00:00Z' }));
+    wanted.splice(3, 0, mailOf('em_forwarded', { created_at: at(1), to: ['support@example.com'], received_for: ['help@in.example.com'] }), mailOf('em_theirs', { created_at: at(1), to: ['cy@client.example'] }), mailOf('em_old', { created_at: '2026-11-22T10:00:00Z' }));
     fake.received = wanted;
     const found = await connect(fake).receive!.missed!(new Date('2026-11-22T12:00:00Z'), AbortSignal.timeout(20_000));
     expect(found.map(({ providerMessageId }) => providerMessageId)).toEqual(wanted.map(({ id }) => id).filter((id) => id !== 'em_theirs' && id !== 'em_old'));
     expect(found.find(({ providerMessageId }) => providerMessageId === 'em_forwarded')).toMatchObject({ recipients: ['help@in.example.com'], locator: { id: 'em_forwarded' } });
     // The same as the post would have told.
+    expect(found[0]!.recipients).toEqual(['reply+abc@in.example.com', 'help@in.example.com']);
     expect(found[0]).toEqual(read(connect(fake), receivedEvent(wanted[0]!))![0]!.notice);
     fake.requests = [];
     expect(await connect(fake, { settings: {} }).receive!.missed!(new Date(0), signal())).toEqual([]);
@@ -114,7 +123,7 @@ describe('what Resend tells of mail that arrived (EM-247, EM-297, SU-051)', () =
 
 describe('the original', () => {
   let fake: FakeResend;
-  const notice: ReceivedNotice = { providerMessageId: 'em_1', recipients: ['help@in.example.com'], returnPath: null, from: null, subject: null, receivedAt: new Date(), locator: { id: 'em_1' } };
+  const notice: ReceivedNotice = { providerMessageId: 'em_1', recipients: ['help@in.example.com'], returnPath: null, from: null, subject: null, receivedAt: new Date('2026-11-22T23:41:11.894Z'), locator: { id: 'em_1' } };
   const fetched = (client = connect(fake), until = signal()) => client.receive!.fetch(notice, until);
   const downloads = () => fake.requests.filter(({ headers }) => headers.host === DOWNLOADS);
   /** Resend answers this address for the original. */
@@ -216,16 +225,54 @@ describe('the original', () => {
     expect(await reason(failure(429, 'rate_limit_exceeded', 'Too many requests.'))).toBe('again');
   });
 
+  it('is tried again when it came above the quota, which is no fault of the key', async () => {
+    fake.aboveQuota.add('em_1');
+    const error = await fetched().catch((one: unknown) => one as Error);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).not.toBe('ReceivingFailure');
+    expect((error as Error).message).toMatch(/quota/);
+    expect((error as Error).message).not.toMatch(/key/i);
+    // The plan was raised.
+    fake.aboveQuota.clear();
+    expect((await fetched()).original.toString()).toContain('Hello');
+  });
+
+  it('is not said to be gone in the first minutes, when Resend may have told of it before it can give it', async () => {
+    fake.received = [];
+    const at = (msAgo: number) => connect(fake).receive!.fetch({ ...notice, receivedAt: new Date(Date.now() - msAgo) }, signal()).catch((error: { reason?: string }) => error.reason ?? 'again');
+    expect([await at(0), await at(9 * 60_000), await at(11 * 60_000)]).toEqual(['again', 'again', 'gone']);
+  });
+
+  it('goes past what came above the quota when it looks for what was missed, and says what it could not look at', async () => {
+    fake.received = [mailOf('em_1', { to: ['support@example.com'] }), mailOf('em_2'), mailOf('em_3')];
+    fake.aboveQuota = new Set(['em_1', 'em_2']);
+    const client = connect(fake);
+    const missed = async () => (await client.receive!.missed!(new Date(0), signal())).map(({ providerMessageId, recipients }) => `${providerMessageId} ${recipients}`);
+    const said = async () => (await client.checkConnection(signal())).reasons;
+    // The list says whose the second is, which `fetch` then tries. Of the first nothing says it.
+    expect(await missed()).toEqual(['em_2 help@in.example.com', 'em_3 help@in.example.com']);
+    expect(await said()).toEqual([{ code: 'receiving_unread', message: expect.stringContaining(' 1 message,') }]);
+    expect(await client.checkConnection(signal())).toMatchObject({ state: 'ready' });
+    fake.aboveQuota.clear();
+    await missed();
+    expect(await said()).toEqual([]);
+  });
+
   it('gives up a message whose page is larger than any it reads, and looks for the others all the same', async () => {
     fake.received = [mailOf('em_1', { to: ['support@example.com'] }), mailOf('em_2')];
     fake.instead = ({ path }) => (path.startsWith('/emails/receiving/em_1') ? { status: 200, html: Buffer.alloc(51_000_000, 'x') } : null);
     await expect(fetched()).rejects.toMatchObject({ reason: 'too_large' });
-    expect((await connect(fake).receive!.missed!(new Date(0), signal())).map(({ providerMessageId }) => providerMessageId)).toEqual(['em_2']);
+    const client = connect(fake);
+    expect((await client.receive!.missed!(new Date(0), signal())).map(({ providerMessageId }) => providerMessageId)).toEqual(['em_2']);
+    expect((await client.checkConnection(signal())).reasons).toMatchObject([{ code: 'receiving_unread' }]);
   });
 });
 
 describe('setting it up, and ending it', () => {
   let fake: FakeResend;
+  const dns = new FakeDns();
+  beforeAll(() => dns.start());
+  afterAll(() => dns.stop());
   beforeEach(async () => {
     fake = await start();
     fake.domains = [domainOf('mail.example.com'), domainOf(DOMAIN)];
@@ -318,8 +365,23 @@ describe('setting it up, and ending it', () => {
     expect(await check()).toEqual(['receiving_off', 'webhook_receiving_missing']);
     fake.webhooks = [hook({ events: ALL })];
     fake.domains = [on(DOMAIN, { records: [receivingRecord(DOMAIN, 'pending')] })];
-    // Resend drops mail until it has found the record itself.
+    // Resend drops mail until it has found the record itself. It is asked to look once the record is there, and not before.
+    const asked = () => changes().map(({ method, path }) => `${method} ${path}`);
+    for (const MX of [undefined, ['mx.other.example'], 'broken'] as const) {
+      dns.zone.clear();
+      if (MX === 'broken') dns.set(DOMAIN, 'broken');
+      else if (MX) dns.set(DOMAIN, { MX: [...MX] });
+      expect(await check()).toEqual(['receiving_not_verified']);
+      expect(asked()).toEqual([]);
+    }
+    dns.zone.clear();
+    dns.set(DOMAIN, { MX: ['Inbound-SMTP.us-east-1.amazonaws.com'] });
     expect(await check()).toEqual(['receiving_not_verified']);
+    expect(asked()).toEqual([`POST /domains/${fake.domains[0]!.id}/verify`]);
+    // Refused: what was found is said all the same.
+    fake.instead = ({ path }) => (path.endsWith('/verify') ? failure(500, 'application_error', 'An unexpected error occurred.') : null);
+    expect(await check()).toEqual(['receiving_not_verified']);
+    fake.instead = null;
     fake.domains = [on(DOMAIN)];
     expect(await check()).toEqual([]);
     expect(await check(OURS)).toEqual(['receiving_not_set_up']);

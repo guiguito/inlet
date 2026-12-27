@@ -6,7 +6,7 @@ import { mailbox } from './headers.js';
 import { dateOf, NoAnswer, RESEND_ORIGIN, ResendApi, ResendError, type Answer } from './resend-api.js';
 import { nameOf, providerDomain, RESEND_REGIONS, resendDomains, resendSuppressions, tracks } from './resend-domains.js';
 import { interpretResendEvent, missedResendEvents, readPost, receivedProblem, receivingDomains, RECEIVED_EVENT, REFERENCE_TAG, RESEND_EVENTS, webhookSetUp, webhookState } from './resend-events.js';
-import { KEY_CANNOT_RECEIVE, mayOnlySend, RECEIVES, resendReceiving } from './resend-receive.js';
+import { KEY_CANNOT_RECEIVE, mayOnlySend, RECEIVES, resendReceiving, unreadReason, type ReceivingMemory } from './resend-receive.js';
 
 /**
  * Resend (EM-290 to EM-297), through its HTTP API. Batches of a hundred, taken or refused whole, under a
@@ -165,6 +165,7 @@ export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { o
   connect: (account) => {
     const { settings, signingSecret } = account;
     const api = new ResendApi(origin, account.credential.apiKey ?? '');
+    const mail: ReceivingMemory = { unread: null };
 
     /** EM-290, EM-293, EM-294. `own`: the domains Inlet has here. The account may have others, whose tracking is the choice of another application. */
     const checkConnection = async (signal: AbortSignal, own: readonly string[] = []): Promise<CheckResult> => {
@@ -189,7 +190,8 @@ export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { o
         }
         const { webhook, problem } = await webhookState(api, account, signal);
         const untold = receiving ? receivedProblem(webhook) : null;
-        if (untold) ofReceiving.push(untold);
+        const unread = unreadReason(mail);
+        ofReceiving.push(...[untold, unread].flatMap((one) => one ?? []));
         if (problem) {
           proof = null;
           reasons.push(problem);
@@ -219,7 +221,7 @@ export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { o
       domains: resendDomains(api, settings),
       suppressions: resendSuppressions(api),
       setUpEvents: webhookSetUp(api, account),
-      receive: resendReceiving(api, account, download),
+      receive: resendReceiving(api, account, mail, download),
     };
   },
 });

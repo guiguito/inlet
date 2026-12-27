@@ -39,8 +39,8 @@ export const tracks = (domain: Record<string, unknown>): boolean => domain.open_
 export const nameOf = (domain: Record<string, unknown>): string => domainToASCII(String(domain.name)) || String(domain.name).toLowerCase();
 
 /**
- * Whether mail leaves from a domain Resend calls `partially_…`, a word it also uses when only a record for tracking or
- * receiving is missing. Its return path (`SPF`) is an MX and a TXT record, or since August 2026 one or two CNAME records, of
+ * Whether mail leaves from a domain, whatever Resend calls it: its word is of all the records, and `partially_…`,
+ * `temporary_failure`, `failed` or `pending` may be about one for tracking or receiving alone. Its return path (`SPF`) is an MX and a TXT record, or since August 2026 one or two CNAME records, of
  * which one is enough: the second is a fallback, or the way to Resend's new servers.
  */
 function sendsAlready(records: readonly DnsRecord[]): boolean {
@@ -64,8 +64,7 @@ export function providerDomain(domain: Record<string, unknown>): ProviderDomain 
   }));
   const partial = status.startsWith('partially_');
   const sends = fieldsOf(domain.capabilities).sending !== 'disabled';
-  const complete = partial && sendsAlready(records);
-  const state = (status === 'verified' || complete) && sends ? 'verified' : partial ? 'partial' : status === 'pending' || status === 'not_started' ? 'pending' : 'failed';
+  const state = (status === 'verified' || sendsAlready(records)) && sends ? 'verified' : partial ? 'partial' : status === 'pending' || status === 'not_started' ? 'pending' : 'failed';
   return {
     name,
     providerId: textOf(domain.id),

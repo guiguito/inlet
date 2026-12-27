@@ -1,8 +1,10 @@
 import { lookup as lookUp } from 'node:dns';
+import { Resolver } from 'node:dns/promises';
 import type { IncomingMessage } from 'node:http';
 import https, { type Agent } from 'node:https';
 import { isIP, type LookupFunction } from 'node:net';
 import { isPublicAddress } from '../../../lib/ip.js';
+import { dnsLookups } from '../domain-inspection.js';
 import { MAIL_BYTES_MAX } from '../inbound/read.js';
 import { ProviderRefusal, ReceivingFailure, type Capabilities, type ProviderAccount, type ReceivedNotice, type ReceivingOperations, type ReceivingSetUp, type ReceivingTearDown, type Reason, type Verdict } from './contract.js';
 import { bytesOf, dateOf, fieldsOf, NoAnswer, ResendError, textOf, TooLarge, type ResendApi } from './resend-api.js';
@@ -62,12 +64,17 @@ async function download(address: string, signal: AbortSignal, { lookup = lookUp 
   }
 }
 
+const isGone = (error: unknown): boolean => error instanceof ResendError && error.status === 404 && error.code !== '' && !/endpoint/i.test(error.message);
+/** Of a message that arrived while the quota was used up. Its content can be had once the plan is raised, and the key is not at fault. */
+const isAboveQuota = (error: unknown): boolean => error instanceof ResendError && error.code === 'email_above_quota';
+
 /** Only what Resend says itself is final: the page of a proxy is not, nor that the API has changed. */
 function failed(error: unknown): never {
+  if (isAboveQuota(error)) throw new Error('Resend does not give this message, which arrived when the quota of the account was used up. Raise the plan in Resend, and Inlet gets it at its next try.');
   if (error instanceof NoAnswer && error.tooLarge) throw new ReceivingFailure('too_large', 'Resend answers with more of this message than Inlet reads.');
   if (mayOnlySend(error)) throw new ReceivingFailure('denied', KEY_CANNOT_RECEIVE.message);
   if (error instanceof ResendError && error.code !== '') {
-    if (error.status === 404 && !/endpoint/i.test(error.message)) throw new ReceivingFailure('gone', 'Resend does not have this message any more.');
+    if (isGone(error)) throw new ReceivingFailure('gone', 'Resend does not have this message any more.');
     if (error.status === 401 || error.status === 403 || (error.status === 400 && /\bapi key\b/i.test(error.message))) throw new ReceivingFailure('denied', `Resend refused this API key: ${error.message}`);
   }
   throw error;
@@ -76,17 +83,32 @@ function failed(error: unknown): never {
 const VERDICTS: readonly unknown[] = ['pass', 'fail', 'gray'] satisfies Verdict[];
 const verdict = (value: unknown): Verdict => (VERDICTS.includes(value) ? (value as Verdict) : 'unknown');
 
+/** An event may be there before what it tells of: until then, that Resend does not know the message is not that it is gone. */
+const SETTLES_MS = 10 * 60_000;
+
+/** What a check cannot ask: how many messages the last search for missed ones could not look at. */
+export type ReceivingMemory = { unread: { messages: number; at: number } | null };
+/** A search is made after an outage and seldom otherwise, so it is said for a day. */
+const UNREAD_MS = 24 * 3_600_000;
+export const unreadReason = ({ unread }: ReceivingMemory): Reason | null =>
+  unread && Date.now() - unread.at < UNREAD_MS
+    ? { code: 'receiving_unread', message: `Looking for mail that Resend had not told of, Inlet could not open ${unread.messages.toLocaleString('en-US')} ${unread.messages === 1 ? 'message' : 'messages'}, and cannot tell whether it was for this connection: too large, or received when the quota of the account was used up. Look at the received emails in Resend, and raise the plan if the quota is used up.` }
+    : null;
+
 /** Images stay out of the HTML, which is not read here. */
 const pageOf = (id: string): string => `/emails/receiving/${encodeURIComponent(id)}?html_format=cid`;
 
 // --- The operations ----------------------------------------------------------------------------------
 
-export function resendReceiving(api: ResendApi, account: ProviderAccount, reach: Download): ReceivingOperations {
+export function resendReceiving(api: ResendApi, account: ProviderAccount, memory: ReceivingMemory, reach: Download): ReceivingOperations {
   const domains = receivingDomains(account.settings);
   return {
-    fetch: async ({ locator }, signal) => {
+    fetch: async ({ locator, receivedAt }, signal) => {
       for (let again = false; ; again = true) {
-        const { raw, authentication } = await api.call('GET', pageOf(locator.id ?? ''), { signal }).catch(failed);
+        const { raw, authentication } = await api.call('GET', pageOf(locator.id ?? ''), { signal }).catch((error: unknown) => {
+          if (isGone(error) && Date.now() - receivedAt.getTime() < SETTLES_MS) throw error;
+          return failed(error);
+        });
         const original = await download(textOf(fieldsOf(raw).download_url) ?? '', signal, reach);
         if (original) {
           const { spf, dkim, dmarc } = fieldsOf(authentication);
@@ -101,26 +123,36 @@ export function resendReceiving(api: ResendApi, account: ProviderAccount, reach:
     forget: async () => undefined,
 
     /**
-     * ponytail: a call for each message whose `to` and `cc` name no receiving domain, at two a second, since the list does not
-     * say what a forwarded one was received for. Slow only where another application of the account receives thousands an hour.
+     * ponytail: a call for each message, at two a second, since the list leaves out `received_for`, which may name an address
+     * of ours beside or in place of the others. Thousands take an hour, and a failure begins again from the start.
      */
     missed: async (since, signal) => {
       if (domains.length === 0) return [];
       const read = api.patiently(signal);
       const notices: ReceivedNotice[] = [];
+      let unread = 0;
       try {
         // To the end: in which order the list comes is not said.
         for await (const page of api.pages('/emails/receiving', read, `&start_date=${encodeURIComponent(since.toISOString())}`)) {
           for (const mail of page) {
             const { id, created_at } = mail;
             if (typeof id !== 'string' || (dateOf(created_at) ?? since) < since) continue;
-            const notice = noticeOf(mail, domains) ?? noticeOf(await read(pageOf(id)).catch(orSkipped), domains);
+            const page = await read(pageOf(id)).catch((error: unknown) => {
+              if (isGone(error)) return {};
+              // One message that cannot be looked at stops none of the others.
+              if (isAboveQuota(error) || (error instanceof NoAnswer && error.tooLarge)) return null;
+              throw error;
+            });
+            // What the list says is enough to try to fetch it.
+            const notice = noticeOf({ ...mail, ...page }, domains);
             if (notice) notices.push(notice);
+            else if (page === null) unread += 1;
           }
         }
       } catch (error) {
         return failed(error);
       }
+      memory.unread = unread > 0 ? { messages: unread, at: Date.now() } : null;
       return notices;
     },
 
@@ -131,6 +163,7 @@ export function resendReceiving(api: ResendApi, account: ProviderAccount, reach:
       try {
         const found = await domainNamed(api, domain, signal);
         const { webhook, problem } = await webhookState(api, account, signal);
+        if (found) await askToLook(api, domain, found, signal);
         return [
           ...(domains.includes(domain) ? [] : [{ code: 'receiving_not_set_up', message: `This connection is not set up to receive the mail of ${domain}. Set up receiving again.` }]),
           ...(found ? faultsOf(domain, found) : [missing(domain)]),
@@ -146,21 +179,16 @@ export function resendReceiving(api: ResendApi, account: ProviderAccount, reach:
       const found = await domainNamed(api, domain, signal);
       const record = found && recordOf(found);
       if (!record) throw new ProviderRefusal(found ? `Resend gives no MX record for ${domain}, since receiving is off there. Set up receiving first.` : missing(domain).message);
-      return { host: record.value.toLowerCase().replace(/\.$/, ''), priority: record.priority ?? 10 };
+      return { host: hostOf(record.value), priority: record.priority ?? 10 };
     }),
   };
 }
-
-/** Gone since the list was read, or too large to look at: it stops none of the others. */
-const orSkipped = (error: unknown): Record<string, unknown> => {
-  if ((error instanceof ResendError && error.status === 404 && error.code !== '') || (error instanceof NoAnswer && error.tooLarge)) return {};
-  throw error;
-};
 
 // --- What keeps mail from arriving ------------------------------------------------------------------
 
 const missing = (domain: string): Reason => ({ code: 'receiving_domain_missing', message: `This Resend account has no domain ${domain}, and receives only for its own. Add it in Resend, or to the domains of this connection, then set up receiving.` });
 
+const hostOf = (value: string): string => value.toLowerCase().replace(/\.$/, '');
 const canReceive = (domain: Record<string, unknown>): boolean => fieldsOf(domain.capabilities).receiving === 'enabled';
 /** `Receiving MX`. The other MX record of a domain is of its return path. */
 const recordOf = (domain: Record<string, unknown>) => providerDomain(domain).records.find(({ type, purpose }) => type === 'MX' && /^receiving\b/i.test(purpose));
@@ -168,8 +196,23 @@ const recordOf = (domain: Record<string, unknown>) => providerDomain(domain).rec
 function faultsOf(name: string, domain: Record<string, unknown>): Reason[] {
   if (!canReceive(domain)) return [{ code: 'receiving_off', message: `Receiving is off for ${name} in Resend. Set up receiving again.` }];
   // It drops the mail of a domain until it has found the record itself, whatever DNS says by then.
-  if (recordOf(domain)?.verified !== true) return [{ code: 'receiving_not_verified', message: `Resend has not found the MX record of ${name} yet, and drops its mail until it has. Create the record, then press Verify on the page of the domain in Resend.` }];
+  if (recordOf(domain)?.verified !== true) return [{ code: 'receiving_not_verified', message: `Resend has not found the MX record of ${name} yet, and drops its mail until it has. Create the record. Once it is there, each check asks Resend to look again.` }];
   return [];
+}
+
+/**
+ * Asks Resend to look for the MX record, once DNS has it: by itself it stops looking after 72 hours. What is verified stays so
+ * meanwhile, and neither sending nor receiving is interrupted ("Verify Domain" of its reference). Whatever it answers, the next
+ * check finds what came of it.
+ */
+async function askToLook(api: ResendApi, name: string, domain: Record<string, unknown>, signal: AbortSignal): Promise<void> {
+  const record = recordOf(domain);
+  if (!canReceive(domain) || !record || record.verified === true) return;
+  const resolver = new Resolver({ timeout: dnsLookups.timeoutMs, tries: dnsLookups.tries });
+  if (dnsLookups.servers) resolver.setServers(dnsLookups.servers);
+  const found = await resolver.resolveMx(name).catch(() => []);
+  if (!found.some(({ exchange }) => hostOf(exchange) === hostOf(record.value))) return;
+  await api.call('POST', `/domains/${encodeURIComponent(String(domain.id))}/verify`, { signal }).catch(() => undefined);
 }
 
 // --- Setting it up, and ending it ---------------------------------------------------------------------

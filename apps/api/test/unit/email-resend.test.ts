@@ -5,7 +5,7 @@ import type { EventRequest, ProviderAccount, ProviderClient } from '../../src/se
 import { createResendAdapter } from '../../src/services/email/providers/resend.js';
 import { RESEND_EVENTS } from '../../src/services/email/providers/resend-events.js';
 import { adapterContract, contractMessage } from '../setup/adapter-contract.js';
-import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, LIST_BOUNCE, proxyPage, recordsOf, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
+import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, LIST_BOUNCE, proxyPage, receivingRecord, recordsOf, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
 
 /** Resend (EM-290 to EM-296), against a local copy of its HTTP API and the payloads of its documentation. */
 
@@ -450,7 +450,12 @@ describe('the domains of a Resend account (EM-240, EM-241, EM-244)', () => {
     const cname = (status: string) => ({ record: 'SPF', name: 'mail', type: 'CNAME', status, value: 'send.forge.rmta.net' });
     const tracking = { record: 'Tracking', name: 'links.example.com', type: 'CNAME', status: 'failed', value: 'links1.resend-dns.com' };
     const cases: [string, object, string][] = [
-      ['not_started', {}, 'pending'], ['pending', {}, 'pending'], ['verified', {}, 'verified'], ['failed', {}, 'failed'], ['temporary_failure', {}, 'failed'],
+      ...([['not_started', 'pending'], ['pending', 'pending'], ['verified', 'verified'], ['failed', 'failed'], ['temporary_failure', 'failed']] as const).map(([status, state]): [string, object, string] => [status, { records: recordsOf('a.com', status) }, state]),
+      // A record that is lost, or looked for, and is not of sending: here that of receiving. Mail goes on leaving.
+      ...['temporary_failure', 'failed', 'pending'].map((status): [string, object, string] => [status, { records: [...recordsOf('a.com', 'verified'), receivingRecord('a.com', status)] }, 'verified']),
+      ['temporary_failure', { records: [...recordsOf('a.com', 'verified').slice(0, 2), recordsOf('a.com', 'temporary_failure')[2], receivingRecord('a.com', 'verified')] }, 'failed'],
+      // Nothing to decide by.
+      ['temporary_failure', { records: [receivingRecord('a.com', 'verified')] }, 'failed'], ['temporary_failure', { records: undefined }, 'failed'],
       ['partially_verified', { records: [...recordsOf('a.com', 'verified').slice(1), { ...recordsOf('a.com', 'pending')[0] }] }, 'partial'],
       // As the account this was tried on: mail leaves, and only the record for tracking is missing.
       ['partially_failed', { records: [...recordsOf('a.com', 'verified'), tracking] }, 'verified'],
@@ -475,7 +480,10 @@ describe('the domains of a Resend account (EM-240, EM-241, EM-244)', () => {
     const all = await domains!.list(signal());
     expect(all).toHaveLength(130);
     expect(all[0]).toMatchObject({ tracking: 'on', state: 'verified' });
-    expect(await domains!.verify({ name: 'd3.example', providerId: null }, signal())).toMatchObject({ state: 'pending' });
+    // One that sends goes on while Resend looks again, since its records stay verified.
+    expect(await domains!.verify({ name: 'd3.example', providerId: null }, signal())).toMatchObject({ state: 'verified' });
+    fake.domains.push(domainOf('new.example', { status: 'not_started', records: recordsOf('new.example', 'pending') }));
+    expect(await domains!.verify({ name: 'new.example', providerId: null }, signal())).toMatchObject({ state: 'pending' });
     expect(await domains!.read({ name: 'gone.example', providerId: 'nothing' }, signal())).toBeNull();
     expect(await domains!.read({ name: 'gone.example', providerId: null }, signal())).toBeNull();
     await expect(connect(fake, { credential: { apiKey: SENDING_KEY } }).domains!.list(signal())).rejects.toMatchObject({ name: 'ProviderRefusal', message: expect.stringContaining('may only send') });

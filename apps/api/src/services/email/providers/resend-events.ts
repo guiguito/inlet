@@ -45,8 +45,8 @@ export function readPost({ signingSecret, settings }: Pick<ProviderAccount, 'sig
   try {
     const payload: unknown = JSON.parse(body.toString('utf8'));
     const { type, data } = fieldsOf(payload);
-    const notice = type === RECEIVED_EVENT ? noticeOf(fieldsOf(data), receivingDomains(settings)) : null;
-    return [{ eventId: id, payload: kept(payload), ...(notice ? { notice } : {}) }];
+    const domains = receivingDomains(settings);
+    return [{ eventId: id, payload: kept(payload), ...(type === RECEIVED_EVENT && domains.length > 0 ? { notice: noticeOf(fieldsOf(data), domains) } : {}) }];
   } catch {
     return null;
   }
@@ -75,6 +75,10 @@ const ID = /^[A-Za-z0-9_-]{1,200}$/;
  * A message that arrived, from its event, from the list or from its own page, which say the same but for `received_for`: the
  * address a forwarded one came to, which the list leaves out. Null when it is for none of these domains, and nothing of it is
  * then kept: it is the mail of another application of the account (EM-247).
+ *
+ * `received_for` is read from the `Received` headers, and Resend does not say where it takes the others from. The sender may
+ * have written any of them, which does no harm: only an address of a receiving domain counts, and whoever knows one can
+ * write to it. Who the sender is rests on the verdicts alone.
  */
 export function noticeOf(told: Record<string, unknown>, domains: readonly string[]): ReceivedNotice | null {
   const { email_id, id = email_id, from, to, cc, bcc, received_for, subject, created_at } = told;

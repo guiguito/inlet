@@ -53,6 +53,10 @@ export class FakeResend {
   suppressions: Item[] = [];
   /** Mail that arrived, with its original: what `receivedMail` makes. */
   received: Item[] = [];
+  /** Of those, the IDs that came while the quota was used up. */
+  aboveQuota = new Set<string>();
+  /** The most a page of a list holds. */
+  pageMost = 100;
   /** The addresses of originals given so far. Each is good until `expire`. */
   private signatures = 0;
   private expired = 0;
@@ -135,7 +139,7 @@ export class FakeResend {
   }
 
   private page(items: Item[], url: URL): Reply {
-    const limit = Number(url.searchParams.get('limit') ?? 20);
+    const limit = Math.min(this.pageMost, Number(url.searchParams.get('limit') ?? 20));
     const after = url.searchParams.get('after');
     const from = after === null ? 0 : items.findIndex(({ id }) => id === after) + 1;
     return { status: 200, body: { object: 'list', has_more: from + limit < items.length, data: items.slice(from, from + limit) } };
@@ -148,6 +152,7 @@ export class FakeResend {
     }
     const mail = this.received.find((one) => one.id === id);
     if (!mail) return failure(404, 'not_found', 'Email not found');
+    if (this.aboveQuota.has(id)) return failure(403, 'email_above_quota', "You can't retrieve this email's content because it was above quota when received.");
     const { original, ...rest } = mail;
     return { status: 200, body: { object: 'email', html: null, text: 'Hello', headers: {}, ...rest, raw: { download_url: `https://${DOWNLOADS}/receiving/raw/${id}?Signature=${(this.signatures += 1)}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() } } };
   }

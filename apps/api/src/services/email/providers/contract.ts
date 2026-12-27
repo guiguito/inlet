@@ -124,8 +124,8 @@ export type ReceivedEvent = {
   eventId: string;
   /** JSON. Kept seven days, and read by `interpretEvent`. */
   payload: unknown;
-  /** Set when it tells of a message that arrived for a receiving domain of this connection: it is then for the ledger of what arrives, and is not stored as an event. */
-  notice?: ReceivedNotice;
+  /** Set when it tells of a message that arrived for a receiving domain of this connection: it is then for the ledger of what arrives, and is not stored as an event. Null when it tells of one for none of them: to be counted (EM-247), and no more is known of it. */
+  notice?: ReceivedNotice | null;
 };
 
 export const PROVIDER_EVENTS = ['accepted', 'delayed', 'delivered', 'bounced', 'complained', 'suppressed', 'failed', 'informational'] as const;
@@ -170,7 +170,11 @@ export type ReceivedNotice = {
    * `recipients`, when they are of two receiving domains: it is still one message, with one original.
    */
   providerMessageId: string;
-  /** Those of the envelope that are of this connection, never those of the headers. At least one, as written. */
+  /**
+   * Those of the envelope that are of this connection, never those of the headers. At least one, as written. Where a provider
+   * does not tell the envelope (Resend), those it gives may come from headers: whoever writes one of this connection's
+   * addresses there could have written to it, so it opens nothing, and says no more of the sender than the envelope would.
+   */
   recipients: string[];
   /** Of the envelope. `''` for an empty one, which a bounce has, and null when it is not told. */
   returnPath: string | null;
