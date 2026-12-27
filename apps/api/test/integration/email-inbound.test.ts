@@ -461,7 +461,7 @@ describe('the ledger of what arrived', () => {
   it('another worker that gets it while it is being given up wins, and what is given up is so with its entry', async () => {
     await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO]), room.arrives('m2', [SALES])]);
     room.before = (call) => { if (call === 'fetch m2') throw new Error('Not now.'); };
-    await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20`);
+    await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20, consumer = 'test'`);
     await old(25);
     const lose = support.consumer.lost;
     const seen: string[] = [];
@@ -491,7 +491,76 @@ describe('the ledger of what arrived', () => {
     expect(room.calls.filter((call) => call.startsWith('fetch slow'))).toHaveLength(1);
     expect(await entries()).toEqual(['hello@two.example.com: Hello']);
     const slow = (await rows()).filter(({ providerMessageId }) => providerMessageId.startsWith('slow'));
-    expect(slow.map(({ attempts, nextAttemptAt, problem }) => [attempts, nextAttemptAt.getTime() > Date.now(), problem !== null])).toEqual(slow.map(() => [1, true, true]));
+    expect(slow.every(({ nextAttemptAt }) => nextAttemptAt.getTime() > Date.now())).toBe(true);
+    // The wait is of all of them, and the try is of the one that was asked for.
+    expect(slow.map(({ attempts }) => attempts).sort()).toEqual([...Array.from({ length: 19 }, () => 0), 1]);
+    // It grows with the hangs in a row, and one answer ends that.
+    const waits = async () => {
+      await now();
+      await takeMail(h.ctx);
+      return (await rows()).filter(({ state }) => state === 'stored').map(({ nextAttemptAt }) => Math.round((nextAttemptAt.getTime() - Date.now()) / 1_000));
+    };
+    expect(Math.min(...(await waits()))).toBeGreaterThanOrEqual(3);
+    expect(Math.min(...(await waits()))).toBeGreaterThanOrEqual(7);
+    let asked = 0;
+    room.before = (call, signal) => (call.startsWith('fetch slow') && (asked += 1) > 1 ? hangs(signal) : undefined);
+    expect(Math.min(...(await waits()))).toBeLessThanOrEqual(2);
+  });
+
+  it('a backlog of more than a day loses nothing to a provider that hangs now and then', async () => {
+    const other = await connectFake(h.ctx, id, { domain: 'two.example.com', streams: [], capabilities: CAPABILITIES });
+    await receivingDomain(h.ctx, id, other.connectionId, 'two.example.com');
+    mailTimings.limitMs = 100;
+    await storeNotices(h.ctx, connection, Array.from({ length: 200 }, (_, n) => room.arrives(`old-${n}`, [HELLO])));
+    await old(25);
+    let [asked, hung] = [0, 0];
+    room.before = (call, signal) => {
+      if (!call.startsWith('fetch old') || (asked += 1) % 10 !== 0) return;
+      hung += 1;
+      return hangs(signal);
+    };
+    let round = 0;
+    for (; round < 60 && (await rows()).some(({ state }) => state === 'stored'); round += 1) {
+      const before = hung;
+      await storeNotices(h.ctx, { id: other.connectionId, emailDatabaseId: id }, [room.arrives(`new-${round}`, ['hello@two.example.com'])]);
+      await now();
+      await takeMail(h.ctx);
+      expect(hung - before).toBeLessThanOrEqual(1);
+      expect((await rows()).filter(({ providerMessageId, state }) => providerMessageId === `new-${round}` && state === 'done')).toHaveLength(1);
+    }
+    expect(support.lost).toEqual([]);
+    expect(hung).toBeGreaterThan(13);
+    expect((await entries()).filter((words) => words === `${HELLO}: Hello`)).toHaveLength(200);
+  }, 60_000);
+
+  it('a mail whose loss could not be written either is tried again, and not ended without an entry', async () => {
+    const { claims, lost } = support.consumer;
+    const asked: string[] = [];
+    registerConsumer({ name: 'other', claims: async () => false, take: async () => ({ outcome: '' }), lost: async () => void asked.push('other') });
+    support.consumer.claims = () => Promise.reject(new Error('not now'));
+    support.consumer.lost = () => Promise.reject(new Error('not now'));
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO]), room.arrives('m2', [SALES])]);
+    await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20`);
+    await old(25);
+    await takeMail(h.ctx);
+    expect([await states(), await entries(), await incidents()]).toEqual([['hello stored', 'sales stored'], [], []]);
+    expect(asked).toEqual(['other', 'other']);
+    // The one is told when that works, and the other is had after all when both do.
+    support.consumer.lost = lost;
+    await h.ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now() where recipient = ${HELLO}`);
+    await takeMail(h.ctx);
+    support.consumer.claims = claims;
+    await now();
+    await takeMail(h.ctx);
+    expect(await entries()).toEqual([`${HELLO}: lost, not_fetched`, `${SALES}: Hello`]);
+  });
+
+  it('a recipient told of while the copy at the provider is deleted is given the original that Inlet has', async () => {
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO])]);
+    room.before = async (call) => void (call === 'forget m1' && (await rows()).length === 1 && (await storeNotices(h.ctx, connection, [noticeOf('m1', [SALES])])));
+    await takeMail(h.ctx);
+    expect(await entries()).toEqual([`${HELLO}: Hello`, `${SALES}: Hello`]);
+    expect(room.calls.filter((call) => call.startsWith('fetch'))).toEqual(['fetch m1']);
   });
 
   it.each(['never answers', 'stops in the middle'])('storage that %s holds the mail for one limit, and no shutdown', async (how) => {

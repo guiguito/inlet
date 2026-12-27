@@ -56,7 +56,7 @@ export type MailConsumer = {
   take: (ctx: AppContext, mail: InboundMail) => Promise<{ outcome: string; databaseId?: string }>;
   /**
    * Again after a stop too, as `take`, and `stillWaits` is asked as there. When nobody could say for a day whose a mail is, as `claims` threw,
-   * every consumer is given it: one that is not its own is left alone.
+   * every consumer is given it: one that is not its own is left alone, before `stillWaits` is asked, which ends it. What fails is thrown, and it comes again.
    */
   lost: (ctx: AppContext, mail: LostMail, reason: LostReason) => Promise<void>;
 };
@@ -199,7 +199,7 @@ async function deal(ctx: AppContext, message: Message, leases: readonly Lease[],
       await work();
     } catch (error) {
       if (!stopping?.aborted) ctx.log.warn({ error: errorName(error), connectionId: message.connectionId }, 'mail that arrived could not be dealt with, it is tried again');
-      await again(ctx, leases.filter(({ id }) => rows.includes(id)), error, stopping?.aborted === true);
+      await again(ctx, message.connectionId, leases.filter(({ id }) => rows.includes(id)), error, stopping?.aborted === true);
     }
   };
 
@@ -234,7 +234,7 @@ async function deal(ctx: AppContext, message: Message, leases: readonly Lease[],
   let read: ReadMail | null | undefined;
   for (const row of await mine('fetched')) {
     if (stopping?.aborted) {
-      await again(ctx, leases.filter(({ id }) => id === row.id), null, true);
+      await again(ctx, message.connectionId, leases.filter(({ id }) => id === row.id), null, true);
       continue;
     }
     await trying([row.id], async () => {
@@ -250,16 +250,25 @@ async function deal(ctx: AppContext, message: Message, leases: readonly Lease[],
   await trying(ids, () => forget(ctx, message, connection, stopping));
 }
 
-/** `interrupted` by the end of the process: it counts for nothing, and the next one begins with it. */
-async function again(ctx: AppContext, leases: readonly Lease[], error: unknown, interrupted = false): Promise<void> {
+/** No sooner than the rest of its connection, when that hangs: each message would otherwise come back alone, for a limit of its own. `interrupted` by the end of the process: it counts for nothing, and the next one begins with it. */
+async function again(ctx: AppContext, connectionId: string, leases: readonly Lease[], error: unknown, interrupted = false): Promise<void> {
   const these = sql`(id, next_attempt_at) in (select * from unnest(${sql.param(leases.map(({ id }) => id))}::text[], ${sql.param(leases.map(({ until }) => until))}::timestamptz[])) and (state in ('stored', 'fetched') or forgotten_at is null)`;
   if (interrupted) await ctx.db.execute(sql`update email_inbound_mail set attempts = greatest(attempts - 1, 0), next_attempt_at = now() where ${these}`);
-  else await ctx.db.execute(sql`update email_inbound_mail set problem = ${wordsOf(error)}, next_attempt_at = now() + ${waitAfter(sql`attempts`)} where ${these}`);
+  else await ctx.db.execute(sql`update email_inbound_mail set problem = ${wordsOf(error)}, next_attempt_at = now() + ${waitAfter(sql`greatest(attempts, ${hangs.get(connectionId) ?? 0}::int)`)} where ${these}`);
 }
 
-/** A provider reached its limit: a try of each of its messages that is due, in one statement, or the others would wait for a limit of each. */
-const stalled = (ctx: AppContext, connectionId: string, of: SQL, error: unknown) =>
-  ctx.db.execute(sql`update email_inbound_mail set attempts = least(attempts + 1, 30000), problem = ${wordsOf(error)}, next_attempt_at = now() + ${waitAfter(sql`attempts + 1`)} where connection_id = ${connectionId} and ${of} and next_attempt_at <= now()`);
+/** How often each provider reached its limit in a row, by connection. In memory: after a start it begins again with short waits. */
+const hangs = new Map<string, number>();
+
+/**
+ * A provider reached its limit: all of its messages that are due wait, in one statement, or the others would wait for a limit of each. It is no try of
+ * theirs, or a backlog would be given up without having been asked for. The wait is of the connection, and doubles until the provider answers.
+ */
+async function stalled(ctx: AppContext, connectionId: string, of: SQL): Promise<void> {
+  const inARow = (hangs.get(connectionId) ?? 0) + 1;
+  hangs.set(connectionId, inARow);
+  await ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now() + ${waitAfter(sql`${inARow}::int`)} where connection_id = ${connectionId} and ${of} and next_attempt_at <= now()`);
+}
 
 /** No longer than its limit, nor than the process, also where `work` does not listen to its signal. */
 async function within<T>(limitMs: number, stopping: AbortSignal | undefined, who: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -307,7 +316,8 @@ async function decide(ctx: AppContext, message: Message, ids: readonly string[])
     for (const row of mine) {
       const consumer = row.consumer ?? (await claimedBy(tx, row.recipient));
       if (consumer !== null) {
-        if (row.consumer === null) await tx.update(emailInboundMail).set({ consumer }).where(eq(emailInboundMail.id, row.id));
+        // Its tries to be fetched begin here: those before were of whoever could not say whose it is.
+        if (row.consumer === null) await tx.update(emailInboundMail).set({ consumer, attempts: 1 }).where(eq(emailInboundMail.id, row.id));
         wanted.push(row);
         continue;
       }
@@ -350,9 +360,10 @@ function receiveOf(ctx: AppContext, connection: EmailConnectionRow) {
 async function fetchOriginal(ctx: AppContext, connection: EmailConnectionRow, rows: readonly Row[], stopping?: AbortSignal): Promise<Buffer> {
   const receive = receiveOf(ctx, connection);
   const { original, verdicts } = await within(mailTimings.limitMs, stopping, 'The provider', (signal) => receive.fetch(noticeOf(rows[0]!), signal)).catch(async (error: unknown) => {
-    if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state = 'stored'`, error);
+    if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state = 'stored'`);
     throw isOfAdapter(error) ? new NotFetched(error.message) : error;
   });
+  hangs.delete(connection.id);
   const [now] = await ctx.db.select({ key: emailInboundMail.storageKey, state: emailInboundMail.state }).from(emailInboundMail).where(eq(emailInboundMail.id, rows[0]!.id));
   // Erased, or the email database deleted, while it came; or another worker has stored it.
   if (!now?.key || now.state !== 'stored') return original;
@@ -408,8 +419,10 @@ async function giveUp(ctx: AppContext, rows: readonly Row[], reason: LostReason)
     });
     if (!waits) continue;
     if (row.consumer !== null) await consumerOf(row).lost(ctx, mail, reason);
-    else for (const consumer of consumers.values()) {
-      await consumer.lost(ctx, mail, reason).catch((error: unknown) => ctx.log.warn({ error: errorName(error), consumer: consumer.name }, 'that a mail was given up could not be told'));
+    else {
+      // All of them are told, and when one could not write it, it may be the one it is for: it is not ended, and they are told again.
+      const told = await Promise.allSettled([...consumers.values()].map(async (consumer) => consumer.lost(ctx, mail, reason)));
+      for (const one of told) if (one.status === 'rejected') throw one.reason;
     }
     // One that had nothing to write did not end it.
     await ctx.db.transaction((tx) => endLost(tx, mail));
@@ -466,7 +479,7 @@ async function forget(ctx: AppContext, message: Message, connection: EmailConnec
     const receive = receiveOf(ctx, connection);
     await within(FORGET_LIMIT_MS, stopping, 'The provider', (signal) => receive.forget(noticeOf(first), signal)).catch(async (error: unknown) => {
       if (error instanceof ReceivingFailure && error.reason === 'gone') return;
-      if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state in ('done', 'failed') and forgotten_at is null`, error);
+      if (error instanceof TooLate && !stopping?.aborted) await stalled(ctx, connection.id, sql`state in ('done', 'failed') and forgotten_at is null`);
       throw error;
     });
   } else if (connection && !given) ctx.log.warn({ connectionId: connection.id }, 'the copy of a message that Inlet has could not be deleted at a mail provider, and stays there');
