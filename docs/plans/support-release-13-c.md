@@ -4,26 +4,28 @@
 
 **Goal:** People write to a support address and are answered by email, in the same inbox and the same conversation as those who write from the application; and a submission can become a conversation that someone can answer.
 
-**Architecture:** The email capability learns to receive: an adapter hands over the original message and the provider's verdicts, a ledger keeps it until it is dealt with, and a consumer takes it. Support is the first consumer. In the other direction a reply becomes a message of the existing email queue that holds no text: what it says is read from the timeline when it leaves. Neither side calls the other inside its transactions; two passes carry the news.
+**Architecture:** The email capability learns to receive: an adapter hands over the original message and the provider's verdicts, a ledger keeps it until it is dealt with, and a consumer takes it. Support is the first consumer. In the other direction a reply becomes a message of the existing email queue that holds no text: what it says is read from the timeline when it leaves. The email side never locks a conversation: it marks a row of support's, and two passes carry the news.
 
 **Tech Stack:** as stages A and B, with two new packages, `postal-mime` and `@aws-sdk/client-ses` (see Decisions; the owner's agreement is asked).
 
 **Spec:** `docs/prd/customer-support.md`: SU-050 to SU-071, SU-074, SU-081, SU-083, and the email halves of SU-003, 004, 017, 018, 032, 073, 082, 130, 140 to 142, 151, 153, 154; sections 7 to 12. `docs/prd/email-delivery.md`: EM-210, 212, 245, 247, 289, 297. `docs/prd/email.md`: EM-095. Research: `.superpowers/sdd/support-release-13-c/code-map.md` (not in git).
 
-**Status: written December 26, 2026. Nothing is built, and nothing begins before the owner has reviewed this plan.** The owner finishes Release 11 first. Then: merge main here, do Task 0, review with the owner, build.
+**Status: written December 26, 2026, and corrected on December 27 against main at 7513155, which has Release 11 (see "What Release 11 changed"). Nothing is built, and nothing begins before the owner has reviewed this plan.**
 
 ## Global Constraints
 
 Those of `support-release-13.md`, except "No new dependency", with these:
 
-- Built on Release 11. No file of `services/email` is changed before it is on main.
+- Built on Release 11, on main since December 27, 2026.
 - A verdict is the provider's. One written in the message's own headers is ignored (SU-055).
 - Neither a subject nor a conversation's number ever attaches a message (SU-056).
 - Only a member makes someone a participant (SU-057, SU-058).
 - An email never quotes the earlier exchange (SU-066).
 - No interface, API, tool, export, log line or error shows a reply address (SU-067).
 - What a stranger sends changes nothing that the person's application shows (Decisions).
-- `services/email` never imports `services/support`. Support registers itself as a consumer and reads the states it needs.
+- `services/email` never imports `services/support`. Support registers itself, as the consumer of what arrives and as the source of what its messages say. Email may read support's tables (which sender is in use), and writes one column there: `support_emails.moved_at`.
+- Locks: conversation, then email database, address, contacts, sending, connection, messages, counters. Whoever holds a message never asks for a conversation.
+- A migration after 0000 only adds, and asks nothing of rows that are there: `migrations.test.ts` refuses the rest.
 - Anything that arrives is untrusted: bounded before it is parsed, never rendered outside the sandboxed frame, never opened in the interface.
 - An application, a support database and an email database that do not use the channel behave as before. The image before still runs on the migrated database.
 - Values: 5 receiving domains an email database; 10 addresses a support database; 20 files and 25 MB an inbound message; 10 added participants; delay 10 minutes, 0 to 1,440; fetches for 24 hours; originals 30 days; 20 conversations an hour from one address; acknowledgement once a day an address and 200 an hour a database; reply attachments 10 and 10,000,000 bytes in all.
@@ -54,12 +56,32 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 - **Verified** = DMARC `pass`; or DMARC `gray` and DKIM `pass`. Both providers say `gray` where there is no usable DMARC record, and give DKIM `pass` only when the signing domain matches the `From`. Never when the message has not exactly one `From` address.
 - **Received mail has a queue of its own in SES,** `inlet-{connectionId}-mail`, where EM-289 says the same queue. Today's reader deletes from the queue what it does not know, so going back to an older image would lose mail for good. Existing connections and their queue are not touched. An amendment of EM-289 is proposed.
 - **Resend's `email.received` is asked for only on a connection with a receiving domain.** If it were in the common list, every webhook that exists would be judged incomplete and marketing would stop.
-- **A support email holds no text.** `email_messages` gets the kind `support` and the conversation as `sendingId`; `support_emails` holds the subject, headers and signature frozen when queued; the replies are read from the timeline when it leaves. The text is then in one place (SU-069), a joined reply is one more delivery row, and the bytes stay equal when a doubtful batch is sent again. The reply address is computed at that moment and stored nowhere but as a hash.
-- **The kind identifies them, not the label.** Any caller of the API may set the label `support`. The kind decides that the log hides the content, that they are not sent again there, not told by the email database's webhooks, and not copied to its analytics database.
-- **Passes carry the news.** The email worker locks messages, support locks conversations, and neither ever holds both the wrong way. A support pass reads, every 2 seconds, the deliveries whose message has moved. Another cancels, 24 hours after they were due, the messages that could not leave (SU-050): the email queue never gives up on a paused connection.
+- **A support email holds no text.** `email_messages` gets the kind `support`, with `sendingId`, `contactId` and `replyTo` null and `storeContent` false; `support_emails`, by message ID, holds the conversation, the subject, headers and signature frozen when queued; the replies are read from the timeline when it leaves. The text is then in one place (SU-069), a joined reply is one more delivery row, and the bytes stay equal when a doubtful batch is sent again. The reply address is computed at that moment and stored nowhere but as a hash.
+- **The kind identifies them, not the label.** Any caller of the API may set the label `support`. The kind decides that the log hides the content, that they are not sent again there, and not told by the email database's webhooks.
+- **Null `sendingId`,** or the counters would keep rows for each conversation for good, its ID included after it is deleted. **Null `contactId`,** or deleting a contact would drop a reply that waits, and the reply would be copied to the linked analytics database. The contact's page already lists the conversations (SU-104). **`storeContent` false,** or the log would keep the subject (`recordAttempt`).
+- **Passes carry the news.** `writeMessages` sets `support_emails.moved_at` for a message of this kind, in its own transaction; a support pass reads those every 2 seconds and copies the state to the deliveries, so that it outlives the message in the log. No state is final: since Release 11 a `canceled` or `skipped` message that had been attempted may turn out delivered. Another cancels, 24 hours after they were due, the messages that could not leave (SU-050): the email queue never gives up on a paused connection.
 - **`support_attachments.width` and `height` are 0 for a file that is not an image** and null in every answer. The migration then only adds. The SDK's type becomes `number | null`, which breaks nobody: 0.6.0 is not published.
 - **A ceiling on what arrives:** 1,000 messages an hour and 1 GB a day a support database, set by the operator. Beyond, a new conversation is filtered with the reason `too_much_mail`, and a message to an existing one is kept without its files, which are named. Section 10 promises that no message is lost, and says nothing of a flood.
-- **Support has a hold of its own,** beside that of the email database: a reply leaves when both are released. While held, posts of Resend are still taken, and the SES queue is not read, as for events: a copy restored beside the original would take its mail.
+- **Support has a hold of its own,** beside that of the email database: a reply leaves when both are released. While support is held no email of its is queued, so the email queue needs no new filter; what was waiting when the backup was taken becomes `unknown`, queued or not, and what was accepted since leaves once both are released. While held, posts of Resend are still taken, and the SES queue is not read, as for events: a copy restored beside the original would take its mail.
+
+- **The ceiling of a key (EM-079) is counted when its reply is written,** where `rate_limit_exceeded` can still be answered. It is asked again when the message is queued, in a savepoint: refused there, that delivery is `failed` with the reason, and the reply still reaches the application. Without it, a refusal would keep the replies of that conversation back, once a second, until midnight.
+
+## What Release 11 changed (read on December 27, 2026, at 7513155)
+
+The adapters, provider events, domains and attachments are as the research found them, so Part 1 stands, but for the rule on migrations. What the plan now takes into account:
+
+| In main | Consequence | Task |
+| --- | --- | --- |
+| `migrations.test.ts` refuses a unique index on a table that exists | `reply_hash` is a new column, null everywhere: let through by its name, with that reason | 4 |
+| Migration `0003_newsletters_and_campaigns.sql` | Ours is `0004_support_email.sql` | 4 |
+| `assignStream` refuses a connection where a sender in use is not verified (`othersUsing`) | The sender of a linked support database is one of them | 7 |
+| `messageContent` and `loadAttachments` know templates and `email_attachments` alone, and `doubtful.ts` builds a batch again from both | One source for the kind `support`, used in both places, files included | 10 |
+| `skipped` and `canceled` may become `accepted`, `delivered` or `bounced` | The timeline follows; a reply joins only a message never attempted | 10, 11 |
+| `queueMessage` may throw: a contact gone, a sample sender, a key's ceiling | No contact is given; a savepoint around it | 10 |
+| The project's erasure does the email databases, then support, in one transaction | It would hold messages and wait for a conversation, while a release holds the conversation and waits for the message. The conversations are locked first | 14 |
+| The erasure cleans every text of the email database, and its test reads every column | The tables of what arrives are added to both | 5, 14 |
+| Lists held by hand: `LATER_CODES`, `LATER_TOOLS`, `ADDED_11` | Changed as each thing is built | 4, 6, 7 |
+| Resending refuses every kind but `transactional` | Nothing to do | |
 
 ## What was looked up (December 26, 2026)
 
@@ -90,14 +112,14 @@ Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 | `apps/web/src/components/support/{channel-email,channel-forms,participants,email-entry}.tsx` | The screens |
 | `apps/web/src/components/email/receiving.tsx` | Receiving domains |
 
-One migration, `support_email`, numbered after the last on main when Task 4 begins.
+One migration, `0004_support_email.sql`, unless main has another by the time Task 4 begins.
 
 ---
 
 ### Task 0: Meeting Release 11
 
-- [ ] **Step 1:** Merge main. Read what Release 11 made of `queueMessage`, `renderOutgoing`, `ClaimFilter`, `recordMessageEvents`, `hold.ts`, `erasure.ts` and `migrations.test.ts`, and correct the interfaces of Tasks 9 to 13 in this file where they differ.
-- [ ] **Step 2:** Run the full suites once on a clone, so that a later failure is known to be ours. Review this plan with the owner. **Nothing below begins before their word.**
+- [x] **Step 1:** Put this branch on main. Read what Release 11 made of `queueMessage`, `renderOutgoing`, `ClaimFilter`, `recordMessageEvents`, `hold.ts`, `erasure.ts` and `migrations.test.ts`, and correct the interfaces of Tasks 9 to 13 in this file where they differ.
+- [ ] **Step 2:** The suites are not run again here: CI passed on 7513155, and this branch adds only this plan. Review it with the owner. **Nothing below begins before their word.**
 
 ## Part 1: Receiving, in the email capability
 
@@ -180,13 +202,13 @@ it('says that a key which may only send cannot receive');
 
 ### Task 4: Receiving domains
 
-**Files:** create `drizzle/NNNN_support_email.sql` (generated), `inbound/domains.ts`, `routes/email/receiving-domains.ts`, `test/integration/email-receiving-domains.test.ts`; modify `db/{schema-email,schema-support}.ts`, `services/email/{notices,worker,connections,databases,domain-inspection}.ts`, `test/setup/harness.ts`, both upgrade tests.
+**Files:** create `drizzle/0004_support_email.sql` (generated), `inbound/domains.ts`, `routes/email/receiving-domains.ts`, `test/integration/email-receiving-domains.test.ts`; modify `db/{schema-email,schema-support}.ts`, `services/email/{notices,worker,connections,databases,domain-inspection}.ts`, `test/setup/harness.ts`, `test/unit/migrations.test.ts`, both upgrade tests.
 
 **Produces:** the whole schema of the stage, so that it is generated once:
 - `email_receiving_domains`: ID `rcd_`, email database, connection, `name` unique in the deployment, MX expected and found, state, checked and found times, unknown mail count.
 - `email_inbound_mail`: connection, provider message ID, recipient (unique together), notice, verdicts, storage key, state `stored | fetched | done | failed`, attempts, next attempt, outcome, consumer, received time.
 - `support_databases`: linked email database, sender, receiving domain, `emailDelayMinutes`, acknowledgement by language, common signature, hold columns; `support_members.signature`.
-- `support_addresses`, `support_emails`, `support_deliveries`, `support_submission_links`, `support_submission_rules`; on participants `reply_hash` (unique), `added_by`, `added_at`, `removed_at`, `merged_from`; on entries `verdict`, `automatic`, `folded_reason`, `cc`, `html_key`, `inbound_id`, `email_message_id`, `left_out`, `signature`.
+- `support_addresses`, `support_emails`, `support_deliveries`, `support_submission_links`, `support_submission_rules`; `support_emails` by message ID, without a foreign key since the log forgets its messages first, with `moved_at` and a partial index on it; on participants `reply_hash` (unique, and let through by name in `migrations.test.ts`), `added_by`, `added_at`, `removed_at`, `merged_from`; on entries `verdict`, `automatic`, `folded_reason`, `cc`, `html_key`, `inbound_id`, `email_message_id`, `left_out`, `signature`.
 - Enum values: channel `email`; source `email`, `submission`; certainty `verified`; message kind `support`. None is used in the migration. It is generated again if a later task needs a change, until this branch is merged.
 
 - [ ] **Step 1:** Failing tests: five an email database; one owner in the deployment, refused without saying whose; only on a connection that can receive; warns of the mail records it would replace and proposes `help.` before the name; found, lost, incident opened and closed; every minute, then daily; not deleted while an address or a linked support database uses it, naming them; a Viewer reads, an Admin or a key does the rest as EM's matrix says.
@@ -213,7 +235,7 @@ it('leaves alone what is addressed to a domain that is not registered on that co
 it('takes the same mail again after a stop, with one entry in the end');
 it('reads one large message at a time');                                                      // two of 40 MB together do not double the memory
 it('posts are taken while held, the queue is not read');
-it('an erasure finds who wrote in what waits');
+it('an erasure finds who wrote in what waits');                                               // `prepareEmailErasure`, `forgetInTexts`, and the planted rows of `email-erasure.test.ts`
 ```
 
 - [ ] **Step 2:** Implement: `for update skip locked`, a lease of five minutes, 2 s doubled to 1 h; fetches with a limit of 60 s, not the 10 s of other calls. The original goes to object storage, kept once for all its recipients, and the provider's copy goes after every one of their rows is committed. A consumer that keeps it takes it over; otherwise it is purged. `runMissed` asks `missed` once an hour.
@@ -224,20 +246,20 @@ it('an erasure finds who wrote in what waits');
 **Files:** create `components/email/receiving.tsx`, `e2e/ui/email-receiving.spec.ts`; modify the pages of domains and connections, `apps/mcp/src/email-tools.ts`, the lists of `mcp.test.ts` and `email-acceptance.test.ts`.
 
 - [ ] **Step 1:** Failing specs: add a domain, copy its MX record, warned that `example.com` has mail, take the subdomain offered, see it found; set up by button and by template; the counts of unknown mail; the region that cannot; 390 pixels, both themes, keyboard.
-- [ ] **Step 2:** Implement; tools `list_email_receiving_domains`, `check_email_receiving_domain`. Look at the screenshots. Commit.
+- [ ] **Step 2:** Implement; tools `list_email_receiving_domains`, `check_email_receiving_domain`, taken out of `LATER_TOOLS`. Look at the screenshots. Commit.
 
 ## Part 2: Email becomes conversations
 
 ### Task 7: The link and the addresses
 
-**Files:** create `support/channel.ts`, `support/reply-address.ts`, `test/integration/support-channel.test.ts`, `test/unit/reply-address.test.ts`; modify `support/{databases,activity,notices}.ts`, `services/email/{senders,databases}.ts`, `services/projects.ts`, `routes/support/databases.ts`, `packages/shared/src/{errors,notifications}.ts`.
+**Files:** create `support/channel.ts`, `support/reply-address.ts`, `test/integration/support-channel.test.ts`, `test/unit/reply-address.test.ts`; modify `support/{databases,activity,notices}.ts`, `services/email/{senders,connections,databases}.ts`, `services/projects.ts`, `routes/support/databases.ts`, `packages/shared/src/{errors,notifications}.ts`.
 
 **Produces:**
 - `GET`, `PUT`, `DELETE …/channel`; `GET`, `POST …/addresses`; `PATCH`, `DELETE …/addresses/{id}`; `POST …/addresses/{id}/test`.
 - `replyAddress(database, participantId, domain): string`, `r` and 26 characters of base32; `replyHash(address): string`; `withoutReplyAddresses(text: string, domain: string): string`.
 - `channelOf(tx, database): Promise<Channel | null>` with what forbids sending, if anything.
 
-- [ ] **Step 1:** Failing tests: an Admin of both, and never a key, links; no link without a receiving domain and a sender of that database; ten addresses, one owner, `support_address_taken`; a sender in use cannot be deleted; unlinking, deleting the email database or its project are refused with `support_replies_pending` until loss is accepted; answers to earlier replies still arrive after unlinking and say that the channel is closed; the test message comes back and is no conversation; the last message received; `support_channel_problem` opens and ends once.
+- [ ] **Step 1:** Failing tests: an Admin of both, and never a key, links; no link without a receiving domain and a sender of that database; ten addresses, one owner, `support_address_taken`; a sender in use cannot be deleted, and the transactional stream does not move to a connection where its domain is not verified; unlinking, deleting the email database or its project are refused with `support_replies_pending` until loss is accepted; answers to earlier replies still arrive after unlinking and say that the channel is closed; the test message comes back and is no conversation; the last message received; `support_channel_problem` opens and ends once. `support_replies_pending` leaves `LATER_CODES`.
 - [ ] **Step 2:** The page of an address explains forwarding, and its opening starts the 24 hours of SU-062. Implement. Run with `support-databases`, `email-domains`, `email-databases`. Commit.
 
 ### Task 8: Which conversation, which entry
@@ -290,29 +312,34 @@ it('two databases that write to each other stop');
 
 ### Task 10: A reply becomes a message
 
-**Files:** create `support/deliveries.ts`, `support/support-mail.ts`, `test/unit/support-mail.test.ts`, `test/integration/support-reply-email.test.ts`; modify `support/{replies,client,undo,worker}.ts`, `services/email/{queue,outgoing,messages,messages-read,states,webhook-events,event-store,retention}.ts`, `packages/shared/src/support-markdown.ts` (`replyHtml`).
+**Files:** create `support/deliveries.ts`, `support/support-mail.ts`, `test/unit/support-mail.test.ts`, `test/integration/support-reply-email.test.ts`; modify `support/{replies,client,undo,worker}.ts`, `services/email/{outgoing,delivery,doubtful,messages-read,states,webhook-events}.ts`, `packages/shared/src/support-markdown.ts` (`replyHtml`).
 
-**Produces:** `reach(tx, database, conversation): Promise<Reach[]>`, `Reach = { participantId; app: boolean; email: null | { address; certainty; suppressed: Reason | null; when: 'now' | 'if_unread' } }`, used by the reply box, the send and the tools; `GET …/conversations/{id}/reach`; error codes `recipient_suppressed`, and `recipient_unreachable` with email counted.
+**Produces, in `outgoing.ts`:** `ContentSource = { read(db: Db, messageId: string): Promise<{ from: Sender; replyTo: string; subject: string; headers: { name: string; value: string }[]; html: string; text: string; files: { storageKey: string; filename: string; contentType: string; bytes: number }[] } | null>; link(db: Db, messageIds: string[]): Promise<Map<string, string>> }`; `registerContentSource('support', source)`, called in `server.ts` and the test harness before the workers. `attempt` and `rebuild` ask it for messages of that kind; its files count in the same room as the others. `link` gives the log the conversation.
+
+**Produces, in support:** `reach(tx, database, conversation): Promise<Reach[]>`, `Reach = { participantId; app: boolean; email: null | { address; certainty; suppressed: Reason | null; when: 'now' | 'if_unread' } }`, used by the reply box, the send and the tools; `GET …/conversations/{id}/reach`; error codes `recipient_suppressed`, and `recipient_unreachable` with email counted.
 
 - [ ] **Step 1:** Failing tests of who and when (SU-065): at once to who wrote last by email or has no application; after the delay to who has, unless read; fetched is not read; the address by its order, never that of a contact for a claimed user ID; another address never changes it; the three refusals; what waits is shown in the application at once.
-- [ ] **Step 2:** Failing tests of what it says (SU-066, 067): From, Reply-To, `Re:`, `In-Reply-To`, `References`; the fixed subject and the line of the first email in every language of EM-450; nothing of the exchange; no tracking, no unsubscribe link, no web version; `{{name}}` and `{% if %}` in a reply arrive as typed; HTML and text from the same nodes; the reply address in no answer, log, export or webhook.
+- [ ] **Step 2:** Failing tests of what it says (SU-066, 067): From, Reply-To, `Re:`, `In-Reply-To`, `References`; the fixed subject and the line of the first email in every language of EM-450, listed for a fluent reader as those of Release 11 are; nothing of the exchange; no tracking, no unsubscribe link, no web version; `{{name}}` and `{% if %}` in a reply arrive as typed; HTML and text from the same nodes; the reply address in no answer, log, export or webhook.
 - [ ] **Step 3:** Failing tests of the moments:
 
 ```ts
-it('a second reply joins an email that still waits, and makes its own once it is claimed');   // Review Focus 3, both orders
+it('a second reply joins an email that still waits, and makes its own once it is claimed');   // Review Focus 3, both orders; also after an attempt that is to be tried again
 it('reading cancels the email, or it leaves, and the timeline says which');                   // Review Focus 4
 it('taking a reply back within ten seconds sends nothing');
+it('a key at its ceiling is refused when it replies; at the queue, the email fails and the application has the reply');
+it('deleting the contact at that address in the email database loses no reply that waits');
+it('nothing of it reaches the linked analytics database, and no counter names a conversation');
 it('a doubtful batch is sent again with the same bytes');
 ```
 
-- [ ] **Step 4:** Implement. The message is queued by `releaseDueReplies` in its transaction, in the order database, conversation, email database, message, with `causedBy` the author, so that EM-079 counts a key. Joining locks the message row and asks that it is still `queued`.
+- [ ] **Step 4:** Implement. The message is queued by `releaseDueReplies` in its transaction, in the order database, conversation, email database, message, with `causedBy` the author, so that EM-079 counts a key. Joining locks the message row and asks that it is still `queued` and was never attempted.
 - [ ] **Step 5:** Run every `support-*` file and `email-{delivery,delivery-model,transactional,webhooks,event-store,retention}`. Commit.
 
 ### Task 11: What became of it
 
 **Files:** modify `support/{deliveries,worker,inbox,replies}.ts`, `routes/support/conversations.ts`; create `test/integration/support-delivery-states.test.ts`.
 
-- [ ] **Step 1:** Failing tests (SU-050, 068, 069): waiting, sent, delivered, bounced, failed, unknown, read; a bounce for the requester opens the conversation, for another adds an activity, once; one reply of a joined email shows as the other; failed 24 hours after it was due, whatever held it; suppressed after it was queued; send again by a Creator and never a key, to those concerned, an unknown one after confirming; the log shows states, label and a link that a reader of the email database alone cannot follow.
+- [ ] **Step 1:** Failing tests (SU-050, 068, 069): waiting, sent, delivered, bounced, failed, unknown, read; canceled on reading after a first attempt, then delivered by an event; a bounce for the requester opens the conversation, for another adds an activity, once; one reply of a joined email shows as the other; failed 24 hours after it was due, whatever held it; suppressed after it was queued; send again by a Creator and never a key, to those concerned, an unknown one after confirming; the log shows states, label and a link that a reader of the email database alone cannot follow.
 - [ ] **Step 2:** Implement the two passes. Run with `support-crash-wait`, whose causes they join. Commit.
 
 ### Task 12: Who takes part
@@ -324,17 +351,17 @@ it('a doubtful batch is sent again with the same bytes');
 
 ### Task 13: Signatures, acknowledgement, the hold
 
-**Files:** modify `support/{library,inbound,databases}.ts`, `services/email/hold.ts`; create `support/hold.ts`, `test/integration/{support-acknowledgement,support-hold}.test.ts`.
+**Files:** modify `support/{library,inbound,databases,replies}.ts`; create `support/hold.ts`, `test/integration/{support-acknowledgement,support-hold}.test.ts`.
 
 - [ ] **Step 1:** Failing tests: the member's signature, or the common one, in emails and never in the application, as it was when sent; the acknowledgement off by default, in the person's language, `Auto-Submitted: auto-replied`, once a day an address and 200 an hour, to a verified sender only, never to automatic, filtered or list mail, nor to an address of any support database here; a key cannot change either text (SU-151); after a restore nothing leaves until an Admin, never a key, releases both; what waited is then `unknown`, and sent again only by a person.
-- [ ] **Step 2:** Implement; `GET …/hold`, `POST …/hold/release`. Run with `email-hold`. Commit.
+- [ ] **Step 2:** Implement: `releaseDueReplies` queues no email while support is held, and `hold_label` with its time is written at the start, beside `beginHold`; `GET …/hold`, `POST …/hold/release`. Run with `email-hold`. Commit.
 
 ### Task 14: Forgetting
 
-**Files:** modify `support/{erasure,triage,retention,exports,databases}.ts`, `services/email/erasure.ts`, `routes/erasures.ts`, `test/integration/support-erasure.test.ts`.
+**Files:** modify `support/{erasure,triage,retention,exports,databases}.ts`, `services/email/erasure.ts`, `services/erasure.ts`, `test/integration/support-erasure.test.ts`.
 
-- [ ] **Step 1:** Failing tests, by the words of section 12: after erasing an address, no table, export, file, original, webhook log, email log, event store or queued message holds the person's text or address. An added participant is removed with what they wrote, and the conversation stays; one who was the requester before a merge is not mistaken for one (`merged_from`). Every deletion, by an Admin, by retention, from Filtered and with the database, cleans the email log (SU-018) and cancels what waits. A block becomes a hash and still holds. Exports carry channel, verdict and names of files, and no reply address.
-- [ ] **Step 2:** Implement, one transaction a conversation as before. The planted rows of the erasure test gain every table of Task 4. Commit.
+- [ ] **Step 1:** Failing tests, by the words of section 12: after erasing an address, no table, export, file, original, webhook log, email log, event store or queued message holds the person's text or address. An added participant is removed with what they wrote, and the conversation stays; one who was the requester before a merge is not mistaken for one (`merged_from`). Every deletion, by an Admin, by retention, from Filtered and with the database, cleans the email log (SU-018) and cancels what waits. A block becomes a hash and still holds. Exports carry channel, verdict and names of files, and no reply address. An erasure while a reply of the same person is released: neither waits for the other for ever.
+- [ ] **Step 2:** Implement, one transaction a conversation as before; in the project's erasure, which is one transaction, `eraseIdentity` locks the conversations before `eraseFromEmail`. `forgetRecipient` takes the messages of support by their IDs. The planted rows of the erasure test gain every table of Task 4. Commit.
 
 ## Part 4: Submissions, screens, proof
 
