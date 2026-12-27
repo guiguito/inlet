@@ -224,7 +224,7 @@ it('says that a key which may only send cannot receive');
 - `MailConsumer = { claims(tx, recipient: string): Promise<boolean>; take(ctx, mail: InboundMail): Promise<{ outcome: string }>; lost(ctx, notice, reason): Promise<void> }`; `registerConsumer(consumer)`, called in `server.ts`.
 - `InboundMail = { id; recipient; returnPath; verified: boolean; verdicts; original: Buffer; storageKey; receivedAt }`
 
-- [ ] **Step 1:** Failing tests:
+- [x] **Step 1:** Failing tests:
 
 ```ts
 it('keeps one of a notice told three times, and one for each recipient of ours');
@@ -238,8 +238,8 @@ it('posts are taken while held, the queue is not read');
 it('an erasure finds who wrote in what waits');                                               // `prepareEmailErasure`, `forgetInTexts`, and the planted rows of `email-erasure.test.ts`
 ```
 
-- [ ] **Step 2:** Implement: `for update skip locked`, a lease of five minutes, 2 s doubled to 1 h; fetches with a limit of 60 s, not the 10 s of other calls. The original goes to object storage, kept once for all its recipients, and the provider's copy goes after every one of their rows is committed. A consumer that keeps it takes it over; otherwise it is purged. `runMissed` asks `missed` once an hour.
-- [ ] **Step 3:** Run with `email-provider-events`, `email-erasure`. Commit.
+- [x] **Step 2:** Implement: `for update skip locked`, a lease of five minutes, 2 s doubled to 1 h; fetches with a limit of 60 s, not the 10 s of other calls. The original goes to object storage, kept once for all its recipients, and the provider's copy goes after every one of their rows is committed. A consumer that keeps it takes it over; otherwise it is purged. `runMissed` asks `missed` once an hour.
+- [x] **Step 3:** Run with `email-provider-events`, `email-erasure`. Commit.
 
 ### Task 6: Receiving on screen and for agents
 
