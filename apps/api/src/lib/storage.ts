@@ -167,7 +167,7 @@ export class Storage {
    * lifecycle rule never applies to it. A hosted form's logo is the case: there is no
    * intent for it to expire with, and it is deleted with its hosted form instead.
    */
-  async putBound(key: string, body: Buffer, contentType: string): Promise<void> {
+  async putBound(key: string, body: Buffer, contentType: string, abortSignal?: AbortSignal): Promise<void> {
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -176,6 +176,7 @@ export class Storage {
         ContentType: contentType,
         Tagging: `${PENDING_TAG.key}=${BOUND_TAG_VALUE}`,
       }),
+      abortSignal && { abortSignal },
     );
   }
 
@@ -195,10 +196,12 @@ export class Storage {
     );
   }
 
-  async get(key: string): Promise<ObjectBody | null> {
+  /** `abortSignal` ends the request; whoever reads the stream ends that. */
+  async get(key: string, abortSignal?: AbortSignal): Promise<ObjectBody | null> {
     try {
       const result = await this.client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+        abortSignal && { abortSignal },
       );
       if (!result.Body) return null;
       return {

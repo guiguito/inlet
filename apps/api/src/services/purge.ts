@@ -18,10 +18,16 @@ const LEASE_SECONDS = 60;
 
 type PurgeClaim = { id: number; storage_key: string; attempts: number };
 
-/** Called inside the same transaction that deletes the owning records. */
-export async function enqueuePurge(tx: Db, storageKeys: string[]): Promise<void> {
+/** Longer than any upload that began before now can take: `mailTimings` of email/inbound/mail.ts is a minute for each step. */
+export const UPLOADS_OVER = sql`now() + interval '10 minutes'`;
+
+/**
+ * Called inside the same transaction that deletes the owning records. `uploading`: one of them may be on its way to the storage,
+ * and arrive after the purge, so they are purged once more when it cannot any longer.
+ */
+export async function enqueuePurge(tx: Db, storageKeys: string[], uploading = false): Promise<void> {
   if (storageKeys.length === 0) return;
-  await tx.insert(storagePurgeQueue).values(storageKeys.map((storageKey) => ({ storageKey })));
+  await tx.insert(storagePurgeQueue).values(storageKeys.flatMap((storageKey) => [{ storageKey }, ...(uploading ? [{ storageKey, nextAttemptAt: UPLOADS_OVER }] : [])]));
 }
 
 /**

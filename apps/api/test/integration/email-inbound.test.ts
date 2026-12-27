@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createServer, type Server } from 'node:http';
+import { createServer, type RequestListener, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
@@ -8,10 +8,11 @@ import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AppContext } from '../../src/context.js';
 import { emailConnections, emailInboundMail, emailIncidents, emailReceivingDomains } from '../../src/db/schema.js';
-import { registerConsumer, storeNotices, takeMail } from '../../src/services/email/inbound/mail.js';
+import { mailTimings, registerConsumer, storeNotices, takeMail } from '../../src/services/email/inbound/mail.js';
 import { receiveEvents, storeEvents } from '../../src/services/email/provider-events.js';
 import { MailPulls } from '../../src/services/email/provider-pulls.js';
 import { ReceivingFailure } from '../../src/services/email/providers/contract.js';
+import { Storage } from '../../src/lib/storage.js';
 import { runEmailRetention } from '../../src/services/email/retention.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { asAdmin, createProject } from '../setup/api.js';
@@ -19,7 +20,7 @@ import { TEST_BUCKET, TEST_ENCRYPTION_KEYS, TEST_ENV } from '../setup/config.js'
 import { FAKE_CAPABILITIES, installFakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { connectFake } from '../setup/mail.js';
-import { mailFrom, MAIL_DOMAIN, Mailroom, makeEntries, noticeOf, receivingDomain, testConsumer } from '../setup/mailroom.js';
+import { hangs, mailFrom, MAIL_DOMAIN, Mailroom, makeEntries, noticeOf, receivingDomain, testConsumer } from '../setup/mailroom.js';
 
 /** The ledger of what arrived (SU-054, EM-232, EM-247): never lost, and never twice. */
 
@@ -47,6 +48,7 @@ describe('the ledger of what arrived', () => {
     await h.close();
   });
   beforeEach(async () => {
+    mailTimings.limitMs = 60_000;
     await h.reset();
     await h.ctx.db.execute(sql`truncate test_entries`);
     room = new Mailroom();
@@ -168,7 +170,7 @@ describe('the ledger of what arrived', () => {
     expect(support.lost).toMatchObject([{ mail: { recipient: HELLO, from: 'Ana <ana@example.org>', subject: 'Hello', returnPath: 'ana@example.org', receivedAt: expect.any(Date), stored: false }, reason: { code: 'not_fetched', message: expect.stringContaining('quota') } }]);
     expect(await entries()).toEqual([`${HELLO}: lost, not_fetched`]);
     expect(await rows()).toMatchObject([{ state: 'failed', notice: null, storageKey: null }]);
-    expect(await incidents()).toMatchObject([{ subject: connectionId, closedAt: null, figures: { code: 'mail_lost' } }]);
+    expect(await incidents()).toMatchObject([{ subject: `${connectionId} lost`, closedAt: null, figures: { code: 'mail_lost' } }]);
     // What Inlet never had stays where a person may find it.
     await now();
     await takeMail(h.ctx);
@@ -260,7 +262,7 @@ describe('the ledger of what arrived', () => {
     expect(await states()).toEqual(['hello done']);
   });
 
-  it('reads one large message at a time', async () => {
+  it('does not ask for the second message before the first is dealt with to its end', async () => {
     const large = () => mailFrom('Ana <ana@example.org>', 'Large', `${'a'.repeat(998)}\r\n`.repeat(39_000));
     await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO], large()), room.arrives('m2', [HELLO], large())]);
     const steps: string[] = [];
@@ -384,6 +386,7 @@ describe('the ledger of what arrived', () => {
     };
     await takeMail(h.ctx);
     h.ctx.storage.putBound = put;
+    await runPurgeBatch(h.ctx);
     expect(await objects()).toEqual([]);
     expect(await entries()).toEqual([]);
   });
@@ -420,6 +423,202 @@ describe('the ledger of what arrived', () => {
     expect(await entries()).toEqual([`${HELLO}: Mine`]);
     expect(await objects()).toHaveLength(1);
     expect((await rows()).filter(({ providerMessageId }) => providerMessageId !== 'm2').map(({ outcome, notice, storageKey }) => [outcome, notice, storageKey])).toEqual([1, 2, 3, 4].map(() => ['erased', null, null]));
+  });
+
+  // --- What an old read, a hanging server or a failure in between may do ----------------------------
+
+  const later = () => h.ctx.db.execute(sql`update storage_purge_queue set next_attempt_at = now()`);
+  const purge = async () => {
+    await later();
+    await runPurgeBatch(h.ctx);
+  };
+  /** Its row alone, as its own deletion does. */
+  const dropConnection = async () => {
+    await h.ctx.db.execute(sql`delete from email_receiving_domains`);
+    await h.ctx.db.execute(sql`delete from email_stream_assignments where connection_id = ${connectionId}`);
+    const answer = await asAdmin(h, 'DELETE', `/v1/email-databases/${id}/connections/${connectionId}`);
+    expect(answer.statusCode, answer.body).toBeLessThan(300);
+  };
+
+  it('a worker that comes back late finds the message gone, and gives up nothing that another has stored', async () => {
+    support.consumer.take = () => Promise.reject(new Error('not now'));
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO])]);
+    let first = true;
+    room.before = async (call) => {
+      if (call !== 'fetch m1' || !first) return;
+      first = false;
+      await now();
+      await takeMail(h.ctx);
+      expect([await states(), room.copies.size]).toEqual([['hello fetched'], 0]);
+    };
+    await takeMail(h.ctx);
+    await runPurgeBatch(h.ctx);
+    expect(support.lost).toEqual([]);
+    expect([await states(), await objects()]).toEqual([['hello fetched'], [(await rows())[0]!.storageKey]]);
+    expect(await incidents()).toEqual([]);
+  });
+
+  it('another worker that gets it while it is being given up wins, and what is given up is so with its entry', async () => {
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO]), room.arrives('m2', [SALES])]);
+    room.before = (call) => { if (call === 'fetch m2') throw new Error('Not now.'); };
+    await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20`);
+    await old(25);
+    const lose = support.consumer.lost;
+    const seen: string[] = [];
+    support.consumer.lost = async (ctx, mail, reason) => {
+      if (mail.recipient === HELLO) {
+        await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 0, next_attempt_at = now() where recipient = ${HELLO}`);
+        await takeMail(h.ctx);
+      }
+      await lose(ctx, mail, reason);
+      seen.push(...(await rows()).filter(({ recipient }) => recipient === mail.recipient).map(({ state }) => state));
+    };
+    await takeMail(h.ctx);
+    expect(await entries()).toEqual([`${HELLO}: Hello`, `${SALES}: lost, not_fetched`]);
+    // A stop after the entry changes nothing: both were one transaction.
+    expect(seen.sort()).toEqual(['done', 'failed']);
+    expect(await states()).toEqual(['hello done', 'sales failed']);
+  });
+
+  it('a provider that hangs holds the others for one limit, however many of its messages wait', async () => {
+    const other = await connectFake(h.ctx, id, { domain: 'two.example.com', streams: [], capabilities: CAPABILITIES });
+    await receivingDomain(h.ctx, id, other.connectionId, 'two.example.com');
+    mailTimings.limitMs = 200;
+    room.before = (call, signal) => (call.startsWith('fetch slow') ? hangs(signal) : undefined);
+    await storeNotices(h.ctx, connection, Array.from({ length: 20 }, (_, n) => room.arrives(`slow-${n}`, [HELLO])));
+    await storeNotices(h.ctx, { id: other.connectionId, emailDatabaseId: id }, [room.arrives('m1', ['hello@two.example.com'])]);
+    await takeMail(h.ctx);
+    expect(room.calls.filter((call) => call.startsWith('fetch slow'))).toHaveLength(1);
+    expect(await entries()).toEqual(['hello@two.example.com: Hello']);
+    const slow = (await rows()).filter(({ providerMessageId }) => providerMessageId.startsWith('slow'));
+    expect(slow.map(({ attempts, nextAttemptAt, problem }) => [attempts, nextAttemptAt.getTime() > Date.now(), problem !== null])).toEqual(slow.map(() => [1, true, true]));
+  });
+
+  it.each(['never answers', 'stops in the middle'])('storage that %s holds the mail for one limit, and no shutdown', async (how) => {
+    const answer: RequestListener = (request, response) => {
+      if (how === 'never answers' || request.method !== 'GET') return;
+      response.writeHead(200, { 'content-length': '1000' });
+      response.write('From: ');
+    };
+    const server = createServer(answer);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const storage = new Storage({ ...h.ctx.env, INLET_S3_ENDPOINT: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+    const hung: AppContext = { ...h.ctx, storage };
+    try {
+      const take = support.consumer.take;
+      support.consumer.take = () => Promise.reject(new Error('not now'));
+      await storeNotices(h.ctx, connection, [room.arrives('m1', [SALES])]);
+      await takeMail(h.ctx);
+      support.consumer.take = take;
+      await storeNotices(h.ctx, connection, [room.arrives('m2', [HELLO])]);
+      for (const stop of [false, true]) {
+        mailTimings.limitMs = stop ? 60_000 : 200;
+        await now();
+        const stopped = new AbortController();
+        const began = Date.now();
+        if (stop) setTimeout(() => stopped.abort(), 200);
+        await takeMail(hung, () => stopped.signal.aborted, stopped.signal);
+        expect(Date.now() - began).toBeLessThan(3_000);
+        expect(await states()).toEqual(['hello stored', 'sales fetched']);
+      }
+      await now();
+      await takeMail(h.ctx);
+      expect(await entries()).toEqual([`${HELLO}: Hello`, `${SALES}: Hello`]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      storage.destroy();
+    }
+  }, 8_000);
+
+  it('a provider that cannot be read and mail that was given up are two incidents, each with its own end', async () => {
+    await storeNotices(h.ctx, connection, [noticeOf('m1', [HELLO])]);
+    await takeMail(h.ctx);
+    room.before = () => { throw new Error('Not now.'); };
+    const pulls = new MailPulls(h.ctx) as MailPulls & { failingSince: Map<string, number>; quietUntil: Map<string, number> };
+    pulls.failingSince.set(connectionId, Date.now() - 11 * 60_000);
+    await pulls.drain();
+    const open = async () => (await incidents()).filter(({ closedAt }) => closedAt === null).map(({ figures }) => figures.code).sort();
+    expect(await open()).toEqual(['mail_lost', 'mail_unreadable']);
+    expect((await asAdmin(h, 'GET', `/v1/email-databases/${id}/overview`)).json().attention.filter(({ about }: { about: string }) => about === 'receiving')).toMatchObject([1, 2].map(() => ({ subjectId: connectionId, name: 'Fake account' })));
+    room.before = () => undefined;
+    await read();
+    expect(await open()).toEqual(['mail_lost']);
+    // A day later the next one that is had ends the other.
+    await h.ctx.db.execute(sql`update email_incidents set opened_at = now() - interval '25 hours'`);
+    await storeNotices(h.ctx, connection, [room.arrives('m2', [HELLO])]);
+    await takeMail(h.ctx);
+    expect(await open()).toEqual([]);
+  });
+
+  it.each(['erased', 'deleted with its email database'])('leaves no original of a mail that is %s while it is uploaded, when the process stops or the storage refuses', async (how) => {
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO])]);
+    const { projectId } = (await h.ctx.db.execute<{ projectId: string }>(sql`select project_id as "projectId" from email_databases`)).rows[0]!;
+    const { putBound, delete: remove } = h.ctx.storage;
+    h.ctx.storage.delete = () => Promise.reject(new Error('The storage refuses.'));
+    h.ctx.storage.putBound = async (...given) => {
+      const answer = how === 'erased'
+        ? await asAdmin(h, 'POST', `/v1/projects/${projectId}/erasures`, { kind: 'address', id: 'ana@example.org', confirm: 'ana@example.org', databases: [id] })
+        : await asAdmin(h, 'DELETE', `/v1/email-databases/${id}`, { confirm: 'Harbour' });
+      expect(answer.statusCode, answer.body).toBeLessThan(300);
+      await runPurgeBatch(h.ctx);
+      await putBound.apply(h.ctx.storage, given);
+      // Nothing after the upload runs.
+      throw new Error('stopped');
+    };
+    try {
+      await takeMail(h.ctx);
+    } finally {
+      Object.assign(h.ctx.storage, { putBound, delete: remove });
+    }
+    expect(await objects()).toHaveLength(1);
+    await purge();
+    expect(await objects()).toEqual([]);
+  });
+
+  it('gives up after a day what nobody could say whose it is, and tells the consumer', async () => {
+    support.consumer.claims = () => Promise.reject(new Error('not now'));
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO])]);
+    await takeMail(h.ctx);
+    expect(await states()).toEqual(['hello stored']);
+    await h.ctx.db.execute(sql`update email_inbound_mail set attempts = 20`);
+    await old(25);
+    await takeMail(h.ctx);
+    expect(await states()).toEqual(['hello failed']);
+    expect(await entries()).toEqual([`${HELLO}: lost, not_fetched`]);
+    expect(await incidents()).toHaveLength(1);
+    expect(room.copies.size).toBe(1);
+  });
+
+  it('opens no incident for a connection that is deleted while its mail is fetched', async () => {
+    await storeNotices(h.ctx, connection, [noticeOf('m1', [HELLO])]);
+    room.before = (call) => (call === 'fetch m1' ? dropConnection() : undefined);
+    await takeMail(h.ctx);
+    expect(await entries()).toEqual([`${HELLO}: lost, gone`]);
+    expect(await incidents()).toEqual([]);
+  });
+
+  it('counts a post for a domain that the settings still name and that is no longer registered', async () => {
+    const provider = installFakeProvider().use(CAPABILITIES);
+    const connect = provider.adapter.connect;
+    provider.adapter.connect = (account) => ({ ...connect(account), readEvents: () => [{ eventId: 'e1', payload: {}, notice: noticeOf('m1', ['hello@gone.example.com']) }] });
+    await h.ctx.db.execute(sql`update email_connections set settings = '{"again": 2}' where id = ${connectionId}`);
+    for (const _ of [1, 2]) await receiveEvents(h.ctx, connectionId, { headers: {}, body: Buffer.alloc(0), query: {}, now: new Date() });
+    expect((await h.ctx.db.select().from(emailConnections).where(eq(emailConnections.id, connectionId)))[0]!.eventsUnmatched).toBe(1);
+    expect(await rows()).toEqual([]);
+  });
+
+  it('a try that kills the process waits as long as one that fails', async () => {
+    await storeNotices(h.ctx, connection, [room.arrives('m1', [HELLO])]);
+    const waits: number[] = [];
+    room.before = async (call) => { if (call.startsWith('fetch')) waits.push(Math.round(((await rows())[0]!.nextAttemptAt.getTime() - Date.now()) / 60_000)); };
+    support.consumer.take = () => Promise.reject(new Error('not now'));
+    for (const attempts of [0, 9, 20]) {
+      await h.ctx.db.execute(sql`update email_inbound_mail set state = 'stored', attempts = ${attempts}, next_attempt_at = now()`);
+      room.copies.set('m1', mailFrom('Ana <ana@example.org>'));
+      await takeMail(h.ctx);
+    }
+    expect(waits).toEqual([5, 17, 60]);
   });
 
   // --- Killed for real --------------------------------------------------------------------------------

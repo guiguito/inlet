@@ -151,10 +151,12 @@ export const receivingDomainProblem = (tx: Db, domain: ReceivingNamed, about: 'r
   opened(tx, receivingCondition(domain, about), { domain: domain.name, about, code: reason.code, message: reason.message });
 export const receivingDomainRecovered = (tx: Db, domain: ReceivingNamed, about: 'record' | 'provider'): Promise<boolean> => closed(tx, receivingCondition(domain, about));
 
-/** `email_connection_problem` too (SU-053, SU-054): the mail a connection received cannot be read, or some of it was given up. */
-export const receivingProblem = (tx: Db, connection: { id: string; emailDatabaseId: string; name: string }, reason: { code: string; message: string }): Promise<boolean> =>
-  opened(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: connection.id }, { connection: connection.name, code: reason.code, message: reason.message });
-export const receivingRecovered = (tx: Db, connection: { id: string; emailDatabaseId: string }): Promise<boolean> => closed(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: connection.id });
+/** `email_connection_problem` too (SU-053, SU-054). `reading`: the provider does not tell of the mail a connection received. `lost`: some of it was given up. Neither hides the other. */
+type ReceivingTrouble = 'reading' | 'lost';
+export const receivingSubject = (connectionId: string, about: ReceivingTrouble): string => `${connectionId} ${about}`;
+export const receivingProblem = (tx: Db, connection: { id: string; emailDatabaseId: string; name: string }, about: ReceivingTrouble, reason: { code: string; message: string }): Promise<boolean> =>
+  opened(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: receivingSubject(connection.id, about) }, { connection: connection.name, about, code: reason.code, message: reason.message });
+export const receivingRecovered = (tx: Db, connection: { id: string; emailDatabaseId: string }, about: ReceivingTrouble): Promise<boolean> => closed(tx, { databaseId: connection.emailDatabaseId, kind: 'receiving', subject: receivingSubject(connection.id, about) });
 
 /** A domain somebody deletes, or a trouble that a graver one replaces: closed, and not announced. */
 export async function forgetDomainTrouble(tx: Db, domain: DomainNamed, about: readonly DomainTrouble[] = ['sending', 'verification', 'authentication', 'authentication_pause']): Promise<void> {

@@ -3,8 +3,8 @@ import type { AppContext } from '../../context.js';
 import { emailConnections, emailDatabases, type EmailConnectionRow } from '../../db/schema.js';
 import { isHeld, releasedSql } from './hold.js';
 import { callSignal, capabilitiesOf, clientOf, errorName, openClients } from './provider-clients.js';
-import { endReceivingProblem, storeNotices } from './inbound/mail.js';
-import { receivingProblem } from './notices.js';
+import { storeNotices } from './inbound/mail.js';
+import { receivingProblem, receivingRecovered } from './notices.js';
 import { storeEvents } from './provider-events.js';
 import { adapters } from './providers/registry.js';
 
@@ -188,7 +188,7 @@ export class MailPulls {
     await this.ctx.db.execute(sql`update email_connections set mail_read_at = ${began.toISOString()}::timestamptz where id = ${connection.id} and (mail_read_at is null or mail_read_at < ${before.toISOString()}::timestamptz)`);
     this.failingSince.delete(connection.id);
     if (this.answering.has(connection.id)) return;
-    await this.ctx.db.transaction((tx) => endReceivingProblem(tx, connection, 'mail_unreadable'));
+    await this.ctx.db.transaction((tx) => receivingRecovered(tx, connection, 'reading'));
     this.answering.add(connection.id);
   }
 
@@ -204,7 +204,7 @@ export class MailPulls {
     await this.ctx.db.transaction(async (tx) => {
       // One deleted meanwhile has no incident any more.
       const [there] = await tx.select({ id: emailConnections.id }).from(emailConnections).where(eq(emailConnections.id, connection.id)).for('key share');
-      if (there) await receivingProblem(tx, connection, { code: 'mail_unreadable', message: `The provider has not told Inlet of received mail for ten minutes (${errorName(error)}). Check the connection. What arrives meanwhile waits there.` });
+      if (there) await receivingProblem(tx, connection, 'reading', { code: 'mail_unreadable', message: `The provider has not told Inlet of received mail for ten minutes (${errorName(error)}). Check the connection. What arrives meanwhile waits there.` });
     });
   }
 

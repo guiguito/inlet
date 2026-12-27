@@ -16,6 +16,9 @@ export const noticeOf = (providerMessageId: string, recipients: string[], more: 
   providerMessageId, recipients, returnPath: 'ana@example.org', from: 'Ana <ana@example.org>', subject: 'Hello', receivedAt: new Date(), locator: { id: providerMessageId }, ...more,
 });
 
+/** As a provider that accepts the call and says nothing. */
+export const hangs = (signal?: AbortSignal) => new Promise<void>((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason as Error)));
+
 export class Mailroom {
   /** What the provider still has. */
   copies = new Map<string, Buffer>();
@@ -23,7 +26,7 @@ export class Mailroom {
   /** In order: `pull`, `done`, `fetch <id>`, `forget <id>`, `missed`. */
   calls: string[] = [];
   /** Throws for an operation to fail. */
-  before: (call: string) => Promise<void> | void = () => undefined;
+  before: (call: string, signal?: AbortSignal) => Promise<void> | void = () => undefined;
   /** For a provider that posts. */
   posts: { since: Date }[] | null = null;
   untold: ReceivedNotice[] = [];
@@ -35,9 +38,9 @@ export class Mailroom {
     return notice;
   }
 
-  private async call(name: string): Promise<void> {
+  private async call(name: string, signal?: AbortSignal): Promise<void> {
     this.calls.push(name);
-    await this.before(name);
+    await this.before(name, signal);
   }
 
   operations = (): ReceivingOperations => ({
@@ -62,8 +65,8 @@ export class Mailroom {
             };
           },
         }),
-    fetch: async ({ locator }) => {
-      await this.call(`fetch ${locator.id}`);
+    fetch: async ({ locator }, signal) => {
+      await this.call(`fetch ${locator.id}`, signal);
       const original = this.copies.get(locator.id!);
       if (!original) throw new ReceivingFailure('gone', 'It is gone.');
       return { original, verdicts: PASSED };
@@ -83,20 +86,20 @@ export class Mailroom {
 export const testConsumer = (claims: (recipient: string) => boolean = (recipient) => recipient.startsWith('hello@') || recipient.startsWith('sales@')) => {
   const took: InboundMail[] = [];
   const lost: { mail: LostMail; reason: LostReason }[] = [];
-  const write = (ctx: AppContext, id: string, words: string) => ctx.db.transaction(async (tx) => {
-    if (await stillWaits(tx, id)) await tx.execute(sql`insert into test_entries (inbound_id, words) values (${id}, ${words}) on conflict do nothing`);
+  const write = (ctx: AppContext, mail: InboundMail | LostMail, words: string) => ctx.db.transaction(async (tx) => {
+    if (await stillWaits(tx, mail)) await tx.execute(sql`insert into test_entries (inbound_id, words) values (${mail.id}, ${words}) on conflict do nothing`);
   });
   const consumer: MailConsumer = {
     name: 'test',
     claims: async (_, recipient) => claims(recipient),
     take: async (ctx, mail) => {
       took.push(mail);
-      await write(ctx, mail.id, `${mail.recipient}: ${mail.read?.subject ?? 'not read'}`);
+      await write(ctx, mail, `${mail.recipient}: ${mail.read?.subject ?? 'not read'}`);
       return { outcome: 'entry', databaseId: 'sdb_test' };
     },
     lost: async (ctx, mail, reason) => {
       lost.push({ mail, reason });
-      await write(ctx, mail.id, `${mail.recipient}: lost, ${reason.code}`);
+      await write(ctx, mail, `${mail.recipient}: lost, ${reason.code}`);
     },
   };
   return { consumer, took, lost };

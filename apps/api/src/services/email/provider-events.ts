@@ -9,7 +9,7 @@ import { ApiError, apiError } from '../../lib/errors.js';
 import { refusedForAuthentication } from './connection-state.js';
 import { contactTransaction, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
-import { storeNotices } from './inbound/mail.js';
+import { forRegistered, storeNotices } from './inbound/mail.js';
 import { eventsBack } from './notices.js';
 import { capabilitiesOf, clientOf, errorName } from './provider-clients.js';
 import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent } from './providers/contract.js';
@@ -73,6 +73,7 @@ export async function receiveEvents(ctx: AppContext, connectionId: string, reque
     ctx.log.warn({ error: errorName(error), connectionId }, 'an event could not be read, it is refused');
   }
   if (events) {
+    events = await forRegistered(ctx.db, connectionId, events);
     const notices = events.flatMap(({ notice }) => notice ?? []);
     // SU-054: committed before the provider is answered.
     const told = await storeNotices(ctx, connection, notices);
