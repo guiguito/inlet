@@ -6,11 +6,11 @@
 
 **Architecture:** The email capability learns to receive: an adapter hands over the original message and the provider's verdicts, a ledger keeps it until it is dealt with, and a consumer takes it. Support is the first consumer. In the other direction a reply becomes a message of the existing email queue that holds no text: what it says is read from the timeline when it leaves. The email side never locks a conversation: it marks a row of support's, and two passes carry the news.
 
-**Tech Stack:** as stages A and B, with two new packages, `postal-mime` and `@aws-sdk/client-ses` (see Decisions; the owner's agreement is asked).
+**Tech Stack:** as stages A and B, with two new packages, `postal-mime` and `@aws-sdk/client-ses` (the owner agreed, December 27, 2026).
 
 **Spec:** `docs/prd/customer-support.md`: SU-050 to SU-071, SU-074, SU-081, SU-083, and the email halves of SU-003, 004, 017, 018, 032, 073, 082, 130, 140 to 142, 151, 153, 154; sections 7 to 12. `docs/prd/email-delivery.md`: EM-210, 212, 245, 247, 289, 297. `docs/prd/email.md`: EM-095. Research: `.superpowers/sdd/support-release-13-c/code-map.md` (not in git).
 
-**Status: written December 26, 2026, and corrected on December 27 against main at 7513155, which has Release 11 (see "What Release 11 changed"). Nothing is built, and nothing begins before the owner has reviewed this plan.**
+**Status: written December 26, 2026, and corrected on December 27 against main at 7513155, which has Release 11 (see "What Release 11 changed"). Reviewed by the owner on December 27, 2026; being built.**
 
 ## Global Constraints
 
@@ -44,7 +44,7 @@ Those of `support-release-13.md`, except "No new dependency", with these:
 
 Recorded in `docs/DECISIONS.md` section 38 by the task that carries them out.
 
-**For the owner to confirm**
+**Confirmed by the owner on December 27, 2026**
 
 - **Two packages.** `postal-mime` (MIT-0, no dependency of its own) reads messages: writing a MIME parser ourselves for hostile input would be worse. `@aws-sdk/client-ses` is the same AWS family as the four already used: receipt rules exist only in the first version of the SES API.
 - **The application shows what its person wrote, and nothing else that arrived by email.** An entry is theirs when it came from their own address and is verified. A colleague's answer, a stranger's, an unverified or a folded one is for the team. Otherwise anyone who was forwarded a reply could put text in somebody's application. Cost: a person whose domain signs nothing sees in the application the team's replies and not their own emails.
@@ -119,7 +119,7 @@ One migration, `0004_support_email.sql`, unless main has another by the time Tas
 ### Task 0: Meeting Release 11
 
 - [x] **Step 1:** Put this branch on main. Read what Release 11 made of `queueMessage`, `renderOutgoing`, `ClaimFilter`, `recordMessageEvents`, `hold.ts`, `erasure.ts` and `migrations.test.ts`, and correct the interfaces of Tasks 9 to 13 in this file where they differ.
-- [ ] **Step 2:** The suites are not run again here: CI passed on 7513155, and this branch adds only this plan. Review it with the owner. **Nothing below begins before their word.**
+- [x] **Step 2:** The suites are not run again here: CI passed on 7513155, and this branch adds only this plan. Reviewed with the owner on December 27, 2026.
 
 ## Part 1: Receiving, in the email capability
 
@@ -387,7 +387,7 @@ it('a doubtful batch is sent again with the same bytes');
 - [ ] **Step 1:** Tools `list_support_addresses`, `test_support_address`, `list_support_rules`, `open_conversation_from_submission`, `get_support_hold`; `start_conversation` to an address; `block_support_sender` for an address or a domain. All that arrives by email, names, subjects and file names included, is behind the mark of data, with whether it is verified before it (SU-153).
 - [ ] **Step 2:** Acceptance, by the criterion's words, for the eight lines of section 12 under Email, the two of submissions under Loop, the blocked address, the hold, and the reply address after deletion. The first, threads in Gmail, Outlook and Apple Mail, is checked by a person at Step 4.
 - [ ] **Step 3:** Load: 1,000 messages an hour received while the inbox works. Expected: from the provider's event to the inbox within 10 seconds at the 95th percentile, and the budgets of stages A and B as they were. One message of 40 MB on the bundled 4 GB.
-- [ ] **Step 4:** The live check, once the owner gives a domain and allows it: one message in and one reply out with SES and with Resend, and the five open points above answered in DECISIONS.
+- [ ] **Step 4:** The live check. SES: a subdomain of the owner's, with leave to write its DNS records; the key needs rights on S3 and receipt rules first. Resend: no domain is ready yet. In it: one message in and one reply out with SES and with Resend, and the five open points above answered in DECISIONS.
 - [ ] **Step 5:** The previous image on the migrated database and this one again; mail that arrives between them is not lost. Documentation: setting up each provider, forwarding from Gmail and Microsoft 365. The controller runs the full suites on a clone, two reviews of the whole branch, and applies the PRD's amendments: EM-289 (its own queue), SU-065 (what the application shows), SU-075 (Release 12), section 9.4 (the ceiling), SU-060 (types known).
 
 ## Coverage
