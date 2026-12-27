@@ -178,9 +178,9 @@ test.describe('the PRD’s user journeys through the API and MCP', () => {
 
       // 5.2.2: Preview as one installation ID, and see which value it receives and why.
       const ids = installations(400);
-      const previews = await Promise.all(ids.slice(0, 40).map(async (installationId) => ({ installationId, preview: await (await request.post(`${fx.base}/preview`, { data: { context: { installationId } } })).json() })));
+      const previews = await Promise.all(ids.slice(0, 150).map(async (installationId) => ({ installationId, preview: await (await request.post(`${fx.base}/preview`, { data: { context: { installationId } } })).json() })));
       const inside = previews.find(({ preview }) => preview.values.new_checkout === true)!;
-      expect(inside, 'one of 40 installations falls in the first tenth').toBeDefined();
+      expect(inside, 'one of 150 installations falls in the first tenth').toBeDefined();
       expect(inside.preview.parameters).toEqual([{ key: 'new_checkout', value: true, source: { kind: 'condition', condition: 'cnd_rollout', name: 'Early rollout' } }]);
       const outside = previews.find(({ preview }) => preview.values.new_checkout === false)!;
       expect(outside.preview.conditions).toEqual([expect.objectContaining({ id: 'cnd_rollout', result: false, firstFalseRule: 0 })]);

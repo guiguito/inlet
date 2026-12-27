@@ -104,10 +104,11 @@ test('a funnel trend group nobody entered is a gap in the chart and "—" in its
   const { databaseId, key } = await createDatabase(request, 'Funnel gaps', 'UTC');
   // Two installations enter today, one converts; the six days before have no entry at all.
   const [a, b] = [randomUUID(), randomUUID()];
+  // Seconds, and not minutes: a run just after midnight would find them yesterday.
   const now = Date.now();
-  const event = (name: string, installationId: string, minutesAgo: number) => ({
+  const event = (name: string, installationId: string, secondsAgo: number) => ({
     eventId: randomUUID(),
-    timestamp: new Date(now - minutesAgo * 60_000).toISOString(),
+    timestamp: new Date(now - secondsAgo * 1_000).toISOString(),
     name,
     installationId,
     platform: 'web',
