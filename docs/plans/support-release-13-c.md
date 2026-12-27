@@ -162,8 +162,8 @@ it('folds the signature after "-- " and after "Sent from my iPhone"');
 - `ReceivingSetUp` has the form of `EventSetUp`.
 - `Capabilities.receives: false | { spam: boolean; virus: boolean; dkimComparesFrom: boolean; largest: number }`; for SES `{ true, true, true, 40 MB }`, only in the 22 regions. `verified(verdicts, capabilities, read): boolean` beside it.
 
-- [ ] **Step 1:** Extend `adapterContract` with receiving, run by the test adapter and SES: a notice for each recipient; fetch gives the same bytes; forget twice is no error; a missing object is `gone`, a refused one `denied`, anything else to be tried again.
-- [ ] **Step 2:** SES tests:
+- [x] **Step 1:** Extend `adapterContract` with receiving, run by the test adapter and SES: a notice for each recipient; fetch gives the same bytes; forget twice is no error; a missing object is `gone`, a refused one `denied`, anything else to be tried again.
+- [x] **Step 2:** SES tests:
 
 ```ts
 it('reads notices from the queue for mail and never from the one for events');
@@ -176,8 +176,8 @@ it('says that the region cannot receive');
 it('names each missing permission, and marks sending no worse for it');
 ```
 
-- [ ] **Step 3:** Implement: bucket `inlet-{connectionId}-{accountId}`, public access blocked, S3's own encryption, objects expiring after 30 days in case Inlet never returns. The object is deleted by `forget`. The settings of the connection gain `mailQueueUrl` and `mailBucket`. The help of the connection page names the new permissions.
-- [ ] **Step 4:** Run with `email-ses*`. Expected: PASS, the existing event tests unchanged. Commit.
+- [x] **Step 3:** Implement: bucket `inlet-{connectionId}-{accountId}`, public access blocked, S3's own encryption, objects expiring after 30 days in case Inlet never returns. The object is deleted by `forget`. The settings of the connection gain `mailQueueUrl` and `mailBucket`. The help of the connection page names the new permissions.
+- [x] **Step 4:** Run with `email-ses*`. Expected: PASS, the existing event tests unchanged. Commit.
 
 ### Task 3: `receive` in Resend
 
