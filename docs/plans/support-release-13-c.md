@@ -211,9 +211,9 @@ it('says that a key which may only send cannot receive');
 - `support_addresses`, `support_emails`, `support_deliveries`, `support_submission_links`, `support_submission_rules`; `support_emails` by message ID, without a foreign key since the log forgets its messages first, with `moved_at` and a partial index on it; on participants `reply_hash` (unique, and let through by name in `migrations.test.ts`), `added_by`, `added_at`, `removed_at`, `merged_from`; on entries `verdict`, `automatic`, `folded_reason`, `cc`, `html_key`, `inbound_id`, `email_message_id`, `left_out`, `signature`.
 - Enum values: channel `email`; source `email`, `submission`; certainty `verified`; message kind `support`. None is used in the migration. It is generated again if a later task needs a change, until this branch is merged.
 
-- [ ] **Step 1:** Failing tests: five an email database; one owner in the deployment, refused without saying whose; only on a connection that can receive; warns of the mail records it would replace and proposes `help.` before the name; found, lost, incident opened and closed; every minute, then daily; not deleted while an address or a linked support database uses it, naming them; a Viewer reads, an Admin or a key does the rest as EM's matrix says.
-- [ ] **Step 2:** Implement. The incident kinds `receiving_domain` and `receiving` join `IncidentKind`. Deleting a connection that receives is refused as one that sends.
-- [ ] **Step 3:** Run with `upgrade-to-*`, `migrations`, `email-domains`. Commit.
+- [x] **Step 1:** Failing tests: five an email database; one owner in the deployment, refused without saying whose; only on a connection that can receive; warns of the mail records it would replace and proposes `help.` before the name; found, lost, incident opened and closed; every minute, then daily; not deleted while an address or a linked support database uses it, naming them; a Viewer reads, an Admin or a key does the rest as EM's matrix says.
+- [x] **Step 2:** Implement. The incident kinds `receiving_domain` and `receiving` join `IncidentKind`. Deleting a connection that receives is refused as one that sends.
+- [x] **Step 3:** Run with `upgrade-to-*`, `migrations`, `email-domains`. Commit.
 
 ### Task 5: The ledger of what arrived
 
