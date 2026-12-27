@@ -286,6 +286,22 @@ describe('the email channel', () => {
       await ok(mail('DELETE', '/domains/edm_here'));
     });
 
+    it('names, of those that use a receiving domain, only what the reader may open, and counts the others', async () => {
+      await ok(add(), 201);
+      const second = await anotherSupport();
+      await ok(asAdmin(h, 'PUT', `${second}/channel`, link));
+      await ok(asAdmin(h, 'POST', `${second}/addresses`, { address: `second@${DOMAIN}`, name: 'x' }), 201);
+      const remove = () => mail('DELETE', `/receiving-domains/${link.receivingDomainId}`);
+      expect(await refused(remove(), 409, 'sending_state_conflict')).toBe(`${DOMAIN} is used by the support addresses ${HELLO}, second@${DOMAIN} and by the support databases Second desk, Support, whose reply addresses are on it. Have them use another domain, or unlink them, first.`);
+      const eve = await addMember(h, s, 'eve', 'viewer');
+      await joinsEmail(eve, 'admin');
+      const cookie = String((await h.app.inject({ method: 'POST', url: '/v1/auth/sign-in', payload: { email: 'eve@inlet.test', password: 'a-long-enough-password' } })).headers['set-cookie']).split(';')[0]!;
+      const byEve = () => refused(h.app.inject({ method: 'DELETE', url: `/v1/email-databases/${emailId}/receiving-domains/${link.receivingDomainId}`, headers: { cookie } }), 409, 'sending_state_conflict');
+      expect(await byEve()).toBe(`${DOMAIN} is used by the support address ${HELLO} and by the support database Support, whose reply addresses are on it and by 1 support database that you cannot open. Have them use another domain, or unlink them, first.`);
+      await h.ctx.db.execute(sql`delete from support_database_memberships where user_id = ${eve.id}`);
+      expect(await byEve()).toBe(`${DOMAIN} is used by 2 support databases that you cannot open. Have them use another domain, or unlink them, first.`);
+    });
+
     it('keeps its receiving domain (EM-247), and is counted when the email database is to be deleted (EM-004)', async () => {
       await ok(add(), 201);
       await refused(mail('DELETE', `/receiving-domains/${link.receivingDomainId}`), 409, 'sending_state_conflict');

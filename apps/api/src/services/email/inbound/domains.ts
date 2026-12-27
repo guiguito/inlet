@@ -5,7 +5,7 @@ import type { Db } from '../../../db/index.js';
 import { emailConnections, emailReceivingDomains, supportAddresses, supportDatabases, type EmailConnectionRow, type EmailDatabaseRow, type EmailReceivingDomainRow } from '../../../db/schema.js';
 import { apiError } from '../../../lib/errors.js';
 import { SecretUnreadableError } from '../../../lib/secrets.js';
-import type { Principal } from '../../access.js';
+import { supportDatabaseRoleOf, type Principal } from '../../access.js';
 import { recordEmailActivity } from '../activity.js';
 import { checkConnection, findConnection, refusedByProvider, storeSetUp } from '../connections.js';
 import { lockEmailDatabase } from '../databases.js';
@@ -214,16 +214,21 @@ export async function setUpReceiving(ctx: AppContext, database: EmailDatabaseRow
 
 // --- Deleting ----------------------------------------------------------------------------------------
 
-/** EM-247: refused while something uses it. It is deleted whatever the provider then says, and the answer names what a person has to delete there. */
+/** EM-247: refused while something uses it, which is named to who may open it, and counted otherwise. It is deleted whatever the provider then says, and the answer names what a person has to delete there. */
 export async function deleteReceivingDomain(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, domainId: string) {
   const row = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     const found = await findReceivingDomain(tx, database.id, domainId, true);
-    const addresses = await tx.select({ address: supportAddresses.address }).from(supportAddresses).where(eq(supportAddresses.receivingDomainId, domainId)).orderBy(asc(supportAddresses.address));
-    const databases = await tx.select({ name: supportDatabases.name }).from(supportDatabases).where(eq(supportDatabases.receivingDomainId, domainId)).orderBy(asc(supportDatabases.name));
+    const linked = await tx.select().from(supportDatabases).where(sql`${supportDatabases.receivingDomainId} = ${domainId} or ${supportDatabases.id} in (select support_database_id from support_addresses where receiving_domain_id = ${domainId})`).orderBy(asc(supportDatabases.name));
+    const mayOpen: typeof linked = [];
+    for (const one of linked) if ((await supportDatabaseRoleOf(tx, principal, one)) !== null) mayOpen.push(one);
+    const addresses = await tx.select({ address: supportAddresses.address }).from(supportAddresses).where(and(eq(supportAddresses.receivingDomainId, domainId), inArray(supportAddresses.supportDatabaseId, mayOpen.map(({ id }) => id)))).orderBy(asc(supportAddresses.address));
+    const databases = mayOpen.filter(({ receivingDomainId }) => receivingDomainId === domainId);
+    const others = linked.length - mayOpen.length;
     const users = [
       ...(addresses.length > 0 ? [`the support ${addresses.length === 1 ? 'address' : 'addresses'} ${addresses.map(({ address }) => address).join(', ')}`] : []),
       ...(databases.length > 0 ? [`the support ${databases.length === 1 ? 'database' : 'databases'} ${databases.map(({ name }) => name).join(', ')}, whose reply addresses are on it`] : []),
+      ...(others > 0 ? [`${others} support ${others === 1 ? 'database' : 'databases'} that you cannot open`] : []),
     ];
     if (users.length > 0) throw apiError('sending_state_conflict', `${found.name} is used by ${users.join(' and by ')}. Have them use another domain, or unlink them, first.`);
     await tx.delete(emailReceivingDomains).where(eq(emailReceivingDomains.id, domainId));
