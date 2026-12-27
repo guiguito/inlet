@@ -86,6 +86,8 @@ describe('foldAt', () => {
     // What somebody forwards is what they write about.
     nothing(`Please look at this.\n\n---------- Forwarded message ---------\nFrom: Bob <bob@example.net>\nDate: Sat, Dec 12, 2026\nSubject: The window\nTo: Ana <ana@example.org>\n\nIt is broken.\n`);
     nothing(`Please look at this.\n\nBegin forwarded message:\n\n> From: Bob <bob@example.net>\n> It is broken.\n`);
+    // Outlook announces it by the subject alone.
+    for (const start of ['FW:', 'TR :', 'WG:', 'RV:', 'Fwd:']) nothing(`Please look at this.\n\n${CLIENTS.Outlook![0]!.replace('Subject: Re:', `Subject: ${start}`)}`);
     // Words that only look like a signature, a separator or a header.
     nothing('The mail was sent from my iPhone and it broke.\nWhat now?\n');
     nothing('Sent from my iPhone\nPS: call me.\n');

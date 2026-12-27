@@ -16,6 +16,8 @@ const ATTRIBUTION = /^(?:On .* wrote|Le .* a écrit|Am .* schrieb .*|El .* escri
 const FROM = /^\*?(?:From|De|Von) ?:/;
 const SENT = /^\*?(?:Sent|Date|Envoyé|Gesendet|Datum|Enviado(?: el)?|Fecha) ?:/;
 const SUBJECT = /^\*?(?:Subject|Objet|Betreff|Asunto) ?:/;
+/** What Outlook puts before the subject of what is forwarded. It writes nothing above it. */
+const FORWARDED_SUBJECT = /^\*?(?:Subject|Objet|Betreff|Asunto) ?:\*? ?(?:FW|Fwd|TR|WG|RV) ?:/i;
 const RULE = /^(?:[-_]{5,}|-{2,} ?(?:Original Message|Message d['’]origine|Message original|Ursprüngliche Nachricht|Mensaje original) ?-{2,})$/i;
 /** What is forwarded is what the person writes about, so it is not folded. */
 const FORWARDED = /^(?:-{2,} ?)?(?:(?:Begin )?forwarded message|(?:Début du )?message (?:transféré|réexpédié)|(?:Anfang der )?weitergeleiteten? Nachricht|(?:Inicio del )?mensaje reenviado)/i;
@@ -47,7 +49,7 @@ export function foldAt(text: string): { shown: string; folded: string } {
       if (!FROM.test(line(i))) continue;
       const next: string[] = [];
       for (let j = i + 1; j < end && j < i + 20 && next.length < 8; j++) if (!isBlank(j)) next.push(line(j));
-      if (next.some((each) => SENT.test(each)) && next.some((each) => SUBJECT.test(each))) return FORWARDED.test(line(above(i))) ? null : fromRule(i);
+      if (next.some((each) => SENT.test(each)) && next.some((each) => SUBJECT.test(each))) return FORWARDED.test(line(above(i))) || next.some((each) => FORWARDED_SUBJECT.test(each)) ? null : fromRule(i);
     }
     let start = end;
     while (start > 0 && (isQuoted(start - 1) || isBlank(start - 1))) start--;

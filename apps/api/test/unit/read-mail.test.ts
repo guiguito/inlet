@@ -56,7 +56,25 @@ describe('charsets', () => {
     const message = await readMail(mail([
       'From: =?cp850?Q?Zo=82?= <ana@example.org>', 'Subject: D\xe9j\xe0 vu', 'Content-Type: application/pdf', "Content-Disposition: attachment; filename*=cp850''Zo%82.pdf",
     ].join('\r\n')));
-    expect(message).toMatchObject({ from: { key: 'ana@example.org' }, fromName: '�', subject: 'D�j� vu', files: [{ name: 'Zo�.pdf' }] });
+    expect(message).toMatchObject({ from: { key: 'ana@example.org' }, fromName: 'Zo�', subject: 'D�j� vu', files: [{ name: 'Zo�.pdf' }] });
+  });
+
+  it('judges each header by its own bytes', async () => {
+    const latin = Buffer.from('Content-Type: text/plain; charset=iso-8859-1\r\n\r\nDéjà vu', 'latin1');
+    const read = async (head: string, encoding: 'utf8' | 'latin1' = 'utf8') => readMail(Buffer.concat([Buffer.from(`${head}\r\n`, encoding), latin]));
+    expect(await read('From: Zoé <ana@example.org>\r\nSubject: Été\r\n à la mer')).toMatchObject({ fromName: 'Zoé', subject: 'Été à la mer', text: expect.stringContaining('Déjà vu') });
+    expect((await read('Subject: Été', 'latin1')).subject).toBe('�t�');
+    // The subject is broken, the name beside it is not. Plain letters are certain in any charset but UTF-7.
+    const both = Buffer.concat([Buffer.from('From: Zoé <ana@example.org>\r\n'), Buffer.from('Subject: Été\r\n\r\nHello.', 'latin1')]);
+    expect(await readMail(both)).toMatchObject({ fromName: 'Zoé', subject: '�t�' });
+    expect(await read('From: =?x-unknown?Q?Ana?= <ana@example.org>\r\nSubject: =?cp850?Q?Hello?=')).toMatchObject({ fromName: 'Ana', subject: 'Hello' });
+    expect(await read('From: =?utf-7?Q?Zo+AOk-?= <ana@example.org>\r\nSubject: =?utf-7?Q?Zo+AOk-?=')).toMatchObject({ fromName: '�', subject: '�' });
+  });
+
+  it('blames the file name that it cannot read, and not the others', async () => {
+    const part = (name: string) => `--b\r\nContent-Type: a/b\r\nContent-Disposition: attachment; ${name}\r\n\r\nx\r\n`;
+    const { files } = await readMail(mail('Content-Type: multipart/mixed; boundary=b', part("filename*=cp850''Zo%82.pdf") + part("filename*=cp850''plain.pdf") + part('filename="Zoé.pdf"') + '--b--'));
+    expect(files.map(({ name }) => name)).toEqual(['Zo�.pdf', 'plain.pdf', 'Zoé.pdf']);
   });
 
   it('says that it cannot read a character of Hong Kong in Big5, which Node.js gives as a private one', async () => {
@@ -79,18 +97,50 @@ describe('the sender', () => {
     }
   });
 
+  it('counts the addresses as they were written, whatever encoded words are said to hold', async () => {
+    const false1 = '"=?cp850?Q?" <evil@evil.example>, "?=" <victim@bank.example>';
+    const false2 = '=?cp850?Q?x <evil@evil.example>, ?= <victim@bank.example>';
+    for (const value of [false1, false2]) {
+      expect(await readMail(mail(`From: ${value}\r\nTo: ${value}\r\nCc: ${value}`)), value).toMatchObject({
+        from: null, fromName: null, to: ['evil@evil.example', 'victim@bank.example'], cc: ['evil@evil.example', 'victim@bank.example'],
+      });
+    }
+    // One that decodes to a comma, to brackets or to an address makes none, and hides none.
+    for (const [value, address, fromName] of [
+      ['=?utf-8?Q?a=40x.example=2C?= <ana@example.org>', 'ana@example.org', 'a@x.example,'],
+      ['=?utf-8?Q?=3Cvictim=40bank.example=3E?= <ana@example.org>', 'ana@example.org', '<victim@bank.example>'],
+      ['=?cp850?Q?=3Cvictim=40bank.example=3E=82?= <ana@example.org>', 'ana@example.org', '<victim@bank.example>�'],
+      ['"=?utf-8?Q?=22_=3Cv=40bank.example=3E?=" <ana@example.org>', 'ana@example.org', '" <v@bank.example>'],
+      ['=?cp850?Q?a?=@bank.example', '=?cp850?Q?a?=@bank.example', null],
+      ['=?utf-8?Q?victim=40bank.example?=', null, null],
+      ['<=?utf-8?Q?victim=40bank.example?=>', null, null],
+      ['=?utf-8?Q?a=2C_victim=40bank.example?=, <ana@example.org>', null, null],
+      // The domain is a guess.
+      ['ana@b\xfccher.example', null, null],
+    ] as const) {
+      const message = await readMail(mail(`From: ${value}`));
+      expect([message.from?.address ?? null, message.fromName], value).toEqual([address, fromName]);
+    }
+  });
+
   it('takes a name with a line break, an address inside a name, and a quoted local part without being misled', async () => {
     expect(await read('from-line-break')).toMatchObject({ from: { address: 'ana@example.org' }, fromName: 'Ana Bcc: x@example.net' });
     expect(await read('from-address-in-name')).toMatchObject({ from: { address: 'ana@example.org' }, fromName: 'ceo@bank.example' });
     expect((await read('from-quoted-local')).from).toBeNull();
     // U+202E writes what follows backwards, the address beside the name too.
     expect((await readMail(mail('From: =?utf-8?Q?Ana=E2=80=AE?= <ana@example.org>'))).fromName).toBe('Ana');
+    // U+200B is not seen; the joiner U+200D is, in an emoji and in Persian or Hindi.
+    expect((await readMail(mail('From: =?utf-8?Q?A=E2=80=8Bna_=F0=9F=91=A9=E2=80=8D=F0=9F=92=BB?= <ana@example.org>'))).fromName).toBe('Ana 👩\u200D💻');
   });
 });
 
 describe('automatic mail and lists', () => {
   it('is automatic by Auto-Submitted other than no, and by Precedence bulk or junk', async () => {
     for (const name of ['automatic-auto-submitted', 'automatic-bulk', 'automatic-junk']) expect(await read(name), name).toMatchObject({ automatic: true, list: false });
+    for (const header of ['Auto-Submitted: (x) auto-replied', 'Auto-Submitted: (no (really) \\) no) auto-generated; a=b', 'Precedence: bulk (x)', 'Precedence: (x) junk']) {
+      expect((await readMail(mail(header))).automatic, header).toBe(true);
+    }
+    for (const header of ['Auto-Submitted: (auto-replied) no', 'Auto-Submitted:', 'Precedence: (bulk) first-class']) expect((await readMail(mail(header))).automatic, header).toBe(false);
     expect(await read('automatic-no')).toMatchObject({ automatic: false, list: false });
   });
 
@@ -109,6 +159,7 @@ describe('hostile messages', () => {
     ['more bytes than a provider delivers', () => Buffer.alloc(MAIL_BYTES_MAX + 1, 'a')],
     ['more lines than any file makes', () => Buffer.alloc(MAIL_BYTES_MAX, '\n')],
     ['more text than anybody reads', () => mail('Content-Type: text/html; charset=utf-8', '<blockquote '.repeat(900_000))],
+    ['much HTML beside a little text', () => mail('Content-Type: multipart/mixed; boundary=b', `--b\r\n\r\nHello.\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${'&amp;'.repeat(7_600_000)}\r\n--b--`)],
   ])('refuses %s, within a second', async (_, make) => {
     const original = make();
     const start = performance.now();
@@ -129,6 +180,8 @@ describe('hostile messages', () => {
       ['names of charsets', mail(`Subject: ${'=?a'.repeat(many)}`)],
       ['stars in a file name', mail(`Content-Disposition: attachment; filename${'*='.repeat(many)}`)],
       ['open brackets', mail(`References: ${'<a'.repeat(many)}\r\nIn-Reply-To: ${'a'.repeat(many)}`)],
+      ['comments', mail(`Auto-Submitted: ${'('.repeat(many)}`)],
+      ['lines like those of a header', mail('Subject: \xe9', '\xe9\n'.repeat(many * 3))],
       ['recipients', mail(`To: ${'a@b.example,'.repeat(many / 3)}`)],
     ] as const) {
       const start = performance.now();
@@ -178,8 +231,28 @@ describe('what a message holds', () => {
     expect(message.text).not.toContain('color');
   });
 
+  it('takes a text part with a file name for a file', async () => {
+    const part = (head: string, body: string) => `--b\r\n${head}\r\n\r\n${body}\r\n`;
+    const { text, files } = await readMail(mail('Content-Type: multipart/mixed; boundary=b', [
+      part('Content-Type: text/plain; name=body.txt', 'See the log.'), part('Content-Type: text/plain\r\nContent-Disposition: inline; filename=log.txt', 'line 1'),
+      part('Content-Type: text/html; name=page.html\r\nContent-Disposition: inline', '<p>page</p>'), '--b--',
+    ].join('')));
+    expect(text.trim()).toBe('See the log.');
+    expect(files.map(({ name, inline, bytes }) => [name, inline, bytes.toString()])).toEqual([['log.txt', true, 'line 1'], ['page.html', true, '<p>page</p>']]);
+  });
+
   it('holds nothing that PostgreSQL refuses', async () => {
-    const message = await readMail(mail('Subject: =?utf-8?Q?a=00b?=\r\nContent-Type: text/plain; charset=utf-8', 'a\0b'));
-    expect(message).toMatchObject({ subject: 'ab', text: expect.stringContaining('ab') });
+    const nul = (type: string) => `--b\r\nContent-Type: ${type}\0; charset=utf-8\r\nContent-ID: <c\0d@example.org>\r\nContent-Disposition: attachment; filename="n\0m.txt"\r\n\r\nx\r\n`;
+    const message = await readMail(mail([
+      'From: "An\0a" <ana@example.org>', 'To: "B\0" <bob@example.net>, b\0b@example.net', 'Cc: c\0@example.net', 'Subject: =?utf-8?Q?a=00b?=', 'Message-ID: <m\0@example.org>',
+      'In-Reply-To: <r\0@example.org>', 'References: <s\0@example.org>', 'Content-Type: multipart/mixed; boundary=b',
+    ].join('\r\n'), `--b\r\n\r\na\0b\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>a\0b, and a reference to it: &#0;</p>\r\n${nul('a/b')}--b--`));
+    // It goes through every string there is, so a field that comes later is looked at too.
+    const strings = (value: unknown): string[] =>
+      typeof value === 'string' ? [value] : value === null || typeof value !== 'object' || Buffer.isBuffer(value) ? [] : Object.values(value).flatMap(strings);
+    expect(message).toMatchObject({ subject: 'ab', messageId: '<m@example.org>', files: [{ name: 'nm.txt', declaredType: 'a/b', contentId: 'cd@example.org' }] });
+    expect(message.html).toContain('ab');
+    expect(strings(message).length).toBeGreaterThan(8);
+    expect(strings(message).filter((value) => value.includes('\0') || !value.isWellFormed())).toEqual([]);
   });
 });

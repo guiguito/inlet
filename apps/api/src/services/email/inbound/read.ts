@@ -54,9 +54,11 @@ export interface ReadMail {
 /** What is used of a part, which the types of postal-mime leave out: it says nowhere else which charset a part names. */
 interface Part {
   childNodes: Part[];
+  /** In the order of `rawHeaderLines`, whose `line` is what was written, a line break for each fold. */
   headers: { key: string; value: string }[];
+  rawHeaderLines: { line: string }[];
   contentType: { parsed: { value: string; params: Record<string, string> }; multipart: string | false };
-  contentDisposition: { parsed: { value: string } };
+  contentDisposition: { value: string; parsed: { value: string; params: Record<string, string> } };
   content: ArrayBuffer | null;
 }
 
@@ -93,8 +95,11 @@ const WINDOWS_1252 = '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090
 const clean = (value: string) =>
   sanitizeText(value).replace(/[\uE000-\uF8FE]/g, '\uFFFD').replace(/[\u0080-\u009F]/g, (each) => WINDOWS_1252[each.charCodeAt(0) - 0x80]!);
 
-/** One line, and nothing that is not seen or that writes what stands beside it backwards. */
-const oneLine = (value: string) => clean(value).replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
+/**
+ * One line, and nothing that is not seen or that writes what stands beside it backwards. U+200C and U+200D stay:
+ * Persian, Hindi and emoji are written with them.
+ */
+const oneLine = (value: string) => clean(value).replace(/[\u061C\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\p{Cc}\s]+/gu, ' ').trim();
 
 /**
  * The text of an HTML message without a text part. The parser converts HTML in time that grows with its
@@ -114,62 +119,151 @@ async function textOfHtml(html: string): Promise<string> {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+/** Decides what is text before the parser decodes it, or converts the HTML beside it, which takes far more than reading it. */
+class Parser extends PostalMime {
+  readonly texts = new Set<Part>();
+  private textBytes = 0;
+
+  /** The parser asks this once for each part that holds no others. The types leave it out, as they do `root`. */
+  isInlineTextNode(part: Part): boolean {
+    const { value, params } = part.contentType.parsed;
+    const disposition = part.contentDisposition;
+    // With a file name it is a file, shown in place or not. One in Content-Type alone may be given to the body itself.
+    const isFile = disposition.parsed.value === 'attachment' || disposition.parsed.params.filename !== undefined || (disposition.value !== '' && params.name !== undefined);
+    if (isFile || !/^text\/(?:plain|html)$/.test(value)) return false;
+    this.textBytes += part.content?.byteLength ?? 0;
+    if (this.textBytes > TEXT_BYTES_MAX) throw new UnreadableMail('The text of the message is larger than 10 MB.');
+    if (!isCertain(part)) throw new UnreadableMail('The charset of the message is not known.');
+    this.texts.add(part);
+    return true;
+  }
+}
+
+const NOT_ASCII = /[^\x00-\x7F]/g;
+const hasMore = (value: string) => value.search(NOT_ASCII) >= 0;
+const blur = (value: string) => value.replace(NOT_ASCII, '\uFFFD');
+
+/**
+ * The lines of the headers that are not UTF-8, as the parser gives them. It reads them as Windows-1252, which is
+ * a guess, and keeps no trace of it, so they are looked up among the lines of the original.
+ */
+function guessedLines(original: Buffer, parts: Part[]): Set<string> {
+  const guessed = new Set<string>();
+  const lines = new Set(parts.flatMap((part) => part.rawHeaderLines.flatMap(({ line }) => line.split('\n'))).filter(hasMore));
+  if (lines.size === 0 || isUtf8(original)) return guessed;
+  // A byte is a character there, so only a line of the same length can be the one.
+  const lengths = new Set(Array.from(lines, (line) => line.length));
+  const decoder = new TextDecoder('windows-1252');
+  for (let start = 0; start < original.length; ) {
+    const next = original.indexOf(10, start);
+    let end = next < 0 ? original.length : next;
+    const after = end + 1;
+    while (end > start && original[end - 1] === 13) end--;
+    const bytes = original.subarray(start, end);
+    if (lengths.has(bytes.length) && !isUtf8(bytes)) {
+      const line = decoder.decode(bytes);
+      if (lines.has(line)) guessed.add(line);
+    }
+    start = after;
+  }
+  return guessed;
+}
+
+interface Header { key: string; value: string; guessed: boolean }
+
+/** A header with what is not certain in it made unreadable. For what is shown alone: it moves quotes and commas. */
+const certain = ({ value, guessed }: Header) =>
+  (guessed ? blur(value) : value).replace(/=\?([^?\s]+)\?[QqBb]\?[^?]*\?=/g, (word, name: string) => {
+    const label = name.split('*')[0]!;
+    if (knows(label)) return word;
+    const read = decodeWords(word);
+    return hasMore(read) || (/utf-?7/i.test(label) && read.includes('+')) ? '=?utf-8?Q?=EF=BF=BD?=' : word;
+  });
+
+/** A name that the parser took out of a header, with what is not certain in it made unreadable. */
+function certainName(name: string, header: Header): string {
+  if (certain(header) === header.value) return name;
+  return hasMore(name) ? blur(name) : '\uFFFD';
+}
+
+/** Without its comments, which may stand anywhere and hold others (RFC 5322 3.2.2). */
+function firstWord(value: string): string {
+  let depth = 0;
+  let kept = '';
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i]!;
+    if (char === '\\' && depth > 0) i++;
+    else if (char === '(') depth++;
+    else if (char === ')' && depth > 0) depth--;
+    else if (depth === 0) kept += char;
+  }
+  return kept.trim().split(/[;\s]/, 1)[0]!.toLowerCase();
+}
+
 export async function readMail(original: Buffer): Promise<ReadMail> {
   if (original.length > MAIL_BYTES_MAX) throw new UnreadableMail('The message is larger than 40 MB.');
   for (let at = original.indexOf(10), lines = 0; at >= 0; at = original.indexOf(10, at + 1)) if (++lines > LINES_MAX) throw new UnreadableMail('The message has more than 2,000,000 lines.');
-  const parser = new PostalMime({ forceRfc822Attachments: true, maxPartCount: 10_000, maxNestingDepth: 256, maxHeadersSize: 2 * 1024 * 1024 });
+  const parser = new Parser({ forceRfc822Attachments: true, maxPartCount: 10_000, maxNestingDepth: 256, maxHeadersSize: 2 * 1024 * 1024 });
   // Whatever goes wrong in there comes from the message, and would go wrong again.
   const email = await parser.parse(original).catch((cause: unknown) => {
-    throw new UnreadableMail('The message could not be parsed.', { cause });
+    throw cause instanceof UnreadableMail ? cause : new UnreadableMail('The message could not be parsed.', { cause });
   });
-
-  const parts = allParts((parser as unknown as { root: Part }).root);
-  const isText = ({ contentType, contentDisposition }: Part) => /^text\/(?:plain|html)$/.test(contentType.parsed.value) && contentDisposition.parsed.value !== 'attachment';
-  const texts = parts.filter(isText);
-  if (texts.reduce((sum, { content }) => sum + (content?.byteLength ?? 0), 0) > TEXT_BYTES_MAX) throw new UnreadableMail('The text of the message is larger than 10 MB.');
-  if (!texts.every(isCertain)) throw new UnreadableMail('The charset of the message is not known.');
   const html = email.html ? clean(email.html) : null;
   const text = clean(email.text?.trim() || html === null ? (email.text ?? '') : await textOfHtml(html));
   // The charset named is not the one written: here and there it is a bad byte, and beyond that no text.
   if ((text.match(/\uFFFD/g)?.length ?? 0) * 10 > text.length) throw new UnreadableMail('The text is not in the charset it names.');
 
-  // A header without a charset is UTF-8 (RFC 6532), and the parser guesses where it is not. What was guessed
-  // is shown as unreadable, and does not take the message away.
-  const unmarked = isUtf8(original);
-  const certain = (value: string) =>
-    (unmarked ? value : value.replace(/[^\x00-\x7F]/g, '\uFFFD')).replace(/=\?([^?\s]+)\?[QqBb]\?[^?]*\?=/g, (word, label: string) => (knows(label.split('*')[0]!) ? word : '=?utf-8?Q?=EF=BF=BD?='));
-  const areNamesCertain = parts.every(({ headers }) =>
-    headers.every(({ key, value }) => !/^content-(?:type|disposition)$/.test(key) || (certain(value) === value && Array.from(value.matchAll(/\*\s*=\s*"?([^'"\s;*=]+)'/g)).every(([, label]) => knows(label!)))),
-  );
-
+  const { root } = parser as unknown as { root: Part };
+  const parts = allParts(root);
+  // A header without a charset is UTF-8 (RFC 6532). What is not is shown as unreadable, and does not take the message away.
+  const guessed = guessedLines(original, parts);
+  const headersOf = ({ headers, rawHeaderLines }: Part): Header[] =>
+    headers.map(({ key, value }, i) => ({ key, value, guessed: guessed.size > 0 && rawHeaderLines[i]!.line.split('\n').some((line) => guessed.has(line)) }));
+  const headers = headersOf(root);
   // `From :` is another field to the parser and the same one to others, so it counts as a second sender.
-  const values = (name: string) => email.headers.filter(({ key }) => key.trim() === name).map(({ value }) => value);
-  const senders = values('from').flatMap((value) => addressParser(certain(value)));
-  const sender = values('from').length === 1 && senders.length === 1 ? senders[0]! : null;
-  const from = sender?.address ? normalizeAddress(sender.address) : null;
-  const recipients = (name: string) => values(name).flatMap((value) => addressParser(certain(value), { flatten: true })).flatMap(({ address }) => normalizeAddress(address ?? '')?.address ?? []);
+  const named = (name: string) => headers.filter(({ key }) => key.trim() === name);
+  const values = (name: string) => named(name).map(({ value }) => value);
+
+  // Addresses are taken from the header as it was written: whatever is changed before may make one or hide one.
+  // The parser decodes encoded words after it has found them, in the names alone.
+  const senders = named('from');
+  const found = senders.length === 1 ? addressParser(senders[0]!.value) : [];
+  // A domain in letters that were guessed is a guess too.
+  const normalized = (address: string | undefined, header: Header) => (!address || (header.guessed && hasMore(address)) ? null : normalizeAddress(address));
+  const from = found.length === 1 ? normalized(found[0]!.address, senders[0]!) : null;
+  const recipients = (name: string) => named(name).flatMap((header) => addressParser(header.value, { flatten: true }).flatMap(({ address }) => normalized(address, header)?.address ?? []));
+  const [subject] = named('subject');
+
+  // The parser gives its files in the order of the parts.
+  const filed = parts.filter((part) => !part.contentType.multipart && part.content && !parser.texts.has(part));
+  /** RFC 2231 names a charset in the parameter, and the parser gives what it made of it. */
+  const labels = (value: string) => Array.from(value.matchAll(/\*\s*=\s*"?([^'"\s;*=]+)'/g), ([, label]) => label!);
+  const fileName = (name: string, part: Part) =>
+    headersOf(part)
+      .filter(({ key }) => /^content-(?:type|disposition)$/.test(key))
+      .reduce((read, header) => (labels(header.value).every(knows) ? certainName(read, header) : blur(read)), name);
+
   const ids = (value = '') => sanitizeText(value).match(/<[^<>\s]+>/g) ?? [];
 
-  const precedence = values('precedence').map((value) => value.trim().toLowerCase());
+  const precedence = values('precedence').map(firstWord);
   return {
     from,
-    fromName: (from && oneLine(sender!.name)) || null,
+    fromName: (from && oneLine(certainName(found[0]!.name, senders[0]!))) || null,
     to: recipients('to'),
     cc: recipients('cc'),
-    subject: oneLine(decodeWords(certain(values('subject')[0] ?? ''))),
+    subject: subject ? oneLine(decodeWords(certain(subject))) : '',
     messageId: ids(email.messageId)[0] ?? null,
     references: [...new Set([...ids(email.inReplyTo), ...ids(email.references).reverse()])].slice(0, REFERENCES_MAX),
     text,
     html,
-    files: email.attachments.map(({ filename, mimeType, disposition, related, contentId, content }) => ({
-      name: oneLine(areNamesCertain ? (filename ?? '') : (filename ?? '').replace(/[^\x00-\x7F]/g, '\uFFFD')) || (mimeType === 'message/rfc822' ? 'message.eml' : 'file'),
-      declaredType: mimeType,
-      contentId: contentId?.replace(/^[<\s]+|[>\s]+$/g, '') || null,
+    files: email.attachments.map(({ filename, mimeType, disposition, related, contentId, content }, i) => ({
+      name: oneLine(fileName(filename ?? '', filed[i]!)) || (mimeType === 'message/rfc822' ? 'message.eml' : 'file'),
+      declaredType: oneLine(mimeType),
+      contentId: oneLine(contentId ?? '').replace(/^<|>$/g, '').trim() || null,
       inline: disposition === 'inline' || related === true,
       bytes: Buffer.from(content as ArrayBuffer),
     })),
-    automatic:
-      values('auto-submitted').some((value) => !/^(?:no)?$/i.test(value.split(/[;(\s]/)[0]!)) || precedence.some((value) => value === 'bulk' || value === 'junk'),
-    list: precedence.includes('list') || email.headers.some(({ key }) => key.startsWith('list-')),
+    automatic: values('auto-submitted').map(firstWord).some((word) => word !== '' && word !== 'no') || precedence.some((word) => word === 'bulk' || word === 'junk'),
+    list: precedence.includes('list') || headers.some(({ key }) => key.startsWith('list-')),
   };
 }
