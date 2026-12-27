@@ -1,6 +1,6 @@
 # Known gaps
 
-What is known to be missing or weak, and is not planned in a release yet. Whoever closes one deletes its line. The plan of each release keeps its own list of what later pieces need.
+What is known to be missing or weak, and is not planned in a release yet. What is planned is in [ROADMAP.md](ROADMAP.md). Whoever closes one deletes its line. The plan of each release keeps its own list of what later pieces need.
 
 ## The platform
 
@@ -63,8 +63,4 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 
 ## Documents
 
-The PRDs in `docs/prd` are ahead of their Notion pages since December 25, 2026. What each page of Email, and UX Analytics and Foundations for it, has to take is in [the acceptance document of Release 11](plans/email-release-11-acceptance.md#7-notion-pending). The others:
-
-- Customer Support: status, SU-004, SU-012, SU-015, SU-017, SU-072, SU-082, SU-085, SU-100 to SU-104, SU-110, SU-141, SU-142, SU-153, SU-162, SU-163, SU-165, SU-167 to SU-169, sections 5.7, 7.2, 7.4, 8.1, 8.3, 9.4, 12 and 13.
-- Crash Reports: CR-122. UX Analytics: AN-128, AN-205.
-- Foundations: status, FR-088, section 28.
+The Notion pages and `docs/prd` say the same since December 27, 2026. When a change reaches the mirror alone, its page and section are listed here until Notion has it.
