@@ -21,9 +21,13 @@ class Mailroom {
   calls: string[] = [];
   problems: Reason[] = [];
   answers = true;
+  /** Whether it says the MX record. */
+  givesMx = true;
   /** What the next set-up or end waits for. */
   gate: Promise<void> | null = null;
   refuses: string | null = null;
+  /** Whether it made something before it refused. */
+  halfWay = true;
   left: { kind: string; name: string }[] = [];
   /** How many run at once, at most. */
   most = 0;
@@ -51,7 +55,7 @@ class Mailroom {
         preview: async () => ({ resources: [{ kind: 'switch', name: domain }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful', message: 'Mind this.' }] }),
         run: (_, made = () => undefined) =>
           this.alone(`set up ${domain} beside ${others.join(' ') || 'none'}`, () => {
-            made({ kind: 'switch', name: domain });
+            if (!this.refuses || this.halfWay) made({ kind: 'switch', name: domain });
             if (this.refuses) throw new ProviderRefusal(this.refuses);
             for (const one of [domain, ...others]) this.on.add(one);
             return { settings: { receivingDomains: [domain, ...others].sort() }, resources: [{ kind: 'switch', name: domain }], warnings: [] };
@@ -71,7 +75,7 @@ class Mailroom {
         return this.problems;
       },
       mx: async (domain) => {
-        if (!this.answers) throw new Error('no answer');
+        if (!this.answers || !this.givesMx) throw new Error('no answer');
         if (!this.on.has(domain)) throw new ProviderRefusal('Set up receiving first.');
         return { host: HOST, priority: 10 };
       },
@@ -222,6 +226,12 @@ describe('receiving domains', () => {
       for (const domain of ['ada@example.com', 'example', '10.0.0.1']) await refused(call('POST', '/receiving-domains', { connectionId, domain }), 400, 'validation_failed');
     });
 
+    it('a test connection takes a reserved name alone, or anybody could keep a real domain from its owner', async () => {
+      const test = (await ok(call('GET', '/connections'))).connections.find((one: { test: boolean }) => one.test);
+      for (const domain of ['help.acme.com', 'notexample.com', 'example.com.acme.org', 'test.acme.dev']) expect(await refused(call('POST', '/receiving-domains', { connectionId: test.id, domain }), 400, 'validation_failed')).toContain('example.com');
+      for (const domain of ['example.org', 'help.example.net', 'help.shop.test', 'a.example', 'a.b.invalid']) await add(test.id, domain);
+    });
+
     it('a test connection receives without a record, and asks DNS nothing', async () => {
       const test = (await ok(call('GET', '/connections'))).connections.find((one: { test: boolean }) => one.test);
       dns.asked = [];
@@ -278,6 +288,82 @@ describe('receiving domains', () => {
       room.refuses = null;
       await setUp(domainId);
       expect((await row()).setUpBeganAt).toEqual(setUpBeganAt);
+    });
+
+    it('refused before anything was made, has not begun: what a person set up there stays theirs', async () => {
+      const connectionId = await connect();
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      Object.assign(room, { refuses: 'You may not.', halfWay: false });
+      await refused(call('POST', `/receiving-domains/${a.id}/setup`, { create: true }), 502, 'provider_refused');
+      expect([(await row('a.example.com')).setUpBeganAt, (await row('b.example.com')).setUpBeganAt]).toEqual([null, null]);
+      room.on.add('b.example.com');
+      await ok(call('DELETE', `/receiving-domains/${b.id}`));
+      expect([...room.on]).toEqual(['b.example.com']);
+    });
+
+    it('when the provider does not say the MX record after it, asks again soon, and says that', async () => {
+      const connectionId = await connect();
+      const { id: domainId } = await add(connectionId);
+      room.givesMx = false;
+      const { domain } = await setUp(domainId);
+      expect(domain).toMatchObject({ record: null, setUpAt: expect.any(String), reason: expect.stringContaining('Receiving is set up') });
+      expect(domain.reason).not.toContain('Set up receiving');
+      expect(await waits()).toBe(60);
+      room.givesMx = true;
+      await later();
+      expect(await read(domainId)).toMatchObject({ record: { value: HOST }, reason: expect.stringContaining('no MX record') });
+      expect(await waits()).toBe(60);
+    });
+  });
+
+  describe('a domain deleted while a set-up runs', () => {
+    /** The set-up of `a` has begun, and waits. */
+    const begun = async () => {
+      const connectionId = await connect();
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      let open = () => undefined as void;
+      room.gate = new Promise((resolve) => (open = resolve));
+      const running = call('POST', `/receiving-domains/${a.id}/setup`, { create: true });
+      await expect.poll(() => room.calls.filter((one) => one.startsWith('set up')).length).toBe(1);
+      const gone = async (id: string, name: string) => {
+        const ended = call('DELETE', `/receiving-domains/${id}`);
+        await expect.poll(() => row(name)).toBeUndefined();
+        open();
+        expect((await ended).json()).toEqual({ deleted: true, remainsAtProvider: [], problem: null });
+        return running;
+      };
+      return { connectionId, a, b, gone };
+    };
+
+    it('is ended after it, when it is the one', async () => {
+      const { connectionId, a, gone } = await begun();
+      await refused(gone(a.id, 'a.example.com'), 404, 'not_found');
+      expect([...room.on]).toEqual(['b.example.com']);
+      expect((await connectionRow(connectionId)).settings).toMatchObject({ receivingDomains: ['b.example.com'] });
+    });
+
+    it('is ended after it, when it is another of the connection', async () => {
+      const { connectionId, b, gone } = await begun();
+      await ok(gone(b.id, 'b.example.com'));
+      expect([...room.on]).toEqual(['a.example.com']);
+      expect((await connectionRow(connectionId)).settings).toMatchObject({ receivingDomains: ['a.example.com'] });
+    });
+
+    it('is not set up at all, when it goes before it is marked as begun', async () => {
+      const connectionId = await connect();
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      const other = await h.handle.pool.connect();
+      try {
+        await other.query('begin');
+        await other.query('delete from email_receiving_domains where id = $1', [b.id]);
+        const running = setUp(a.id);
+        await expect.poll(async () => (await h.ctx.db.execute(sql`select 1 from pg_locks where not granted and pid <> pg_backend_pid()`)).rows.length).toBeGreaterThan(0);
+        await other.query('commit');
+        await running;
+      } finally {
+        other.release();
+      }
+      expect(room.calls.filter((one) => one.startsWith('set up'))).toEqual(['set up a.example.com beside none']);
     });
   });
 
@@ -455,6 +541,13 @@ describe('receiving domains', () => {
       const { id: domainId } = await add(connectionId);
       expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toMatchObject({ remainsAtProvider: [] });
       expect(room.on.has('help.example.com')).toBe(true);
+      // One whose mail arrived was set up there by a person, who is told what is left.
+      dns.set('help.example.com', { MX: [HOST] });
+      const again = await add(connectionId);
+      expect(again).toMatchObject({ state: 'found', setUpAt: null });
+      expect(await ok(call('DELETE', `/receiving-domains/${again.id}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], problem: null });
+      expect(room.on.has('help.example.com')).toBe(true);
+      expect(room.calls).not.toContain('end help.example.com');
     });
 
     it('keeps its connection from being deleted, as a stream does', async () => {

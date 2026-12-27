@@ -77,10 +77,11 @@ export const supportDatabases = pgTable(
     /** SU-130: what keeps the channel from working, as it was announced, and since when. Null: nothing. */
     channelProblem: text('channel_problem'),
     channelProblemSince: timestamp('channel_problem_since', { withTimezone: true }),
-    /** Section 11, a restore: as the four columns of these names of `email_databases`, for the replies of this one. Written by services/support/hold.ts. */
+    /** Section 11, a restore: as the columns of these names of `email_databases`, for the replies of this one. Written by services/support/hold.ts. */
     releasedHoldLabel: text('released_hold_label'),
     holdLabel: text('hold_label'),
     holdSince: timestamp('hold_since', { withTimezone: true }),
+    holdLastActivityAt: timestamp('hold_last_activity_at', { withTimezone: true }),
     holdLabelsIn: bigint('hold_labels_in', { mode: 'number' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt,
@@ -230,6 +231,8 @@ export const supportConversations = pgTable(
     index('support_conversations_latest_idx').on(table.supportDatabaseId, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
     index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
     index('support_conversations_filtered_idx').on(table.supportDatabaseId, table.filteredAt, table.id).where(sql`${table.filteredReason} is not null`),
+    // SU-013: whether another goes on from this one.
+    index('support_conversations_continues_idx').on(table.continues).where(sql`${table.continues} is not null`),
     index('support_conversations_merged_idx').on(table.mergedInto).where(sql`${table.mergedInto} is not null`),
     index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply} or ${table.snoozedGroup} is not null`),
     // Those that wait for a crash group, whatever the database: the worker asks for them every few seconds.
@@ -280,7 +283,7 @@ export const supportParticipants = pgTable(
     sessionIds: text('session_ids').array().notNull().default([]),
     /** The last client position they have read. */
     readClientPosition: integer('read_client_position').notNull().default(0),
-    /** SU-067: of their reply address, whole. The address itself is stored nowhere. Null: nobody wrote to them by email yet. */
+    /** SU-067: of the local part of their reply address alone, so that an answer still finds them when the receiving domain of the link has changed. The address is stored in clear nowhere but in the ledger of what arrived, for its 30 days. Null: nobody wrote to them by email yet. */
     replyHash: text('reply_hash'),
     /** SU-058: the member who added them, and when. Both null: the requester of this conversation, or of one that was merged. */
     addedBy: text('added_by'),
@@ -352,6 +355,11 @@ export const supportEntries = pgTable(
     verdict: text('verdict').$type<'verified' | 'not_verified'>(),
     /** SU-057: the address it came from, normalised. With no participant, that of somebody who is not part of the conversation. */
     senderAddress: text('sender_address'),
+    /**
+     * SU-054: of a message that could not be had whole, whose `text` is then Inlet's words and not the sender's. `unreadable`: it could not be
+     * parsed, and the original is there to download. `lost`: it was never fetched, and only what the provider told is known. Null: it is whole.
+     */
+    mailFault: text('mail_fault').$type<'unreadable' | 'lost'>(),
     /** SU-062. */
     automatic: boolean('automatic').notNull().default(false),
     /** SU-063: why the whole entry is folded, such as `blocked` or `spam`. */
@@ -627,8 +635,8 @@ export const supportAddresses = pgTable(
 
 /**
  * SU-066, SU-069: what a message of the kind `support` says, beside the replies, which are read from the timeline when it leaves.
- * Written when it is queued (services/support/deliveries.ts), and not changed after, so that a batch in doubt is sent again with
- * the same bytes. The email side writes `moved_at` alone. No foreign key to `email_messages`, whose log forgets its messages first.
+ * Written when it is queued (services/support/deliveries.ts), and not changed once the message was attempted, so that a batch in doubt is
+ * sent again with the same bytes. The email side writes `moved_at` alone. No foreign key to `email_messages`, whose log forgets its messages first.
  */
 export const supportEmails = pgTable(
   'support_emails',
@@ -642,6 +650,8 @@ export const supportEmails = pgTable(
     conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' }),
     /** Whom it is for, and whose reply address it has. */
     participantId: text('participant_id'),
+    /** The replies it holds, in order; none for an acknowledgement or a test. One joins only while the message was never attempted: the content is rebuilt from this list, never from `support_deliveries`, which a reply sent again leaves for another message. */
+    entryIds: text('entry_ids').array().notNull(),
     sender: jsonb('sender').$type<Sender>().notNull(),
     subject: text('subject').notNull(),
     /** Those that thread it, and that say what is automatic. Never the reply address (SU-067), which is computed with this domain. */

@@ -8943,6 +8943,9 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **`name_conflict`** for a domain that has an owner. In another email database nothing is said of whose it is.
 - **The original of a message belongs to the ledger** (`email_inbound_mail.storage_key`), once for all the rows of a message, for its 30 days, and an entry names the row. *Rejected*: handing the key to a conversation, since two of them may have the same message.
 - **`support_submission_links` has no foreign key to the support database**: the submission's transaction writes there, and would wait for its deletion.
+- **A set-up marks every domain of the connection as begun before it reads which there are**: one deleted before is left out, and one deleted after is ended when the set-up is over. Refused before anything was made, the mark is taken back, or deleting the domain would switch off what a person had set up.
+- **A test connection receives for reserved names alone** (RFC 2606 and 6761): it proves nothing, and a domain has one owner in the deployment.
+- **`support_emails.entry_ids` says which replies an email holds.** From `support_deliveries` a batch in doubt would be made again with other bytes, once one of them was sent again or its conversation merged.
 
 ## 39. Release 11: Newsletters and Campaigns
 

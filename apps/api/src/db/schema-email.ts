@@ -1438,7 +1438,7 @@ export const emailInboundMail = pgTable(
     emailDatabaseId: databaseId(),
     connectionId: text('connection_id').notNull(),
     providerMessageId: text('provider_message_id').notNull(),
-    /** Normalised. Of the envelope. */
+    /** Normalised. Of the envelope. It may be a reply address, in clear while the row is kept: no answer, export or log shows it (SU-067). */
     recipient: text('recipient').notNull(),
     /** What the provider told, but for what is in columns of its own: names the sender. Null once it is dealt with and the provider's copy is gone. */
     notice: jsonb('notice').$type<Omit<ReceivedNotice, 'providerMessageId' | 'recipients' | 'receivedAt'>>(),

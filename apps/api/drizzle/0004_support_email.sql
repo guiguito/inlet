@@ -90,6 +90,7 @@ CREATE TABLE "support_emails" (
 	"kind" text NOT NULL,
 	"conversation_id" text,
 	"participant_id" text,
+	"entry_ids" text[] NOT NULL,
 	"sender" jsonb NOT NULL,
 	"subject" text NOT NULL,
 	"headers" jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -140,9 +141,11 @@ ALTER TABLE "support_databases" ADD COLUMN "channel_problem_since" timestamp wit
 ALTER TABLE "support_databases" ADD COLUMN "released_hold_label" text;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD COLUMN "hold_label" text;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD COLUMN "hold_since" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "support_databases" ADD COLUMN "hold_last_activity_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD COLUMN "hold_labels_in" bigint;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD COLUMN "verdict" text;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD COLUMN "sender_address" text;--> statement-breakpoint
+ALTER TABLE "support_entries" ADD COLUMN "mail_fault" text;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD COLUMN "automatic" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD COLUMN "folded_reason" text;--> statement-breakpoint
 ALTER TABLE "support_entries" ADD COLUMN "folded_text" text;--> statement-breakpoint
@@ -201,6 +204,7 @@ CREATE INDEX "support_submission_rules_creator_idx" ON "support_submission_rules
 ALTER TABLE "support_databases" ADD CONSTRAINT "support_databases_email_database_id_email_databases_id_fk" FOREIGN KEY ("email_database_id") REFERENCES "public"."email_databases"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD CONSTRAINT "support_databases_email_sender_id_email_senders_id_fk" FOREIGN KEY ("email_sender_id") REFERENCES "public"."email_senders"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD CONSTRAINT "support_databases_receiving_domain_id_email_receiving_domains_id_fk" FOREIGN KEY ("receiving_domain_id") REFERENCES "public"."email_receiving_domains"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "support_conversations_continues_idx" ON "support_conversations" USING btree ("continues") WHERE "support_conversations"."continues" is not null;--> statement-breakpoint
 CREATE INDEX "support_databases_email_idx" ON "support_databases" USING btree ("email_database_id");--> statement-breakpoint
 CREATE INDEX "support_databases_sender_idx" ON "support_databases" USING btree ("email_sender_id");--> statement-breakpoint
 CREATE INDEX "support_databases_receiving_idx" ON "support_databases" USING btree ("receiving_domain_id");--> statement-breakpoint

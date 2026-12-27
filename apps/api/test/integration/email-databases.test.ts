@@ -572,6 +572,7 @@ describe('email databases', () => {
         remainsAtProvider: [{ connection: 'Test connection', kind: 'domain', name: 'mail.example.com' }],
         notice: expect.stringContaining('suppressions and opt-outs'),
       });
+      expect((await impact()).notice).toContain('The conversations of the support databases linked to it stay, without the originals');
       const counter = (day: string, test: boolean) => sql`insert into email_counters (email_database_id, sending_id, dimension, day, stream, sending_kind, on_test_connection, accepted) values (${id}, 'cmp_1', 'total', ${day}, 'marketing', 'campaign', ${test}, 3)`;
       const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
       // Test mail owes nothing, nor does what left more than 60 days ago.

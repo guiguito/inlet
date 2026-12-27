@@ -44,11 +44,11 @@ export async function findDomain(db: Db, databaseId: string, domainId: string, l
   return row;
 }
 
-/** `Mail.Example.com.` as it is stored, or a refusal that says what a domain is. */
-export function readDomainName(input: string, path = 'domain'): string {
+/** `Mail.Example.com.` as it is stored, or a refusal that says what a domain is. `reserved`: also names of no public DNS, for what never asks it. */
+export function readDomainName(input: string, path = 'domain', reserved = false): string {
   const name = normalizeAddress(`postmaster@${input.trim().replace(/\.$/, '')}`)?.key.split('@')[1];
   if (!name || input.includes('@')) throw apiError('validation_failed', 'That is not a domain. Give one such as mail.example.com, without https:// and without an address.', [{ path, code: 'invalid', message: 'Give a domain name.' }]);
-  if (!isPublicName(name)) throw apiError('validation_failed', `${name} is a name of a private network, which no mail server elsewhere can look up. Give a public domain.`, [{ path, code: 'invalid', message: 'Give a public domain.' }]);
+  if (!reserved && !isPublicName(name)) throw apiError('validation_failed', `${name} is a name of a private network, which no mail server elsewhere can look up. Give a public domain.`, [{ path, code: 'invalid', message: 'Give a public domain.' }]);
   return name;
 }
 

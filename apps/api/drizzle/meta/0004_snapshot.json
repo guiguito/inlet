@@ -1,5 +1,5 @@
 {
-  "id": "248a8e25-78d6-472f-af8f-df2a6c2962b8",
+  "id": "97383631-f828-4dd1-a358-9ced3954edd7",
   "prevId": "0e5df065-8969-4a78-821a-99d65a4983a0",
   "version": "7",
   "dialect": "postgresql",
@@ -15915,6 +15915,22 @@
           "method": "btree",
           "with": {}
         },
+        "support_conversations_continues_idx": {
+          "name": "support_conversations_continues_idx",
+          "columns": [
+            {
+              "expression": "continues",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"support_conversations\".\"continues\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "support_conversations_merged_idx": {
           "name": "support_conversations_merged_idx",
           "columns": [
@@ -16422,6 +16438,12 @@
         },
         "hold_since": {
           "name": "hold_since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hold_last_activity_at": {
+          "name": "hold_last_activity_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -16997,6 +17019,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "entry_ids": {
+          "name": "entry_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
         "sender": {
           "name": "sender",
           "type": "jsonb",
@@ -17324,6 +17352,12 @@
         },
         "sender_address": {
           "name": "sender_address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mail_fault": {
+          "name": "mail_fault",
           "type": "text",
           "primaryKey": false,
           "notNull": false

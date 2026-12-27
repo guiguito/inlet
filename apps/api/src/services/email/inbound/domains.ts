@@ -1,4 +1,4 @@
-import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../../context.js';
 import type { Db } from '../../../db/index.js';
@@ -22,6 +22,8 @@ import { grouped } from '../suppressions.js';
  */
 
 export const RECEIVING_DOMAINS_MAX = 5;
+/** RFC 2606 and 6761. A test connection proves nothing of a domain, and one that it took would be kept from its owner in another project. */
+const RESERVED_NAMES = /(?:^|\.)(?:example\.(?:com|net|org)|example|test|invalid|localhost)$/;
 const MINUTE_S = 60;
 /** While the provider finds a fault, or something did not answer: it takes few questions a second. */
 const HOURLY_S = 3_600;
@@ -53,8 +55,9 @@ function others({ mxHost, mxFound }: Mx) {
 /** Null while it cannot be told. */
 const inPlace = (mx: Mx): boolean | null => (mx.mxHost === null || mx.mxFound === null ? null : mx.mxFound.some(({ host }) => host === mx.mxHost) && others(mx).length === 0);
 
-function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost' | 'mxFound'>): string | null {
-  const { name, state, mxHost, mxFound } = row;
+function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost' | 'mxFound' | 'setUpAt'>): string | null {
+  const { name, state, mxHost, mxFound, setUpAt } = row;
+  if (mxHost === null && setUpAt !== null) return 'Receiving is set up, and the provider has not said yet which MX record to create. Inlet asks it again by itself, or check now.';
   if (mxHost === null) return 'The provider gives its MX record once it receives for this domain. Set up receiving.';
   if (mxFound === null) return 'The DNS did not answer yet, so nothing is known. It is asked again in a minute.';
   if (inPlace(row)) return null;
@@ -139,8 +142,10 @@ async function receivingOf(ctx: AppContext, databaseId: string, connectionId: st
 
 /** EM-247. Nothing changes at the provider yet: `setUpReceiving` does that. Adding one again looks at it again. */
 export async function addReceivingDomain(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, input: { connectionId: string; domain: string }) {
-  const name = readDomainName(input.domain);
   const { connection } = await receivingOf(ctx, database.id, input.connectionId);
+  const simulated = isSimulated(connection);
+  const name = readDomainName(input.domain, 'domain', simulated);
+  if (simulated && !RESERVED_NAMES.test(name)) throw apiError('validation_failed', 'The test connection receives only for names that nobody owns: example.com, example.org and example.net, their subdomains, and names that end with .test, .example, .invalid or .localhost. Use one, such as help.example.com, or the connection of a mail provider.', [{ path: 'domain', code: 'invalid', message: 'Give a name such as help.example.com.' }]);
   const id = await ctx.db.transaction(async (tx) => {
     await lockEmailDatabase(tx, database.id, 'no key update');
     await findConnection(tx, database.id, connection.id);
@@ -164,34 +169,30 @@ export async function addReceivingDomain(ctx: AppContext, database: EmailDatabas
 /** EM-289, EM-297. Without `create`, what it would make. The other domains of the connection are set up again with it. */
 export async function setUpReceiving(ctx: AppContext, database: EmailDatabaseRow, principal: Principal, domainId: string, create: boolean) {
   const { connectionId } = await findReceivingDomain(ctx.db, database.id, domainId);
-  const planned = async () => {
-    const { receive } = await receivingOf(ctx, database.id, connectionId);
+  /** `begun`: those alone that were marked. */
+  const planned = async (receive: ReceivingOperations, begun = false) => {
     const { name } = await findReceivingDomain(ctx.db, database.id, domainId);
-    const beside = await ctx.db.select({ name: emailReceivingDomains.name }).from(emailReceivingDomains).where(and(eq(emailReceivingDomains.connectionId, connectionId), ne(emailReceivingDomains.id, domainId))).orderBy(asc(emailReceivingDomains.name));
-    try {
-      return { name, all: [name, ...beside.map((one) => one.name)], setUp: receive.setUp(name, beside.map((one) => one.name)) };
-    } catch (error) {
-      return refusedByProvider(error);
-    }
+    const beside = await ctx.db.select({ name: emailReceivingDomains.name }).from(emailReceivingDomains).where(and(eq(emailReceivingDomains.connectionId, connectionId), ne(emailReceivingDomains.id, domainId), begun ? isNotNull(emailReceivingDomains.setUpBeganAt) : undefined)).orderBy(asc(emailReceivingDomains.name));
+    return { name, all: [name, ...beside.map((one) => one.name)], setUp: receive.setUp(name, beside.map((one) => one.name)) };
   };
   if (!create) {
-    const { setUp } = await planned();
-    const preview = await setUp.preview(callSignal()).catch(refusedByProvider);
+    const { receive } = await receivingOf(ctx, database.id, connectionId);
+    const preview = await planned(receive).then(({ setUp }) => setUp.preview(callSignal())).catch(refusedByProvider);
     return { ...preview, created: false, domain: await readReceivingDomain(ctx, database.id, domainId) };
   }
 
   const made = await inTurn(connectionId, async () => {
-    const { name, all, setUp } = await planned();
-    const these = sql`connection_id = ${connectionId} and name = any(${sql.param(all)}::text[])`;
+    const { receive } = await receivingOf(ctx, database.id, connectionId);
     const now = new Date().toISOString();
-    // Before the first call: mail may come from then on, and nobody knows its domain until the settings are stored. It began earlier where one was not finished, or what came during it was not asked for yet.
+    // Before anything is planned: whoever deletes one of them from here on reads that it began, and ends it after this turn; one that is gone already is not
+    // read again below. And before the first call: mail may come from then on, and nobody knows its domain until the settings are stored. It began earlier where one was not finished, or what came during it was not asked for yet.
     await ctx.db.execute(sql`
       update email_receiving_domains set set_up_began_at = ${now}::timestamptz
-      where ${these} and (set_up_began_at is null or (set_up_at >= set_up_began_at and set_up_at < (select mail_read_at from email_connections where id = ${connectionId})))`);
-    // Whoever deletes it from here on reads that it began, and ends it after this turn.
-    await findReceivingDomain(ctx.db, database.id, domainId);
+      where connection_id = ${connectionId} and (set_up_began_at is null or (set_up_at >= set_up_began_at and set_up_at < (select mail_read_at from email_connections where id = ${connectionId})))`);
     const before: { kind: string; name: string }[] = [];
-    const result = await setUp.run(AbortSignal.timeout(SET_UP_LIMIT_MS), (one) => before.push(one)).catch(async (error: unknown) => {
+    const { name, all, result } = await planned(receive, true).then(async ({ setUp, ...plan }) => ({ ...plan, result: await setUp.run(AbortSignal.timeout(SET_UP_LIMIT_MS), (one) => before.push(one)) })).catch(async (error: unknown) => {
+      // Refused before anything was made, nothing began: what is there is not Inlet's to end.
+      if (error instanceof ProviderRefusal && before.length === 0) await ctx.db.execute(sql`update email_receiving_domains set set_up_began_at = null where connection_id = ${connectionId} and set_up_began_at = ${now}::timestamptz and set_up_at is null`);
       // Refused half-way: what was created stays there, and is named when the connection goes.
       if (before.length > 0) await ctx.db.transaction((tx) => storeSetUp(ctx, tx, database.id, connectionId, { resources: before }));
       return refusedByProvider(error);
@@ -199,7 +200,7 @@ export async function setUpReceiving(ctx: AppContext, database: EmailDatabaseRow
     await ctx.db.transaction(async (tx) => {
       await storeSetUp(ctx, tx, database.id, connectionId, result);
       const at = new Date();
-      const done = await tx.update(emailReceivingDomains).set({ setUpAt: at, nextCheckAt: at, updatedAt: at }).where(these).returning({ id: emailReceivingDomains.id });
+      const done = await tx.update(emailReceivingDomains).set({ setUpAt: at, nextCheckAt: at, updatedAt: at }).where(and(eq(emailReceivingDomains.connectionId, connectionId), inArray(emailReceivingDomains.name, all))).returning({ id: emailReceivingDomains.id });
       // Deleted meanwhile, it is ended once this is over.
       if (done.some(({ id }) => id === domainId)) await recordEmailActivity(tx, { databaseId: database.id, kind: 'receiving_domain_set_up', principal, subjectId: domainId, details: { name, created: result.resources.map(({ kind }) => kind) } });
     });
@@ -320,12 +321,15 @@ async function write(tx: Db, { id, emailDatabaseId }: EmailReceivingDomainRow, s
     Object.assign(next, { problems, problemsReadAt: now });
   }
 
+  /** A minute at first, longer as time goes by, and hourly at last. */
+  const sooner = (moment: Date) => Math.min(HOURLY_S, Math.max(MINUTE_S, Math.round((now.getTime() - moment.getTime()) / 1_000)));
   const wait =
-    next.mxHost === null ? DAILY_S // Only a set-up changes that.
+    // Before a set-up, only that changes it; after one, the provider did not say.
+    next.mxHost === null ? (row.setUpAt === null ? DAILY_S : sooner(row.setUpAt))
     : placed === false ? MINUTE_S
     : placed === null ? (next.state === 'found' ? HOURLY_S : MINUTE_S)
     // A provider that looks for the record itself finds it some minutes after us: soon at first, and then hourly.
-    : next.problems.length > 0 || (worth && problems === null) ? Math.min(HOURLY_S, Math.max(MINUTE_S, Math.round((now.getTime() - next.foundAt!.getTime()) / 1_000)))
+    : next.problems.length > 0 || (worth && problems === null) ? sooner(next.foundAt!)
     : DAILY_S;
   next.nextCheckAt = new Date(now.getTime() + 1_000 * wait);
   const { id: _id, unknownMail: _unknown, lastMailAt: _last, setUpAt: _setUp, setUpBeganAt: _began, ...set } = next;
