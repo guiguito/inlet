@@ -133,7 +133,7 @@ One migration, `0004_support_email.sql`, unless main has another by the time Tas
 - `MailFile = { name: string; declaredType: string; contentId: string | null; inline: boolean; bytes: Buffer }`
 - `foldAt(text: string): { shown: string; folded: string }`. In doubt, nothing is folded; `shown + folded === text` always.
 
-- [ ] **Step 1:** Failing tests, one fixture each, written by hand with invented people:
+- [x] **Step 1:** Failing tests, one fixture each, written by hand with invented people:
 
 ```ts
 it('reads ISO-8859-1, Windows-1252, ISO-2022-JP, Shift_JIS and GB18030, in the body, the subject and a file name');   // Review Focus 5
@@ -148,8 +148,8 @@ it('folds nothing when the person answers between the quoted lines');
 it('folds the signature after "-- " and after "Sent from my iPhone"');
 ```
 
-- [ ] **Step 2:** Install `postal-mime`; read its documentation in Context7. Run the charset test first. If it cannot read them, decode with `TextDecoder` from the part's bytes; if its bytes are not to be had, use `mailparser` and say so in DECISIONS.
-- [ ] **Step 3:** Implement. Run both files. Expected: PASS. Commit.
+- [x] **Step 2:** Install `postal-mime`; read its documentation in Context7. Run the charset test first. If it cannot read them, decode with `TextDecoder` from the part's bytes; if its bytes are not to be had, use `mailparser` and say so in DECISIONS.
+- [x] **Step 3:** Implement. Run both files. Expected: PASS. Commit.
 
 ### Task 2: `receive` in the contract, and Amazon SES
 
