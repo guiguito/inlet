@@ -109,6 +109,22 @@ describe('the sender', () => {
     expect((await readMail(Buffer.from(`${victim}\n\nX-A: b\r\n${evil}\r\n`))).from).toBeNull();
   });
 
+  it('has no sender when a second From is folded before its colon', async () => {
+    for (const second of ['From\r\n : evil@evil.example', 'From\r\n \r\n\t: evil@evil.example']) {
+      expect((await readMail(Buffer.from(`From: victim@bank.example\r\n${second}\r\nSubject: x\r\n\r\nHello`))).from, second).toBeNull();
+    }
+    // A line that goes on with the one above is no header, whatever it holds.
+    const folded = 'From: ada@example.org\r\nSubject: what I got\r\n from: the bank\r\nDKIM-Signature: v=1; h=to:subject:\r\n\tfrom:date; b=abc\r\n\r\nHello';
+    expect((await readMail(Buffer.from(folded))).from?.address).toBe('ada@example.org');
+  });
+
+  it('has no sender when the headers do not end where they are looked at', async () => {
+    // LF ends the headers for the parser; the CRLF further down makes the longest reading go on, beyond the 2 MB.
+    const headers = 'From: ada@example.org\nSubject: x\n\nHello\r\n';
+    expect((await readMail(Buffer.from(headers))).from?.address).toBe('ada@example.org');
+    expect((await readMail(Buffer.from(headers + 'a line of text\n'.repeat(150_000)))).from).toBeNull();
+  });
+
   it('keeps the sender of an ordinary message, whatever its text and its folded headers say of others', async () => {
     const body = 'Look at this.\n\nFrom: bob@example.net\nSubject: The window\n\nFrom: carol@example.net\n';
     const head = 'Received: from a.example\n\tby b.example\nFrom: Ana\n <ana@example.org>\nSubject: Read this\n From: the shop\nDKIM-Signature: v=1; h=\n\tFrom:To:Subject\n\n';

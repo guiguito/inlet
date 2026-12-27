@@ -127,15 +127,19 @@ const isNamed = ({ contentType, contentDisposition }: Part) =>
   contentDisposition.parsed.params.filename !== undefined || (contentDisposition.value !== '' && contentType.parsed.params.name !== undefined);
 
 /**
- * How many senders any reader may see in the original. The parser ends the headers at a line that is none, takes a
+ * How many senders any reader may see in the original; none when that cannot be told. The parser ends the headers at a line that is none, takes a
  * CR alone for a space, and keeps a name with an odd character apart, where a provider may do otherwise. Readers
  * differ on where the headers end too: with a CRLF anywhere, the longest reading ends at a line that is empty for all.
  */
 function sendersWritten(original: Buffer): number {
   const start = original.toString('latin1', 0, HEADERS_BYTES_MAX);
   const end = start.indexOf(start.includes('\r\n') ? '\r\n\r\n' : '\n\n');
-  // A line that begins with a space or a tab goes on with the one above. Every other character that is not ASCII is dropped.
-  return (end < 0 ? start : start.slice(0, end)).split(/[\r\n]+/).filter((line) => /^[^ \t]/.test(line) && /^[ \t]*from[ \t]*:/i.test(line.replace(/[^\t\x20-\x7E]/g, ''))).length;
+  // They end further than was looked: what is there is not known.
+  if (end < 0 && original.length > HEADERS_BYTES_MAX) return 0;
+  // A line that begins with a space or a tab goes on with the one above, a name whose colon is on the next line included.
+  const lines = (end < 0 ? start : start.slice(0, end)).replace(/(?:\r\n|\r|\n)[ \t]+/g, ' ').split(/[\r\n]+/);
+  // Every character that is not ASCII is dropped.
+  return lines.filter((line) => /^[^ \t]/.test(line) && /^[ \t]*from[ \t]*:/i.test(line.replace(/[^\t\x20-\x7E]/g, ''))).length;
 }
 
 /** Decides what is text before the parser decodes it, or converts the HTML beside it, which takes far more than reading it. */
