@@ -651,7 +651,7 @@ describe('email databases', () => {
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([]);
     });
 
-    it('waits for a message being queued and takes it with it, and lets none be queued after', async () => {
+    it.each([['before', 200], ['as', 0]] as const)('waits for the messages being queued and takes them with it, one that comes %s the first is committed too, and lets none be queued after', async (_when, head) => {
       const { id } = await create();
       const queue = async (db: Db, message: string) => {
         // The rule of docs/plans/email-release-10.md: lock the database, then insert.
@@ -674,14 +674,18 @@ describe('email databases', () => {
       await inserted;
       const deletion = asAdmin(h, 'DELETE', `/v1/email-databases/${id}`);
       await new Promise((resolve) => setTimeout(resolve, 200));
-      const after = h.ctx.db.transaction((tx) => queue(tx, 'msg_after'));
+      // A share of the lock is given past a deletion that waits. Which of the two comes first is PostgreSQL's to say, unless this one has a head start.
+      const during = h.ctx.db.transaction((tx) => queue(tx, 'msg_during'));
+      if (head) await new Promise((resolve) => setTimeout(resolve, head));
       commit();
       await before;
       expect((await deletion).statusCode).toBe(200);
-      expect(await after).toBe(false);
-      expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey)).toEqual(['email/msg_before.pdf']);
-      expect((await h.ctx.db.execute(sql`select id from email_messages`)).rows).toEqual([{ id: 'msg_before' }]);
-      expect(await runEmailRemovals(h.ctx)).toBe(1);
+      const taken = (await during) ? ['msg_before', 'msg_during'] : ['msg_before'];
+      if (head) expect(taken).toHaveLength(2);
+      expect(await h.ctx.db.transaction((tx) => queue(tx, 'msg_after'))).toBe(false);
+      expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey).sort()).toEqual(taken.map((message) => `email/${message}.pdf`));
+      expect((await h.ctx.db.execute(sql`select id from email_messages order by id`)).rows).toEqual(taken.map((message) => ({ id: message })));
+      expect(await runEmailRemovals(h.ctx)).toBe(taken.length);
     });
 
     it('goes on where a restart stopped it, and after a failure', async () => {
