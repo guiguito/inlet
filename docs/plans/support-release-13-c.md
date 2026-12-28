@@ -23,7 +23,7 @@ Those of `support-release-13.md`, except "No new dependency", with these:
 - An email never quotes the earlier exchange (SU-066).
 - No interface, API, tool, export, log line or error shows a reply address (SU-067).
 - What a stranger sends changes nothing that the person's application shows (Decisions).
-- `services/email` never imports `services/support`. Support registers itself, as the consumer of what arrives and as the source of what its messages say. Email may read support's tables (which sender is in use), and writes one column there: `support_emails.moved_at`.
+- `services/email` never imports `services/support`. Support registers itself, as the consumer of what arrives and as the source of what its messages say. Email may read support's tables (which sender is in use), and writes two columns there: `support_emails.moved_at` and `provider_message_id` (DECISIONS 38.43).
 - Locks: conversation, then email database, address, contacts, sending, connection, messages, counters. Whoever holds a message never asks for a conversation.
 - A migration after 0000 only adds, and asks nothing of rows that are there: `migrations.test.ts` refuses the rest.
 - Anything that arrives is untrusted: bounded before it is parsed, never rendered outside the sandboxed frame, never opened in the interface.
@@ -339,8 +339,8 @@ it('a doubtful batch is sent again with the same bytes');
 
 **Files:** modify `support/{deliveries,worker,inbox,replies}.ts`, `routes/support/conversations.ts`; create `test/integration/support-delivery-states.test.ts`.
 
-- [ ] **Step 1:** Failing tests (SU-050, 068, 069): waiting, sent, delivered, bounced, failed, unknown, read; canceled on reading after a first attempt, then delivered by an event; a bounce for the requester opens the conversation, for another adds an activity, once; one reply of a joined email shows as the other; failed 24 hours after it was due, whatever held it; suppressed after it was queued; send again by a Creator and never a key, to those concerned, an unknown one after confirming; the log shows states, label and a link that a reader of the email database alone cannot follow.
-- [ ] **Step 2:** Implement the two passes. Run with `support-crash-wait`, whose causes they join. Commit.
+- [x] **Step 1:** Failing tests (SU-050, 068, 069): waiting, sent, delivered, bounced, failed, unknown, read; canceled on reading after a first attempt, then delivered by an event; a bounce for the requester opens the conversation, for another adds an activity, once; one reply of a joined email shows as the other; failed 24 hours after it was due, whatever held it; suppressed after it was queued; send again by a Creator and never a key, to those concerned, an unknown one after confirming; the log shows states, label and a link that a reader of the email database alone cannot follow.
+- [x] **Step 2:** Implement the two passes. Run with `support-crash-wait`, whose causes they join. Commit.
 
 ### Task 12: Who takes part
 
