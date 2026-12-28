@@ -28,6 +28,7 @@ const SETTINGS: Record<string, ComponentType<SupportPanelProps>> = {
   replies: lazy(() => import('@/components/support/settings-replies')),
   keys: lazy(() => import('@/components/support/settings-keys')),
   blocked: lazy(() => import('@/components/support/settings-blocked')),
+  webhooks: lazy(() => import('@/components/support/settings-webhooks')),
   activity: lazy(() => import('@/components/support/activity')),
 };
 
@@ -50,6 +51,7 @@ const PANELS = [
   { value: 'keys', label: 'Keys and agents' },
   { value: 'blocked', label: 'Blocked' },
   { value: 'notifications', label: 'Notifications' },
+  { value: 'webhooks', label: 'Webhooks' },
   { value: 'access', label: 'Access' },
   { value: 'activity', label: 'Activity' },
 ] as const;

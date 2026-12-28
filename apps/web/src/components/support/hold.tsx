@@ -98,6 +98,7 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
               <ul className="list-disc space-y-1 pl-5">
                 <li>{now.waiting.fromBackup === 0 ? 'No reply waited in the backup.' : `${replies(now.waiting.fromBackup)} that waited in the backup ${now.waiting.fromBackup === 1 ? 'is' : 'are'} not sent by this. ${now.waiting.fromBackup === 1 ? 'It' : 'Each'} may have left since, and a person decides afterwards.`}</li>
                 <li>{now.waiting.acceptedSince === 0 ? 'No reply was written since the restore.' : `${replies(now.waiting.acceptedSince)} written since the restore ${now.waiting.acceptedSince === 1 ? 'leaves' : 'leave'}${now.emailDatabaseHeld ? ', once the email database is released too' : ''}.`}</li>
+                {now.waiting.webhooks > 0 ? <li>{`${pluralize(now.waiting.webhooks, 'delivery', 'deliveries')} of webhooks ${now.waiting.webhooks === 1 ? 'waits, and leaves' : 'wait, and leave'} after the release.`}</li> : null}
               </ul>
             ) : null}
             <p>It cannot be held again without restarting the server. What to type is the label the server was started with.</p>

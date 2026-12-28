@@ -200,7 +200,8 @@ export type Webhook = {
   name: string;
   url: string;
   events: string[];
-  filters: { listIds: string[]; streams: Stream[]; labels: string[] };
+  /** Email's alone. */
+  filters?: { listIds: string[]; streams: Stream[]; labels: string[] };
   state: 'active' | 'failing' | 'paused' | 'disabled';
   failingSince: string | null;
   disabledAt: string | null;
@@ -265,7 +266,27 @@ type HeldChoice = ({ messageIds: string[] } | { all: true }) & { confirmRecipien
 export type AnalyticsLink = { analyticsDatabaseId: string; name: string | null; since: string; waiting: { events: number; since: string | null }; refused: { code: string; events: number; lastAt: string }[]; openGoals: NamedSending[] };
 
 const at = (databaseId: string, path: string) => `/v1/email-databases/${databaseId}${path}`;
-const send = <T>(id: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => request<T>(at(id, path), { method, ...(body === undefined ? {} : { body }) });
+type At = (databaseId: string, path: string) => string;
+const sender = (at: At) => <T>(id: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => request<T>(at(id, path), { method, ...(body === undefined ? {} : { body }) });
+const send = sender(at);
+
+/** The routes of webhooks are the same for both types that have them (Email EM-130, Customer Support SU-133), under another root. */
+function webhookApiOf(at: At) {
+  const send = sender(at);
+  return {
+  webhooks: (id: string) => request<{ webhooks: Webhook[]; allowedOrigins: string[]; canStoreSecrets: boolean }>(at(id, '/webhooks')),
+  createWebhook: (id: string, body: WebhookInput) => send<Webhook & { secret: string }>(id, 'POST', '/webhooks', body),
+  changeWebhook: (id: string, webhookId: string, body: Partial<WebhookInput>) => send<Webhook>(id, 'PATCH', `/webhooks/${webhookId}`, body),
+  deleteWebhook: (id: string, webhookId: string) => send<{ deleted: true }>(id, 'DELETE', `/webhooks/${webhookId}`),
+  rotateWebhook: (id: string, webhookId: string) => send<Webhook & { secret: string }>(id, 'POST', `/webhooks/${webhookId}/rotate`),
+  webhookAct: (id: string, webhookId: string, act: 'pause' | 'resume') => send<Webhook>(id, 'POST', `/webhooks/${webhookId}/${act}`),
+  testWebhook: (id: string, webhookId: string) => send<WebhookDelivery>(id, 'POST', `/webhooks/${webhookId}/test`),
+  deliveries: (id: string, webhookId: string, page: { failed: boolean; cursor?: string | undefined; limit: number }) =>
+    request<{ deliveries: WebhookDelivery[]; nextCursor: string | null }>(at(id, `/webhooks/${webhookId}/deliveries?${new URLSearchParams({ failed: String(page.failed), limit: String(page.limit), ...(page.cursor ? { cursor: page.cursor } : {}) })}`)),
+  redeliver: (id: string, webhookId: string, deliveryId: string) => send<WebhookDelivery>(id, 'POST', `/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`),
+  };
+}
+export const supportWebhookApi = webhookApiOf((databaseId, path) => `/v1/support-databases/${databaseId}${path}`);
 
 export const deliveryApi = {
   providers: (id: string) => request<{ providers: ProviderForm[]; canStoreCredentials: boolean }>(at(id, '/providers')),
@@ -313,16 +334,7 @@ export const deliveryApi = {
   startWarmup: (id: string, body: WarmupInput) => send<Warmup>(id, 'POST', '/warmups', body),
   changeWarmup: (id: string, warmupId: string, body: { state?: Warmup['state']; day?: number; advisory?: boolean }) => send<Warmup>(id, 'PATCH', `/warmups/${warmupId}`, body),
 
-  webhooks: (id: string) => request<{ webhooks: Webhook[]; allowedOrigins: string[]; canStoreSecrets: boolean }>(at(id, '/webhooks')),
-  createWebhook: (id: string, body: WebhookInput) => send<Webhook & { secret: string }>(id, 'POST', '/webhooks', body),
-  changeWebhook: (id: string, webhookId: string, body: Partial<WebhookInput>) => send<Webhook>(id, 'PATCH', `/webhooks/${webhookId}`, body),
-  deleteWebhook: (id: string, webhookId: string) => send<{ deleted: true }>(id, 'DELETE', `/webhooks/${webhookId}`),
-  rotateWebhook: (id: string, webhookId: string) => send<Webhook & { secret: string }>(id, 'POST', `/webhooks/${webhookId}/rotate`),
-  webhookAct: (id: string, webhookId: string, act: 'pause' | 'resume') => send<Webhook>(id, 'POST', `/webhooks/${webhookId}/${act}`),
-  testWebhook: (id: string, webhookId: string) => send<WebhookDelivery>(id, 'POST', `/webhooks/${webhookId}/test`),
-  deliveries: (id: string, webhookId: string, page: { failed: boolean; cursor?: string | undefined; limit: number }) =>
-    request<{ deliveries: WebhookDelivery[]; nextCursor: string | null }>(at(id, `/webhooks/${webhookId}/deliveries?${new URLSearchParams({ failed: String(page.failed), limit: String(page.limit), ...(page.cursor ? { cursor: page.cursor } : {}) })}`)),
-  redeliver: (id: string, webhookId: string, deliveryId: string) => send<WebhookDelivery>(id, 'POST', `/webhooks/${webhookId}/deliveries/${deliveryId}/redeliver`),
+  ...webhookApiOf(at),
 
   activity: (id: string, page: { cursor?: string | undefined; limit: number }) => request<{ activity: ActivityEntry[]; nextCursor: string | null }>(at(id, `/activity?${new URLSearchParams({ limit: String(page.limit), ...(page.cursor ? { cursor: page.cursor } : {}) })}`)),
 

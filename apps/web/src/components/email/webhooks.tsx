@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { KeyRoundIcon, PauseIcon, PlayIcon, PlusIcon, SendIcon, TrashIcon, WebhookIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { ALL_WEBHOOK_EVENTS, isWebhookAddress, WEBHOOK_EVENTS, WEBHOOK_LIMITS, type WebhookEventName } from '@inlet/shared/email';
+import { ALL_WEBHOOK_EVENTS, isWebhookAddress, WEBHOOK_LIMITS, type WebhookEventName } from '@inlet/shared/email';
 import { ApiError } from '@/lib/api';
 import { deliveryApi, STREAMS, type Stream, type Webhook, type WebhookDelivery, type WebhookInput } from '@/lib/email-delivery';
 import { formatDateTime, pluralize } from '@/lib/format';
@@ -25,12 +25,42 @@ import { Choice, Failed, Field, Pager, peopleKey, useAct, useKept, useLists, use
 
 /** Outbound webhooks (EM-130 to EM-132, Foundations FD-034): the team's own programs, told what happens. Everything here is an Admin's. */
 
+/** What differs between the types of database that have webhooks. */
+export type WebhookKind = {
+  api: Pick<typeof deliveryApi, 'webhooks' | 'createWebhook' | 'changeWebhook' | 'deleteWebhook' | 'rotateWebhook' | 'webhookAct' | 'testWebhook' | 'deliveries' | 'redeliver'>;
+  /** Each event by its name, in the order it is offered. */
+  events: Record<string, string>;
+  /** Email's limits by list, kind of message and label. */
+  filtered: boolean;
+  words: { intro: string; leaving: string; notYours: string; where: string; which: string };
+};
+
+const EMAIL: WebhookKind = {
+  api: deliveryApi,
+  get events() {
+    return EVENT_WORDS;
+  },
+  filtered: true,
+  words: {
+    intro: 'Inlet tells a program of yours, such as a CRM or your own server, as soon as somebody subscribes or leaves, or a message bounces. Each request is signed, and tried again for a day when your program does not answer.',
+    leaving: 'Contacts’ addresses leave with each request',
+    notYours: 'Their log holds the addresses of your contacts, and the address of a program is often a secret in itself. An Admin of this email database can see them.',
+    where: 'Requests carry the address and the user ID of the person each is about, because your program needs them to act. Send them only to a program that may hold them.',
+    which: 'Imports and changes to many contacts cause the same events, one for each person. Tests, erasures and the deletion of a list cause none.',
+  },
+};
+export const WebhookKindContext = createContext<WebhookKind>(EMAIL);
+
 function useWebhooks() {
   const { database, isAdmin } = usePeople();
-  return useQuery({ queryKey: peopleKey(database.id, 'webhooks'), queryFn: () => deliveryApi.webhooks(database.id), enabled: isAdmin });
+  const { api } = useContext(WebhookKindContext);
+  return useQuery({ queryKey: peopleKey(database.id, 'webhooks'), queryFn: () => api.webhooks(database.id), enabled: isAdmin });
 }
 
-const NotYours = () => <EmptyState title="Webhooks are for Admins" description="Their log holds the addresses of your contacts, and the address of a program is often a secret in itself. An Admin of this email database can see them." />;
+function NotYours() {
+  const { words } = useContext(WebhookKindContext);
+  return <EmptyState title="Webhooks are for Admins" description={words.notYours} />;
+}
 
 function WebhookState({ webhook }: { webhook: Webhook }) {
   if (webhook.state === 'disabled') return <State tone="bad">Disabled after three days of failures</State>;
@@ -43,6 +73,7 @@ export function WebhooksPanel() {
   const { isAdmin } = usePeople();
   const { to } = usePlace();
   const webhooks = useWebhooks();
+  const { words } = useContext(WebhookKindContext);
   useWayBack();
   if (!isAdmin) return <NotYours />;
   if (!webhooks.data && webhooks.error) return <Failed error={webhooks.error} retry={webhooks.refetch} />;
@@ -62,7 +93,7 @@ export function WebhooksPanel() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-[84ch] text-sm text-muted-foreground">
-          Inlet tells a program of yours, such as a CRM or your own server, as soon as somebody subscribes or leaves, or a message bounces. Each request is signed, and tried again for a day when your program does not answer.
+          {words.intro}
         </p>
         {all.length > 0 ? add : null}
       </div>
@@ -70,7 +101,7 @@ export function WebhooksPanel() {
         <Note>
           <p className="font-medium">This server allows no address to send to yet.</p>
           <p>
-            Contacts’ addresses leave with each request, so whoever runs the server decides where they may go. <strong>If that is you:</strong> list the origins of your programs in{' '}
+            {words.leaving}, so whoever runs the server decides where they may go. <strong>If that is you:</strong> list the origins of your programs in{' '}
             <code className="font-mono text-[12.5px]">INLET_WEBHOOK_ORIGINS</code>, separated by commas, and restart Inlet. For example:
           </p>
           <CopyLine label="the example" value="INLET_WEBHOOK_ORIGINS=https://hooks.example.com" />
@@ -186,10 +217,11 @@ function Secret({ secret, onStored }: { secret: string; onStored: () => void }) 
 
 function Actions({ webhook, onSecret }: { webhook: Webhook; onSecret: (secret: string) => void }) {
   const { database } = usePeople();
+  const { api } = useContext(WebhookKindContext);
   const written = useWritten();
   const [rotating, setRotating] = useState(false);
   const act = useAct({
-    mutationFn: (what: 'pause' | 'resume') => deliveryApi.webhookAct(database.id, webhook.id, what),
+    mutationFn: (what: 'pause' | 'resume') => api.webhookAct(database.id, webhook.id, what),
     onSuccess: async (_, what) => {
       await written('webhooks');
       toast.success(what === 'pause' ? 'Paused. Its events wait.' : 'Resumed. What waited leaves, the oldest first.');
@@ -197,7 +229,7 @@ function Actions({ webhook, onSecret }: { webhook: Webhook; onSecret: (secret: s
     onError: (error) => toast.error(error instanceof ApiError ? error.message : 'That did not complete. Try again.'),
   });
   const rotate = useAct({
-    mutationFn: () => deliveryApi.rotateWebhook(database.id, webhook.id),
+    mutationFn: () => api.rotateWebhook(database.id, webhook.id),
     onSuccess: async (answer) => {
       setRotating(false);
       onSecret(answer.secret);
@@ -263,30 +295,31 @@ const formOf = (webhook: Webhook | null): Form => ({
   url: webhook?.url ?? '',
   all: webhook ? webhook.events.includes(ALL_WEBHOOK_EVENTS) : false,
   events: webhook?.events.filter((event) => event !== ALL_WEBHOOK_EVENTS) ?? [],
-  listIds: webhook?.filters.listIds ?? [],
-  streams: webhook?.filters.streams ?? [],
-  labels: webhook?.filters.labels.join(', ') ?? '',
+  listIds: webhook?.filters?.listIds ?? [],
+  streams: webhook?.filters?.streams ?? [],
+  labels: webhook?.filters?.labels.join(', ') ?? '',
 });
-const inputOf = (form: Form): WebhookInput => ({
+const inputOf = (form: Form, { events, filtered }: WebhookKind): WebhookInput => ({
   name: form.name.trim(),
   url: form.url.trim(),
-  events: form.all ? [ALL_WEBHOOK_EVENTS] : WEBHOOK_EVENTS.filter((event) => form.events.includes(event)),
-  filters: { listIds: form.listIds, streams: form.streams, labels: [...new Set(form.labels.split(',').map((label) => label.trim()).filter(Boolean))] },
+  events: (form.all ? [ALL_WEBHOOK_EVENTS] : Object.keys(events).filter((event) => form.events.includes(event))) as WebhookInput['events'],
+  ...(filtered ? { filters: { listIds: form.listIds, streams: form.streams, labels: [...new Set(form.labels.split(',').map((label) => label.trim()).filter(Boolean))] } } : {}),
 });
 
 function WebhookForm({ webhook, allowedOrigins, onDirty, onCreated }: { webhook: Webhook | null; allowedOrigins: string[]; onDirty: (dirty: boolean) => void; onCreated?: (answer: Webhook & { secret: string }) => void }) {
   const { database } = usePeople();
-  const lists = useLists();
+  const { api, events, filtered, words } = useContext(WebhookKindContext);
   const written = useWritten();
   const [before, setBefore] = useState(() => formOf(webhook));
   const [form, setForm] = useState(before);
   const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
-  const [was, is] = [inputOf(before), inputOf(form)];
+  const kind = useContext(WebhookKindContext);
+  const [was, is] = [inputOf(before, kind), inputOf(form, kind)];
   const change = Object.fromEntries(Object.entries(is).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(was[field as keyof WebhookInput]))) as Partial<WebhookInput>;
   const changed = Object.keys(change).length > 0;
   useEffect(() => onDirty(changed), [changed]);
   const save = useAct({
-    mutationFn: async () => (webhook ? await deliveryApi.changeWebhook(database.id, webhook.id, change) : await deliveryApi.createWebhook(database.id, is)),
+    mutationFn: async () => (webhook ? await api.changeWebhook(database.id, webhook.id, change) : await api.createWebhook(database.id, is)),
     onSuccess: async (answer) => {
       setBefore(formOf(answer));
       setForm(formOf(answer));
@@ -320,7 +353,7 @@ function WebhookForm({ webhook, allowedOrigins, onDirty, onCreated }: { webhook:
       <Card>
         <CardHeader>
           <CardTitle>Where</CardTitle>
-          <CardDescription>Requests carry the address and the user ID of the person each is about, because your program needs them to act. Send them only to a program that may hold them.</CardDescription>
+          <CardDescription>{words.where}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <Field label="Name" hint="How your team calls it.">
@@ -334,7 +367,7 @@ function WebhookForm({ webhook, allowedOrigins, onDirty, onCreated }: { webhook:
       <Card>
         <CardHeader>
           <CardTitle>Which events</CardTitle>
-          <CardDescription>Imports and changes to many contacts cause the same events, one for each person. Tests, erasures and the deletion of a list cause none.</CardDescription>
+          <CardDescription>{words.which}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <RadioGroup aria-label="Events" value={form.all ? 'all' : 'some'} onValueChange={(value) => set({ all: value === 'all' })}>
@@ -344,40 +377,48 @@ function WebhookForm({ webhook, allowedOrigins, onDirty, onCreated }: { webhook:
           {form.all ? null : (
             <fieldset className="grid grid-cols-1 gap-x-6 gap-y-2.5 border-t pt-4 sm:grid-cols-2">
               <legend className="sr-only">Chosen events</legend>
-              {WEBHOOK_EVENTS.map((event) => check(`event-${event}`, EVENT_WORDS[event], form.events.includes(event), (on) => set({ events: flip(form.events, event, on) }), event))}
+              {Object.entries(events).map(([event, word]) => check(`event-${event}`, word, form.events.includes(event), (on) => set({ events: flip(form.events, event, on) }), event))}
             </fieldset>
           )}
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Only some of them (optional)</CardTitle>
-          <CardDescription>A limit applies to the events that have what it names, and lets the others pass. Leave everything empty for no limit.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {lists.error ? <Failed error={lists.error} retry={lists.refetch} /> : null}
-          {(lists.data ?? []).length > 0 ? (
-            <fieldset className="space-y-2">
-              <legend className="mb-2 text-sm font-medium">Only these lists</legend>
-              <div className={cn('grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2', lists.data!.length > 12 && 'max-h-64 overflow-y-auto rounded-md border p-3')}>
-                {lists.data!.map((list) => check(`list-${list.id}`, list.name, form.listIds.includes(list.id), (on) => set({ listIds: flip(form.listIds, list.id, on) })))}
-              </div>
-            </fieldset>
-          ) : null}
-          <fieldset className="space-y-2">
-            <legend className="mb-2 text-sm font-medium">Only these kinds of messages</legend>
-            <div className="flex flex-wrap gap-x-6 gap-y-2">{STREAMS.map((stream) => check(`stream-${stream}`, STREAM_WORDS[stream].name, form.streams.includes(stream), (on) => set({ streams: flip(form.streams, stream, on) })))}</div>
-          </fieldset>
-          <Field label="Only messages with one of these labels" hint="Separated by commas.">
-            {(id, hint) => <Input id={id} aria-describedby={hint} placeholder="receipt, invoice" value={form.labels} onChange={(event) => set({ labels: event.target.value })} />}
-          </Field>
-        </CardContent>
-      </Card>
+      {filtered ? <Filters form={form} set={set} check={check} flip={flip} /> : null}
       <ActProblem error={save.error} secret="the secret that signs each request" lost={webhook ? undefined : 'The answer did not arrive, so the webhook may have been made all the same. Look under Webhooks before you try again: its secret is lost, and rotating it gives another.'} />
       <Button type="submit" disabled={save.isPending || !changed || is.name === '' || is.url === '' || wrong !== null || is.events.length === 0}>
         {webhook ? 'Save' : 'Create the webhook'}
       </Button>
     </form>
+  );
+}
+
+/** Email's alone: it reads the lists there are. */
+function Filters({ form, set, check, flip }: { form: Form; set: (patch: Partial<Form>) => void; check: (id: string, label: string, checked: boolean, onChange: (on: boolean) => void) => ReactNode; flip: <T extends string>(all: T[], one: T, on: boolean) => T[] }) {
+  const lists = useLists();
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Only some of them (optional)</CardTitle>
+        <CardDescription>A limit applies to the events that have what it names, and lets the others pass. Leave everything empty for no limit.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {lists.error ? <Failed error={lists.error} retry={lists.refetch} /> : null}
+        {(lists.data ?? []).length > 0 ? (
+          <fieldset className="space-y-2">
+            <legend className="mb-2 text-sm font-medium">Only these lists</legend>
+            <div className={cn('grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2', lists.data!.length > 12 && 'max-h-64 overflow-y-auto rounded-md border p-3')}>
+              {lists.data!.map((list) => check(`list-${list.id}`, list.name, form.listIds.includes(list.id), (on) => set({ listIds: flip(form.listIds, list.id, on) })))}
+            </div>
+          </fieldset>
+        ) : null}
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-medium">Only these kinds of messages</legend>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">{STREAMS.map((stream) => check(`stream-${stream}`, STREAM_WORDS[stream].name, form.streams.includes(stream), (on) => set({ streams: flip(form.streams, stream, on) })))}</div>
+        </fieldset>
+        <Field label="Only messages with one of these labels" hint="Separated by commas.">
+          {(id, hint) => <Input id={id} aria-describedby={hint} placeholder="receipt, invoice" value={form.labels} onChange={(event) => set({ labels: event.target.value })} />}
+        </Field>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -389,6 +430,7 @@ const answerOf = (one: WebhookDelivery) => (one.responseStatus !== null ? `HTTP 
 
 function Deliveries({ webhook }: { webhook: Webhook }) {
   const { database } = usePeople();
+  const { api } = useContext(WebhookKindContext);
   const written = useWritten();
   const [failed, setFailed] = useKept(`webhook-failed:${webhook.id}`, false);
   const [shown, setShown] = useState<string | null>(null);
@@ -396,12 +438,12 @@ function Deliveries({ webhook }: { webhook: Webhook }) {
   const pages = usePages(`webhook:${webhook.id}`, String(failed));
   const log = useQuery({
     queryKey: peopleKey(database.id, 'webhook-deliveries', webhook.id, failed, pages.cursor),
-    queryFn: () => deliveryApi.deliveries(database.id, webhook.id, { failed, cursor: pages.cursor, limit: PAGE }),
+    queryFn: () => api.deliveries(database.id, webhook.id, { failed, cursor: pages.cursor, limit: PAGE }),
     placeholderData: keepPreviousData,
     refetchInterval: (query) => (testing || query.state.data?.deliveries.some(({ status }) => status === 'pending') ? 1_500 : 15_000),
   });
   const test = useAct({
-    mutationFn: () => deliveryApi.testWebhook(database.id, webhook.id),
+    mutationFn: () => api.testWebhook(database.id, webhook.id),
     onSuccess: async (one) => {
       setFailed(false);
       setTesting(one.id);
@@ -409,7 +451,7 @@ function Deliveries({ webhook }: { webhook: Webhook }) {
     },
   });
   const again = useAct({
-    mutationFn: (id: string) => deliveryApi.redeliver(database.id, webhook.id, id),
+    mutationFn: (id: string) => api.redeliver(database.id, webhook.id, id),
     onSuccess: async () => {
       await written('webhooks');
       toast.success('It is being sent again, with the same ID.');
@@ -529,11 +571,12 @@ function Deliveries({ webhook }: { webhook: Webhook }) {
 
 function DeleteWebhook({ webhook, onGone }: { webhook: Webhook; onGone: () => void }) {
   const { database } = usePeople();
+  const { api } = useContext(WebhookKindContext);
   const { go } = usePlace();
   const written = useWritten();
   const [open, setOpen] = useState(false);
   const remove = useAct({
-    mutationFn: () => deliveryApi.deleteWebhook(database.id, webhook.id),
+    mutationFn: () => api.deleteWebhook(database.id, webhook.id),
     onSuccess: async () => {
       onGone();
       go({ open: null }, { settled: true });
