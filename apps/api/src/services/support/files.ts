@@ -1,20 +1,22 @@
 import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { inflateRawSync } from 'node:zlib';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailInboundMail, supportAttachments, supportEntries, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
-import { processScreenshot } from '../../lib/images.js';
+import { processScreenshot, type ProcessedImage } from '../../lib/images.js';
 import { Storage } from '../../lib/storage.js';
 import { cleanName, isExecutable } from '../email/attachments.js';
-import { deleteOriginals, dropInfected, type InboundMail } from '../email/inbound/mail.js';
+import { deleteOriginals, dropInfected, mailTimings, within, type InboundMail } from '../email/inbound/mail.js';
 import type { MailFile } from '../email/inbound/read.js';
 import { readObject } from '../email/outgoing.js';
 import { enqueuePurge } from '../purge.js';
 import { withoutReplyAddresses, withoutReplyAddressesIn } from './reply-address.js';
 import { endOf, UNKNOWN_TYPE } from './timeline.js';
+import { changing } from './triage.js';
 
 /**
  * The files, the HTML and the original of a message that came by email (SU-054, SU-059, SU-060). A stranger wrote all of it: it is kept
@@ -35,6 +37,26 @@ const OFFICE = [
 const OPEN_DOCUMENT = /^application\/vnd\.oasis\.opendocument\.(?:text|spreadsheet|presentation|graphics)$/;
 const ENTRIES_MAX = 20_000;
 
+/** The parts of a document and their types, a few thousand characters. */
+const CONTENT_TYPES = '[Content_Types].xml';
+const CONTENT_TYPES_MAX = 1_000_000;
+/** Whether the types of its parts name macros, wherever those are: of Visual Basic, or of a sheet as before it. Null: they cannot be read. `entry`: its place in the directory. */
+function hasMacros(bytes: Buffer, entry: number): boolean | null {
+  const [method, size, start] = [bytes.readUInt16LE(entry + 10), bytes.readUInt32LE(entry + 20), bytes.readUInt32LE(entry + 42)];
+  if (start + 30 > bytes.length || !startsWith(bytes, 'PK\x03\x04', start)) return null;
+  const from = start + 30 + bytes.readUInt16LE(start + 26) + bytes.readUInt16LE(start + 28);
+  const packed = bytes.subarray(from, from + size);
+  if (packed.length !== size || size > CONTENT_TYPES_MAX) return null;
+  try {
+    const xml = method === 0 ? packed : method === 8 ? inflateRawSync(packed, { maxOutputLength: CONTENT_TYPES_MAX }) : null;
+    // UTF-16 is ASCII with a zero beside each letter. A letter written by its number is what nobody but a deceiver writes there.
+    const text = xml?.toString('latin1').replaceAll('\0', '');
+    return text === undefined || text.includes('&') ? null : /macroEnabled|vbaProject|macrosheet/i.test(text);
+  } catch {
+    return null;
+  }
+}
+
 /** By the directory at its end, which is what opens it. Null: it has none, so nothing does. */
 function zipType(bytes: Buffer): string | null {
   // After it stands a comment alone, of 65,535 bytes at most.
@@ -42,16 +64,24 @@ function zipType(bytes: Buffer): string | null {
   const end = tail + bytes.subarray(tail).lastIndexOf('PK\x05\x06', undefined, 'latin1');
   if (end < tail || end + 22 > bytes.length) return null;
   const names = new Set<string>();
+  const contentTypes: number[] = [];
   let at = bytes.readUInt32LE(end + 16);
   for (let left = Math.min(bytes.readUInt16LE(end + 10), ENTRIES_MAX); left > 0; left -= 1) {
     if (at + 46 > end || !startsWith(bytes, 'PK\x01\x02', at)) return null;
     const length = bytes.readUInt16LE(at + 28);
-    names.add(bytes.toString('latin1', at + 46, at + 46 + length));
+    const name = bytes.toString('latin1', at + 46, at + 46 + length);
+    names.add(name);
+    if (name === CONTENT_TYPES) contentTypes.push(at);
     at += 46 + length + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
   }
-  if (names.has('[Content_Types].xml')) {
+  if (contentTypes.length > 0) {
     const kinds = OFFICE.filter(({ main }) => names.has(main));
-    if (kinds.length === 1) return names.has(`${kinds[0]!.folder}/vbaProject.bin`) ? kinds[0]!.macros : kinds[0]!.type;
+    if (kinds.length === 1) {
+      const [kind] = kinds;
+      // With two of them, one reader takes the first and another the last.
+      const macros = names.has(`${kind!.folder}/vbaProject.bin`) || (contentTypes.length === 1 ? hasMacros(bytes, contentTypes[0]!) : null);
+      return macros === null ? null : macros ? kind!.macros : kind!.type;
+    }
   }
   // It is the first entry there, and not compressed, to be read so.
   if (startsWith(bytes, 'mimetype', 30) && bytes.readUInt16LE(26) === 8) {
@@ -136,70 +166,115 @@ export const KEPT_NOTHING: Kept = { files: [], htmlKey: null, leftOut: [] };
 const INFECTED_ORIGINAL: LeftOut = { name: 'The original', reason: 'infected' };
 export const isInfected = (leftOut: readonly LeftOut[] | null): boolean => leftOut?.[0]?.name === INFECTED_ORIGINAL.name && leftOut[0].reason === INFECTED_ORIGINAL.reason;
 
-/** Null: nothing against it. What the scanner is away for is thrown, where scanning is required: the mail waits (SU-060). */
-async function refusalOf(ctx: AppContext, bytes: Buffer): Promise<'infected' | 'not_scanned' | null> {
-  try {
-    await ctx.scanner.scan(bytes, ctx.log);
-    return null;
-  } catch (error) {
-    if (error instanceof ApiError && error.code === 'malware_detected') return 'infected';
-    if (error instanceof ApiError && error.code === 'file_too_large') return 'not_scanned';
-    throw error;
-  }
+/**
+ * What one mail may cost, since all of them have one queue: the time of its scans, that of its images, and `mailTimings.limitMs` for storing its files and
+ * again for keeping them. And in characters, what images may add to the HTML that names them. Tests change them.
+ */
+export const mailFileLimits = { scanMs: 60_000, imagesMs: 15_000, inlineMax: 10_000_000 };
+
+type Refusal = 'infected' | 'not_scanned' | null;
+/**
+ * Asks the scanner about the files of one mail, one after the other. Null: nothing against it. What it is away for is thrown, where scanning is required:
+ * the mail waits (SU-060). Where it is not, one that did not answer in time, or that has had its time, is not asked again for this mail.
+ */
+function scannerOf(ctx: AppContext): (bytes: Buffer) => Promise<Refusal> {
+  const end = Date.now() + mailFileLimits.scanMs;
+  let silent = false;
+  return async (bytes) => {
+    if (silent) return null;
+    try {
+      const outcome = await ctx.scanner.scan(bytes, ctx.log, end - Date.now());
+      silent = outcome.status === 'error' && outcome.timedOut === true;
+      return null;
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'malware_detected') return 'infected';
+      if (error instanceof ApiError && error.code === 'file_too_large') return 'not_scanned';
+      throw error;
+    }
+  };
 }
+
+/** One time for all that is done with it, however many calls that takes. */
+function storageOf(): (work: (signal: AbortSignal) => Promise<void>) => Promise<void> {
+  const end = Date.now() + mailTimings.limitMs;
+  return (work) => within(Math.max(1, end - Date.now()), undefined, 'The storage of Inlet', work);
+}
+
+const HTML = 'The HTML';
+/** SU-041: of mail that nobody waits for and that counts toward no ceiling, the text alone is kept: its files could fill the storage. The original has them for 30 days. */
+export const withoutFiles = ({ files, htmlKey, leftOut }: Kept, reason: string): Kept => ({ files: [], htmlKey: null, leftOut: [...leftOut, ...files.map(({ name }) => ({ name, reason })), ...(htmlKey ? [{ name: HTML, reason }] : [])] });
 
 /**
  * Looked at and stored before anything is locked, and named by the entry that is written after it (`attachFiles`), as an upload is (uploads.ts):
  * tagged pending until `settleFiles`, so that the storage deletes by itself what a stop leaves. Everything is scanned before anything is stored,
- * so a scanner that is away leaves nothing at each try. One file after the other: beside the message itself, one is in memory.
+ * so a scanner that is away leaves nothing at each try. One file after the other: beside the message itself, one is in memory. `refused`: why none is taken.
  */
-export async function keepFiles(ctx: AppContext, databaseId: string, { id: mailId, read, original, verdicts }: Pick<InboundMail, 'id' | 'read' | 'original' | 'verdicts'>, tooMuch: boolean): Promise<Kept> {
+export async function keepFiles(ctx: AppContext, databaseId: string, { id: mailId, read, original, verdicts }: Pick<InboundMail, 'id' | 'read' | 'original' | 'verdicts'>, refused: 'blocked' | 'spam' | 'too_much_mail' | null): Promise<Kept> {
   const infected = verdicts.virus === 'fail';
-  const whole = infected ? 'infected' : tooMuch ? 'too_much_mail' : null;
+  const whole = infected ? 'infected' : refused;
   let [count, bytes] = [0, 0];
   const files = (read?.files ?? []).map((file) => {
-    // By the whole of its name: a reply address in it takes the end along, as that of a domain.
-    let reason: string | null = whole ?? (isExecutable({ filename: file.name, contentType: file.declaredType, content: file.bytes }) ? 'program' : count >= FILES_MAX ? 'too_many_files' : bytes + file.bytes.length > FILES_BYTES_MAX ? 'too_large' : null);
+    const name = cleanName(withoutReplyAddresses(file.name)) || 'file';
+    // By the name it had and by the one it has now: a reply address takes the end of a name along, as that of a domain.
+    const isProgram = () => [file.name, name].some((filename) => isExecutable({ filename, contentType: file.declaredType, content: file.bytes }));
+    const reason: string | null = whole ?? (isProgram() ? 'program' : count >= FILES_MAX ? 'too_many_files' : bytes + file.bytes.length > FILES_BYTES_MAX ? 'too_large' : null);
     if (reason === null) [count, bytes] = [count + 1, bytes + file.bytes.length];
-    return { file, name: cleanName(withoutReplyAddresses(file.name)) || 'file', reason };
+    return { file, name, reason };
   });
-  let html = read?.html ? { name: 'The HTML', reason: whole as string | null } : null;
+  let html = read?.html ? { name: HTML, reason: whole as string | null } : null;
 
   // The original holds what was left out, or could not be read: it is looked at whole.
-  const unseen = read === null || files.some(({ reason }) => reason !== null);
-  for (const one of files) one.reason ??= await refusalOf(ctx, one.file.bytes);
-  if (html) html = { ...html, reason: html.reason ?? (await refusalOf(ctx, Buffer.from(read!.html!))) };
-  const found = infected || files.some(({ reason }) => reason === 'infected') || html?.reason === 'infected' || (unseen && (await refusalOf(ctx, original)) === 'infected');
+  const unseen = read === null || files.some(({ reason }) => reason !== null) || (html !== null && html.reason !== null);
+  const refusalOf = scannerOf(ctx);
+  if (!infected) {
+    for (const one of files) one.reason ??= await refusalOf(one.file.bytes);
+    if (html) html = { ...html, reason: html.reason ?? (await refusalOf(Buffer.from(read!.html!))) };
+  }
+  const found = infected || files.some(({ reason }) => reason === 'infected') || html?.reason === 'infected' || (unseen && (await refusalOf(original)) === 'infected');
 
   const kept: Kept = { files: [], htmlKey: null, leftOut: [...(found ? [INFECTED_ORIGINAL] : []), ...files, ...(html ? [html] : [])].flatMap(({ name, reason }) => (reason === null ? [] : [{ name, reason }])) };
-  for (const { file, name, reason } of files) if (reason === null) kept.files.push({ ...(await store(ctx, file)), name, supportDatabaseId: databaseId, ownerKey: `mail:${mailId}`, position: kept.files.length + 1 });
+  const [inTime, encode] = [storageOf(), encoderOf()];
+  for (const { file, name, reason } of files) if (reason === null) kept.files.push({ ...(await store(ctx, file, inTime, encode)), name, supportDatabaseId: databaseId, ownerKey: `mail:${mailId}`, position: kept.files.length + 1 });
   if (html?.reason === null) {
-    kept.htmlKey = `support/${databaseId}/html/${randomUUID()}`;
-    await ctx.storage.putPending(kept.htmlKey, Buffer.from(withoutReplyAddresses(read!.html!)), UNKNOWN_TYPE);
+    const key = `support/${databaseId}/html/${randomUUID()}`;
+    await inTime((signal) => ctx.storage.putPending(key, Buffer.from(withoutReplyAddresses(read!.html!)), UNKNOWN_TYPE, signal));
+    kept.htmlKey = key;
   }
   return kept;
 }
 
+/** The images of one mail, for as long as they have together. Null: one that cannot be encoded, or not any more, and is kept as the file it is. */
+function encoderOf(): (bytes: Buffer) => Promise<ProcessedImage | null> {
+  let left = mailFileLimits.imagesMs;
+  return async (bytes) => {
+    if (left <= 0) return null;
+    const began = Date.now();
+    try {
+      return await processScreenshot(bytes, began + left);
+    } catch (error) {
+      if (error instanceof ApiError) return null;
+      throw error;
+    } finally {
+      left -= Date.now() - began;
+    }
+  };
+}
+
 /** An image as a screenshot is, and one that cannot be as the file it is: animated, damaged, too large, or of another format. */
-async function store(ctx: AppContext, { bytes, declaredType, contentId }: MailFile): Promise<Pick<FileRow, 'id' | 'declaredType' | 'storedType' | 'contentId' | 'bytes' | 'width' | 'height' | 'storageKey'>> {
+async function store(ctx: AppContext, { bytes, declaredType, contentId }: MailFile, inTime: ReturnType<typeof storageOf>, encode: ReturnType<typeof encoderOf>): Promise<Pick<FileRow, 'id' | 'declaredType' | 'storedType' | 'contentId' | 'bytes' | 'width' | 'height' | 'storageKey'>> {
   const type = typeOf(bytes);
   const id = newId('supportAttachment');
   const common = { id, declaredType: withoutReplyAddresses(declaredType).slice(0, 100), contentId: contentId && withoutReplyAddresses(contentId) };
-  const image = type?.startsWith('image/')
-    ? await processScreenshot(bytes).catch((error: unknown) => {
-        if (error instanceof ApiError) return null;
-        throw error;
-      })
-    : null;
+  const image = type?.startsWith('image/') ? await encode(bytes) : null;
   if (image) {
     const storageKey = Storage.keyFor(id);
-    await ctx.storage.putPending(storageKey, image.data, image.storedMediaType);
+    await inTime((signal) => ctx.storage.putPending(storageKey, image.data, image.storedMediaType, signal));
     return { ...common, storedType: image.storedMediaType, bytes: image.storedBytes, width: image.width, height: image.height, storageKey };
   }
   // SU-067: a text or a message that is attached may quote one. An archive or a PDF is not looked into.
   const body = type === 'text/plain' || /^(?:text|message)\//i.test(declaredType) ? withoutReplyAddressesIn(bytes) : bytes;
   const storageKey = `attachments/${id}`;
-  await ctx.storage.putPending(storageKey, body, UNKNOWN_TYPE);
+  await inTime((signal) => ctx.storage.putPending(storageKey, body, UNKNOWN_TYPE, signal));
   return { ...common, storedType: type ?? UNKNOWN_TYPE, bytes: body.length, width: 0, height: 0, storageKey };
 }
 
@@ -227,9 +302,10 @@ async function keysOfMail(db: Db, mailId: string): Promise<string[]> {
  */
 export async function settleFiles(ctx: AppContext, mailId: string, { files, htmlKey }: Kept): Promise<void> {
   const named = await keysOfMail(ctx.db, mailId);
+  const inTime = storageOf();
   for (const key of named) {
     try {
-      await ctx.storage.markBound(key);
+      await inTime((signal) => ctx.storage.markBound(key, signal));
     } catch (error) {
       // Its conversation was deleted since, and the file with it.
       if ((await keysOfMail(ctx.db, mailId)).includes(key)) throw error;
@@ -261,8 +337,6 @@ async function mailEntry(db: Db, databaseId: string, conversationId: string, ent
   return entry;
 }
 
-/** What images may add to the HTML that names them, in characters: one that is named a thousand times is written a thousand times. */
-const INLINE_MAX = 10_000_000;
 /** Neither quoted nor spaced, so whatever stands there ends it. */
 const CID = /\bcid:([^\s"'<>()\\]{1,1000})/gi;
 /** A link writes some characters by their number, and HTML others. */
@@ -285,17 +359,24 @@ export async function entryHtml(ctx: AppContext, databaseId: string, conversatio
   const stored = entry.htmlKey && (await readObject(ctx, entry.htmlKey));
   if (!stored) throw apiError('not_found', 'That message has no HTML.');
   const html = stored.toString();
-  const wanted = new Set(Array.from(html.matchAll(CID), ([, written]) => contentIdOf(written!)));
-  if (wanted.size === 0) return html;
+  const times = new Map<string, number>();
+  for (const [, written] of html.matchAll(CID)) times.set(contentIdOf(written!), (times.get(contentIdOf(written!)) ?? 0) + 1);
+  if (times.size === 0) return html;
   const a = supportAttachments;
-  const images = await ctx.db.select({ contentId: a.contentId, storageKey: a.storageKey, storedType: a.storedType }).from(a).where(and(eq(a.entryId, entry.id), sql`${a.width} > 0`)).orderBy(a.position);
+  const images = await ctx.db.select({ contentId: a.contentId, storageKey: a.storageKey, storedType: a.storedType, bytes: a.bytes }).from(a).where(and(eq(a.entryId, entry.id), sql`${a.width} > 0`)).orderBy(a.position);
   const inline = new Map<string, string>();
-  for (const { contentId, storageKey, storedType } of images) {
-    if (contentId === null || !wanted.has(contentId) || inline.has(contentId)) continue;
+  // One that is named a thousand times is written a thousand times. What there is no room for is not read either.
+  let room = mailFileLimits.inlineMax;
+  for (const { contentId, storageKey, storedType, bytes } of images) {
+    const named = times.get(contentId ?? '');
+    const length = `data:${storedType};base64,`.length + Math.ceil(bytes / 3) * 4;
+    if (contentId === null || named === undefined || inline.has(contentId) || length > room) continue;
     const content = await readObject(ctx, storageKey);
-    if (content) inline.set(contentId, `data:${storedType};base64,${content.toString('base64')}`);
+    if (!content) continue;
+    inline.set(contentId, `data:${storedType};base64,${content.toString('base64')}`);
+    room -= length * named;
   }
-  let room = INLINE_MAX;
+  room = mailFileLimits.inlineMax;
   return html.replace(CID, (named, written: string) => {
     const image = inline.get(contentIdOf(written));
     if (image === undefined || image.length > room) return named;
@@ -316,8 +397,41 @@ export async function entryOriginal(ctx: AppContext, databaseId: string, convers
   try {
     await ctx.scanner.scan(original, ctx.log);
   } catch (error) {
-    if (error instanceof ApiError && error.code === 'malware_detected') await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
+    if (error instanceof ApiError && error.code === 'malware_detected') {
+      await removeInfected(ctx, mail.storageKey!);
+      await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
+    }
     throw error;
   }
   return withoutReplyAddressesIn(original);
+}
+
+/**
+ * SU-060: found by a download, long after they were kept. The files of every entry that was made of this original are asked about again, and those that
+ * hold the virus go, named as if they had been left out. Before the original does, so that whatever stops this has the next download do it again.
+ */
+async function removeInfected(ctx: AppContext, original: string): Promise<void> {
+  const [a, e, m] = [supportAttachments, supportEntries, emailInboundMail];
+  const entries = await ctx.db.select({ id: e.id, databaseId: e.supportDatabaseId, conversationId: e.conversationId, htmlKey: e.htmlKey }).from(e).innerJoin(m, eq(m.id, e.inboundId)).where(eq(m.storageKey, original));
+  const refusalOf = scannerOf(ctx);
+  const isBad = async (key: string): Promise<boolean> => {
+    const bytes = await readObject(ctx, key);
+    return bytes !== null && (await refusalOf(bytes)) === 'infected';
+  };
+  for (const { id, databaseId, conversationId, htmlKey } of entries) {
+    const bad: { id: string; name: string }[] = [];
+    for (const { storageKey, ...file } of await ctx.db.select({ id: a.id, name: a.name, storageKey: a.storageKey }).from(a).where(eq(a.entryId, id)).orderBy(a.position)) if (await isBad(storageKey)) bad.push(file);
+    const badHtml = htmlKey !== null && (await isBad(htmlKey));
+    await changing(ctx, databaseId, conversationId, async (tx) => {
+      const [entry] = await tx.select({ leftOut: e.leftOut }).from(e).where(eq(e.id, id));
+      if (!entry) return;
+      const gone = bad.length === 0 ? [] : await tx.delete(a).where(inArray(a.id, bad.map((file) => file.id))).returning({ storageKey: a.storageKey });
+      await enqueuePurge(tx, [...gone.map(({ storageKey }) => storageKey), ...(badHtml ? [htmlKey] : [])]);
+      const named = [...bad.map(({ name }) => ({ name, reason: 'infected' })), ...(badHtml ? [{ name: HTML, reason: 'infected' }] : [])];
+      await tx.update(e).set({ leftOut: [...(isInfected(entry.leftOut) ? [] : [INFECTED_ORIGINAL]), ...(entry.leftOut ?? []), ...named], ...(badHtml && { htmlKey: null }) }).where(eq(e.id, id));
+    }).catch((error: unknown) => {
+      // Deleted meanwhile, with its files.
+      if (!(error instanceof ApiError && /_not_found$/.test(error.code))) throw error;
+    });
+  }
 }

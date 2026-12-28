@@ -606,7 +606,7 @@ describe('what arrives by email', () => {
       const [entry] = await m.messages(opened!.id);
       expect(entry!.emailMessageId).toBeNull();
       const [file] = (await m.read(opened!.id)).entries[0].attachments;
-      expect(file.name).toBe(`${'a'.repeat(199)}😀`);
+      expect(file.name).toBe(`${'a'.repeat(196)}.pdf`);
       expect(JSON.stringify([opened, entry, file, (await m.requester(opened!.id)).name])).not.toMatch(/\uFFFD|\\ud83d/i);
     });
 

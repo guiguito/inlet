@@ -14,9 +14,18 @@ export const ATTACHMENTS_BYTES_MAX = 10_000_000;
 export type AttachmentInput = { filename?: string | undefined; contentType?: string | undefined; content?: string | undefined; mediaId?: string | undefined };
 export type ReadAttachment = { filename: string; contentType: string; content: Buffer; scanStatus: 'clean' | 'skipped' | 'error' };
 
-/** What mail systems refuse because opening it runs it, by the last extension of the name. */
+/**
+ * What runs, installs or leads elsewhere when it is opened, by the last extension of the name: what Gmail refuses, what Outlook blocks (both read in
+ * December 2026) but for its certificates, Access databases and pages of a web server, and the same of macOS and Linux, which neither lists.
+ */
 const EXECUTABLE = new Set(
-  'ade adp apk app appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe gadget hta img inf ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 ps1xml psc1 psm1 reg scf scr sct sh shb shs sys url vb vbe vbs vhd vhdx vxd ws wsc wsf wsh xll'.split(' '),
+  [
+    'ade adp apk app appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe gadget hta img inf ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 ps1xml psc1 psm1 reg scf scr sct sh shb shs sys url vb vbe vbs vhd vhdx vxd ws wsc wsf wsh xll',
+    'appcontent-ms application appref-ms bgi cdxml fxp grp hlp hpj htc its library-ms msh msh1 msh2 mshxml msh1xml msh2xml msu ops osd pcd plg prf prg printerexport ps2 ps2xml psc2 psd1 psdm1 pssc search-ms settingcontent-ms theme vbp vsmacros vsw webpnp website wsb xbap xnk',
+    'bash csh ksh zsh pl py pyc pyo pyw pyz pyzw',
+    'action command mpkg pkg scpt scptd terminal tool workflow',
+    'appimage deb desktop flatpak flatpakref rpm run snap',
+  ].flatMap((some) => some.split(' ')),
 );
 const EXECUTABLE_TYPE = /^(?:application\/(?:x-)?(?:ms-?dos-program|msdownload|dosexec|executable|elf|mach-binary|sh|bat|java-archive|msi|vnd\.microsoft\.portable-executable|vnd\.android\.package-archive|javascript|ecmascript)|text\/(?:javascript|x-shellscript|vbscript))$/;
 
@@ -29,11 +38,19 @@ function isProgram(content: Buffer): boolean {
 /** One line, no path, and nothing that shows an extension it does not have (U+202E writes backwards). */
 const plainName = (name: string): string =>
   sanitizeText(name).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\\/]/g, '_').trim().replace(/[. ]+$/, '');
-export const cleanName = (name: string): string => Array.from(plainName(name)).slice(0, 200).join('');
+const NAME_MAX = 200;
+/** A long one is cut before its extension, which says what it is. */
+export function cleanName(name: string): string {
+  const plain = plainName(name);
+  const letters = Array.from(plain);
+  if (letters.length <= NAME_MAX) return plain;
+  const end = /\.[^. ]{1,20}$/u.exec(plain)?.[0] ?? '';
+  return plainName(letters.slice(0, NAME_MAX - Array.from(end).length).join('') + end);
+}
 
-/** By its name, by the type its sender gives it, or by its bytes. The name before it is cut. */
+/** By its name, by the type its sender gives it, or by its bytes. The name as it was given, and as it is once it is cut. */
 export const isExecutable = ({ filename, contentType, content }: { filename: string; contentType: string; content: Buffer }): boolean =>
-  EXECUTABLE.has(plainName(filename).split('.').slice(1).at(-1)?.toLowerCase() ?? '') || EXECUTABLE_TYPE.test(contentType.toLowerCase()) || isProgram(content);
+  [plainName(filename), cleanName(filename)].some((name) => EXECUTABLE.has(name.split('.').slice(1).at(-1)?.toLowerCase() ?? '')) || EXECUTABLE_TYPE.test(contentType.toLowerCase()) || isProgram(content);
 
 /** EM-076. Nothing is stored yet, so a refusal leaves nothing behind. */
 export async function readAttachments(ctx: AppContext, database: EmailDatabaseRow, inputs: readonly AttachmentInput[]): Promise<ReadAttachment[]> {

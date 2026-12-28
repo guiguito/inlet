@@ -1,14 +1,16 @@
+import net from 'node:net';
 import { GetObjectTaggingCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emailInboundMail, supportAttachments, supportEntries } from '../../src/db/schema.js';
 import { loadEnv } from '../../src/env.js';
-import { MalwareScanner } from '../../src/lib/malware.js';
+import { MalwareScanner, scanTimings } from '../../src/lib/malware.js';
 import { BOUND_TAG_VALUE } from '../../src/lib/storage.js';
-import { forgetOldMail, takeMail } from '../../src/services/email/inbound/mail.js';
+import { forgetOldMail, mailTimings, takeMail } from '../../src/services/email/inbound/mail.js';
 import { deleteProject } from '../../src/services/projects.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
+import { mailFileLimits } from '../../src/services/support/files.js';
 import { runSupportRetention } from '../../src/services/support/retention.js';
 import { asAdmin, errorCode } from '../setup/api.js';
 import { startFakeClamd, type FakeClamd } from '../setup/clamd.js';
@@ -110,6 +112,15 @@ describe('files, HTML and originals of mail', () => {
       expect(reasons(email.leftOut)).toEqual(['c.txt: too_large']);
     });
 
+    it('keeps the end of a long name, and leaves out what is a program once it is cut', async () => {
+      const letters = 'a'.repeat(197);
+      const { view } = await brings([{ name: `${letters}.js.txt`, bytes: Buffer.from('text') }, { name: `${letters}.js.${'x'.repeat(40)}`, bytes: Buffer.from('text') }]);
+      const { attachments, email } = await view();
+      expect(attachments.map(({ name }: { name: string }) => name)).toEqual([`${'a'.repeat(196)}.txt`]);
+      expect(reasons(email.leftOut)).toEqual([`${letters}.js: program`]);
+      expect((await asAdmin(h, 'GET', `${s.base}/attachments/${attachments[0].id}`)).headers['content-disposition']).not.toContain('.js');
+    });
+
     it('encodes an image again, and keeps as a file one that cannot be', async () => {
       const [photo, moving] = [await jpeg(60, 40), await animatedGif()];
       const broken = (await png(60, 40)).subarray(0, 60);
@@ -159,7 +170,166 @@ describe('files, HTML and originals of mail', () => {
     });
   });
 
+  describe('what one mail may cost', () => {
+    const during = async <T extends object>(limits: T, set: Partial<T>, work: () => Promise<void>) => {
+      const was = { ...limits };
+      Object.assign(limits, set);
+      await work().finally(() => void Object.assign(limits, was));
+    };
+    /** Accepts, reads, and never answers. */
+    const silent = async (work: (asked: () => number, port: string) => Promise<void>) => {
+      let asked = 0;
+      const sockets = new Set<net.Socket>();
+      const server = net.createServer((socket) => {
+        asked += 1;
+        sockets.add(socket);
+        socket.on('error', () => {});
+        socket.resume();
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      await during(scanTimings, { limitMs: 300 }, () => work(() => asked, String((server.address() as net.AddressInfo).port))).finally(() => {
+        for (const socket of sockets) socket.destroy();
+        server.close();
+      });
+    };
+
+    it('encodes images for a time, and keeps the others as the files they are', async () => {
+      const picture = await png(60, 40);
+      await during(mailFileLimits, { imagesMs: 0 }, async () => {
+        const { view } = await brings([{ name: 'a.png', bytes: picture }, { name: 'b.pdf', bytes: PDF }]);
+        expect((await view()).attachments).toMatchObject([{ name: 'a.png', type: 'image/png', bytes: picture.length, width: null }, { name: 'b.pdf' }]);
+      });
+      await isWhole();
+    });
+
+    it('asks a scanner that does not answer once for a mail, and keeps the files where scanning is not required', () =>
+      silent(async (asked, port) => {
+        scanning({ INLET_CLAMAV_PORT: port });
+        const { view } = await brings([...some(3), { name: 'run.exe', bytes: PROGRAM }], { html: '<p>x</p>' });
+        expect((await view()).attachments).toHaveLength(3);
+        expect(asked()).toBe(1);
+      }));
+
+    it('waits after one question where scanning is required, and stores nothing', () =>
+      silent(async (asked, port) => {
+        scanning({ INLET_CLAMAV_PORT: port, INLET_MALWARE_SCAN_REQUIRED: 'true' });
+        const { mail } = await brings(some(3));
+        expect(mail.state).toBe('fetched');
+        expect(asked()).toBe(1);
+        expect(await files()).toEqual([]);
+        await isWhole();
+      }));
+
+    it.each(['putPending', 'markBound'] as const)('waits for a storage that hangs no longer than its limit: %s', async (call) => {
+      const hang = vi.spyOn(h.ctx.storage, call).mockImplementation(() => new Promise<void>(() => {}));
+      let id = '';
+      await during(mailTimings, { limitMs: 400 }, async () => {
+        const began = Date.now();
+        const { mail } = await brings(some(5));
+        expect(Date.now() - began).toBeLessThan(5_000);
+        expect(mail).toMatchObject({ state: 'fetched', problem: 'The storage of Inlet did not answer in time.' });
+        id = mail.id;
+      });
+      hang.mockRestore();
+      await due();
+      await takeMail(h.ctx);
+      expect((await ledger(id)).state).toBe('done');
+      expect(await files()).toHaveLength(5);
+      await isWhole();
+    });
+  });
+
+  describe('of mail that nobody waits for (SU-041, SU-063, SU-064)', () => {
+    const picture: Part = { name: 'a.png', bytes: Buffer.from('text') };
+    const left = (reason: string) => ({ attachments: [], email: { hasHtml: false, hasOriginal: true, leftOut: [{ name: 'a.png', reason }, { name: 'The HTML', reason }] } });
+    const html = '<p>x</p>';
+
+    it('leaves out the files of spam, and of a sender who is blocked by address', async () => {
+      const spam = await brings([picture], { html }, { spam: true });
+      expect(await spam.view()).toMatchObject(left('spam'));
+      await m.admin('POST', `${s.base}/blocks`, { kind: 'address', value: 'ana@example.org' });
+      const blocked = await brings([picture], { html });
+      expect(await blocked.view()).toMatchObject(left('blocked'));
+      expect((await asAdmin(h, 'GET', `${blocked.at}/original`)).statusCode).toBe(200);
+      expect(await stored()).toHaveLength(2);
+      await isWhole();
+    });
+
+    it('and of one whose device is blocked, who is known only by the conversation', async () => {
+      const { conversation } = await s.openAs({}, message('It crashes', { email: 'ana@example.org' }));
+      const person = await m.requester(conversation.id);
+      const reply = await m.replyTo(person.id);
+      await m.admin('POST', `${s.base}/blocks`, { kind: 'device', value: person.deviceId! });
+      const { mail, view } = await brings([picture], { html }, { to: reply });
+      expect(mail.outcome).toBe('blocked');
+      expect(await view()).toMatchObject(left('blocked'));
+      expect(await stored()).toHaveLength(1);
+      await isWhole();
+    });
+  });
+
   describe('viruses (SU-060)', () => {
+    /** One message for two support databases, whose rows name one original, as the ledger has it. */
+    const forTwo = async (takes: boolean) => {
+      const other = `/v1/support-databases/${(await m.admin('POST', `/v1/projects/${s.projectId}/support-databases`, { name: 'Other' })).id}`;
+      await m.link(other);
+      await m.address(`other@${IN}`, {}, other);
+      const original = mailWith([{ name: 'a.pdf', bytes: PDF }, { name: 'b.txt', bytes: VIRUS }]);
+      const first = await m.arrive({ original }, takes);
+      const second = await m.arrive({ original, to: `other@${IN}`, as: first.messageId }, false);
+      await h.ctx.db.execute(sql`update email_inbound_mail set storage_key = ${`email/${m.emailId}/inbound/${first.id}.eml`} where id = ${second.id}`);
+      await h.ctx.storage.delete(`email/${m.emailId}/inbound/${second.id}.eml`);
+      return { first, second };
+    };
+    const noOriginal = async () => expect((await stored()).filter((key) => key.endsWith('.eml'))).toEqual([]);
+
+    it('does not keep the original for another row that names it and is dealt with', async () => {
+      const { first, second } = await forTwo(true);
+      scanning();
+      await takeMail(h.ctx);
+      expect([await ledger(first.id), await ledger(second.id)]).toMatchObject([{ state: 'done', storageKey: null }, { state: 'done', storageKey: null, outcome: 'opened' }]);
+      await noOriginal();
+      await isWhole();
+    });
+
+    it('keeps it for a recipient that still waits, who has their entry, and not a moment longer', async () => {
+      const { first, second } = await forTwo(false);
+      await h.ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now() + interval '1 hour' where id = ${second.id}`);
+      scanning();
+      await takeMail(h.ctx);
+      expect(await ledger(first.id)).toMatchObject({ state: 'done', storageKey: null });
+      expect((await ledger(second.id)).state).toBe('fetched');
+      // Nobody could find it again.
+      h.ctx.scanner = plain;
+      await due();
+      await takeMail(h.ctx);
+      expect(await ledger(second.id)).toMatchObject({ state: 'done', outcome: 'opened', storageKey: null });
+      expect(await m.conversations()).toHaveLength(2);
+      await noOriginal();
+      await isWhole();
+    });
+
+    it('gives both their entry when they are dealt with together', async () => {
+      await forTwo(false);
+      scanning();
+      await takeMail(h.ctx);
+      expect((await m.conversations()).map(({ source }) => source)).toEqual(['email', 'email']);
+      await noOriginal();
+      await isWhole();
+    });
+
+    it('takes the file out of the conversation too, when a download finds the virus later', async () => {
+      const { reply } = await m.begun();
+      const { view, at, conversationId } = await brings([{ name: 'a.pdf', bytes: PDF }, { name: 'b.txt', bytes: VIRUS }], { html: `<p>${VIRUS}</p>` }, { to: reply });
+      const [, bad] = (await view()).attachments;
+      scanning();
+      expect(errorCode(await asAdmin(h, 'GET', `${at}/original`))).toBe('malware_detected');
+      expect(await view()).toMatchObject({ attachments: [{ name: 'a.pdf' }], email: { hasHtml: false, hasOriginal: false, leftOut: [{ name: 'The original', reason: 'infected' }, { name: 'b.txt', reason: 'infected' }, { name: 'The HTML', reason: 'infected' }] } });
+      expect(errorCode(await asAdmin(h, 'GET', `${s.base}/attachments/${bad.id}`))).toBe('attachment_not_found');
+      expect(conversationId).toBeDefined();
+      await isWhole();
+    });
+
     it('keeps no file, HTML or original of what the provider says is infected', async () => {
       const { mail, view } = await brings([{ name: 'a.pdf', bytes: PDF }], { html: '<p>Hello</p>' }, { virus: true });
       expect(await view()).toMatchObject({ text: expect.stringContaining('Here they are.'), attachments: [], email: { hasHtml: false, hasOriginal: false, leftOut: expect.arrayContaining([{ name: 'The original', reason: 'infected' }, { name: 'a.pdf', reason: 'infected' }]) } });
@@ -349,6 +519,21 @@ describe('files, HTML and originals of mail', () => {
       const { html } = (await asAdmin(h, 'GET', `${at}/html`)).json();
       expect(html.length).toBeLessThan(12_000_000);
       expect(html).toContain('data:image/webp;base64,');
+    });
+
+    it('reads no more images than there is room for', async () => {
+      const { at } = await brings(await Promise.all([1, 2, 3].map(async (n) => ({ ...picture(`p${n}`, await png(6, 4)), name: `${n}.png` }))), { html: '<img src="cid:p1"><img src="cid:p1"><img src="cid:p2"><img src="cid:p3">' });
+      const get = vi.spyOn(h.ctx.storage, 'get');
+      const was = mailFileLimits.inlineMax;
+      mailFileLimits.inlineMax = 2 * (Math.ceil((await files())[0]!.bytes / 3) * 4 + 40);
+      try {
+        const { html } = (await asAdmin(h, 'GET', `${at}/html`)).json();
+        expect(html.match(/data:/g)).toHaveLength(2);
+        // The HTML, and one image.
+        expect(get).toHaveBeenCalledTimes(2);
+      } finally {
+        mailFileLimits.inlineMax = was;
+      }
     });
   });
 

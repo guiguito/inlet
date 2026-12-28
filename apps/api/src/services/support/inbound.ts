@@ -11,7 +11,7 @@ import type { ReadMail } from '../email/inbound/read.js';
 import { arrivedAt, replyAddressee } from './channel.js';
 import { asRequester, isClosed, oneLine } from './client.js';
 import { followAddresses } from './deliveries.js';
-import { attachFiles, entryOfMail, isInfected, keepFiles, KEPT_NOTHING, settleFiles, type Kept } from './files.js';
+import { attachFiles, entryOfMail, isInfected, keepFiles, KEPT_NOTHING, settleFiles, withoutFiles, type Kept } from './files.js';
 import { BLOCKED, filteredFor, isSenderBlocked, isTooMuch, type Arriving } from './inbound-rules.js';
 import { personSees } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
@@ -86,10 +86,12 @@ function partsOf({ text, subject }: ReadMail): { text: string; foldedText: strin
   return { text: kept, foldedText: cut(rest, FOLDED_MAX) || null, tooLong: rest.length > FOLDED_MAX };
 }
 
+/** Without exactly one `From`, the envelope says who sent it, as unproven as any other address. */
+const senderOf = ({ read, returnPath }: Pick<InboundMail, 'read' | 'returnPath'>) => addressOf(read?.from?.address) ?? addressOf(returnPath);
+
 function saidIn(mail: InboundMail, kept: Kept): Said {
   const { read } = mail;
-  // Without exactly one `From`, the envelope says who sent it, as unproven as any other address.
-  const sender = addressOf(read?.from?.address) ?? addressOf(mail.returnPath);
+  const sender = senderOf(mail);
   const verified = mail.verified && read?.from != null && sender?.key === read.from.key;
   const { text, foldedText, tooLong } = read ? partsOf(read) : { text: `This message arrived by email and could not be read. ${isInfected(kept.leftOut) ? 'A virus was found in it, so its original was not kept.' : 'Its original can be downloaded for 30 days.'}`, foldedText: null, tooLong: false };
   const automatic = mail.returnPath === '' || (read?.automatic ?? false);
@@ -260,6 +262,8 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   if ((await isThere(tx, mail, databaseId, reply && conversation ? conversation.id : null)) || (!reply && (await goesToReply(tx, mail, databaseId)))) return 'same_message';
 
   const arriving: Arriving = { ...said, blocked: said.key !== null && (await isSenderBlocked(tx, databaseId, said.key)), tooMuch: await isTooMuch(tx, databaseId, ctx.env.limits) };
+  // Blocked since its files were stored, or by the device that the conversation knows (`add`): `settleFiles` purges them.
+  if (arriving.blocked) said = { ...said, kept: withoutFiles(said.kept, 'blocked') };
   if (conversation) return add(ctx, tx, conversation, said, arriving, { reply, noRoom, touched });
 
   const lost = said.entry.mailFault === 'lost' ? 'lost' : null;
@@ -322,6 +326,7 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
   const sender = same.find(({ isRequester }) => isRequester) ?? same.find(({ id }) => id === reply?.participantId) ?? same[0] ?? null;
 
   const blocked = arriving.blocked || (sender !== null && (await isParticipantBlocked(tx, databaseId, sender)));
+  if (blocked) said = { ...said, kept: withoutFiles(said.kept, 'blocked') };
   const author: Author = { participantId: sender?.id ?? null, isOwn: sender !== null && isTheirs(sender), folded: blocked ? 'blocked' : arriving.spam ? 'spam' : null };
   const counts = sender !== null && !said.automatic && author.folded === null;
   // What the person is not shown takes half of the room at most: a full conversation makes their next message open another, which they would see.
@@ -386,6 +391,14 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
   return 'opened';
 }
 
+/** Whose files are not taken at all: what comes from a blocked sender or is spam counts toward no ceiling (`isTooMuch`), and the rest is beyond it. */
+async function refusedFor(ctx: AppContext, databaseId: string, mail: InboundMail): Promise<'blocked' | 'spam' | 'too_much_mail' | null> {
+  const sender = senderOf(mail);
+  if (sender && (await isSenderBlocked(ctx.db, databaseId, sender.key))) return 'blocked';
+  if (mail.verdicts.spam === 'fail') return 'spam';
+  return (await isTooMuch(ctx.db, databaseId, ctx.env.limits)) ? 'too_much_mail' : null;
+}
+
 /**
  * What was sent is stored first, then named by the entry, and then made sure of: a stop at any point ends in the ledger, which gives the mail again.
  * An entry that is there already has its files, and only the last step may be missing.
@@ -395,10 +408,10 @@ async function take(ctx: AppContext, mail: InboundMail): Promise<Outcome> {
   if (!place) return { outcome: 'nobody' };
   const { databaseId } = place;
   const before = await entryOfMail(ctx.db, mail.id);
-  const kept = before ? KEPT_NOTHING : await keepFiles(ctx, databaseId, mail, await isTooMuch(ctx.db, databaseId, ctx.env.limits));
+  const kept = before ? KEPT_NOTHING : await keepFiles(ctx, databaseId, mail, await refusedFor(ctx, databaseId, mail));
   const made = await receive(ctx, mail, saidIn(mail, kept));
   await settleFiles(ctx, mail.id, kept);
-  if (isInfected(before ? before.leftOut : kept.leftOut)) await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
+  if (mail.verdicts.virus === 'fail' || isInfected(before ? before.leftOut : kept.leftOut)) await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
   return made;
 }
 

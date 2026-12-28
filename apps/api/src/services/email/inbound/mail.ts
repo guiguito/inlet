@@ -283,7 +283,7 @@ async function answered(ctx: AppContext, connection: Pick<EmailConnectionRow, 'i
 }
 
 /** No longer than its limit, nor than the process, also where `work` does not listen to its signal. */
-async function within<T>(limitMs: number, stopping: AbortSignal | undefined, who: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+export async function within<T>(limitMs: number, stopping: AbortSignal | undefined, who: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const signal = AbortSignal.any([AbortSignal.timeout(limitMs), ...(stopping ? [stopping] : [])]);
   return new Promise<T>((resolve, reject) => {
     const over = () => reject(new TooLate(`${who} did not answer in time.`));
@@ -403,7 +403,10 @@ const storedOriginal = (ctx: AppContext, { storageKey }: Row, stopping?: AbortSi
   });
 
 async function handOver(ctx: AppContext, connection: EmailConnectionRow | undefined, row: Row, original: Buffer, read: ReadMail | null): Promise<void> {
-  const { id, emailDatabaseId, recipient, receivedAt, storageKey, verdicts } = row;
+  const { id, emailDatabaseId, recipient, receivedAt, storageKey } = row;
+  // Asked again: the recipient before this one may have found a virus (`dropInfected`).
+  const [now] = await ctx.db.select({ verdicts: emailInboundMail.verdicts }).from(emailInboundMail).where(eq(emailInboundMail.id, id));
+  const verdicts = now?.verdicts ?? row.verdicts;
   const { outcome, databaseId = null } = await consumerNamed(row.consumer).take(ctx, {
     id, emailDatabaseId, recipient, receivedAt, original, read, storageKey: storageKey!, verdicts: verdicts!, returnPath: noticeOf(row).returnPath,
     // Without its connection nobody knows any more what its verdicts say.
@@ -540,12 +543,22 @@ export async function releaseOriginals(tx: Db, keys: readonly (string | null)[],
 /** What is left of a row whose original goes before its 30 days: without a name in it, and with what the provider's copy is deleted by. Whatever its state, it is over. */
 const WITHOUT_ORIGINAL = () => ({ state: 'done' as const, attempts: 0, problem: null, storageKey: null, notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` });
 
-/** SU-060: a virus was found in it. `made`: by the consumer that has just taken it, whose mail ends with this. */
+/**
+ * SU-060: a virus was found in the original of this mail, which goes at once, whichever rows name it: one message has one original for all its
+ * recipients. A recipient that still waits has their entry first. Their row then says that a virus was found, as if by the provider, so that nothing
+ * but the text is kept and the last of them ends it, even if the scanner is away by then. `made`: by the consumer that has just taken `id`, whose mail ends with this.
+ */
 export async function dropInfected(tx: Db, id: string, made?: { outcome: string; databaseId?: string }): Promise<void> {
-  const [held] = await tx.select({ key: emailInboundMail.storageKey }).from(emailInboundMail).where(eq(emailInboundMail.id, id)).for('update');
-  if (!held?.key) return;
-  await tx.update(emailInboundMail).set({ ...WITHOUT_ORIGINAL(), ...(made && { outcome: made.outcome.slice(0, 100), consumerDatabaseId: made.databaseId ?? null }) }).where(eq(emailInboundMail.id, id));
-  await releaseOriginals(tx, [held.key]);
+  const m = emailInboundMail;
+  const [mail] = await tx.select({ key: m.storageKey }).from(m).where(eq(m.id, id));
+  if (!mail?.key) return;
+  // In the order of everybody who holds several (`holdAll`, `deleteOriginals`).
+  const held = await tx.select({ id: m.id, state: m.state }).from(m).where(eq(m.storageKey, mail.key)).orderBy(asc(m.id)).for('update');
+  const waiting = held.filter((row) => row.id !== id && row.state === 'fetched').map((row) => row.id);
+  if (waiting.length > 0) await tx.update(m).set({ verdicts: sql`${m.verdicts} || '{"virus":"fail"}'::jsonb` }).where(inArray(m.id, waiting));
+  await tx.update(m).set(WITHOUT_ORIGINAL()).where(inArray(m.id, held.flatMap((row) => (waiting.includes(row.id) ? [] : [row.id]))));
+  if (made) await tx.update(m).set({ outcome: made.outcome.slice(0, 100), consumerDatabaseId: made.databaseId ?? null }).where(eq(m.id, id));
+  await releaseOriginals(tx, [mail.key]);
 }
 
 /**
