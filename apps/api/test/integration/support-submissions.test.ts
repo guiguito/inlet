@@ -1,11 +1,11 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { newId, type FormDefinition } from '@inlet/shared';
 import { attachments, emailMessages, submissions, supportAttachments, supportConversations, supportEmails, supportEntries, supportEntryColumns, supportParticipants, supportSubmissionLinks, supportSubmissionRules } from '../../src/db/schema.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
-import { forgetLostWishes, openWishes } from '../../src/services/support/submissions.js';
+import { forgetLostWishes, forgetWishesOf, openWishes, wishTimings } from '../../src/services/support/submissions.js';
 import { asAdmin, createDatabase, createIntent, createProject, enableHostedForm, errorCode, errorDetails, finalize, hostedIntent, hostedSubmit, publish, saveDraft, uploadScreenshot, withKey } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { createHarness, ids, referenceDefinition, signIn, type Fixture, type Harness } from '../setup/harness.js';
@@ -212,6 +212,9 @@ describe('conversations from submissions', () => {
       const ours = await submit({ database: plain, answers: { [f.email]: { value: 'hello@in.example.com' } } });
       const second = await ok(open(ours.id, ana.call, {}, plain));
       expect((await mail.requester(second.conversationId)).email).toBeNull();
+      // And it is said before.
+      const third = await submit({ email: 'hello@in.example.com' });
+      expect((await page(third.id))[0].unreachable).toBe('no_address');
     });
 
     it('shows a user ID it is attached to none of the words typed there, nor its images: nobody proved who typed them', async () => {
@@ -252,6 +255,15 @@ describe('conversations from submissions', () => {
       expect(logged.join('')).toContain('opening a conversation failed');
       expect(logged.join('')).toContain('the conversation of a submission could not be opened');
       expect(logged.join('')).not.toMatch(/secret-u9|zoe@example/);
+    });
+
+    it('names an image that is not there any more', async () => {
+      const { id } = await submit({ images: [await png(8, 8), await png(9, 9)] });
+      const [first] = await h.ctx.db.select().from(attachments).where(eq(attachments.width, 8));
+      await h.ctx.storage.delete(first!.storageKey);
+      const { conversationId } = await ok(open(id));
+      expect(await h.ctx.db.$count(supportAttachments)).toBe(1);
+      expect((await entries(conversationId)).at(-1)!.details).toEqual({ submissionId: id, leftOut: [{ name: 'screenshot-1.webp', reason: 'missing' }] });
     });
 
     it('goes with a merge', async () => {
@@ -418,14 +430,137 @@ describe('conversations from submissions', () => {
     });
   });
 
+  describe('a flood (SU-041)', () => {
+    let was: { disabled: boolean; limits: Harness['ctx']['env']['limits'] };
+    beforeEach(() => {
+      was = { disabled: h.ctx.env.INLET_DISABLE_RATE_LIMITS, limits: { ...h.ctx.env.limits } };
+      h.ctx.env.INLET_DISABLE_RATE_LIMITS = false;
+      h.ctx.env.limits.supportAnonymousOpensPerHour = 2;
+    });
+    afterEach(() => {
+      h.ctx.env.INLET_DISABLE_RATE_LIMITS = was.disabled;
+      Object.assign(h.ctx.env.limits, was.limits);
+    });
+
+    it('is held past the value of the operator, without images, and announced once', async () => {
+      await ok(byAdmin('PATCH', '/slack-notifications', { enabled: true, webhookUrl: 'https://hooks.slack.com/services/T/B/x' }));
+      await ok(rule());
+      // One that a member opened counts for nothing.
+      await ok(open((await submit({ email: null })).id));
+      for (let i = 0; i < 4; i += 1) await submit({ email: i % 2 ? null : `p${i}@example.org`, images: i === 3 ? [await png(7, 7)] : [] });
+      await pass();
+      expect((await conversations()).map(({ filteredReason }) => filteredReason)).toEqual([null, null, null, 'held', 'held']);
+      const last = (await conversations()).at(-1)!;
+      expect((await entries(last.id)).find(({ kind }) => kind === 'activity')!.details).toMatchObject({ leftOut: [{ name: 'screenshot-1.webp', reason: 'held' }] });
+      expect(await h.ctx.db.$count(supportAttachments)).toBe(0);
+      const { rows } = await h.ctx.db.execute<{ kind: string; n: number }>(sql`select kind::text, count(*)::int as n from notification_deliveries group by 1 order by 1`);
+      expect(rows).toEqual([{ kind: 'support_conversation_opened', n: 2 }, { kind: 'support_held', n: 1 }]);
+
+      // By the button, never.
+      const { id } = await submit({ email: null });
+      await ok(open(id));
+      expect((await conversations()).at(-1)!.filteredReason).toBeNull();
+      // Those held use up nothing: an hour later the inbox takes new ones.
+      await h.ctx.db.execute(sql`update support_conversations set created_at = created_at - interval '61 minutes' where filtered_reason is null`);
+      await submit({ email: null });
+      await pass(HOUR);
+      expect((await conversations()).at(-1)!.filteredReason).toBeNull();
+    });
+
+    it('of a blocked address takes the place of nobody else, and the oldest held go past their most', async () => {
+      await ok(rule());
+      await ok(byAdmin('POST', '/blocks', { kind: 'address', value: 'zoe@example.org' }));
+      for (let i = 0; i < 3; i += 1) await submit();
+      for (let i = 0; i < 2; i += 1) await submit({ email: null });
+      await pass();
+      expect((await conversations()).map(({ filteredReason }) => filteredReason)).toEqual(['blocked', 'blocked', 'blocked', null, null]);
+      h.ctx.env.limits.supportHeldMax = 1;
+      for (let i = 0; i < 3; i += 1) await submit({ email: null });
+      await pass();
+      expect((await conversations()).filter(({ filteredReason }) => filteredReason === 'held')).toHaveLength(1);
+    });
+  });
+
+  describe('an erasure (SU-142)', () => {
+    const forget = (subject: Parameters<typeof forgetWishesOf>[2]) =>
+      h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from support_databases where id = ${s.databaseId} for no key update`);
+        return forgetWishesOf(tx, s.databaseId, subject);
+      });
+    const [mine, other] = ['7f4a0c5e-3b1d-4f7a-9c39-0f6f2a8d1b11', '0d5e8a4c-6c5f-4c8e-8b1a-2f6a7c9e1d22'];
+    const left = async () => (await wishes()).map(({ submissionId }) => submissionId);
+
+    it('takes what a rule still wants of the person, by a user ID, an installation or any address given', async () => {
+      const twice = await form({ pages: [{ id: f.page1, elements: [{ id: f.email, type: 'email', label: 'Yours', required: false }, { id: f.detail, type: 'email', label: 'Another', required: false }] }] });
+      await ok(rule());
+      await ok(rule({ feedbackDatabaseId: twice }));
+      const user = (await submit({ email: null, identity: { userId: 'u-1', installationId: mine! } })).id;
+      const device = (await submit({ email: null, identity: { installationId: mine! } })).id;
+      const shared = (await submit({ email: null, identity: { userId: 'u-2', installationId: mine! } })).id;
+      const second = (await submit({ database: twice, answers: { [f.email]: { value: 'a@example.org' }, [f.detail]: { value: 'Zoe@Example.org' } } })).id;
+      const typed = (await submit({ text: 'zoe@example.org is not mine' , email: 'b@example.org', identity: { installationId: other! } })).id;
+      expect(await left()).toEqual([user, device, shared, second, typed]);
+
+      expect(await forget({ kind: 'address', id: 'zoe@example.org' })).toBe(1);
+      expect(await left()).toEqual([user, device, shared, typed]);
+      // Known later, of a user erased before: nothing that came since.
+      expect(await forget({ kind: 'user', id: 'u-1', installationIds: [mine!], before: new Date(Date.now() - HOUR) })).toBe(0);
+      expect(await forget({ kind: 'user', id: 'u-1', installationIds: [mine!] })).toBe(2);
+      expect(await left()).toEqual([shared, typed]);
+      expect(await forget({ kind: 'installation', id: mine! })).toBe(1);
+      expect(await left()).toEqual([typed]);
+
+      // One that was given up too, and none that has its conversation.
+      await pass();
+      const opened = (await wishes())[0]!;
+      await h.ctx.db.insert(supportSubmissionLinks).values({ supportDatabaseId: s.databaseId, submissionId: shared, feedbackDatabaseId: feedbackId, problem: 'x' });
+      expect(await forget({ kind: 'user', id: 'u-2' })).toBe(1);
+      expect(await forget({ kind: 'installation', id: other! })).toBe(0);
+      expect(await wishes()).toEqual([opened]);
+    });
+
+    it('and the worker that has it in hand do not wait for each other, and nothing comes back', async () => {
+      await ok(rule());
+      await submit({ email: null, identity: { userId: 'u-1' } });
+      logged.length = 0;
+      let worker: Promise<void> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from support_databases where id = ${s.databaseId} for no key update`);
+        worker = pass();
+        for (let i = 0; i < 400; i += 1) {
+          if ((await h.ctx.db.execute(sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows.length > 0) break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(await forgetWishesOf(tx, s.databaseId, { kind: 'user', id: 'u-1' })).toBe(1);
+      });
+      await worker;
+      // Neither was ended for a deadlock.
+      expect(logged.join('')).not.toContain('could not be opened');
+      await pass(HOUR);
+      expect(await conversations()).toHaveLength(0);
+    });
+
+    it('takes what waits in memory for a locked table too', async () => {
+      await ok(rule());
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`lock table support_submission_rules in access exclusive mode`);
+        await submit({ email: null, identity: { userId: 'u-1' } });
+        await submit({ email: null, identity: { userId: 'u-2' } });
+      });
+      await forget({ kind: 'user', id: 'u-1' });
+      await pass();
+      expect(await wishes()).toHaveLength(1);
+    });
+  });
+
   describe('whatever support does, the submission is stored', () => {
     it('while the support database is being deleted, and the conversation comes later', async () => {
       await ok(rule());
       let id = '';
       await whileDeleting(async () => {
-        const begun = Date.now();
+        // It has its wish while the row is held: it neither waited for it nor gave up.
         ({ id } = await submit());
-        expect(Date.now() - begun).toBeLessThan(400);
+        expect(await wishes()).toHaveLength(1);
         await pass();
       });
       expect((await page(id))[0]).toMatchObject({ conversation: null, pending: true, problem: expect.stringMatching(/being deleted/) });
@@ -449,15 +584,90 @@ describe('conversations from submissions', () => {
       expect(await wishes()).toHaveLength(0);
     });
 
-    it('while a table of support is locked: it waits a moment, and is stored', async () => {
+    it('while a table of support is locked: it is stored, and its conversation comes once the table is free', async () => {
+      const before = await submit();
       await ok(rule());
+      logged.length = 0;
       await h.ctx.db.transaction(async (tx) => {
         await tx.execute(sql`lock table support_submission_links, support_submission_rules in access exclusive mode`);
-        const begun = Date.now();
+        // Both end while it is locked.
         await submit();
-        expect(Date.now() - begun).toBeLessThan(1_500);
+        await pass();
       });
-      expect(await h.ctx.db.$count(submissions)).toBe(1);
+      expect(await h.ctx.db.$count(submissions)).toBe(2);
+      expect(logged.find((line) => line.includes('the rules of support could not be asked'))).toContain(feedbackId);
+      expect(await wishes()).toHaveLength(0);
+      // Made after it was stored: it is not concerned, though it is asked later.
+      const second: string = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/support-databases`, { name: 'Sales' })).json().id;
+      await ok(asAdmin(h, 'POST', `/v1/support-databases/${second}/rules`, { feedbackDatabaseId: feedbackId }));
+      await pass(1_000);
+      await pass(HOUR);
+      expect(await conversations()).toHaveLength(1);
+      expect((await page(before.id))[0].conversation).toBeNull();
+    });
+
+    it('a storage that hangs holds up neither those without an image nor the next pass', async () => {
+      const second: string = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/support-databases`, { name: 'Sales' })).json().id;
+      await ok(rule());
+      for (let i = 0; i < 3; i += 1) await submit({ images: [await png(8, 8)] });
+      await ok(asAdmin(h, 'POST', `/v1/support-databases/${second}/rules`, { feedbackDatabaseId: feedbackId }));
+      await submit();
+      const [real, timings] = [h.ctx.storage.putBound.bind(h.ctx.storage), { ...wishTimings }];
+      let asked = 0;
+      h.ctx.storage.putBound = (_key, _body, _type, signal) => {
+        asked += 1;
+        return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason as Error)));
+      };
+      wishTimings.copyMs = 100;
+      try {
+        await pass();
+        expect(asked).toBe(1);
+        expect((await conversations()).map(({ supportDatabaseId }) => supportDatabaseId).toSorted()).toEqual([s.databaseId, second].toSorted());
+        expect((await wishes()).filter(({ conversationId }) => conversationId === null).map(({ attempts }) => attempts)).toEqual([1, 1, 1]);
+        // One that is slow, and does answer.
+        h.ctx.storage.putBound = async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          return real(...args);
+        };
+        Object.assign(wishTimings, { copyMs: 10_000, passMs: 50 });
+        await pass(HOUR);
+        expect(await conversations()).toHaveLength(3);
+        await pass(HOUR);
+        expect(await conversations()).toHaveLength(4);
+      } finally {
+        h.ctx.storage.putBound = real;
+        Object.assign(wishTimings, timings);
+      }
+    });
+
+    it('a stop during the copy leaves nothing in the storage that nobody knows of', async () => {
+      const { id } = await submit({ images: [await png(8, 8)] });
+      const queued = async () => (await h.ctx.db.execute<{ storage_key: string; in_an_hour: boolean }>(sql`select storage_key, next_attempt_at > now() + interval '50 minutes' as in_an_hour from storage_purge_queue`)).rows;
+      const real = h.ctx.storage.putBound.bind(h.ctx.storage);
+      const seen: unknown[] = [];
+      let stop = true;
+      h.ctx.storage.putBound = async (key, ...rest) => {
+        // What a server that stops here would leave.
+        seen.push([key, await queued()]);
+        await real(key, ...rest);
+        if (stop) throw new Error('stopped');
+      };
+      try {
+        expect((await open(id)).statusCode).toBe(500);
+        const [[key, known]] = seen as [[string, unknown]];
+        expect(known).toEqual([{ storage_key: key, in_an_hour: true }]);
+        expect(await queued()).toHaveLength(1);
+        expect(await h.ctx.storage.get(key)).not.toBeNull();
+        await h.ctx.db.execute(sql`update storage_purge_queue set next_attempt_at = now()`);
+        await runPurgeBatch(h.ctx);
+        expect(await h.ctx.storage.get(key)).toBeNull();
+        // And one that is kept is known as such with its row.
+        stop = false;
+        await ok(open(id));
+        expect((await queued())).toEqual([]);
+      } finally {
+        h.ctx.storage.putBound = real;
+      }
     });
 
     it('when it is full: the page says why not, a day long it is tried again, then a person may open it', async () => {

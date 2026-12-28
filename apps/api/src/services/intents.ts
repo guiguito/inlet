@@ -25,7 +25,7 @@ import { payloadHash, randomToken, safeEqual, sha256 } from '../lib/crypto.js';
 import { Storage } from '../lib/storage.js';
 import { getVersionById, getVersionByNumber, requireActiveVersion } from './forms.js';
 import { enqueueNotification } from './notifications.js';
-import { wishConversations } from './support/submissions.js';
+import { askAgain, wishConversations } from './support/submissions.js';
 
 /**
  * Submission intents: the whole retry contract of section 9.2.
@@ -153,7 +153,8 @@ export async function finalizeIntent(
   // request body is irrelevant but any changed value is a different payload.
   const hash = payloadHash({ formVersion, answers, clientContext: clientContext ?? null });
 
-  return ctx.db.transaction(async (tx) => {
+  let unasked = false;
+  const result = await ctx.db.transaction<FinalizeResult>(async (tx) => {
     const lockedRows = await tx
       .select()
       .from(submissionIntents)
@@ -268,12 +269,14 @@ export async function finalizeIntent(
 
     /**
      * SU-071: that a rule wants a conversation of it, in this transaction and on this path only, for the same reasons.
-     * One statement, which waits for nothing of support: its worker opens the conversation.
+     * One row, and its worker opens the conversation. Without a rule it still takes a savepoint and a limit on the wait: the
+     * tables of support may be locked as a whole, and nothing can ask them whether there is a rule without that limit.
      */
     try {
       await tx.transaction((inner) => wishConversations(inner, database.id, created.id));
     } catch (error) {
-      ctx.log.warn({ err: error, submissionId: created.id }, 'the rules of support could not be asked; the submission is stored');
+      ctx.log.warn({ err: error, feedbackDatabaseId: database.id, submissionId: created.id }, 'the rules of support could not be asked; the submission is stored, and they are asked again while this server runs');
+      unasked = true;
     }
 
     return {
@@ -283,6 +286,8 @@ export async function finalizeIntent(
       formVersion: pinned.version,
     };
   });
+  if (unasked) askAgain(database.id, result.submissionId);
+  return result;
 }
 
 /** FR-092C, FR-092G: what a repeat call against a finalized intent gets back. */

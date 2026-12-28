@@ -89,8 +89,11 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return `${who} attached it to a verified user ID: that person reads it in the app`;
     case 'email_outcome':
       return `${details.outcome === 'delivered' ? 'A reply arrived by email at' : 'A reply did not arrive by email at'} ${details.oldAddress === true ? 'an address that is no longer theirs' : 'the address of somebody who was added'}`;
-    case 'opened_from_submission':
-      return `${entry.author.kind === 'inlet' ? 'A rule' : who} opened it from a submission`;
+    case 'opened_from_submission': {
+      const left = Array.isArray(details.leftOut) ? (details.leftOut as { reason?: unknown }[]) : [];
+      const without = left.length === 0 ? '' : `, without ${left.length === 1 ? 'one image' : `${left.length} images`} it had${left.some(({ reason }) => reason === 'held') ? ': too many were opened at once' : ''}`;
+      return `${entry.author.kind === 'inlet' ? 'A rule' : who} opened it from a submission${without}`;
+    }
     case 'sent_again':
       return `${who} sent a reply again by email`;
     default:

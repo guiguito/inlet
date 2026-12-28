@@ -1,35 +1,35 @@
 import { addAbortSignal } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { and, asc, eq, inArray, isNotNull, isNull, lte, sql, type SQL } from 'drizzle-orm';
-import { listQuestions, newId, questionsById, type FormDefinition } from '@inlet/shared';
-import { normalizeAddress } from '@inlet/shared/email';
+import { listQuestions, newId, questionsById, type FormDefinition, type StoredAnswers } from '@inlet/shared';
+import { normalizeAddress, type NormalizedAddress } from '@inlet/shared/email';
 import { subjectFrom, SUPPORT_LIMITS, type SupportState } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { feedbackDatabases, submissions, supportAttachments, supportConversations, supportDatabases, supportSubmissionLinks, supportSubmissionRules, users, type AttachmentRow, type SupportSubmissionLinkRow } from '../../db/schema.js';
+import { feedbackDatabases, storagePurgeQueue, submissions, supportConversations, supportDatabases, supportSubmissionLinks, supportSubmissionRules, users, type AttachmentRow, type SupportSubmissionLinkRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { Storage } from '../../lib/storage.js';
 import { listAccessibleDatabaseIds, listAccessibleSupportDatabaseIds, requireDatabase, supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { cleanFilename } from '../email/media.js';
-import { refusalsFor } from '../email/suppressions.js';
+import { readAddress, refusalsFor } from '../email/suppressions.js';
 import { optionLabel, renderAnswerCell } from '../export.js';
 import { getVersionById } from '../forms.js';
-import { enqueuePurge } from '../purge.js';
 import { getSubmission, type SubmissionDetail } from '../submissions.js';
 import { recordSupportActivity } from './activity.js';
 import { besideAPage } from './beside.js';
 import { channelOf } from './channel.js';
+import type { SupportErasure } from './erasure.js';
 import { attachFiles, type Kept } from './files.js';
 import { answered, once, type Opened } from './idempotency.js';
 import { isSenderBlocked, opensTooMany } from './inbound-rules.js';
-import { announceConversation } from './notices.js';
+import { announceConversation, announceHeld } from './notices.js';
 import { outsideAddress } from './participants.js';
 import { userOwner } from './proof.js';
 import { withoutReplyAddresses } from './reply-address.js';
 import { appendActivity, appendEntry, createConversation, inDatabase, lockSoon } from './timeline.js';
-import { conversationActor, isBlocked, type FilteredReason } from './triage.js';
+import { conversationActor, isBlocked, trimHeld, type FilteredReason } from './triage.js';
 
 /**
  * Conversations from submissions (SU-070, SU-071): one that a member or a key opens, and those that a rule wants.
@@ -38,8 +38,8 @@ import { conversationActor, isBlocked, type FilteredReason } from './triage.js';
  * conversation, and the support worker does the rest. That row is also why a submission never has two conversations in a support database:
  * whoever opens one holds it.
  *
- * **Locks:** the support database, the row of the link, the number of the next conversation, then the submission, which is never waited for:
- * an erasure holds submissions while it asks for support databases, or the other way round. One that somebody is deleting is taken for gone.
+ * **Locks:** the support database, then its row, which gives the number of the next conversation, then the link: an erasure asks for the links with that row in hand
+ * (`forgetWishesOf`). Then the submission, which is never waited for: an erasure may hold it while it asks for support databases. One that somebody is deleting is taken for gone.
  */
 
 const l = supportSubmissionLinks;
@@ -53,16 +53,16 @@ const WISH_WAIT_MS = 200;
 
 /**
  * SU-071, in the submission's own transaction, in a savepoint of its caller. One row for each support database, whichever of its rules want
- * it. A question or an option that the published form no longer has counts for nothing, also in an answer to an earlier version.
+ * it. A question or an option that the published form no longer has counts for nothing, also in an answer to an earlier version. `except`: support databases that are not asked.
  */
-export async function wishConversations(tx: Db, feedbackDatabaseId: string, submissionId: string): Promise<void> {
+export async function wishConversations(tx: Db, feedbackDatabaseId: string, submissionId: string, except: readonly string[] = []): Promise<void> {
   await lockSoon(
     tx,
     sql`
     insert into support_submission_links (support_database_id, submission_id, feedback_database_id, rule_id, next_attempt_at)
     select distinct on (r.support_database_id) r.support_database_id, s.id, s.feedback_database_id, r.id, now()
       from support_submission_rules r join submissions s on s.id = ${submissionId}
-     where r.feedback_database_id = ${feedbackDatabaseId} and (r.question_id is null or exists (
+     where r.feedback_database_id = ${feedbackDatabaseId} and r.created_at <= s.created_at and r.support_database_id <> all(${sql.param([...except])}::text[]) and (r.question_id is null or exists (
        select 1 from feedback_databases f join form_versions v on v.id = coalesce(f.active_version_id, s.form_version_id)
         cross join lateral jsonb_path_query(v.definition, '$.pages[*].elements[*]') q cross join lateral jsonb_path_query(q, '$.options[*].id') o
         where f.id = r.feedback_database_id and q ->> 'id' = r.question_id and o #>> '{}' = any(r.option_ids) and s.answers -> r.question_id -> 'optionIds' ? (o #>> '{}')))
@@ -70,6 +70,34 @@ export async function wishConversations(tx: Db, feedbackDatabaseId: string, subm
     on conflict do nothing`,
     WISH_WAIT_MS,
   );
+}
+
+/**
+ * Submissions that were stored while the tables of support were locked as a whole, whose rules `openWishes` asks again: on this server, for as long as it runs.
+ * `except`: support databases where their person was erased since.
+ * ponytail: in memory, or the submission would wait for a table after all; what a restart loses is in the log.
+ */
+const unasked = new Map<string, { feedbackDatabaseId: string; except: Set<string> }>();
+const UNASKED_MAX = 10_000;
+
+/** Once the submission is committed. */
+export function askAgain(feedbackDatabaseId: string, submissionId: string): void {
+  if (unasked.size < UNASKED_MAX) unasked.set(submissionId, { feedbackDatabaseId, except: new Set() });
+}
+
+/** False: they are still locked. */
+async function askUnasked(ctx: AppContext): Promise<boolean> {
+  for (const [submissionId, { feedbackDatabaseId, except }] of unasked) {
+    try {
+      await ctx.db.transaction((tx) => wishConversations(tx, feedbackDatabaseId, submissionId, [...except]));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'support_busy') return false;
+      // Never at the cost of all the others.
+      ctx.log.error({ err: error, feedbackDatabaseId, submissionId }, 'the rules of support could not be asked of a submission, which gets no conversation by itself');
+    }
+    unasked.delete(submissionId);
+  }
+  return true;
 }
 
 // --- What it begins with ------------------------------------------------------------------------------------------
@@ -127,72 +155,112 @@ function addressIn({ answers, formDefinition }: Pick<SubmissionDetail, 'answers'
   return null;
 }
 
-/** One image, read and written. */
-const COPY_MS = 30_000;
-
-/** Support's own file: deleting one leaves the other. It was scanned and encoded when it was sent. Null: the storage has it no more. */
-async function copied(ctx: AppContext, supportDatabaseId: string, submissionId: string, image: AttachmentRow, position: number): Promise<Kept['files'][number] | null> {
-  const signal = AbortSignal.timeout(COPY_MS);
-  const object = await ctx.storage.get(image.storageKey, signal);
-  if (!object) {
-    ctx.log.warn({ submissionId, attachmentId: image.id }, 'an image of a submission is not in the storage: its conversation is opened without it');
-    return null;
-  }
-  const data = await buffer(addAbortSignal(signal, object.stream));
-  const id = newId('supportAttachment');
-  const storageKey = Storage.keyFor(id);
-  await ctx.storage.putBound(storageKey, data, image.storedMediaType, signal);
-  return {
-    id, supportDatabaseId, ownerKey: `submission:${submissionId}`, position, storageKey, name: cleanFilename(image.originalFilename ?? `screenshot-${position}.webp`),
-    declaredType: image.originalMediaType, storedType: image.storedMediaType, bytes: data.length, width: image.width, height: image.height,
-  };
-}
-
-/**
- * Copies the images, then does `work`, whose transaction writes their rows. Nobody waits for the storage under a lock. What no row names in the
- * end is deleted, however it ended; a stop in between leaves files that nothing names, and never a conversation without its images.
- */
-async function withCopies<T>(ctx: AppContext, supportDatabaseId: string, submissionId: string, images: AttachmentRow[], work: (files: Kept['files']) => Promise<T>): Promise<T> {
-  const files: Kept['files'] = [];
+/** Null for one of ours too, or replies would come back. */
+async function outsideAddressOf(tx: Db, supportDatabaseId: string, typed: string | null): Promise<NormalizedAddress | null> {
+  if (typed === null) return null;
   try {
-    for (const image of images) {
-      const file = await copied(ctx, supportDatabaseId, submissionId, image, files.length + 1);
-      if (file) files.push(file);
-    }
-    return await work(files);
-  } finally {
-    if (files.length > 0) {
-      const a = supportAttachments;
-      const named = new Set((await ctx.db.select({ key: a.storageKey }).from(a).where(inArray(a.id, files.map(({ id }) => id)))).map(({ key }) => key));
-      await enqueuePurge(ctx.db, files.flatMap(({ storageKey }) => (named.has(storageKey) ? [] : [storageKey])));
-    }
+    return await outsideAddress(tx, supportDatabaseId, typed);
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
   }
 }
 
+/** The images of one submission together, and how long a pass of the worker goes on to the next. Tests shorten them. */
+export const wishTimings = { copyMs: 15_000, passMs: 30_000 };
+
+/** The storage, and not this submission: whatever else needs it now would wait as long. */
+class StorageAway extends Error {}
+
+/** By name, in the activity that says where the conversation comes from. */
+type LeftOut = { name: string; reason: 'missing' | 'held' };
+type Copies = { files: Kept['files']; leftOut: LeftOut[]; purges: number[] };
+const nameOf = ({ originalFilename }: AttachmentRow, i: number) => cleanFilename(originalFilename ?? `screenshot-${i + 1}.webp`);
+const heldBack = (images: AttachmentRow[]): Copies => ({ files: [], purges: [], leftOut: images.map((image, i) => ({ name: nameOf(image, i), reason: 'held' })) });
+
 /**
- * Under the lock of its link, which it completes. `principal` null: a rule opens it, and what mail would put in Filtered goes there (SU-063);
- * a person who opens one has seen it. An address is claimed, whoever typed it, and one of ours is none: replies would come back. Nor does anything
+ * Support's own files: deleting one leaves the other. They were scanned and encoded when they were sent. Before anything is locked, so that nobody waits for the storage.
+ *
+ * **Each is to be purged in an hour before it is written**, and no more once an entry has it (`keepCopies`): whatever stops in between, nothing stays that nobody knows of.
+ */
+async function copiesOf(ctx: AppContext, supportDatabaseId: string, submissionId: string, images: AttachmentRow[]): Promise<Copies> {
+  const copies: Copies = { files: [], leftOut: [], purges: [] };
+  const signal = AbortSignal.timeout(wishTimings.copyMs);
+  const stored = async <T>(work: Promise<T>): Promise<T> => {
+    try {
+      return await work;
+    } catch (error) {
+      throw new StorageAway(`The storage did not take or give an image: ${(error as Error).message}`);
+    }
+  };
+  for (const [i, image] of images.entries()) {
+    const name = nameOf(image, i);
+    const object = await stored(ctx.storage.get(image.storageKey, signal));
+    if (!object) {
+      ctx.log.warn({ submissionId, attachmentId: image.id }, 'an image of a submission is not in the storage: its conversation is opened without it');
+      copies.leftOut.push({ name, reason: 'missing' });
+      continue;
+    }
+    const data = await stored(buffer(addAbortSignal(signal, object.stream)));
+    const id = newId('supportAttachment');
+    const storageKey = Storage.keyFor(id);
+    const [purge] = await ctx.db.insert(storagePurgeQueue).values({ storageKey, nextAttemptAt: sql`now() + interval '1 hour'` }).returning({ id: storagePurgeQueue.id });
+    copies.purges.push(purge!.id);
+    await stored(ctx.storage.putBound(storageKey, data, image.storedMediaType, signal));
+    copies.files.push({
+      id, supportDatabaseId, ownerKey: `submission:${submissionId}`, position: copies.files.length + 1, storageKey, name,
+      declaredType: image.originalMediaType, storedType: image.storedMediaType, bytes: data.length, width: image.width, height: image.height,
+    });
+  }
+  return copies;
+}
+
+/** In the transaction that wrote the entry. */
+async function keepCopies(tx: Db, entry: { id: string }, { files, purges }: Copies): Promise<void> {
+  if (files.length === 0) return;
+  await attachFiles(tx, entry, files);
+  const { rowCount } = await tx.delete(storagePurgeQueue).where(inArray(storagePurgeQueue.id, purges));
+  if (rowCount !== purges.length) throw new Error('The images of a submission were purged before its conversation was there.');
+}
+
+/**
+ * SU-041: past the conversations an hour that a support database takes from people nobody knows, what a rule wants is held. Anybody may fill in a public form, under
+ * as many addresses as they like. Those a member opened do not count, nor those that never came to the inbox: after an hour it takes new ones, however long a flood lasts.
+ */
+async function isFlooded(ctx: AppContext, db: Db, supportDatabaseId: string): Promise<boolean> {
+  if (ctx.env.INLET_DISABLE_RATE_LIMITS) return false;
+  const { rows } = await db.execute<{ opened: number }>(sql`
+    select count(*)::int as opened from support_submission_links k join support_conversations c on c.id = k.conversation_id
+     where k.support_database_id = ${supportDatabaseId} and k.rule_id is not null and c.source = 'submission' and c.created_at > now() - interval '1 hour'
+       and (c.filtered_reason is null or c.filtered_reason not in ('held', 'blocked', 'too_many'))`);
+  return rows[0]!.opened >= ctx.env.limits.supportAnonymousOpensPerHour;
+}
+
+/** What gives the number, and what an erasure holds. Before the link and the submission. */
+const lockNumbers = (tx: Db, supportDatabaseId: string) => tx.execute(sql`select id from support_databases where id = ${supportDatabaseId} for no key update`);
+
+/**
+ * Under the locks of the database's row and of its link, which it completes. `principal` null: a rule opens it, and what mail would put in Filtered goes there (SU-063);
+ * a person who opens one has seen it. An address is claimed, whoever typed it, and one of ours is none. Nor does anything
  * prove who typed the rest: once it is attached to a user ID, their application shows neither the words, nor the images, nor the subject.
  */
-async function openIn(ctx: AppContext, tx: Db, supportDatabaseId: string, submission: SubmissionDetail, files: Kept['files'], principal: Principal | null): Promise<Opened> {
-  // Before the submission: whoever holds this row may be waiting for that one.
-  await tx.execute(sql`select id from support_databases where id = ${supportDatabaseId} for no key update`);
+async function openIn(ctx: AppContext, tx: Db, supportDatabaseId: string, submission: SubmissionDetail, copies: Copies, principal: Principal | null): Promise<Opened & { filteredReason: FilteredReason | null }> {
   const { rows } = await tx.execute(sql`select id from submissions where id = ${submission.id} for key share skip locked`);
   if (rows.length === 0) throw errors.submissionNotFound();
 
-  const { texts, subject } = contentOf(submission);
+  const { texts, subject, images } = contentOf(submission);
   const { userId, installationId, sessionId } = submission;
-  const typed = addressIn(submission);
-  const address = typed === null ? null : await outsideAddress(tx, supportDatabaseId, typed).catch((error: unknown) => {
-    if (error instanceof ApiError) return null;
-    throw error;
-  });
+  const address = await outsideAddressOf(tx, supportDatabaseId, addressIn(submission));
   let filteredReason: FilteredReason | null = null;
   if (principal === null) {
     const blocked = (address !== null && (await isSenderBlocked(tx, supportDatabaseId, address.key))) || (userId !== null && (await isBlocked(tx, userOwner(supportDatabaseId, userId))));
     if (blocked) filteredReason = 'blocked';
     else if (address !== null && (await opensTooMany(tx, supportDatabaseId, address.key, false, ctx.env.limits, 'submission'))) filteredReason = 'too_many';
+    // Its images were left out because it was one too many a moment ago: it stays so.
+    else if (copies.leftOut.some(({ reason }) => reason === 'held') || (await isFlooded(ctx, tx, supportDatabaseId))) filteredReason = 'held';
   }
+  // Those that were copied are purged.
+  const { leftOut, ...kept } = filteredReason === 'held' ? heldBack(images) : copies;
 
   const { conversation, requester } = await createConversation(tx, supportDatabaseId, {
     source: 'submission', subject, filteredReason, limit: ctx.env.limits.supportConversationsMax,
@@ -201,14 +269,15 @@ async function openIn(ctx: AppContext, tx: Db, supportDatabaseId: string, submis
   let first: string | null = null;
   for (const text of texts) {
     const entry = await appendEntry(tx, conversation, { kind: 'message', participantId: requester.id, text, toClient: false, limit: ctx.env.limits.supportEntriesMax });
-    if (first === null) await attachFiles(tx, entry, files);
+    if (first === null) await keepCopies(tx, entry, { ...kept, leftOut });
     first ??= entry.id;
   }
-  await appendActivity(tx, conversation, principal ? conversationActor(principal) : { kind: 'inlet' }, 'opened_from_submission', { submissionId: submission.id });
+  await appendActivity(tx, conversation, principal ? conversationActor(principal) : { kind: 'inlet' }, 'opened_from_submission', { submissionId: submission.id, ...(leftOut.length > 0 && { leftOut }) });
   await tx.update(l).set({ conversationId: conversation.id, nextAttemptAt: null, problem: null, ...(principal && { ruleId: null }) }).where(and(eq(l.supportDatabaseId, supportDatabaseId), eq(l.submissionId, submission.id)));
   // The member who opens it knows.
-  if (principal?.kind !== 'user') await announceConversation(tx, supportDatabaseId, 'support_conversation_opened', conversation.id);
-  return { conversationId: conversation.id, number: conversation.number, entryId: first!, continues: null };
+  if (filteredReason === 'held') await announceHeld(tx, conversation);
+  else if (principal?.kind !== 'user') await announceConversation(tx, supportDatabaseId, 'support_conversation_opened', conversation.id);
+  return { conversationId: conversation.id, number: conversation.number, entryId: first!, continues: null, filteredReason };
 }
 
 // --- By a person or a key (SU-070) ------------------------------------------------------------------------------
@@ -235,14 +304,15 @@ export async function openFromSubmission(ctx: AppContext, { database }: SupportD
   // Before anything is copied. Asked again under the lock.
   const [there] = await ctx.db.select({ conversationId: l.conversationId }).from(l).where(its);
   if (there?.conversationId) await refuseSecond(ctx.db, there.conversationId);
-  return withCopies(ctx, database.id, submissionId, contentOf(submission).images, (files) =>
-    once(ctx, database, idempotencyKey, request, async (tx) => {
-      // The row there is or a new one, locked: one that a rule wants and one that was given up are taken over.
-      const [link] = await tx.insert(l).values({ supportDatabaseId: database.id, submissionId, feedbackDatabaseId }).onConflictDoUpdate({ target: [l.supportDatabaseId, l.submissionId], set: { submissionId } }).returning();
-      if (link!.conversationId) await refuseSecond(tx, link!.conversationId);
-      return openIn(ctx, tx, database.id, submission, files, principal);
-    }),
-  );
+  const copies = await copiesOf(ctx, database.id, submissionId, contentOf(submission).images);
+  return once(ctx, database, idempotencyKey, request, async (tx) => {
+    await lockNumbers(tx, database.id);
+    // The row there is or a new one, locked: one that a rule wants and one that was given up are taken over.
+    const [link] = await tx.insert(l).values({ supportDatabaseId: database.id, submissionId, feedbackDatabaseId }).onConflictDoUpdate({ target: [l.supportDatabaseId, l.submissionId], set: { submissionId } }).returning();
+    if (link!.conversationId) await refuseSecond(tx, link!.conversationId);
+    const { filteredReason: _none, ...opened } = await openIn(ctx, tx, database.id, submission, copies, principal);
+    return opened;
+  });
 }
 
 // --- By the worker (SU-071) ----------------------------------------------------------------------------------------
@@ -254,6 +324,9 @@ const GIVE_UP = sql`interval '1 day'`;
 /** What is wrong with the database and not with this submission. */
 const OF_DATABASE: ReadonlySet<string> = new Set(['support_busy', 'support_limit_reached']);
 
+/** The rows without a conversation, but for those that somebody has in hand: whoever changes several asks for none that another holds, who may hold several too. */
+const freeWishes = (which: SQL | undefined) => sql`(${l.supportDatabaseId}, ${l.submissionId}) in (select ${l.supportDatabaseId}, ${l.submissionId} from ${l} where ${and(which, isNull(l.conversationId))} for update skip locked)`;
+
 /** Of the wishes that are due. The page says `problem` for as long as there is no conversation. */
 const postpone = (db: Db, which: SQL | undefined, now: Date, problem: string) =>
   db
@@ -263,28 +336,38 @@ const postpone = (db: Db, which: SQL | undefined, now: Date, problem: string) =>
       attempts: sql`${l.attempts} + 1`,
       nextAttemptAt: sql`case when ${l.createdAt} > ${now.toISOString()}::timestamptz - ${GIVE_UP} then ${now.toISOString()}::timestamptz + least(interval '1 hour', interval '5 seconds' * power(2, least(${l.attempts}, 10))) end`,
     })
-    .where(and(which, isNull(l.conversationId), lte(l.nextAttemptAt, now)));
+    .where(freeWishes(and(which, lte(l.nextAttemptAt, now))));
 
-/** Null: somebody else has it in hand, or had. */
-async function openWish(ctx: AppContext, { supportDatabaseId, submissionId, feedbackDatabaseId }: SupportSubmissionLinkRow): Promise<Opened | null> {
+/** Nothing when somebody else has it in hand, or had. `storageAway`: nothing is asked of it. */
+async function openWish(ctx: AppContext, { supportDatabaseId, submissionId, feedbackDatabaseId }: SupportSubmissionLinkRow, storageAway: boolean): Promise<void> {
   const submission = await getSubmission(ctx, feedbackDatabaseId, submissionId);
-  return withCopies(ctx, supportDatabaseId, submissionId, contentOf(submission).images, (files) =>
-    inDatabase(ctx, supportDatabaseId, async (tx) => {
-      const [wish] = await tx.select({ submissionId: l.submissionId }).from(l).where(and(eq(l.supportDatabaseId, supportDatabaseId), eq(l.submissionId, submissionId), isNull(l.conversationId), isNotNull(l.nextAttemptAt))).for('update', { skipLocked: true });
-      return wish ? openIn(ctx, tx, supportDatabaseId, submission, files, null) : null;
-    }),
-  );
+  const { images } = contentOf(submission);
+  const isHeld = images.length > 0 && (await isFlooded(ctx, ctx.db, supportDatabaseId));
+  if (storageAway && images.length > 0 && !isHeld) throw new StorageAway('The storage did not answer for another submission a moment ago.');
+  const copies = isHeld ? heldBack(images) : await copiesOf(ctx, supportDatabaseId, submissionId, images);
+  const opened = await inDatabase(ctx, supportDatabaseId, async (tx) => {
+    await lockNumbers(tx, supportDatabaseId);
+    const [wish] = await tx.select({ submissionId: l.submissionId }).from(l).where(and(eq(l.supportDatabaseId, supportDatabaseId), eq(l.submissionId, submissionId), isNull(l.conversationId), isNotNull(l.nextAttemptAt))).for('update', { skipLocked: true });
+    return wish ? openIn(ctx, tx, supportDatabaseId, submission, copies, null) : null;
+  });
+  if (opened?.filteredReason === 'held') await trimHeld(ctx, supportDatabaseId);
 }
 
 /** What the rules wanted and is due at `now`. One that fails is tried again for a day, and keeps no other. */
 export async function openWishes(ctx: AppContext, now: Date): Promise<void> {
+  // While the tables are locked, the question below would wait for them, with a connection in hand.
+  if (!(await askUnasked(ctx))) return;
+  const end = Date.now() + wishTimings.passMs;
   const due = await ctx.db.select().from(l).where(and(isNull(l.conversationId), lte(l.nextAttemptAt, now))).orderBy(asc(l.nextAttemptAt), asc(l.createdAt)).limit(WISHES_BATCH);
   const stopped = new Set<string>();
+  let storageAway = false;
   for (const wish of due) {
+    // What is left is due at the next pass, which begins with those that have waited longest, whatever was put off since.
+    if (Date.now() > end) return;
     const { supportDatabaseId, submissionId } = wish;
     if (stopped.has(supportDatabaseId)) continue;
     try {
-      await openWish(ctx, wish);
+      await openWish(ctx, wish, storageAway);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
       const ofDatabase = eq(l.supportDatabaseId, supportDatabaseId);
@@ -300,6 +383,10 @@ export async function openWishes(ctx: AppContext, now: Date): Promise<void> {
         // Together: each would wait its half second, or copy its images, to be told the same.
         stopped.add(supportDatabaseId);
         await postpone(ctx.db, ofDatabase, now, (error as ApiError).message);
+      } else if (error instanceof StorageAway) {
+        if (!storageAway) ctx.log.error({ reason: error.message, supportDatabaseId, submissionId }, 'the images of submissions could not be copied, their conversations are tried again');
+        storageAway = true;
+        await postpone(ctx.db, its, now, 'Its images could not be copied: the storage of Inlet did not answer.');
       } else {
         // Not the error of a query, which quotes its parameters: whose the submission is, and what they wrote.
         const { name, message, cause } = error as Error & { cause?: { code?: unknown } };
@@ -312,7 +399,30 @@ export async function openWishes(ctx: AppContext, now: Date): Promise<void> {
 
 /** Wishes whose support database or submission is gone: no foreign key deletes them, so that a submission waits for neither. */
 export const forgetLostWishes = (db: Db, which?: SQL) =>
-  db.delete(l).where(and(which, isNull(l.conversationId), sql`(not exists (select 1 from ${supportDatabases} where ${supportDatabases.id} = ${l.supportDatabaseId}) or not exists (select 1 from ${submissions} where ${submissions.id} = ${l.submissionId}))`));
+  db.delete(l).where(freeWishes(and(which, sql`(not exists (select 1 from ${supportDatabases} where ${supportDatabases.id} = ${l.supportDatabaseId}) or not exists (select 1 from ${submissions} where ${submissions.id} = ${l.submissionId}))`)));
+
+/**
+ * SU-142: what rules still want here of the person who is erased, and what was given up, or the worker would open their conversation a moment later. By the ID or the
+ * address that the submission carries, in any email answer. Answers how many went.
+ *
+ * **The caller holds the row of the support database** (`for no key update`), as `holdForErasure` does at its end: nothing is opened meanwhile, and the worker finds its wish gone.
+ * Submissions stay, and a person may still open one of theirs; a wish that a submission writes after this is of something new.
+ */
+export async function forgetWishesOf(tx: Db, supportDatabaseId: string, subject: SupportErasure): Promise<number> {
+  const { kind, id, installationIds = [], before } = subject;
+  // As the conversations are found (`byInstallation` of erasure.ts): an installation of the user's, unless it gives another user ID, and nothing that came after `before`.
+  const byInstallation = installationIds.length === 0 ? sql`false` : sql`(s.installation_id::text = any(${sql.param(installationIds)}::text[]) and (s.user_id is null or s.user_id = ${id}) and ${before ? sql`s.created_at <= ${before.toISOString()}::timestamptz` : sql`true`})`;
+  const theirs = kind === 'address' ? sql`jsonb_path_exists(s.answers, '$.* ? (@.type == "email")')` : kind === 'installation' ? sql`s.installation_id::text = ${id}` : sql`(${before ? sql`false` : sql`s.user_id = ${id}`} or ${byInstallation})`;
+  const { rows } = await tx.execute<{ id: string; answers: StoredAnswers }>(sql`
+    select s.id, s.answers from submissions s
+     where (s.id in (select submission_id from support_submission_links where support_database_id = ${supportDatabaseId} and conversation_id is null) or s.id = any(${sql.param([...unasked.keys()])}::text[])) and ${theirs}`);
+  const key = kind === 'address' ? readAddress(id).key : null;
+  const ids = rows.flatMap((row) => (key === null || Object.values(row.answers).some((answer) => answer.type === 'email' && normalizeAddress(answer.value)?.key === key) ? [row.id] : []));
+  for (const one of ids) unasked.get(one)?.except.add(supportDatabaseId);
+  if (ids.length === 0) return 0;
+  const gone = await tx.delete(l).where(and(eq(l.supportDatabaseId, supportDatabaseId), isNull(l.conversationId), inArray(l.submissionId, ids)));
+  return gone.rowCount ?? 0;
+}
 
 // --- The rules -----------------------------------------------------------------------------------------------------
 
@@ -420,7 +530,7 @@ export type SubmissionSupport = {
 
 /** By the address alone: a user ID is claimed, and shows nothing to anybody. */
 async function unreachableBy(tx: Db, database: typeof supportDatabases.$inferSelect, typed: string | null): Promise<SubmissionSupport['unreachable']> {
-  const address = typed === null ? null : normalizeAddress(typed);
+  const address = await outsideAddressOf(tx, database.id, typed);
   if (!address) return 'no_address';
   const channel = await channelOf(tx, database);
   if (!channel) return 'not_linked';
