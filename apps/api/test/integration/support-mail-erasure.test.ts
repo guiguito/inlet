@@ -324,7 +324,6 @@ describe('forgetting mail', () => {
       it.each([
         ['marked', `${wrote}\n> ${LONG}`],
         ['of a program that is not known', `Ada Lovelace wrote:\n> ${LONG}`],
-        ['of Outlook', `From: Ada Lovelace <${ADA}>\nSent: Monday, December 28, 2026 9:00 AM\nTo: Bo Diddley <${BO}>\nSubject: Re: It does not start\n\n${LONG}`],
       ])('takes a message that is nothing but a quote: %s', async (_what, answer) => {
         const left = await quoted(LONG, answer);
         expect(left).toMatchObject({ ...GONE, text: '', foldedText: null });
@@ -343,7 +342,37 @@ describe('forgetting mail', () => {
         const outlook = `From: Somebody\nSent: Monday, December 28, 2026 9:00 AM\nSubject: Re: It does not start\n\n${LONG}`;
         for (const text of [outlook, `Again.\n\n${outlook}`]) await m.arrive(from(BO, { to: bos, text }));
         await erase('address', ADA);
-        expect(await find(['kitchen'])).toEqual([]);
+        // The first has no mark that says where the words of Bo would begin, so it stays whole.
+        expect((await m.messages(id)).map(({ text, foldedText }) => [text, foldedText])).toEqual([['Nothing happens.', null], [outlook, null], ['Again.', null]]);
+      });
+
+      const HEADERS = `From: Ada Lovelace <${ADA}>\nSent: Monday, December 28, 2026 9:00 AM\nTo: Bo Diddley <${BO}>\nSubject: Re: It does not start`;
+      it.each([
+        ['an answer below what Outlook quotes', `${HEADERS}\n\n${LONG}\n\nI can come on Monday, and I bring a ladder.`],
+        ['the headers of another email, with a question', 'From: The Harbour Shop <shop@harbour.example>\nSent: Friday, December 25, 2026 9:00 AM\nSubject: Your order\n\nYour order has left.\n\nIs this the order that Ada Lovelace made for me?'],
+        ['headers above a line with marks, and an answer', `${HEADERS}\n\nI can come on Monday.\n> ${LONG}`],
+      ])('leaves a message whole that begins with headers and no marks: %s', async (_what, answer) => {
+        expect(await quoted(LONG, answer)).toMatchObject({ ...WHOLE, text: answer, foldedText: null });
+      });
+
+      it('leaves the list of an application its last line, when a message that was nothing but a quote goes', async () => {
+        const token = await s.token('user-of-bo', { email: BO });
+        const { conversation } = await s.openAs({ token }, message('The words of Bo'));
+        const [bo] = await h.ctx.db.select().from(supportParticipants).where(eq(supportParticipants.conversationId, conversation.id));
+        const ada = await add(conversation.id, ADA);
+        await m.arrive(from(ADA, { to: await m.replyTo(ada), text: LONG }));
+        await m.arrive(from(BO, { to: await m.replyTo(bo!.id), text: `${wrote}\n> ${LONG}` }));
+        const list = async () => (await s.client('GET', '/conversations', undefined, { token })).json().conversations[0];
+        const read = (position: number) => s.client('POST', `/conversations/${conversation.id}/read`, { position }, { token });
+        const last = (await list()).lastEntry;
+        expect(last.text).toContain('kitchen');
+        expect((await read(last.position)).statusCode).toBeLessThan(300);
+        await erase('address', ADA);
+        expect((await list()).lastEntry).toMatchObject({ text: 'The words of Bo' });
+        // The next reply takes the position that is free again, and nobody has read it.
+        await reply(conversation.id, 'An answer');
+        await release();
+        expect(await list()).toMatchObject({ unread: 1, lastEntry: { text: 'An answer', position: last.position } });
       });
 
       const OWN = `Do not use ${ADA} any more. My new number is 555 0199, and here is my answer:`;
@@ -351,6 +380,11 @@ describe('forgetting mail', () => {
         ['the lines of who quotes, though they name the person', OWN, OWN],
         ['a sentence that ends in a verb of writing', 'I disagree with what Ada Lovelace wrote:', 'I disagree with what Ada Lovelace wrote:'],
         ['a name before a colon', 'Dear Ada Lovelace:', 'Dear Ada Lovelace:'],
+        ['a name with a number of a telephone', 'Ada Lovelace 555 0199:', 'Ada Lovelace 555 0199:'],
+        ['a sentence with the address in it', `I moved on 12/01/2026. Write to me and not to <${ADA}> from now on, please, whatever it is about:`, `I moved on 12/01/2026. Write to me and not to <${ADA}> from now on, please, whatever it is about:`],
+        ['what stands above such a line in Italian', `Va bene.\n\nIl giorno lun 28 dic 2026 alle ore 09:00 Ada Lovelace <${ADA}>\nha scritto:`, 'Va bene.'],
+        ['what stands above such a line in Japanese', `了解しました。\n\n2026年12月28日(月) 9:00 Ada Lovelace <${ADA}>:`, '了解しました。'],
+        ['what stands above such a line in Hungarian', `Rendben.\n\nAda Lovelace <${ADA}> ezt írta (időpont: 2026. dec. 28., H, 9:00):`, 'Rendben.'],
         ['what stands above the line that names its author', `See you on Monday\nAda Lovelace <${ADA}> schrieb:`, 'See you on Monday'],
         ['the same, where that line is broken', `See you.\n\n28.12.2026 09:00, Ada Lovelace\n<${ADA}>:`, 'See you.'],
       ])('leaves %s', async (_what, above, text) => {

@@ -218,5 +218,10 @@ export async function takeOut(tx: Db, databaseId: string, key: string, { convers
         client_epoch = c.client_epoch + ${shown ? 1 : 0}
        where c.id = ${conversationId}`);
   }
+  // The list of an application shows the entry at the last position. The next one takes the position after it, so nobody has read further than that.
+  if (shown) {
+    await tx.execute(sql`update support_conversations c set last_client_position = (select coalesce(max(e.client_position), 0) from support_entries e where e.conversation_id = c.id) where c.id = ${conversationId}`);
+    await tx.execute(sql`update support_participants p set read_client_position = c.last_client_position from support_conversations c where c.id = ${conversationId} and p.conversation_id = c.id and p.read_client_position > c.last_client_position`);
+  }
   return { storageKeys: files.map((row) => row.storage_key), shown };
 }

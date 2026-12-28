@@ -20,18 +20,28 @@ const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Tha
 const MARKS = /^[\s>]*>/;
 const wordsOf = (text: string): string[] => text.split('\n').map((line) => line.replace(MARKS, '')).join('\n').normalize('NFKC').toLowerCase().match(WORD) ?? [];
 
-/** What is quoted, apart. A message that is nothing but a quote was not folded (`foldAt`), and stands in the text: nothing is above it then. */
-function partsOf({ text, foldedText }: Written): { above: string; parts: ReturnType<typeof quoteIn> } {
+/** Every line has its mark, but for the three at most that name the author. */
+const isMarked = (quote: string): boolean => {
+  const lines = quote.split('\n').filter((line) => line.trim() !== '');
+  const first = lines.findIndex((line) => line.startsWith('>'));
+  return first >= 0 && first <= 3 && lines.slice(first).every((line) => line.startsWith('>'));
+};
+
+/**
+ * What is quoted, apart. A message with nothing above its quote was not folded (`foldAt`), and is all text. Without marks, as Outlook writes, nothing says there where the
+ * words of its sender begin again, so its text is theirs; `orNot`: or not, where a doubt is on the other side.
+ */
+function partsOf({ text, foldedText }: Written, orNot = false): { above: string; parts: ReturnType<typeof quoteIn> } {
   if (foldedText !== null) return { above: text, parts: quoteIn(foldedText) };
   // As if somebody had written a word above it.
   const { shown, folded } = foldAt(`x\n\n${text}`);
   const parts = shown.trim() === 'x' ? quoteIn(folded) : null;
-  return { above: parts ? '' : text, parts };
+  return parts && (orNot || isMarked(parts.quote)) ? { above: '', parts } : { above: text, parts: null };
 }
 
 /** Without what they quote, between their lines or below them: it is somebody else's. */
-function ownWords({ text, foldedText }: Written): { said: string; signed: string } {
-  const { above, parts } = partsOf({ text, foldedText });
+function ownWords({ text, foldedText }: Written, orNot = false): { said: string; signed: string } {
+  const { above, parts } = partsOf({ text, foldedText }, orNot);
   const own = (part: string) => part.split('\n').filter((line) => !line.startsWith('>')).join('\n');
   return { said: own(above), signed: own(parts ? `${parts.before}\n${parts.after}` : (foldedText ?? '')) };
 }
@@ -94,7 +104,8 @@ function* blocksOf(text: string): Generator<string> {
 export async function quotesOf(theirs: readonly Written[], others: readonly Written[], key: string, names: readonly string[], otherNames: readonly string[]): Promise<(message: Quoted) => Promise<Written | null>> {
   const written: ReturnType<typeof ownWords>[] = [];
   for (const other of others) {
-    written.push(ownWords(other));
+    // What one of them quotes without marks may be the person's, and is not counted as somebody else's.
+    written.push(ownWords(other, true));
     await letOthers();
   }
   const taken = new Set(otherNames.map((name) => wordsOf(name).join(' ')));
@@ -152,6 +163,18 @@ const JOINING = new Set('on at the by am pm a m p le à el las la de del der den
 const VERBS = new Set('wrote writes écrit schrieb schreibt geschrieben escribió escribe escrito'.normalize('NFKC').split(' '));
 const AUXILIARIES = new Set(['a', 'hat', 'ha']);
 
+const TIME = /(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?!\d)/;
+const DATE = /(?<!\d)(?:\d{4}([-./])\d{1,2}\1\d{1,2}|\d{1,2}([-./])\d{1,2}\2\d{4}|\d{4}年)(?!\d)/;
+/** Numbers alone may be those of a telephone. */
+const isDated = (line: string, words: readonly string[]): boolean => TIME.test(line) || DATE.test(line) || (words.some((word) => /^\d/.test(word)) && words.some((word) => CALENDAR.has(word)));
+
+/** In any language: a date, and at the end the address in angle brackets with a few words after it. Not with a sentence before it, which somebody wrote. */
+function endsWithAddress(line: string, address: readonly string[]): boolean {
+  const [, before, written, after] = /^([^<>]*)<([^<>]*)>([^<>]*)[:：]\s*$/.exec(line.replace(/\s+/g, ' ')) ?? [];
+  if (written === undefined || wordsOf(written).join(' ') !== address.join(' ')) return false;
+  return isDated(`${before} ${after}`, wordsOf(`${before} ${after}`)) && !/\p{L}{4,}[.!?] /u.test(before!) && wordsOf(after!).filter((word) => !/^\d/.test(word)).length <= 5;
+}
+
 /** The name or the address with a date or a time, or with a verb of writing right before the colon, in the languages of `foldAt`, and nothing else. */
 function isAttribution(line: string, people: readonly (readonly string[])[]): boolean {
   if (!/[:：]\s*$/.test(line)) return false;
@@ -163,13 +186,16 @@ function isAttribution(line: string, people: readonly (readonly string[])[]): bo
   const writes = VERBS.has(rest.at(-1) ?? '') && whole.trimEnd().endsWith(` ${rest.at(-1)}`);
   const others = writes ? rest.slice(0, -1) : rest;
   const numbers = others.filter((word) => /^\d+(?:st|nd|rd|th|h\d*|am|pm)?$/.test(word));
-  const isDated = numbers.length > 1 || (numbers.length === 1 && others.some((word) => CALENDAR.has(word)));
-  return (writes || isDated) && others.every((word) => numbers.includes(word) || CALENDAR.has(word) || JOINING.has(word) || AUXILIARIES.has(word));
+  return (writes || isDated(line.replace(/\S+@\S+/g, ' '), others)) && others.every((word) => numbers.includes(word) || CALENDAR.has(word) || JOINING.has(word) || AUXILIARIES.has(word));
 }
 
 /** The line that names the author of a quote right above it, where `foldAt` does not know its form, over three lines at most. In doubt it is of whoever quotes, and stays. */
+/** `people`: the address first, then the names. */
 function withoutAttribution(text: string, people: readonly (readonly string[])[]): string {
   const lines = text.trimEnd().split('\n');
-  for (let n = 1; n <= 3 && n <= lines.length && lines.at(-n)!.trim() !== ''; n += 1) if (isAttribution(lines.slice(-n).join('\n'), people)) return lines.slice(0, -n).join('\n').trimEnd();
+  for (let n = 1; n <= 3 && n <= lines.length && lines.at(-n)!.trim() !== ''; n += 1) {
+    const last = lines.slice(-n).join('\n');
+    if (isAttribution(last, people) || endsWithAddress(last, people[0]!)) return lines.slice(0, -n).join('\n').trimEnd();
+  }
   return text;
 }
