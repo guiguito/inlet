@@ -304,9 +304,9 @@ it('two databases that write to each other stop');
 
 **Files:** create `support/files.ts`, `test/unit/file-type.test.ts`, `test/integration/support-mail-files.test.ts`; modify `support/{uploads,retention,triage}.ts`, `services/email/attachments.ts`, `lib/malware.ts` (a stream longer than 25 MB), `routes/support/{conversations,client}.ts`, `packages/sdk/src/support/types.ts`.
 
-- [ ] **Step 1:** Failing tests: 20 files and 25 MB, the rest named; an image re-encoded, one that cannot be is a file; the type from the bytes beside the name, `invoice.pdf` that is a program left out and named; an infected one never kept, by the provider's verdict or the scanner's; scanning required and the scanner away: the mail waits and is not lost; every file served as `attachment` with `nosniff`; the HTML served as data for the frame, `cid:` images inside it, never as a page; the original for an Admin, gone after 30 days and with its conversation.
-- [ ] **Step 2:** Implement. The real type is known for: the images, PDF, ZIP and the office formats, text; anything else is "unknown". No package for it.
-- [ ] **Step 3:** Run with `support-uploads`, `support-retention`, and the SDK's suite. Commit.
+- [x] **Step 1:** Failing tests: 20 files and 25 MB, the rest named; an image re-encoded, one that cannot be is a file; the type from the bytes beside the name, `invoice.pdf` that is a program left out and named; an infected one never kept, by the provider's verdict or the scanner's; scanning required and the scanner away: the mail waits and is not lost; every file served as `attachment` with `nosniff`; the HTML served as data for the frame, `cid:` images inside it, never as a page; the original for an Admin, gone after 30 days and with its conversation.
+- [x] **Step 2:** Implement. The real type is known for: the images, PDF, ZIP and the office formats, text; anything else is "unknown". No package for it.
+- [x] **Step 3:** Run with `support-uploads`, `support-retention`, and the SDK's suite. Commit.
 
 ## Part 3: Replies leave by email
 
