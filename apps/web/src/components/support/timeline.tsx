@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowDownIcon, DownloadIcon, ImageOffIcon, StickyNoteIcon } from 'lucide-react';
-import { inboxApi, isImage, type SupportConversation, type SupportEntry, type SupportFile, type SupportImage } from '@/lib/support-inbox';
+import { inboxApi, isImage, type SupportConversation, type SupportEntry, type SupportFile, type SupportImage, type SupportRating } from '@/lib/support-inbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { formatBytes, formatDateTime, pluralize } from '@/lib/format';
@@ -182,7 +182,18 @@ export function Timeline({
     if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} crashOf={crashOf} addressOf={addressOf} />);
     changes = [];
   };
+  // SU-125: each answer where it was given, among what was written then. One older than what is shown waits for its part.
+  const oldest = before === null ? '' : (entries[0]?.createdAt ?? '');
+  const ratings = conversation.ratings.filter(({ createdAt }) => createdAt >= oldest).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const answeredBefore = (at?: string) => {
+    while (ratings.length > 0 && (at === undefined || ratings[0]!.createdAt < at)) {
+      const rating = ratings.shift()!;
+      flush();
+      items.push(<Rating key={rating.solution} rating={rating} />);
+    }
+  };
   for (const entry of entries) {
+    answeredBefore(entry.createdAt);
     const at = dayWords(new Date(entry.createdAt));
     if (at !== today) {
       flush();
@@ -207,6 +218,7 @@ export function Timeline({
       items.push(<Entry key={entry.id} databaseId={databaseId} entry={entry} userId={userId} personName={personName} claimed={claimed} about={about} editable={editable} mail={mail} movedSince={entry.deliveries.length > 0 && isMovedSince(entry, entries)} />);
     }
   }
+  answeredBefore();
   flush();
 
   return (
@@ -273,6 +285,36 @@ const At = ({ at }: { at: string }) => (
     {clock.format(new Date(at))}
   </time>
 );
+
+/** SU-125: an answer is the person's own word, and may be changed for seven days. */
+function Rating({ rating: { solution, answer, comment, by, createdAt, changedAt } }: { rating: SupportRating }) {
+  const [open, setOpen] = useState(false);
+  const long = comment !== null && (comment.length > 300 || comment.split('\n').length > 4);
+  return (
+    <li data-still={`rating-${solution}`} data-testid="rating" className="mx-auto max-w-[36rem] space-y-1 rounded-lg border bg-card px-3 py-2 text-[13px]">
+      <p className="font-medium">
+        {answer === 'yes' ? 'Yes, it solved their problem' : 'No, it did not solve their problem'} <span className="ms-1 text-xs font-normal text-muted-foreground"><At at={createdAt} /></span>
+      </p>
+      {/* Written by a person: text, and never more. */}
+      {comment ? (
+        <>
+          <p className={cn('whitespace-pre-wrap break-words', long && !open && 'line-clamp-4')} dir="auto">
+            {comment}
+          </p>
+          {long ? (
+            <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? 'Show less of the comment' : 'Show the whole comment'}
+            </Button>
+          ) : null}
+        </>
+      ) : null}
+      <p className="text-xs text-muted-foreground">
+        Asked about the solution of {formatDateTime(solution)}.{changedAt !== createdAt ? ` Changed on ${formatDateTime(changedAt)}.` : ''}
+        {by === 'email' ? ' Answered by the link of an email, which somebody it was forwarded to may have followed.' : ''}
+      </p>
+    </li>
+  );
+}
 
 /** Many changes in a row take one line until they are asked for. */
 const SHOWN = 3;

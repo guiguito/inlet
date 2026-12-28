@@ -34,6 +34,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       if (details.cause === 'auto_solved') return 'Solved by itself: nobody wrote for days';
       if (details.cause === 'snooze_ended') return 'Open again after its snooze';
       if (details.cause === 'group_regressed') return 'Open again: the crash came back';
+      if (details.cause === 'rated_no') return 'Open again: they said it did not solve their problem';
       if (details.cause === 'delivery_failed') return 'Open again: they did not receive a reply by email';
       if (details.cause === 'assigned') return 'Open, since somebody has it';
       if (details.cause === 'merged_for_team') return 'Open, since one of the two waited for you';

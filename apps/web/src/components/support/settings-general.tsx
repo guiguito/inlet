@@ -50,6 +50,8 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
   const target = useEdits(asDraft(database.replyTargetHours, TARGET_HOURS));
   const saveTarget = useSupportUpdate(database, 'The reply target is saved.', target.reset);
 
+  const rating = useSupportUpdate(database, (patch) => (patch.ratings ? 'Ratings are on.' : 'Ratings are off.'));
+
   const newName = name.draft.name.trim();
   const newFace = editsOf({ publicName: face.draft.publicName.trim(), defaultLanguage: face.draft.defaultLanguage.trim() }, storedFace);
   const days = asValue(solving.draft);
@@ -226,6 +228,24 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </Button>
             ) : null}
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Ratings</CardTitle>
+          <CardDescription>
+            When your team solves a conversation, the person is asked “Did this solve your problem?”, with Yes, No and a comment if they wish: in your app, and at the foot of the email that solved
+            it. A No opens the conversation again. One that is solved by itself asks nothing.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center gap-3">
+            {/* Not disabled while it is saved, so that it keeps the focus. `useAct` drops a second press. */}
+            <Switch id="ratings" checked={database.ratings} disabled={!isAdmin} onCheckedChange={(on) => rating.mutate({ ratings: on })} />
+            <Label htmlFor="ratings">Ask whether it solved their problem</Label>
+          </div>
+          <Problem>{rating.problem}</Problem>
         </CardContent>
       </Card>
 

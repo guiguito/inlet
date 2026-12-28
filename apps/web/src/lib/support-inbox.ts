@@ -106,7 +106,10 @@ export type SupportEntry = {
 export type SupportProposal = { markdown: string; reason: string | null; author: { kind: 'user' | 'key'; id: string; name: string | null }; createdAt: string; stale: boolean };
 /** Section 9.2. */
 export type SupportContext = Partial<{ platform: string | null; os: { name?: string | null; version?: string | null } | null; app: { version?: string | null; build?: string | null; id?: string | null } | null }>;
+/** SU-125: what was answered to “Did this solve your problem?”, one for each solution. `email`: by the link of an email. */
+export type SupportRating = { solution: string; answer: 'yes' | 'no'; comment: string | null; by: 'app' | 'email'; createdAt: string; changedAt: string };
 export type SupportConversation = Omit<SupportConversationRow, 'proposal'> & {
+  ratings: SupportRating[];
   mergedFrom: { id: string; number: number } | null;
   /** SU-013: the earlier conversation it follows. */
   continues: string | null;
