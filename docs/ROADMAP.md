@@ -2,7 +2,7 @@
 
 What is built, what is being built and what comes next, on one page. What each release holds is in its PRD, what is known to be weak and has no release is in [GAPS.md](GAPS.md), and why something was left out is in [DECISIONS.md](DECISIONS.md). There are no dates: a release is ready when it is.
 
-Updated on December 27, 2026, and with every merge that changes a line of it.
+Updated on December 28, 2026, and with every merge that changes a line of it.
 
 ## Released
 
@@ -17,11 +17,12 @@ These are on `main`, and go out together once Customer Support is finished.
 | Release 11: newsletters and campaigns | [EMAIL.md](EMAIL.md) |
 | Release 13, stage A: conversations from the application, and the inbox | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage B: what Inlet knows of the person beside a conversation, links to crashes, a conversation that waits for a fix | [SUPPORT.md](SUPPORT.md) |
+| Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
 
 ## Being built
 
-**Release 13, stage C: email in Customer Support.** People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation. [Plan](plans/support-release-13-c.md).
+Nothing at the moment.
 
 ## Next
 
@@ -42,6 +43,7 @@ These are on `main`, and go out together once Customer Support is finished.
 
 ## To do around the release
 
-- One real send through each email provider, and one message received and answered.
-- The words in 18 languages read by somebody fluent, each before it is first used ([list](plans/email-release-11-words.md)).
+- One real send through Resend, and one message received and answered through it. Amazon SES was tried on December 28, 2026 ([DECISIONS.md](DECISIONS.md) 38.52).
+- A mailbox forwarded to a support address from Gmail and from Microsoft 365.
+- The words in 18 languages read by somebody fluent, each before it is first used ([newsletters](plans/email-release-11-words.md), [support](plans/support-release-13-words.md)).
 - Messages looked at in Gmail, Apple Mail, Outlook and Yahoo.
