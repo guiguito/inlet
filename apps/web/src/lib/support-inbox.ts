@@ -1,11 +1,14 @@
 import { useSyncExternalStore } from 'react';
-import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
+import type { ClientAttachment, SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
 import { ApiError, query, request as fetchApi, type CrashDatabase, type CrashGroup, type CrashGroupState } from '@/lib/api';
 import type { MessageState } from '@/lib/email-messages';
 
 /** The inbox of a support database (Customer Support 7.2): what the API answers, and what a member does there. */
 
 export type SupportImage = { id: string; name: string; width: number; height: number };
+/** SU-060. `type`: what its bytes are, null when nobody knows. */
+export type SupportFile = Omit<ClientAttachment, 'width' | 'height'> & (Pick<SupportImage, 'width' | 'height'> | { width: null; height: null });
+export const isImage = (file: SupportFile): file is SupportFile & SupportImage => file.width !== null;
 export type SupportRequester = { id: string; name: string | null; email: string | null; emailCertainty: 'claimed' | 'vouched' | 'verified' | null; userId: string | null; userIdVerified: boolean };
 export type SupportConversationRow = {
   id: string;
@@ -56,7 +59,7 @@ export type SupportEntry = {
   status: 'leaving' | 'sent' | 'read' | null;
   leavesAt: string | null;
   activity: { kind: string; details: Record<string, unknown> } | null;
-  attachments: SupportImage[];
+  attachments: SupportFile[];
 };
 export type SupportProposal = { markdown: string; reason: string | null; author: { kind: 'user' | 'key'; id: string; name: string | null }; createdAt: string; stale: boolean };
 /** Section 9.2. */
@@ -166,6 +169,7 @@ export const inboxApi = {
   /** By its ID or its number. */
   read: (databaseId: string, id: string, before?: number) => request<SupportConversation>(`${at(databaseId, id)}?${query({ before })}`),
   exportHref: (databaseId: string, format: 'csv' | 'json', filter: SupportFilter & { view?: SupportView } = {}) => `${base(databaseId)}/export?${query({ view: 'all', ...filter, format })}`,
+  /** Of any attachment. One that is not an image is a download, and is never opened here. */
   imageHref: (databaseId: string, id: string) => `${base(databaseId)}/attachments/${id}`,
   markRead: (databaseId: string, id: string, position: number) => request<void>(`${at(databaseId, id)}/read`, { method: 'POST', body: { position } }),
   present: (databaseId: string, id: string, writing: boolean) => request<void>(`${at(databaseId, id)}/presence`, { method: 'POST', body: { writing } }),

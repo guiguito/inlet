@@ -27,8 +27,13 @@ function isProgram(content: Buffer): boolean {
 }
 
 /** One line, no path, and nothing that shows an extension it does not have (U+202E writes backwards). */
-const cleanName = (name: string): string =>
-  Array.from(sanitizeText(name).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\\/]/g, '_').trim().replace(/[. ]+$/, '')).slice(0, 200).join('');
+const plainName = (name: string): string =>
+  sanitizeText(name).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\\/]/g, '_').trim().replace(/[. ]+$/, '');
+export const cleanName = (name: string): string => Array.from(plainName(name)).slice(0, 200).join('');
+
+/** By its name, by the type its sender gives it, or by its bytes. The name before it is cut. */
+export const isExecutable = ({ filename, contentType, content }: { filename: string; contentType: string; content: Buffer }): boolean =>
+  EXECUTABLE.has(plainName(filename).split('.').slice(1).at(-1)?.toLowerCase() ?? '') || EXECUTABLE_TYPE.test(contentType.toLowerCase()) || isProgram(content);
 
 /** EM-076. Nothing is stored yet, so a refusal leaves nothing behind. */
 export async function readAttachments(ctx: AppContext, database: EmailDatabaseRow, inputs: readonly AttachmentInput[]): Promise<ReadAttachment[]> {
@@ -53,7 +58,7 @@ export async function readAttachments(ctx: AppContext, database: EmailDatabaseRo
       file = { filename: cleanName(input.filename!), contentType: input.contentType!.toLowerCase(), content: Buffer.from(text, 'base64') };
     }
     if (file.filename === '') throw wrong(index, 'invalid', 'Give the attachment a file name.');
-    if (EXECUTABLE.has(file.filename.split('.').at(-1)!.toLowerCase()) || EXECUTABLE_TYPE.test(file.contentType) || isProgram(file.content)) {
+    if (isExecutable(file)) {
       throw wrong(index, 'executable', `${file.filename} is a program or a script, which mail providers refuse. Send a link to it.`);
     }
     bytes += file.content.length;

@@ -1,9 +1,9 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowDownIcon, ImageOffIcon, StickyNoteIcon } from 'lucide-react';
-import { inboxApi, type SupportConversation, type SupportEntry, type SupportImage } from '@/lib/support-inbox';
+import { ArrowDownIcon, DownloadIcon, ImageOffIcon, StickyNoteIcon } from 'lucide-react';
+import { inboxApi, isImage, type SupportConversation, type SupportEntry, type SupportFile, type SupportImage } from '@/lib/support-inbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { formatDateTime, pluralize } from '@/lib/format';
+import { formatBytes, formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { activityWords, authorOf } from './entry-words';
 import { CLAIMED, senderWords } from './parts';
@@ -320,10 +320,30 @@ const Entry = memo(function Entry({ databaseId, entry, userId, personName, claim
       ) : (
         <ReplyMarkdown markdown={markdown ?? text ?? ''} />
       )}
-      {attachments.length > 0 ? <Images databaseId={databaseId} images={attachments} /> : null}
+      {attachments.some(isImage) ? <Images databaseId={databaseId} images={attachments.filter(isImage)} /> : null}
+      {attachments.some((file) => !isImage(file)) ? <Files databaseId={databaseId} files={attachments.filter((file) => !isImage(file))} /> : null}
     </li>
   );
 });
+
+/** SU-060: to be downloaded, and never opened here. The type is of the bytes, since the name may lie. */
+function Files({ databaseId, files }: { databaseId: string; files: SupportFile[] }) {
+  return (
+    <ul className="space-y-1 pt-1 text-[13px]">
+      {files.map(({ id, name, type, bytes }) => (
+        <li key={id} className="flex flex-wrap items-baseline gap-x-1.5">
+          <DownloadIcon className="size-3.5 shrink-0 self-center text-muted-foreground" aria-hidden="true" />
+          <a href={inboxApi.imageHref(databaseId, id)} download className="min-w-0 break-all underline underline-offset-2">
+            <bdi>{name}</bdi>
+          </a>
+          <span className="text-muted-foreground">
+            {type ?? 'unknown type'}, {formatBytes(bytes)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function Images({ databaseId, images }: { databaseId: string; images: SupportImage[] }) {
   const [open, setOpen] = useState<SupportImage | null>(null);

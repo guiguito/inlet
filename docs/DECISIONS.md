@@ -9034,6 +9034,21 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **`ContentSource` has `clean`**, beside `read` and `link`: a provider may repeat the reply address in a refusal, whose words are kept and shown.
 - **A key's ceiling counts an address when the reply is written**, and what is then taken back or read in the application has used its place. It sends less, and never more.
 
+### 38.42 Stage C: files, HTML and originals of received mail (SU-004, SU-018, SU-038, SU-054, SU-059, SU-060, SU-067, SU-140)
+
+- **What was sent is stored before the entry, and made sure of after it.** `keepFiles` scans everything, then stores it tagged pending; the entry names it in its transaction; `settleFiles` marks it as kept, and only then does the ledger end the mail. A stop at any point is one more try of the ledger, which finds the entry and does the last step alone. What no entry took is purged, and what a failure left expires by the storage's own rule. *Rejected*: marking in the transaction, which would hold a conversation while the storage answers.
+- **A type is that of the bytes, or it is not known**: images, PDF, ZIP, the office formats of both generations and of OpenDocument, and text. HTML, SVG and scripts are text and no more is said; a document with macros says so whatever its name. An old Office file with two kinds in it, a text that is not UTF-8 and anything cut short are not known.
+- **Everything but an image that Inlet encoded is served as `application/octet-stream`**, as an attachment, with `nosniff` and a policy of its own, whatever its type: the type is told in the API, beside the name, and never to a browser.
+- **An image that cannot be encoded again is a file**: animated, damaged, over 10 MB or 25 megapixels, or HEIC, TIFF, BMP.
+- **A program is known by its name, by the type its sender gives, or by its bytes**, by the rule of outgoing attachments (`isExecutable`), before its name is cut or cleaned. It is left out of the conversation and stays in the original.
+- **Files are taken in their order while they fit**: one too large for what is left of the 25,000,000 bytes is left out, and a smaller one after it is kept.
+- **The original goes with the virus it holds**, at once and not after 30 days, whether the provider or the scanner found it. `left_out` then begins with "The original", `infected`, by which a later try knows it too. What was left out without being scanned is looked for in the original, whole; and the original is scanned again at each download, since it may hold what the scanner did not take, or what it did not know then. *Rejected*: refusing to keep an original that could not be scanned whole, which loses honest mail with a large file.
+- **A stream that the scanner finds too long is no scanner that is away**: waiting changes nothing. Where scanning is required the file is `not_scanned`, and the mail does not wait.
+- **The HTML is a value in a JSON answer**, cleaned of reply addresses before anything parses it, with the images it carries written into it: the frame may load nothing, and a sandboxed frame cannot read an address of ours. 10 million characters of images at most, since one image may be named a thousand times. An image that was not encoded again stays out of it. `frameDocument` of the interface does the rest.
+- **An original is offered without its reply addresses**, as files of text and attached messages are: quoted-printable, encoded words and base64 are looked through, and every other byte stays. A signature in it may not verify any more. A PDF or an archive that holds one is not looked into.
+- **An original goes with the last entry made of it.** The row of the ledger stays, without a name, for the provider's copy and for the ceilings. A row of the same message that made no entry there, as at a second address of ours, keeps nothing alive.
+- **Every reply is held to 10,000,000 bytes of images**, what an email may carry, and not 10 MiB: whether it leaves by email is not known when it is written.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

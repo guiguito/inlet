@@ -317,6 +317,8 @@ describe('the support tools', () => {
     'POST project/user-tokens': 'A token reads a person’s conversations as that person (SU-153).',
     'POST /uploads': 'A file: MCP takes no binary body (FD-024).',
     'GET /attachments/{attachmentId}': 'get_conversation gives its address, and no tool the content of a file (SU-153).',
+    'GET /conversations/{conversationId}/entries/{entryId}/html': 'Not yet: Task 17 of stage C. A page of a stranger, whose text get_conversation gives.',
+    'GET /conversations/{conversationId}/entries/{entryId}/original': 'A file: no tool gives the content of one (SU-153).',
     'GET /export': 'The same export as a file: export_conversations reads it a page at a time.',
     'GET /conversations/{conversationId}/proposal': 'get_conversation answers with it.',
     'GET /conversations/{conversationId}/reach': 'Not yet: Task 17 of stage C.',

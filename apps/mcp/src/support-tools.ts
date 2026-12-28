@@ -193,7 +193,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
   const at = (id: string, path = '') => `/v1/support-databases/${id}${path}`;
   const of = (id: string, conversation: string, path = '') => at(id, `/conversations/${conversation}${path}`);
 
-  /** An image is an address that asks for the key, never its bytes (SU-153). */
+  /** An image or a file is an address that asks for the key, never its bytes (SU-153). */
   const render = (id: string, value: unknown): string =>
     quoted(value, (key, one) =>
       key === 'attachments' && Array.isArray(one) ? one.map((image: unknown) => (typeof image === 'object' && image !== null && 'id' in image ? { ...image, address: client.address(at(id, `/attachments/${String(image.id)}`)) } : image)) : one,

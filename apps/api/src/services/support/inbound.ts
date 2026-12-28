@@ -5,11 +5,13 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportAddresses, supportConversationTags, supportEntries, supportParticipants, supportTags, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
-import { stillWaits, type InboundMail, type LostMail, type LostReason, type MailConsumer } from '../email/inbound/mail.js';
+import { dropInfected, stillWaits, type InboundMail, type LostMail, type LostReason, type MailConsumer } from '../email/inbound/mail.js';
 import { foldAt } from '../email/inbound/quoted.js';
 import type { ReadMail } from '../email/inbound/read.js';
 import { arrivedAt, replyAddressee } from './channel.js';
 import { asRequester, isClosed, oneLine } from './client.js';
+import { followAddresses } from './deliveries.js';
+import { attachFiles, entryOfMail, isInfected, keepFiles, KEPT_NOTHING, settleFiles, type Kept } from './files.js';
 import { BLOCKED, filteredFor, isSenderBlocked, isTooMuch, type Arriving } from './inbound-rules.js';
 import { personSees } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
@@ -59,9 +61,9 @@ type Said = Omit<Arriving, 'blocked' | 'tooMuch'> & {
   subject: string;
   text: string;
   references: string[];
-  /** Task 9 takes the files and the HTML: until it does, they are named here, and are in the original. */
-  files: string[];
-  entry: Omit<MailEntry, 'foldedReason' | 'leftOut'>;
+  /** Its files and its HTML, stored already, and what of them was left out (files.ts). */
+  kept: Kept;
+  entry: Omit<MailEntry, 'foldedReason' | 'leftOut' | 'htmlKey'>;
   tooLong: boolean;
 };
 
@@ -85,21 +87,20 @@ function partsOf({ text, subject }: ReadMail): { text: string; foldedText: strin
   return { text: kept, foldedText: cut(rest, FOLDED_MAX) || null, tooLong: rest.length > FOLDED_MAX };
 }
 
-function saidIn(mail: InboundMail): Said {
+function saidIn(mail: InboundMail, kept: Kept): Said {
   const { read } = mail;
   // Without exactly one `From`, the envelope says who sent it, as unproven as any other address.
   const sender = addressOf(read?.from?.address) ?? addressOf(mail.returnPath);
   const verified = mail.verified && read?.from != null && sender?.key === read.from.key;
-  const { text, foldedText, tooLong } = read ? partsOf(read) : { text: 'This message arrived by email and could not be read. Its original can be downloaded for 30 days.', foldedText: null, tooLong: false };
+  const { text, foldedText, tooLong } = read ? partsOf(read) : { text: `This message arrived by email and could not be read. ${isInfected(kept.leftOut) ? 'A virus was found in it, so its original was not kept.' : 'Its original can be downloaded for 30 days.'}`, foldedText: null, tooLong: false };
   const automatic = mail.returnPath === '' || (read?.automatic ?? false);
   const subject = line(read?.subject ?? '', SUPPORT_LIMITS.subjectMax);
   return {
     sender, key: sender?.key ?? null, verified, automatic, spam: mail.verdicts.spam === 'fail',
     name: line(read?.fromName ?? '', 100) || null,
     subject: subject || (read ? subjectFrom(text) || 'No subject' : 'A message that could not be read'),
-    text, tooLong,
+    text, tooLong, kept,
     references: read?.references.filter(isStorable) ?? [],
-    files: read?.files.map(({ name }) => line(name, 200) || 'file') ?? [],
     entry: {
       subject: subject || null,
       verdict: verified ? 'verified' : 'not_verified',
@@ -129,7 +130,7 @@ function saidOfLost(mail: LostMail, { code }: LostReason): Said {
   const subject = line(mail.subject ?? '', SUPPORT_LIMITS.subjectMax);
   return {
     sender, key: sender?.key ?? null, verified: false, automatic: mail.returnPath === '', spam: false,
-    name: null, subject: subject || 'A message that was lost', references: [], files: [], tooLong: false,
+    name: null, subject: subject || 'A message that was lost', references: [], kept: KEPT_NOTHING, tooLong: false,
     text: `A message arrived by email and is not here. ${WHY[code]}${mail.stored ? ' Its original can be downloaded for 30 days.' : ' Ask whoever sent it to write again.'}`,
     entry: { subject: subject || null, verdict: 'not_verified', senderAddress: sender?.key ?? null, mailFault: 'lost', automatic: mail.returnPath === '', foldedText: null, cc: [], inboundId: mail.id, emailMessageId: null },
   };
@@ -269,7 +270,7 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
     requester: { ...(said.sender && { email: said.sender.address, emailCertainty: said.verified ? ('verified' as const) : ('claimed' as const) }), name: said.name },
   });
   touched.add(opened.id);
-  await write(ctx, tx, opened, said, arriving, { participantId: requester.id, isOwn: true, folded: null });
+  await write(ctx, tx, opened, said, { participantId: requester.id, isOwn: true, folded: null });
   await tag(tx, opened, tagIds);
   if (filteredReason) return filtered(tx, opened, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', opened.id);
@@ -285,18 +286,20 @@ async function filtered(tx: Db, conversation: SupportConversationRow, reason: Fi
 /** `isOwn`: of the person whose conversation it is, whose application may show it. */
 type Author = { participantId: string | null; isOwn: boolean; folded: string | null };
 
-/** The one place that decides what the person's application shows: what they wrote themselves, by their provider's word. Neither an answer that their mailbox gave for them, nor Inlet's words on a message it does not have, nor an empty one, whose files Task 9 adds. */
-const isShown = ({ verified, automatic, text, entry }: Said, { participantId, isOwn, folded }: Author): boolean => participantId !== null && isOwn && verified && !automatic && folded === null && entry.mailFault === null && text !== '';
+/** The one place that decides what the person's application shows: what they wrote themselves, by their provider's word. Neither an answer that their mailbox gave for them, nor Inlet's words on a message it does not have, nor one without a text of which no file was kept: they would see an empty message. */
+const isShown = ({ verified, automatic, text, kept, entry }: Said, { participantId, isOwn, folded }: Author): boolean => participantId !== null && isOwn && verified && !automatic && folded === null && entry.mailFault === null && (text !== '' || kept.files.length > 0);
 
-function write(ctx: AppContext, tx: Db, conversation: SupportConversationRow, said: Said, { tooMuch }: Arriving, author: Author, { continues = null, limit = ctx.env.limits.supportEntriesMax }: { continues?: string | null; limit?: number } = {}) {
-  const named = said.files.slice(0, LEFT_OUT_MAX).map((name) => ({ name, reason: tooMuch ? 'too_much_mail' : 'not_taken_yet' }));
-  const more = said.files.length - named.length;
-  const leftOut = [...named, ...(more > 0 ? [{ name: `${more} more`, reason: named[0]!.reason }] : []), ...(said.tooLong ? [{ name: 'The end of the text', reason: 'too_long' }] : [])];
-  return appendEntry(tx, conversation, {
+async function write(ctx: AppContext, tx: Db, conversation: SupportConversationRow, said: Said, author: Author, { continues = null, limit = ctx.env.limits.supportEntriesMax }: { continues?: string | null; limit?: number } = {}) {
+  const { files, htmlKey, leftOut: names } = said.kept;
+  const more = names.slice(LEFT_OUT_MAX);
+  const leftOut = [...names.slice(0, LEFT_OUT_MAX), ...(more.length > 0 ? [{ name: `${more.length} more`, reason: more[0]!.reason }] : []), ...(said.tooLong ? [{ name: 'The end of the text', reason: 'too_long' }] : [])];
+  const entry = await appendEntry(tx, conversation, {
     kind: 'message', channel: 'email', text: said.text, participantId: author.participantId, continues, limit,
-    mail: { ...said.entry, foldedReason: author.folded, leftOut: leftOut.length > 0 ? leftOut : null },
+    mail: { ...said.entry, htmlKey, foldedReason: author.folded, leftOut: leftOut.length > 0 ? leftOut : null },
     toClient: isShown(said, author),
   });
+  await attachFiles(tx, entry, files);
+  return entry;
 }
 
 /** Given to what the address receives (SU-052). One that is deleted at this moment is waited for, and left out. */
@@ -333,13 +336,14 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
     return goOn(ctx, tx, conversation, all, sender, said, arriving, author, { why: counts ? null : 'conversation_full', noRoom, touched, channelClosed: reply?.closed ?? false });
   }
 
-  const { id: entryId } = await write(ctx, tx, conversation, said, arriving, author, { limit });
+  const { id: entryId } = await write(ctx, tx, conversation, said, author, { limit });
   if (author.folded !== null || said.automatic) return author.folded === 'blocked' ? BLOCKED : 'added';
   await announceMessage(tx, conversation);
   // SU-012: whoever sent it. One of a stranger stays in a conversation that was solved for long, and opens it: another would have a requester nobody proved.
   if (counts && isShown(said, author)) await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: sender.id });
   else await applyCause(tx, conversation, 'unseen_message', { kind: 'inlet' }, { entryId });
-  if (counts) await prove(tx, sender, said);
+  // What waits for them goes to the address that is now the surest (SU-065).
+  if (counts && (await prove(tx, sender, said))) await followAddresses(tx, conversation);
   if (reply?.closed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
   return 'added';
 }
@@ -353,11 +357,13 @@ async function isParticipantBlocked(tx: Db, databaseId: string, { deviceId, user
 
 /**
  * SU-055: they wrote from it. Not where somebody typed it in an application: whoever answers proves that the address is theirs, and not that
- * the application is, whose conversations could then be merged with the holder's own (SU-017).
+ * the application is, whose conversations could then be merged with the holder's own (SU-017). Answers whether it is proven only now.
  */
-async function prove(tx: Db, { id, email, emailCertainty, deviceId, userId, userIdVerified }: SupportParticipantRow, { verified, key, entry }: Said): Promise<void> {
+async function prove(tx: Db, { id, email, emailCertainty, deviceId, userId, userIdVerified }: SupportParticipantRow, { verified, key, entry }: Said): Promise<boolean> {
   const typed = emailCertainty === 'claimed' && (deviceId !== null || (userId !== null && userIdVerified));
-  if (email !== null && verified && entry.mailFault === null && emailCertainty !== 'verified' && !typed) await tx.update(supportParticipants).set({ emailCertainty: 'verified' }).where(and(eq(supportParticipants.id, id), sql`lower(${supportParticipants.email}) = ${key}`));
+  if (email === null || !verified || entry.mailFault !== null || emailCertainty === 'verified' || typed) return false;
+  const { rowCount } = await tx.update(supportParticipants).set({ emailCertainty: 'verified' }).where(and(eq(supportParticipants.id, id), sql`lower(${supportParticipants.email}) = ${key}`));
+  return rowCount === 1;
 }
 
 /** SU-005, SU-013: another conversation of the same person, whoever wrote, that names the one that is closed or full. Whoever else took part does so there (`bringParticipants`). */
@@ -372,12 +378,28 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
   });
   touched.add(conversation.id);
   const participantId = sender && (brought.get(sender.id) ?? requester.id);
-  await write(ctx, tx, conversation, said, arriving, { ...author, participantId }, { continues: earlier.id });
+  await write(ctx, tx, conversation, said, { ...author, participantId }, { continues: earlier.id });
   if (sender && participantId !== null && author.folded === null && !said.automatic) await prove(tx, { ...sender, id: participantId }, said);
   if (channelClosed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
   if (filteredReason) return filtered(tx, conversation, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', conversation.id);
   return 'opened';
+}
+
+/**
+ * What was sent is stored first, then named by the entry, and then made sure of: a stop at any point ends in the ledger, which gives the mail again.
+ * An entry that is there already has its files, and only the last step may be missing.
+ */
+async function take(ctx: AppContext, mail: InboundMail): Promise<Outcome> {
+  const place = await placeOf(ctx.db, mail.recipient);
+  if (!place) return { outcome: 'nobody' };
+  const { databaseId } = place;
+  const before = await entryOfMail(ctx.db, mail.id);
+  const kept = before ? KEPT_NOTHING : await keepFiles(ctx, databaseId, mail, await isTooMuch(ctx.db, databaseId, ctx.env.limits));
+  const made = await receive(ctx, mail, saidIn(mail, kept));
+  await settleFiles(ctx, mail.id, kept);
+  if (isInfected(before ? before.leftOut : kept.leftOut)) await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
+  return made;
 }
 
 // --- The consumer ----------------------------------------------------------------------------------------
@@ -386,6 +408,6 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
 export const supportConsumer: MailConsumer = {
   name: 'support',
   claims: async (tx, recipient) => (await placeOf(tx, recipient)) !== null,
-  take: (ctx, mail) => receive(ctx, mail, saidIn(mail)),
+  take,
   lost: async (ctx, mail, reason) => void (await receive(ctx, mail, saidOfLost(mail, reason))),
 };

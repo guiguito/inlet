@@ -20,7 +20,7 @@ const PASSED: Verdicts = { spam: 'pass', virus: 'pass', spf: 'pass', dkim: 'pass
 
 export type Letter = {
   to?: string; from?: string; subject?: string; text?: string; headers?: string[];
-  verified?: boolean; spam?: boolean; returnPath?: string | null;
+  verified?: boolean; spam?: boolean; virus?: boolean; returnPath?: string | null;
   /** In place of all that is written from the others. */
   original?: Buffer;
   /** Given up, and never fetched. */
@@ -49,14 +49,14 @@ export async function setupMail(h: Harness, s: SupportSetup) {
 
   let n = 0;
   /** Puts one in the ledger, and has everything that is due dealt with. Answers its ID, outcome and message. */
-  const arrive = async ({ to = HELLO, from = 'Ana <ana@example.org>', subject = 'It does not start', text = 'Nothing happens.', headers = [], verified = true, spam = false, returnPath = 'ana@example.org', original, lost, as }: Letter = {}, takes = true) => {
+  const arrive = async ({ to = HELLO, from = 'Ana <ana@example.org>', subject = 'It does not start', text = 'Nothing happens.', headers = [], verified = true, spam = false, virus = false, returnPath = 'ana@example.org', original, lost, as }: Letter = {}, takes = true) => {
     n += 1;
     const id = `eim_test${String(n).padStart(4, '0')}`;
     const messageId = as ?? `pm_${n}`;
     const bytes = original ?? Buffer.from([`From: ${from}`, `To: ${to}`, `Subject: ${subject}`, ...(headers.some((one) => /^message-id:/i.test(one)) ? [] : [`Message-ID: <m${n}@example.org>`]), ...headers, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n'));
     const key = lost ? null : `email/${emailId}/inbound/${id}.eml`;
     if (key) await h.ctx.storage.putBound(key, bytes, 'message/rfc822');
-    const verdicts: Verdicts = { ...PASSED, ...(verified ? {} : { dmarc: 'fail', dkim: 'fail' }), ...(spam ? { spam: 'fail' } : {}) };
+    const verdicts: Verdicts = { ...PASSED, ...(verified ? {} : { dmarc: 'fail', dkim: 'fail' }), ...(spam ? { spam: 'fail' } : {}), ...(virus ? { virus: 'fail' } : {}) };
     await h.ctx.db.execute(sql`
       insert into email_inbound_mail (id, email_database_id, connection_id, provider_message_id, recipient, notice, verdicts, storage_key, bytes, state, consumer, received_at, attempts, created_at)
       values (${id}, ${emailId}, ${connectionId}, ${messageId}, ${to.toLowerCase()}, ${JSON.stringify({ returnPath, from: lost ? lost.from : from, subject: lost ? lost.subject : subject, locator: { id: messageId } })}::jsonb,

@@ -5,9 +5,10 @@ import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCaus
 import { replyText } from '@inlet/shared/support-markdown';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportAttachmentRow, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { ATTACHMENTS_BYTES_MAX } from '../email/attachments.js';
 import { invalidField } from '../email/databases.js';
 import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, type DeliveryView, type Reached } from './deliveries.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
@@ -18,7 +19,7 @@ import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -34,8 +35,8 @@ import { memberKey } from './uploads.js';
 const e = supportEntries;
 const preparer = alias(projectCredentials, 'prepared_by');
 const UNDO_MS = SUPPORT_LIMITS.undoSeconds * 1_000;
-/** SU-081. */
-const IMAGES_BYTES_MAX = 10 * 1024 * 1024;
+/** SU-081: what an email may carry, since a reply may leave by one. */
+const IMAGES_BYTES_MAX = ATTACHMENTS_BYTES_MAX;
 
 // --- What the team is shown -------------------------------------------------------------------------
 
@@ -63,6 +64,8 @@ const viewColumns = {
   foldedText: e.foldedText,
   cc: e.cc,
   leftOut: e.leftOut,
+  hasHtml: sql<boolean>`${e.htmlKey} is not null`,
+  hasOriginal: sql<boolean>`exists (select 1 from email_inbound_mail o where o.id = support_entries.inbound_id and o.storage_key is not null and o.state <> 'stored')`,
   leavesAt: e.leavesAt,
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
@@ -74,7 +77,7 @@ const viewColumns = {
   readBeforeMerge: e.readBeforeMerge,
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
-  attachments: sql<ClientAttachment[]>`(select coalesce(json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position), '[]') from support_attachments a where a.entry_id = support_entries.id)`,
+  attachments: attachmentsSql,
   deliveries: deliveriesSql(),
 };
 
@@ -104,6 +107,10 @@ export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'crea
     cc: string[];
     /** SU-060. */
     leftOut: { name: string; reason: string }[];
+    /** SU-059: it can be asked for, to be shown in a frame. */
+    hasHtml: boolean;
+    /** SU-140: an Admin can download it. */
+    hasOriginal: boolean;
   } | null;
   /** Of the key that proposed a reply (SU-152), or that added a message on the person's behalf (SU-074). */
   preparedByLabel: string | null;
@@ -130,14 +137,15 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .where(and(eq(e.conversationId, conversationId), where))
     .orderBy(desc(e.position))
     .limit(limit);
-  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, channel, verdict, senderAddress, mailFault, automatic, foldedReason, foldedText, cc, leftOut, ...row }) => ({
+  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, channel, verdict, senderAddress, mailFault, automatic, foldedReason, foldedText, cc, leftOut, hasHtml, hasOriginal, attachments, ...row }) => ({
     ...row,
+    attachments: attachments ?? [],
     // By its address, whoever is not part of it: the name they chose may be somebody else's. The same of what an unproven message did: it was neither the person nor Inlet.
     author: details && 'entryId' in details ? { kind: 'person', id: null, name: (details.sender as string | null | undefined) ?? 'Unknown sender' } : { kind: participantId || row.kind === 'message' ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name: participantId || row.kind !== 'message' ? name : (senderAddress ?? 'Unknown sender') },
     email:
       row.kind !== 'message' || channel !== 'email'
         ? null
-        : { verified: verdict === 'verified', sender: senderAddress, subject: (details?.subject as string | undefined) ?? null, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [] },
+        : { verified: verdict === 'verified', sender: senderAddress, subject: (details?.subject as string | undefined) ?? null, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [], hasHtml, hasOriginal },
     status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo || readBeforeMerge ? 'read' : 'sent',
     activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
   }));
@@ -389,7 +397,7 @@ function requireTakable(principal: Principal, reply: Pick<SupportEntryRow, keyof
   return { ...reply, undo: reply.undo };
 }
 
-const shownImages = (images: ClientAttachment[]): ClientAttachment[] => images.map(({ id, name, width, height }) => ({ id, name, width, height }));
+const shownImages = (images: SupportAttachmentRow[]): ClientAttachment[] => images.map(attachmentView);
 
 /** The conversation as if a reply on its way had never been, and its images its author's again, which are returned. */
 async function takeBack(tx: Db, conversation: SupportConversationRow, reply: LeavingReply, actor: Actor, heirs: Set<string>): Promise<ClientAttachment[]> {

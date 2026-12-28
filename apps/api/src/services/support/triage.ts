@@ -10,6 +10,7 @@ import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
 import { readAddress } from '../email/suppressions.js';
 import { recordSupportActivity } from './activity.js';
+import { purgeMail } from './files.js';
 import { forgetConversations } from './idempotency.js';
 import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
@@ -218,7 +219,7 @@ export async function deleteWhole(
   }
 }
 
-/** Who could read it, and the files it had, which are queued already. */
+/** Who could read it, and the files it had, which are queued already, as its HTML and originals are. */
 type Deleted = { owners: Owner[]; storageKeys: string[] };
 
 /**
@@ -233,6 +234,7 @@ export async function deleteWholeIn(tx: Db, databaseId: string, conversationId: 
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
     select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)} returning storage_key`);
+  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, locked.ids)}`, databaseId);
   await forgetConversations(tx, locked.ids);
   await tx.delete(c).where(inArray(c.id, locked.ids));
   return { owners, storageKeys: rows.map((row) => row.storage_key) };

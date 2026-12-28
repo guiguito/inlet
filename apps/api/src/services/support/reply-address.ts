@@ -185,3 +185,71 @@ export function withoutReplyAddresses(text: string): string {
   }
   return kept + text.slice(end);
 }
+
+const BASE64_LINE = /^[A-Za-z0-9+/]+={0,2}[ \t]*\r?$/;
+/** What the 27 characters of a local part take in base64. */
+const BASE64_MIN = 36;
+/** A message attached to a message that is attached to a message. */
+const DEPTH_MAX = 3;
+
+/** What a header writes in words of its own, one after the other: an address may begin in one and end in the next. */
+const ENCODED_WORDS = /=\?([^?\s]+)\?([BQ])\?[^?\s]*\?=(?:\s+=\?\1\?\2\?[^?\s]*\?=)*/gi;
+const inWords = (text: string): string =>
+  text.replace(ENCODED_WORDS, (words, charset: string, how: string) => {
+    const contents = Array.from(words.matchAll(/\?[BQ]\?([^?\s]*)\?=/gi), ([, content]) => content!);
+    const isBase64 = how.toUpperCase() === 'B';
+    const read = isBase64 ? Buffer.concat(contents.map((content) => Buffer.from(content, 'base64'))).toString('latin1') : contents.join('');
+    const cleaned = withoutReplyAddresses(read);
+    return cleaned === read ? words : `=?${charset}?${how}?${isBase64 ? Buffer.from(cleaned, 'latin1').toString('base64') : cleaned.replaceAll(' ', '_')}?=`;
+  });
+
+/**
+ * The same of a file of text, or of a message as it was sent, with what it holds in base64: byte for byte, whatever its charset, and the
+ * very file it was given when nothing is in it. By its lines and not by its headers, which every reader reads in a way of its own.
+ *
+ * ponytail: a part in base64 with a zero byte is a picture or an archive, and is not looked through. So is UTF-16, which mail does not use for text.
+ */
+export function withoutReplyAddressesIn(file: Buffer, depth = 0): Buffer {
+  const text = file.toString('latin1');
+  const kept: string[] = [];
+  let changed = false;
+  /** Where the text begins that was not looked through yet: an address may go over any of its lines. */
+  let from = 0;
+  const lookThrough = (to: number): void => {
+    const part = text.slice(from, to);
+    const cleaned = withoutReplyAddresses(inWords(part));
+    changed ||= cleaned !== part;
+    kept.push(cleaned);
+  };
+  const afterLine = (at: number): number => (text.indexOf('\n', at) + 1 || text.length + 1) - 1;
+  for (let at = 0; at < text.length; ) {
+    let end = at;
+    while (end < text.length) {
+      const stop = afterLine(end);
+      if (!BASE64_LINE.test(text.slice(end, stop))) break;
+      end = Math.min(stop + 1, text.length);
+    }
+    if (end - at >= BASE64_MIN) {
+      const block = text.slice(at, end);
+      const decoded = Buffer.from(block, 'base64');
+      const isText = !decoded.includes(0);
+      const cleaned = isText && depth < DEPTH_MAX ? withoutReplyAddressesIn(decoded, depth + 1) : decoded;
+      if (!isText || cleaned !== decoded) {
+        lookThrough(at);
+        from = end;
+        kept.push(cleaned === decoded ? block : inBase64(cleaned, block));
+        changed ||= cleaned !== decoded;
+      }
+    }
+    at = end > at ? end : afterLine(at) + 1;
+  }
+  lookThrough(text.length);
+  return changed ? Buffer.from(kept.join(''), 'latin1') : file;
+}
+
+/** In lines as long as those of `like`. */
+function inBase64(bytes: Buffer, like: string): string {
+  const [first, ending = ''] = /^([^\s]+)[ \t]*(\r?\n)?/.exec(like)!.slice(1);
+  const lines = bytes.toString('base64').match(new RegExp(`.{1,${Math.max(76, Math.min(first!.length, 998))}}`, 'g')) ?? [];
+  return lines.join(ending || '\r\n') + (like.endsWith('\n') ? ending : '');
+}

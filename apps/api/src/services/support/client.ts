@@ -13,7 +13,7 @@ import { cancelRead, followAddresses } from './deliveries.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
+import { appendEntry, applyCause, attachmentsSql, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -117,9 +117,8 @@ const seenColumns = {
   authorName: e.authorName,
   authorKey: e.authorKey,
   clientMessageId: e.clientMessageId,
-  // Null for none: with a value here, the entry of a left join would never be absent. The column is
-  // spelled out, since a query of one table names its columns alone, and `id` would be the image's.
-  attachments: sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position) from support_attachments a where a.entry_id = support_entries.id)`,
+  // Null for none: with a value here, the entry of a left join would never be absent.
+  attachments: attachmentsSql,
 };
 type Seen = Pick<SupportEntryRow, Exclude<keyof typeof seenColumns, 'attachments'>> & { attachments: ClientAttachment[] | null };
 

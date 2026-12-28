@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
-import { nextState, type SupportCause } from '@inlet/shared/support-core';
+import { nextState, type ClientAttachment, type SupportCause } from '@inlet/shared/support-core';
 import type { Db } from '../../db/index.js';
 import {
   supportAttachments,
@@ -76,9 +76,17 @@ type TeamText = { author: TeamAuthor; authorName?: string | null; text: string; 
 /** Images uploaded before, and as whom (`support_attachments.owner_key`). How many is the caller's to check. */
 type Attached = { ownerKey: string; ids: string[] };
 
+/** What is stored of a file whose type nobody knows, and what every file but an image is served as: no browser opens it. */
+export const UNKNOWN_TYPE = 'application/octet-stream';
+/** An attachment as everybody is shown it: its type is that of its bytes, null when nobody knows it, and only an image has a size (SU-060). */
+export const attachmentView = ({ id, name, storedType, bytes, width, height }: Pick<SupportAttachmentRow, 'id' | 'name' | 'storedType' | 'bytes' | 'width' | 'height'>): ClientAttachment =>
+  ({ id, name, type: storedType === UNKNOWN_TYPE ? null : storedType, bytes, width: width || null, height: height || null });
+/** The same of the entry of a query on `support_entries`, in their order. Null for none. The columns are spelled out: a query of one table names its columns alone, and `id` would be the attachment's. */
+export const attachmentsSql = sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'type', nullif(a.stored_type, ${UNKNOWN_TYPE}), 'bytes', a.bytes, 'width', nullif(a.width, 0), 'height', nullif(a.height, 0)) order by a.position) from support_attachments a where a.entry_id = support_entries.id)`;
+
 type EntryInsert = typeof supportEntries.$inferInsert;
 /** What an entry keeps of the email it came by, written by inbound.ts alone (SU-054 to SU-063). */
-export type MailEntry = { /** SU-010: of this message, in the sender's words. */ subject: string | null } & Required<Pick<EntryInsert, 'verdict' | 'senderAddress' | 'mailFault' | 'automatic' | 'foldedReason' | 'foldedText' | 'cc' | 'inboundId' | 'emailMessageId' | 'leftOut'>>;
+export type MailEntry = { /** SU-010: of this message, in the sender's words. */ subject: string | null } & Required<Pick<EntryInsert, 'verdict' | 'senderAddress' | 'mailFault' | 'automatic' | 'foldedReason' | 'foldedText' | 'cc' | 'htmlKey' | 'inboundId' | 'emailMessageId' | 'leftOut'>>;
 
 /**
  * Whether a message counts as one of somebody who takes part: it starts the wait, ends a snooze, makes a proposal old, and lets a key

@@ -12,9 +12,10 @@ import { cleanFilename } from '../email/media.js';
 import { enqueuePurge } from '../purge.js';
 import { countImage, imageWait, spend, tooMany } from './client-limits.js';
 import { isOwn } from './client.js';
+import { purgeMail } from './files.js';
 import { listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, holdDevice, newDevice, type SupportProof } from './proof.js';
-import { attachmentNotFound, databaseNotFound, inDatabase, lockSoon, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
+import { attachmentNotFound, attachmentView, databaseNotFound, inDatabase, lockSoon, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
 import { refuseBlocked } from './triage.js';
 
 /**
@@ -46,7 +47,7 @@ async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId
   const id = newId('supportAttachment');
   const storageKey = Storage.keyFor(id);
   await ctx.storage.putPending(storageKey, image.data, image.storedMediaType);
-  const attachment = { id, name: cleanFilename(name), width: image.width, height: image.height };
+  const attachment = { id, name: cleanFilename(name), storedType: image.storedMediaType, bytes: image.storedBytes, width: image.width, height: image.height };
   const owned = await ctx.db.transaction(async (tx) => {
     const result = await own(tx);
     await tx.insert(supportAttachments).values({
@@ -54,8 +55,6 @@ async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId
       supportDatabaseId: databaseId,
       ownerKey: result.ownerKey,
       declaredType: sanitizeText(declaredType).slice(0, 100),
-      storedType: image.storedMediaType,
-      bytes: image.storedBytes,
       storageKey,
     });
     return result;
@@ -67,7 +66,7 @@ async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId
     if ((await ctx.db.$count(supportAttachments, eq(supportAttachments.id, id))) === 0) throw databaseNotFound();
     throw error;
   }
-  return { ...owned, attachment };
+  return { ...owned, attachment: attachmentView(attachment) };
 }
 
 /** Whether a conversation of theirs is in the inbox: neither filtered nor merged into another. */
@@ -175,6 +174,7 @@ export async function attachmentFor(ctx: AppContext, reader: { proof: SupportPro
 export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void> {
   await lockSoon(tx, sql`select id from support_databases where id in (${databaseIds}) order by id for update`, DELETION_WAIT_MS);
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where support_database_id in (${databaseIds})`);
+  await purgeMail(tx, sql`select id from support_entries where support_database_id in (${databaseIds})`, databaseIds);
 }
 
 /**

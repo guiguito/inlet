@@ -1488,7 +1488,9 @@ export function useConversation(id: string) {
 
 ### Images your team sends
 
-A message or a reply lists its images in `attachments`, `{ id, name, width, height }`. Their bytes are given only to who may read the
+A message or a reply lists its images in `attachments`, `{ id, name, type, bytes, width, height }`. A person who also writes by email may have
+sent any other file there: its `width` and `height` are `null`, and `type` says what its bytes are, `null` when nobody knows. Offer such a file as
+a download with `loadImage`, and never open it in your application. Their bytes are given only to who may read the
 conversation, so an `<img>` cannot name them by an address: `loadImage` asks for them, as whoever is there at that moment. Nothing is
 kept, so load an image once for as long as it is shown, and revoke its object URL afterwards:
 
@@ -1512,7 +1514,8 @@ export function TeamImage({ conversation, image }: { conversation: SupportConver
       if (url) URL.revokeObjectURL(url);
     };
   }, [conversation, image.id]);
-  return <img src={src} alt={image.name} width={image.width} height={image.height} />;
+  if (image.width === null) return <a href={src} download={image.name}>{image.name}</a>;
+  return <img src={src} alt={image.name} width={image.width} height={image.height ?? undefined} />;
 }
 ```
 
@@ -1640,7 +1643,7 @@ const load = async (id: string) => {
     reader.readAsDataURL(blob);
   });
 };
-// <Image source={{ uri }} style={{ width: 240, aspectRatio: image.width / image.height }} />
+// <Image source={{ uri }} style={{ width: 240, aspectRatio: image.width! / image.height! }} /> when `image.width` is not null
 ```
 
 The images are WebP, which iOS shows from version 14.

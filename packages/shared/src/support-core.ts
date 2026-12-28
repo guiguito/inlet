@@ -125,7 +125,8 @@ export const SUPPORT_LIMITS = /* @__PURE__ */ Object.assign({
   reopenDays: 30,
 } as const, CLIENT_LIMITS);
 
-export type ClientAttachment = { id: string; name: string; width: number; height: number };
+/** `type`: what its bytes are, null when nobody knows, whatever the name says. Only an image has a width and a height: it can be shown, and any other file is offered as a download (SU-060). */
+export type ClientAttachment = { id: string; name: string; type: string | null; bytes: number; width: number | null; height: number | null };
 export type ClientEntry = { id: string; position: number; kind: 'message' | 'reply'; at: string; text: string; markdown: string | null; author: string | null; messageId: string | null; attachments: ClientAttachment[] };
 export type ClientConversation = { id: string; number: number; subject: string; state: ClientState; writable: boolean; createdAt: string; unread: number; continues: string | null; lastEntry: ClientEntry | null };
 export type Polls = { shownSeconds: number; foregroundSeconds: number };

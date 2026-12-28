@@ -72,7 +72,7 @@ export class SupportConversation {
   }
 
   /**
-   * SU-081: an image of an entry shown here, by the ID in its `attachments`. Its bytes need the proof of who is there, so
+   * SU-081: an image or another file of an entry shown here, by the ID in its `attachments`. Its bytes need the proof of who is there, so
    * no `<img>` can ask for them by an address. Asked for at each call, and held nowhere: keep what you show. Rejects with a
    * `SupportError`.
    */

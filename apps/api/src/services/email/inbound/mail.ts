@@ -537,6 +537,32 @@ export async function releaseOriginals(tx: Db, keys: readonly (string | null)[],
   await enqueuePurge(tx, given.filter((key) => !named.has(key)), uploading);
 }
 
+/** What is left of a row whose original goes before its 30 days: without a name in it, and with what the provider's copy is deleted by. Whatever its state, it is over. */
+const WITHOUT_ORIGINAL = () => ({ state: 'done' as const, attempts: 0, problem: null, storageKey: null, notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` });
+
+/** SU-060: a virus was found in it. `made`: by the consumer that has just taken it, whose mail ends with this. */
+export async function dropInfected(tx: Db, id: string, made?: { outcome: string; databaseId?: string }): Promise<void> {
+  const [held] = await tx.select({ key: emailInboundMail.storageKey }).from(emailInboundMail).where(eq(emailInboundMail.id, id)).for('update');
+  if (!held?.key) return;
+  await tx.update(emailInboundMail).set({ ...WITHOUT_ORIGINAL(), ...(made && { outcome: made.outcome.slice(0, 100), consumerDatabaseId: made.databaseId ?? null }) }).where(eq(emailInboundMail.id, id));
+  await releaseOriginals(tx, [held.key]);
+}
+
+/**
+ * With what was made of them (SU-004, SU-018): the originals of the rows that `ids` yields, each unless another row names it. In statements for all
+ * of them, since a database may have received a hundred thousand, and no lock for each key would hold those. Every row that names one of them is
+ * locked instead, in one order: whoever else lets go of one has done so by then, or waits. The conversations are locked before.
+ */
+export async function deleteOriginals(tx: Db, ids: SQL): Promise<void> {
+  const keys = sql`select storage_key from email_inbound_mail where id in (${ids}) and storage_key is not null`;
+  await tx.execute(sql`select count(*) from (select id from email_inbound_mail where storage_key in (${keys}) order by id for update) held`);
+  await tx.execute(sql`
+    insert into storage_purge_queue (storage_key)
+    select distinct mine.storage_key from email_inbound_mail mine where mine.id in (${ids}) and mine.storage_key is not null
+       and not exists (select 1 from email_inbound_mail other where other.storage_key = mine.storage_key and other.id not in (${ids}))`);
+  await tx.update(emailInboundMail).set(WITHOUT_ORIGINAL()).where(sql`${emailInboundMail.id} in (${ids}) and ${emailInboundMail.storageKey} is not null`);
+}
+
 /** What is not dealt with stays, however old: an email database may be held for longer. */
 export async function forgetOldMail(db: Db, databaseId: string, most: number): Promise<number> {
   return db.transaction(async (tx) => {

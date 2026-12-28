@@ -471,7 +471,7 @@ describe('what arrives by email', () => {
       }
     });
 
-    it('cuts what is too long, says so, and names the files that are not taken yet', async () => {
+    it('cuts what is too long, and says so', async () => {
       const b = 'x';
       const { id } = await m.begun({
         original: Buffer.from([
@@ -482,7 +482,7 @@ describe('what arrives by email', () => {
       const [entry] = await m.messages(id);
       expect(entry!.text).toHaveLength(20_000);
       expect(entry!.foldedText).toHaveLength(50_000);
-      expect(entry).toMatchObject({ emailMessageId: null, leftOut: [{ name: 'invoice.pdf', reason: 'not_taken_yet' }, { name: 'The end of the text', reason: 'too_long' }] });
+      expect(entry).toMatchObject({ emailMessageId: null, leftOut: [{ name: 'The end of the text', reason: 'too_long' }] });
       expect((await one(id)).subject.length).toBeLessThanOrEqual(200);
     });
 
@@ -498,8 +498,9 @@ describe('what arrives by email', () => {
       const [opened] = await m.conversations();
       const [entry] = await m.messages(opened!.id);
       expect(entry!.emailMessageId).toBeNull();
-      expect(entry!.leftOut![0]!.name).toBe('a'.repeat(199));
-      expect(JSON.stringify([opened, entry, (await m.requester(opened!.id)).name])).not.toMatch(/\uFFFD|\\ud83d/i);
+      const [file] = (await m.read(opened!.id)).entries[0].attachments;
+      expect(file.name).toBe(`${'a'.repeat(199)}😀`);
+      expect(JSON.stringify([opened, entry, file, (await m.requester(opened!.id)).name])).not.toMatch(/\uFFFD|\\ud83d/i);
     });
 
     it('keeps what cannot be read, as an entry that says so', async () => {

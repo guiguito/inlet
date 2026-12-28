@@ -638,6 +638,11 @@ The images added to an email database and the attachments of messages are scanne
 is unreachable, the default is to accept the upload and record `scanStatus: "error"` on
 it; set `INLET_MALWARE_SCAN_REQUIRED=true` to refuse instead.
 
+The files and the HTML of mail that a support address receives are scanned too, and no infected one is kept, nor the original that holds it. With
+`INLET_MALWARE_SCAN_REQUIRED=true`, mail with files waits while the scanner is unreachable, and is tried again for 24 hours. Give clamd a `StreamMaxLength` of
+50 MB or more (its default was 25 MB for long): a file that is longer than it takes is left out of the conversation as `not_scanned`, and an original as long
+cannot be downloaded.
+
 ## Analytics
 
 UX Analytics — the SDK's usage events, charts, funnels and cohorts — keeps its events in

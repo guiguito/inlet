@@ -16,6 +16,7 @@ import { attachmentNotFound } from '../../services/support/timeline.js';
 import { admitUpload, attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
 import { readUserToken } from '../../services/user-tokens.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
+import { sendAttachment } from './download.js';
 
 /**
  * The client routes of a support database (Customer Support SU-030 to SU-042, 7.1): what an
@@ -23,7 +24,14 @@ import { databaseIdParam, errorsFor } from '../schemas.js';
  * own method (`CROSS_ORIGIN_BY_METHOD` in app.ts).
  */
 
-const attachmentSchema = z.object({ id: z.string(), name: z.string(), width: z.int(), height: z.int() });
+const attachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string().nullable().describe('What its bytes are, whatever its name says. Null: not known.'),
+  bytes: z.int(),
+  width: z.int().nullable().describe('Null, as the height, for a file that is not an image: offer it as a download.'),
+  height: z.int().nullable(),
+});
 const entrySchema = z.object({
   id: z.string(),
   position: z.int().describe('Its place among what the person sees, from 1.'),
@@ -277,24 +285,18 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         config,
         schema: {
           tags,
-          summary: 'Download an image of one’s own conversation',
-          description: `SU-038, SU-039. ${PROOF} Of a message or a reply the person can read. Any other is \`attachment_not_found\`, as one that does not exist. A browser shows it from a blob, since an \`<img>\` sends no header.`,
+          summary: 'Download an image or a file of one’s own conversation',
+          description: `SU-038, SU-039. ${PROOF} Of a message or a reply the person can read. Any other is \`attachment_not_found\`, as one that does not exist. A browser shows an image from a blob, since an \`<img>\` sends no header. What came by email may be any other file: it is \`application/octet-stream\`, to be saved and never opened in a page.`,
           security,
           params: attachmentParams,
-          produces: ['image/webp'],
-          // No response schema: the body is the image, streamed from storage.
+          produces: ['image/webp', 'application/octet-stream'],
+          // No response schema: the body is the file, streamed from storage.
         },
       },
       async (request, reply) => {
         const proof = await reader(request, request.params.databaseId, 'download');
         const attachment = await attachmentFor(ctx, { proof }, request.params.attachmentId);
-        const object = await ctx.storage.get(attachment.storageKey);
-        if (!object) throw attachmentNotFound();
-        return reply
-          .type(attachment.storedType)
-          .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
-          .header('x-content-type-options', 'nosniff')
-          .send(object.stream);
+        return sendAttachment(ctx, reply, attachment);
       },
     );
   };

@@ -24,10 +24,12 @@ import { absent, present } from '../../services/support/presence.js';
 import { discardProposal, propose, readProposal, sendProposal } from '../../services/support/proposals.js';
 import { findConversation, saveDraft, sendReply, startConversation, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
-import { attachmentNotFound, inDatabase } from '../../services/support/timeline.js';
+import { entryHtml, entryOriginal } from '../../services/support/files.js';
+import { attachmentNotFound, inDatabase, UNKNOWN_TYPE } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { idempotencyKey } from '../email/messages.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
+import { asDownload, sendAttachment } from './download.js';
 
 /** What the team does with conversations and the people in them (Customer Support 7.2, 7.3). A secret key or a session. */
 
@@ -58,6 +60,7 @@ const blockBodySchema = z.discriminatedUnion('kind', [
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
 
 export const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
+const entryParams = conversationParams.extend({ entryId: z.string().min(1) });
 const filteredSchema = z.object({
   id: z.string().describe('The conversation asked for, or the one it was merged into.'),
   state: z.enum(['new', 'open', 'waiting', 'solved']),
@@ -65,7 +68,14 @@ const filteredSchema = z.object({
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
 });
 
-const attachmentSchema = z.object({ id: z.string().describe('Prefixed sat_.'), name: z.string(), width: z.int(), height: z.int() });
+const attachmentSchema = z.object({
+  id: z.string().describe('Prefixed sat_.'),
+  name: z.string().describe('As its sender named it.'),
+  type: z.string().nullable().describe('SU-060: what its bytes are, whatever its name says. Null: not known.'),
+  bytes: z.int(),
+  width: z.int().nullable().describe('Null, as the height, for a file that is not an image: it is offered as a download, and never opened.'),
+  height: z.int().nullable(),
+});
 /** An entry as the team sees it. Never for a client. */
 export const entryViewSchema = z.object({
   id: z.string().describe('Prefixed ent_.'),
@@ -99,7 +109,11 @@ export const entryViewSchema = z.object({
       subject: z.string().nullable().describe('Of this message, in the words of its sender.'),
       foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
       cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
-      leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe('SU-060: what of it is not here, and why: `not_taken_yet`, `too_much_mail` or `too_long`.'),
+      leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe(
+          'SU-060: what of it is not here, and why: `program`, `infected`, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` where scanning is required and the scanner does not take a file so long, `too_much_mail`, or `too_long` for the end of a text.',
+        ),
+      hasHtml: z.boolean().describe('SU-059: `/entries/{entryId}/html` gives it.'),
+      hasOriginal: z.boolean().describe('SU-140: an Admin can download it, for 30 days, from `/entries/{entryId}/original`.'),
     })
     .nullable()
     .describe('Of a message that came by email, else null.'),
@@ -459,6 +473,48 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       },
     );
 
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/entries/:entryId/html',
+      {
+        schema: {
+          tags,
+          summary: 'Read the HTML of a message that came by email',
+          description:
+            'SU-059, SU-067. Viewer or above. As a stranger wrote it: show it only in a sandboxed frame without scripts, under a policy that loads nothing remote. The images that it carries are written into it, and a reply address in it is replaced. `not_found` when it has none (`email.hasHtml`).',
+          params: entryParams,
+          response: { 200: z.object({ html: z.string() }), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { databaseId, conversationId, entryId } = request.params;
+        await requireSupportDatabase(ctx.db, principal, databaseId, 'viewer');
+        const html = await entryHtml(ctx, databaseId, conversationId, entryId);
+        return reply.header('cache-control', 'no-store').header('x-content-type-options', 'nosniff').send({ html });
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/entries/:entryId/original',
+      {
+        schema: {
+          tags,
+          summary: 'Download the original of a message that came by email',
+          description:
+            'SU-054, SU-140. Admin. The whole message as it was sent, with the files that were left out of the conversation, programs included, for a fault to be understood. Kept for 30 days, and `not_found` after them, or when a virus was found in it. Reply addresses are replaced (SU-067), so a signature in it may not verify any more. It is scanned again where a scanner is configured.',
+          params: entryParams,
+          response: { 200: { description: 'The message, in the format of RFC 5322.', content: { 'application/octet-stream': { schema: z.unknown() } } }, ...errorsFor(400, 401, 403, 404, 413, 500) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { databaseId, conversationId, entryId } = request.params;
+        await requireSupportDatabase(ctx.db, principal, databaseId, 'admin');
+        const original = await entryOriginal(ctx, databaseId, conversationId, entryId);
+        return asDownload(reply, UNKNOWN_TYPE, `filename="${entryId}.eml"`).send(original);
+      },
+    );
+
     app.post(
       '/support-databases/:databaseId/conversations/:conversationId/read',
       {
@@ -520,23 +576,17 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       {
         schema: {
           tags,
-          summary: 'Download an image of a conversation',
-          description: 'SU-038. Viewer or above. Of any entry. One that was not sent yet is `attachment_not_found`.',
+          summary: 'Download an image or a file of a conversation',
+          description: 'SU-038, SU-060. Viewer or above. Of any entry. Always a download: a file that is not an image is `application/octet-stream`, whatever its name says. One that was not sent yet is `attachment_not_found`.',
           params: databaseIdParam.extend({ attachmentId: z.string().min(1) }),
-          // The image is a stream, which no schema serializes.
-          response: { 200: { description: 'The image.', content: { 'image/webp': { schema: z.unknown() } } }, ...errorsFor(401, 403, 404) },
+          // The file is a stream, which no schema serializes.
+          response: { 200: { description: 'The file.', content: { 'image/webp': { schema: z.unknown() }, 'application/octet-stream': { schema: z.unknown() } } }, ...errorsFor(401, 403, 404) },
         },
       },
       async (request, reply) => {
         const attachment = await attachmentFor(ctx, { principal: await requireManagementPrincipal(ctx, request) }, request.params.attachmentId);
-        const object = attachment.supportDatabaseId === request.params.databaseId ? await ctx.storage.get(attachment.storageKey) : null;
-        if (!object) throw attachmentNotFound();
-        return reply
-          .type(attachment.storedType)
-          .header('cache-control', 'no-store')
-          .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
-          .header('x-content-type-options', 'nosniff')
-          .send(object.stream);
+        if (attachment.supportDatabaseId !== request.params.databaseId) throw attachmentNotFound();
+        return sendAttachment(ctx, reply, attachment);
       },
     );
 

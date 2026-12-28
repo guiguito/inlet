@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { derived, isReplyLocal, replyAddress, replyHash, withoutReplyAddresses as clean } from '../../src/services/support/reply-address.js';
+import { derived, isReplyLocal, replyAddress, replyHash, withoutReplyAddresses as clean, withoutReplyAddressesIn as cleanFile } from '../../src/services/support/reply-address.js';
 
 /** The addresses that say which conversation an answer is for (SU-067): whoever has one can write there. */
 
@@ -103,4 +103,37 @@ describe('taking one out of a text', () => {
     expect(clean(many)).toBe(`${R} `.repeat(120_000));
     expect(performance.now() - begun).toBeLessThan(3_000);
   }, 60_000);
+});
+
+describe('taking one out of a file, such as the original of a message', () => {
+  const file = (...lines: string[]) => Buffer.from(lines.join('\r\n'));
+  const base64 = (text: string | Buffer) => Buffer.from(text).toString('base64').replace(/.{76}/g, '$&\r\n');
+  const [first, second] = [`${'word '.repeat(40)}<a href="mailto:${address}">${address}</a>${' word'.repeat(40)}`, `${'word '.repeat(40)}<a href="mailto:reply address">reply address</a>${' word'.repeat(40)}`];
+
+  it('finds it in the headers, in quoted-printable and in base64, and leaves the rest as it was', () => {
+    const picture = Buffer.from(Array.from({ length: 5_000 }, (_, i) => (i * 7919) % 256));
+    const mail = (to: string, name: string, body: string, html: string) =>
+      file(`To: ${to}`, `From: =?UTF-8?B?${Buffer.from(name).toString('base64')}?= <ana@example.org>`, 'Content-Type: multipart/mixed; boundary=x', '', '--x', 'Content-Transfer-Encoding: quoted-printable', '', body, '--x', 'Content-Type: text/html', 'Content-Transfer-Encoding: base64', '', base64(html), '--x', 'Content-Transfer-Encoding: base64', '', base64(picture), '--x--', '');
+    const cleaned = cleanFile(mail(address, `é ${address}`, `Write to ${a}=\r\n${b}=40${DOMAIN}.`, first));
+    expect(cleaned.toString('latin1')).toBe(mail('reply address', 'é reply address', 'Write to reply address.', second).toString('latin1'));
+  });
+
+  it('answers the same bytes where there is none, whatever they are', () => {
+    const all = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    expect(cleanFile(all).equals(all)).toBe(true);
+    const latin = Buffer.from(`caf\xe9\r\n${base64('nothing here')}`, 'latin1');
+    expect(cleanFile(latin).equals(latin)).toBe(true);
+  });
+
+  it('finds it in a message that is attached to the message, in base64 twice', () => {
+    const inner = file('Content-Transfer-Encoding: base64', '', base64(first), '');
+    expect(cleanFile(file('Content-Transfer-Encoding: base64', '', base64(inner), '')).toString()).toBe(file('Content-Transfer-Encoding: base64', '', base64(file('Content-Transfer-Encoding: base64', '', base64(second), '')), '').toString());
+  });
+
+  it('reads 40 MB of base64 within two seconds', () => {
+    const large = file('Content-Transfer-Encoding: base64', '', base64(Buffer.alloc(29_000_000, 'abcdefg\x00')), '');
+    const began = performance.now();
+    expect(cleanFile(large).equals(large)).toBe(true);
+    expect(performance.now() - began).toBeLessThan(2_000);
+  });
 });
