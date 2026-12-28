@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { CheckIcon } from 'lucide-react';
 import type { Connection, Domain, Sender } from '@/lib/email-delivery';
 import { cn } from '@/lib/utils';
@@ -19,13 +20,31 @@ export function SetupSteps() {
   // Mail leaves already: what is left to see is one line, over whatever else the page has to say.
   if (now === steps.length - 1) return <OneStep step={steps[now]!} />;
   return (
-    <Card data-testid="setup-steps">
+    <StepsCard
+      testId="setup-steps"
+      title="Send your first real message"
+      description="Everything works already on the test connection, which accepts each message and delivers none. To write to real people you need an account at a mail provider and a domain of your own. Your DNS provider may take a while to publish the records, so you can leave this page and come back."
+      steps={steps.map((step) => ({
+        ...step,
+        body: (
+          <>
+            <p className="max-w-[84ch] text-[13px] text-muted-foreground">{step.todo}</p>
+            {step.admin && !isAdmin ? <p className="text-[13px]">An Admin does this. Send them this page.</p> : <div className="pt-1.5"><Act step={step} /></div>}
+          </>
+        ),
+      }))}
+    />
+  );
+}
+
+/** What is done, the one thing to do now, and what comes after. `body`: of the step one is at. */
+export function StepsCard({ testId, title, description, steps }: { testId: string; title: string; description: string; steps: { title: string; done: boolean; found?: string; body: ReactNode }[] }) {
+  const now = steps.findIndex(({ done }) => !done);
+  return (
+    <Card data-testid={testId}>
       <CardHeader>
-        <CardTitle>Send your first real message</CardTitle>
-        <CardDescription>
-          Everything works already on the test connection, which accepts each message and delivers none. To write to real people you need an account at a mail provider and a domain of your own. Your DNS
-          provider may take a while to publish the records, so you can leave this page and come back.
-        </CardDescription>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{description}</CardDescription>
       </CardHeader>
       <ol className="divide-y border-t">
         {steps.map((step, index) => (
@@ -37,18 +56,11 @@ export function SetupSteps() {
               {step.done ? <CheckIcon className="size-3.5" /> : index + 1}
             </span>
             <div className="min-w-0 flex-1 space-y-1">
-              <p className={cn('text-sm font-medium', index > now && !step.done && 'text-muted-foreground')}>
+              <p className={cn('break-words text-sm font-medium', index > now && !step.done && 'text-muted-foreground')}>
                 {step.title}
                 {step.done ? <span className="sr-only">, done</span> : null}
               </p>
-              {step.done ? (
-                step.found ? <p className="break-words text-[13px] text-muted-foreground">{step.found}</p> : null
-              ) : index === now ? (
-                <>
-                  <p className="max-w-[84ch] text-[13px] text-muted-foreground">{step.todo}</p>
-                  {step.admin && !isAdmin ? <p className="text-[13px]">An Admin does this. Send them this page.</p> : <div className="pt-1.5"><Act step={step} /></div>}
-                </>
-              ) : null}
+              {step.done ? step.found ? <p className="break-words text-[13px] text-muted-foreground">{step.found}</p> : null : index === now ? step.body : null}
             </div>
           </li>
         ))}

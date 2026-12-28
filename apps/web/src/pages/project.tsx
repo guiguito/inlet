@@ -17,7 +17,9 @@ import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
+import { useAct } from '@/components/email/parts';
 import { ErasePanel } from '@/components/erase-panel';
+import { useLosingReplies } from '@/components/losing-replies';
 import { Problem } from '@/components/page-parts';
 import { SupportWaiting } from '@/components/support/waiting';
 import { Badge } from '@/components/ui/badge';
@@ -980,16 +982,19 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
       toast.error(error instanceof ApiError ? error.message : 'The project could not be renamed.'),
   });
 
-  const remove = useMutation({
-    mutationFn: () => api.deleteProject(projectId),
+  const remove = useAct({
+    mutationFn: (accepted: boolean) => api.deleteProject(projectId, accepted),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
       toast.success('Project deleted.');
       await navigate('/', { replace: true });
     },
-    onError: (error) =>
-      toast.error(error instanceof ApiError ? error.message : 'The project could not be deleted.'),
+    onError: (error) => {
+      // Replies of support that would be lost are asked about in the dialog.
+      if (!(error instanceof ApiError && error.code === 'support_replies_pending')) toast.error(error instanceof ApiError ? error.message : 'The project could not be deleted.');
+    },
   });
+  const losing = useLosingReplies(remove.error, 0, 'Delete');
 
   const totalSubmissions = (databases.data ?? []).reduce(
     (sum, database) => sum + database.submissionCount,
@@ -1049,12 +1054,13 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
 
       <ConfirmDialog
         open={deleting}
-        onOpenChange={setDeleting}
+        onOpenChange={(open) => remove.isBusy() || (remove.reset(), losing.forget(), setDeleting(open))}
         title={`Delete ${name}`}
         confirmText={name}
         confirmLabel="Delete project"
         pending={remove.isPending}
-        onConfirm={() => remove.mutate()}
+        blocked={losing.blocked}
+        onConfirm={() => remove.mutate(losing.accepted)}
         description={
           <>
             <p>
@@ -1067,7 +1073,9 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
             </p>
           </>
         }
-      />
+      >
+        {losing.ask}
+      </ConfirmDialog>
     </div>
   );
 }

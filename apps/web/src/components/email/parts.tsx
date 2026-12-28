@@ -290,8 +290,11 @@ export function errorText(error: unknown, fallback = 'That did not complete. Che
     case 'stale_revision':
       return 'Somebody saved this while you had it open, so nothing was changed. Look at how it is now, then press again.';
     case 'email_limit_reached':
+    case 'support_limit_reached':
       // A program reads which setting it is; a person, who can change it.
       return / \(INLET_\w+\)/.test(error.message) ? `${error.message.replace(/ \(INLET_\w+\)/, '')} Whoever runs this Inlet server can allow more.` : error.message;
+    case 'support_replies_pending':
+      return `${error.details[0]?.message ?? 'Replies wait to leave by email'}, and would never be sent.`;
     case 'contact_unsubscribed':
       return 'This person left, and only they can come back.';
     case 'recipient_suppressed':
@@ -456,11 +459,11 @@ export function Toggle({ checked, onChange, label, explains, disabled }: { check
   );
 }
 
-export function Choice({ value, label, explains }: { value: string; label: string; explains: ReactNode }) {
+export function Choice({ value, label, explains, disabled = false }: { value: string; label: string; explains: ReactNode; disabled?: boolean }) {
   const id = useId();
   return (
     <div className="flex gap-2.5">
-      <RadioGroupItem id={id} value={value} className="mt-0.5" aria-describedby={`${id}-hint`} />
+      <RadioGroupItem id={id} value={value} disabled={disabled} className="mt-0.5" aria-describedby={`${id}-hint`} />
       <div className="space-y-0.5">
         <Label htmlFor={id}>{label}</Label>
         <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">

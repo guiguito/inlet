@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { PlusIcon, TrashIcon } from 'lucide-react';
+import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import { SUPPORT_LIMITS, fillSavedReply, savedReplyGaps } from '@inlet/shared/support-core';
@@ -11,14 +11,12 @@ import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { RadioGroup } from '@/components/ui/radio-group';
-import { Textarea } from '@/components/ui/textarea';
-import { languageName } from '@/lib/format';
 import { ReplyMarkdown } from './reply-markdown';
-import { TagDot, canEdit } from './parts';
+import { canEdit } from './parts';
+import { TagChoice, sameTags } from './tag-choice';
+import { TextsByLanguage, languageWords } from './texts-by-language';
 
 /** SU-086: the four values, and what each is. */
 const VALUES = [
@@ -27,7 +25,6 @@ const VALUES = [
   { value: '{{number}}', is: 'the number of the conversation' },
   { value: '{{appVersion}}', is: 'the version of the app they use' },
 ];
-const wording = (code: string) => languageName(code) ?? code;
 
 /** One saved reply: its text in each language, beside what a person would read (SU-086). A Viewer reads it. */
 export function SavedReplyEditor({ database, role, reply, tags, agent }: { database: SupportDatabase; role: Role | undefined; reply: SupportSavedReply | null; tags: SupportTag[]; agent: string }) {
@@ -41,18 +38,14 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
   const written = useEdits<Record<string, string | undefined>>(stored.texts);
   const texts = Object.fromEntries(Object.entries(written.draft).filter((entry): entry is [string, string] => entry[1] !== undefined));
   const draft = { ...fields.draft, texts };
-  const [language, setLanguage] = useState('');
   const [shown, setShown] = useState(() => Object.keys(stored.texts)[0]!);
   const [known, setKnown] = useState(true);
   const [deleting, setDeleting] = useState(false);
-  const ids = useId();
   const editable = canEdit(role);
   const { edit } = fields;
   /** Only what changed is sent, so that a colleague's change to the rest stays. */
   const changedTexts = editsOf(written.draft, stored.texts);
-  // Tags have no order: one that was ticked and unticked again is no change.
-  const inOrder = (tagIds: string[]) => tagIds.toSorted().join();
-  const tagIds = inOrder(fields.draft.tagIds) === inOrder(stored.tagIds) ? stored.tagIds : fields.draft.tagIds;
+  const tagIds = sameTags(fields.draft.tagIds, stored.tagIds) ? stored.tagIds : fields.draft.tagIds;
   const change = { ...editsOf<Omit<SupportSavedReplyInput, 'texts'>>({ ...fields.draft, tagIds }, stored), ...(Object.keys(changedTexts).length > 0 ? { texts } : {}) };
   /** The API replaces `texts` whole, so the languages left alone here are taken as they are by now. */
   const update = async (id: string) => {
@@ -80,8 +73,6 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
     },
   });
 
-  const codes = Object.keys(draft.texts);
-  const adds = languageName(language) !== null && !codes.some((code) => code.toLowerCase() === language.trim().toLowerCase());
   const text = draft.texts[shown] ?? '';
   const filled = fillSavedReply(text, known ? { name: 'Ana', agent, number: 1042, appVersion: '1.4.2' } : { name: null, agent, number: 1042, appVersion: null });
   const done = savedReplyGaps(text).filter((value) => !filled.gaps.includes(value));
@@ -120,27 +111,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
                   )}
                 </Field>
               </div>
-              {tags.length > 0 ? (
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium">Tags it puts on the conversation</legend>
-                  <div className="flex flex-wrap gap-x-5 gap-y-2.5">
-                    {tags.map((tag) => (
-                      <div key={tag.id} className="flex items-center gap-2">
-                        <Checkbox
-                          id={`${ids}-${tag.id}`}
-                          checked={draft.tagIds.includes(tag.id)}
-                          disabled={!editable}
-                          onCheckedChange={(on) => edit({ tagIds: on ? [...draft.tagIds, tag.id] : draft.tagIds.filter((id) => id !== tag.id) })}
-                        />
-                        <Label htmlFor={`${ids}-${tag.id}`} className="flex items-center gap-1.5 font-normal">
-                          <TagDot color={tag.color} />
-                          {tag.name}
-                        </Label>
-                      </div>
-                    ))}
-                  </div>
-                </fieldset>
-              ) : null}
+              <TagChoice legend="Tags it puts on the conversation" tags={tags} chosen={draft.tagIds} disabled={!editable} onChange={(tagIds) => edit({ tagIds })} />
             </CardContent>
           </Card>
 
@@ -150,53 +121,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
               <CardDescription>Bold, italic, lists, quotes, links and code are written as in Markdown.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {codes.map((code) => (
-                <div key={code} className="space-y-1.5">
-                  <Field label={`Text in ${wording(code)}`}>
-                    {(id) => (
-                      <Textarea id={id} rows={6} value={draft.texts[code]} maxLength={SUPPORT_LIMITS.replyMax} lang={code} disabled={!editable} onFocus={() => setShown(code)} onChange={(event) => (setShown(code), written.edit({ [code]: event.target.value }))} />
-                    )}
-                  </Field>
-                  {editable && codes.length > 1 ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="-ml-2 text-muted-foreground"
-                      onClick={() => {
-                        written.edit({ [code]: undefined });
-                        setShown(codes.find((one) => one !== code)!);
-                      }}
-                      type="button"
-                    >
-                      <TrashIcon />
-                      Remove {wording(code)}
-                    </Button>
-                  ) : null}
-                </div>
-              ))}
-              {editable ? (
-                <Field label="Another language" hint={languageName(language) ?? 'A language code, such as fr or pt-BR.'}>
-                  {(id, hint) => (
-                    <div className="flex max-w-sm gap-2">
-                      <Input id={id} value={language} maxLength={35} spellCheck={false} autoCapitalize="none" aria-describedby={hint} onChange={(event) => setLanguage(event.target.value)} />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={!adds}
-                        onClick={() => {
-                          const code = Intl.getCanonicalLocales(language.trim())[0]!;
-                          written.edit({ [code]: '' });
-                          setShown(code);
-                          setLanguage('');
-                        }}
-                      >
-                        <PlusIcon />
-                        Add the language
-                      </Button>
-                    </div>
-                  )}
-                </Field>
-              ) : null}
+              <TextsByLanguage texts={draft.texts} max={SUPPORT_LIMITS.replyMax} rows={6} editable={editable} onChange={(code, text) => written.edit({ [code]: text })} onShown={setShown} />
             </CardContent>
           </Card>
           {editable ? (
@@ -212,7 +137,7 @@ export function SavedReplyEditor({ database, role, reply, tags, agent }: { datab
         <div className="space-y-4 xl:sticky xl:top-19">
           <Card>
             <CardHeader>
-              <CardTitle>Preview in {wording(shown)}</CardTitle>
+              <CardTitle>Preview in {languageWords(shown)}</CardTitle>
               <CardDescription>What stands in the reply once it is inserted, before you read it and send it.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

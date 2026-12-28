@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, type SupportDatabase } from '@/lib/api';
+import { api, ApiError, type SupportDatabase } from '@/lib/api';
 import { inboxApi } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Field, editsOf, errorText, useAct, useEdits } from '@/components/email/parts';
@@ -101,6 +101,16 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </Field>
             </div>
             <Problem>{saveFace.problem}</Problem>
+            {/* SU-061: an acknowledgement that is on needs its text in the default language. */}
+            {saveFace.error instanceof ApiError && saveFace.error.details.some(({ path }) => path === 'acknowledgements') ? (
+              <p className="text-[13px]">
+                It is written in{' '}
+                <Link className="font-medium underline underline-offset-4" to="?tab=settings&panel=replies">
+                  Settings, Replies
+                </Link>
+                .
+              </p>
+            ) : null}
             <Button type="submit" aria-label="Save what people see" disabled={!isAdmin || saveFace.isPending || !dirty.face || Object.values(newFace).includes('')}>
               Save
             </Button>
@@ -281,10 +291,13 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
               <>
                 <p>
                   This deletes <strong className="numeric text-foreground">{pluralize(impact.data.conversations, 'conversation')}</strong> and{' '}
-                  <strong className="numeric text-foreground">{pluralize(impact.data.attachments, 'image')}</strong>.
+                  <strong className="numeric text-foreground">{pluralize(impact.data.attachments, 'attachment')}</strong>.
                   {impact.data.waitingForTeam > 0 ? <strong className="numeric text-foreground"> {pluralize(impact.data.waitingForTeam, 'waits', 'wait')} for your team.</strong> : null}
                 </p>
                 <p>{impact.data.notice}</p>
+                {impact.data.addresses.length > 0 ? (
+                  <p className="break-words text-foreground">Its support {impact.data.addresses.length === 1 ? 'address, to which a mailbox' : 'addresses, to which mailboxes'} may forward: {new Intl.ListFormat('en').format(impact.data.addresses)}.</p>
+                ) : null}
                 <p>
                   Before deleting, export the conversations {exported('json', 'as JSON')}, with every message, or {exported('csv', 'as CSV')}, one row each. Neither has what is in Filtered.
                 </p>

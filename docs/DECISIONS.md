@@ -9147,6 +9147,18 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **An address that somebody else wrote in the `To` of their email, and nowhere else, is not found.** Only the original has it, for 30 days at most, and an erasure would have to read every original of the database. The answer says so. A `Cc` is a column and is found.
 - **The export of a person has what their address wrote in the conversations of others**, apart (`inOthers`), and nothing else of those.
 
+### 38.48 Stage C: Channels and Settings on screen (SU-003, SU-050 to SU-053, SU-061, SU-062, SU-064, SU-071, SU-083, section 11)
+
+- **Channels has three views**, In your app, Email and Forms, under `panel` in the address.
+- **Email begins with four steps read from what exists**: the link, the domain, an address, a message that was seen to arrive. They go once all four are done, a test or a person's message being the last, and come back while the domain does not receive. Nothing on the page says that mail arrives before the record was found and the provider asked, and a green state gives way to an open incident.
+- **The receiving domain is set up on its own page, in the email database.** Here one sees the record to create, with the button that looks for it, and only once the provider takes the mail: before that, a record brings mail that is refused. A domain that has mail already shows the warning and no record.
+- **Whoever may not do a step is told who may**: the Admins of the email database by name to who can open it, and otherwise an Admin of the project. The role is read from the members of each email database, since no answer of the channel holds it.
+- **The 24 hours of SU-062 are opened by a button on the page of the address**, and not by opening the page, which people also do to read it. While they last the page says until when, and it stops saying so when they end.
+- **A test that came back is a date, and not a state**: "It says how it was then". After two minutes the page says what to look at. Its message is not counted as one that somebody wrote.
+- **What refuses an unlinking asks in the same dialog**, there and where an email database or a project is deleted: how many replies wait, and a box to tick. It is unticked each time the dialog opens.
+- **Signatures, the delay and the acknowledgement are in Settings, Replies**, and Channels leads there.
+- **The replies to decide about after a restore stay over every view until none is left**, during the hold and after it. On a phone they give way to an open conversation. *Rejected*: a page of their own, which nobody would find.
+
 ### 38.49 Stage C: the conversation on screen (SU-012, SU-017, SU-032, SU-055 to SU-060, SU-063 to SU-070, SU-073, SU-081, SU-103, EM-092, EM-095, FR-213)
 
 - **Who receives a reply is asked of the server and never worked out by the page**: `GET …/reach`, again whenever the conversation shows that it may be another, and every 20 seconds, since an address is suppressed without a word in the conversation. Until it answers the box says that it is looked up, and Send waits unless the application is known to show the reply. When it cannot be asked, that is said, and the server decides.

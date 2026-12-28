@@ -455,6 +455,9 @@ export type EmailDeletionImpact = {
   subscribedContacts: number;
   newsletters: number;
   messages: number;
+  /** Linked to it, with the replies of theirs that wait to leave by email. */
+  supportDatabases: number;
+  supportRepliesWaiting: number;
   sendingsInProgress: number;
   unsubscribeLinksUntil: string | null;
   remainsAtProvider: { connectionId: string; connection: string; kind: string; name: string }[];
@@ -483,16 +486,24 @@ export type SupportDatabase = {
   emailDelayMinutes: number;
   /** Section 11: restored from a backup, and not released. */
   hold: { label: string; since: string | null } | null;
+  /** SU-083: in place of the members' own. Markdown, as the acknowledgements. */
+  commonSignature: string | null;
+  acknowledges: boolean;
+  /** SU-061: by language. */
+  acknowledgements: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 };
-export type SupportDatabasePatch = Partial<Pick<SupportDatabase, 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths'>>;
-export type SupportDeletionImpact = { conversations: number; waitingForTeam: number; attachments: number; notice: string };
+export type SupportDatabasePatch = Partial<
+  Pick<SupportDatabase, 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements'>
+>;
+/** `addresses`: those of support, to which mailboxes may go on forwarding (SU-004). */
+export type SupportDeletionImpact = { conversations: number; waitingForTeam: number; attachments: number; addresses: string[]; notice: string };
 export type SupportActivityEntry = { id: number; summary: string; actor: { kind: 'user' | 'key'; id: string; name: string | null } | null; createdAt: string };
 export type SupportTag = { id: string; name: string; color: TagColor; conversations: number };
 export type SupportSavedReply = { id: string; name: string; shortcut: string; tagIds: string[]; texts: Record<string, string>; createdAt: string; updatedAt: string };
 export type SupportSavedReplyInput = Pick<SupportSavedReply, 'name' | 'shortcut' | 'tagIds' | 'texts'>;
-export type SupportShownName = { shownName: string; chosen: boolean };
+export type SupportShownName = { shownName: string; chosen: boolean; /** Markdown, for emails (SU-083). */ signature: string | null };
 /** `value` of an erased person is `erased:` and a hash (SU-142). */
 export type SupportBlock = { id: string; kind: 'device' | 'user' | 'address' | 'domain'; value: string; note: string | null; createdByUserId: string | null; createdByCredentialId: string | null; createdAt: string };
 export type SupportPerson = { kind: 'user' | 'installation' | 'address'; id: string };
@@ -893,7 +904,7 @@ export const api = {
   getEmailDatabase: (databaseId: string) => request<EmailDatabase>(`/v1/email-databases/${databaseId}`),
   updateEmailDatabase: (databaseId: string, patch: EmailDatabasePatch) =>
     request<EmailDatabase>(`/v1/email-databases/${databaseId}`, { method: 'PATCH', body: patch }),
-  deleteEmailDatabase: (databaseId: string) => request<{ deleted: true }>(`/v1/email-databases/${databaseId}`, { method: 'DELETE' }),
+  deleteEmailDatabase: (databaseId: string, acceptLosingReplies = false) => request<{ deleted: true }>(`/v1/email-databases/${databaseId}${acceptLosingReplies ? '?acceptLosingReplies=true' : ''}`, { method: 'DELETE' }),
   emailDeletionImpact: (databaseId: string) => request<EmailDeletionImpact>(`/v1/email-databases/${databaseId}/deletion-impact`),
 
   // --- Support databases (Customer Support 7.2) ---
@@ -918,6 +929,7 @@ export const api = {
   deleteSupportSavedReply: (databaseId: string, savedReplyId: string) => request<void>(`/v1/support-databases/${databaseId}/saved-replies/${savedReplyId}`, { method: 'DELETE' }),
   getSupportShownName: (databaseId: string) => request<SupportShownName>(`/v1/support-databases/${databaseId}/members/me`),
   setSupportShownName: (databaseId: string, shownName: string | null) => request<SupportShownName>(`/v1/support-databases/${databaseId}/members/me`, { method: 'PATCH', body: { shownName } }),
+  setSupportSignature: (databaseId: string, signature: string | null) => request<SupportShownName>(`/v1/support-databases/${databaseId}/members/me`, { method: 'PATCH', body: { signature } }),
   listSupportBlocks: (databaseId: string) => request<SupportBlock[]>(`/v1/support-databases/${databaseId}/blocks`),
   liftSupportBlock: (databaseId: string, blockId: string) => request<void>(`/v1/support-databases/${databaseId}/blocks/${blockId}`, { method: 'DELETE' }),
   /** Foundations FD-036. */
@@ -1129,8 +1141,8 @@ export const api = {
   getProject: (projectId: string) => request<Project>(`/v1/projects/${projectId}`),
   renameProject: (projectId: string, name: string) =>
     request<Project>(`/v1/projects/${projectId}`, { method: 'PATCH', body: { name } }),
-  deleteProject: (projectId: string) =>
-    request<{ deleted: true; purgedKeys: number }>(`/v1/projects/${projectId}`, {
+  deleteProject: (projectId: string, acceptLosingReplies = false) =>
+    request<{ deleted: true; purgedKeys: number }>(`/v1/projects/${projectId}${acceptLosingReplies ? '?acceptLosingReplies=true' : ''}`, {
       method: 'DELETE',
     }),
 

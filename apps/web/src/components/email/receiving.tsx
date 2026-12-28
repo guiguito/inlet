@@ -37,10 +37,10 @@ function useReceivingDomains() {
 /** What setting up again puts right. Anything else is done on another page, or waited for. */
 const REPAIRED = new Set(['receiving_settings', 'receiving_not_set_up', 'receiving_off', 'receiving_domain_missing', 'receipt_rule_missing', 'receipt_rule_changed', 'mail_queue_missing', 'mail_bucket_missing']);
 /** By hand or by the template, it is right too. */
-const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) ;
+export const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) ;
 /** The provider has not answered since the last set-up, or at all. */
 const isUntold = ({ problemsReadAt }: ReceivingDomain) => problemsReadAt === null;
-const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
+export const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
 
 function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'waiting'; words: string } {
   if (domain.state === 'lost') return { tone: 'bad', words: 'Its mail no longer arrives' };
@@ -48,7 +48,7 @@ function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'wa
   if (domain.state === 'found') return domain.problems.length > 0 ? { tone: 'warn', words: 'Its mail may not arrive' } : { tone: 'waiting', words: 'Waiting for the provider to answer' };
   return { tone: 'waiting', words: toSetUp(domain) ? 'Not set up yet' : isUntold(domain) && domain.setUpAt === null ? 'Waiting for the provider to answer' : 'Waiting for its MX record' };
 }
-function StateWords({ domain }: { domain: ReceivingDomain }) {
+export function StateWords({ domain }: { domain: ReceivingDomain }) {
   const { tone, words } = stateOf(domain);
   return <State tone={tone}>{words}</State>;
 }
@@ -64,7 +64,7 @@ function whyNot({ name, state, capabilities, reasons, settings }: Connection): s
   return `The provider of ${name} receives no mail for Inlet. Use another connection.`;
 }
 
-const hosts = (some: { host: string }[]) => new Intl.ListFormat('en').format(some.map(({ host }) => host));
+export const hosts = (some: { host: string }[]) => new Intl.ListFormat('en').format(some.map(({ host }) => host));
 /** What a registrar adds by itself, as the short name tells it. */
 function zoneOf({ name, record }: ReceivingDomain): string | null {
   if (!record || record.relativeName === null) return null;
@@ -336,7 +336,7 @@ function Announced({ domain }: { domain: ReceivingDomain }) {
   );
 }
 
-function CheckButton({ domain }: { domain: ReceivingDomain }) {
+export function CheckButton({ domain }: { domain: ReceivingDomain }) {
   const { database } = usePeople();
   const written = useWritten();
   const check = useAct({
@@ -359,7 +359,7 @@ function CheckButton({ domain }: { domain: ReceivingDomain }) {
 /** Whether the record is among those public DNS has. */
 const isThere = ({ record, found }: ReceivingDomain) => record !== null && (found ?? []).some(({ host }) => host === record.value);
 
-const hasMailAlready = (domain: ReceivingDomain) => domain.state === 'pending' && domain.replaces.length > 0 && !isThere(domain);
+export const hasMailAlready = (domain: ReceivingDomain) => domain.state === 'pending' && domain.replaces.length > 0 && !isThere(domain);
 
 /** EM-247: said before the record is created, since it would take the mail of people who have mailboxes there. */
 function HasMailAlready({ domain, test, onDeleted }: { domain: ReceivingDomain; test: boolean; onDeleted: (ended: Ended) => void }) {
@@ -577,7 +577,7 @@ const sentence = (words: string) => words.replace(/^./, (first) => first.toUpper
 
 // --- In the DNS ----------------------------------------------------------------------------------
 
-function MxRecord({ domain, provider }: { domain: ReceivingDomain; provider: string }) {
+export function MxRecord({ domain, provider, action }: { domain: ReceivingDomain; provider: string; action?: ReactNode }) {
   const { name, state, reason, record, found, lastCheckAt, nextCheckAt } = domain;
   const there = state === 'found';
   const zone = zoneOf(domain);
@@ -603,6 +603,7 @@ function MxRecord({ domain, provider }: { domain: ReceivingDomain; provider: str
               ? `That is where ${zone ?? 'the domain'} was bought, or where its site is managed. Open the DNS records of ${zone ?? 'the domain'} there, and add this one. If it asks for a TTL, leave what it proposes.`
               : `Once ${provider} is set up to take the mail, the record to create is shown here.`}
         </CardDescription>
+        {action ? <div className="pt-1.5">{action}</div> : null}
       </CardHeader>
       <CardContent className="space-y-3">
         {worth ? <Note tone={state === 'lost' || isThere(domain) ? 'warn' : 'plain'}>{reason}</Note> : null}
