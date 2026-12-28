@@ -91,7 +91,7 @@ const deletionImpactSchema = z.object({
   notice: z.string(),
 });
 
-const receivingDomainSchema = z.object({ id: z.string(), name: z.string(), state: z.enum(emailReceivingStateEnum.enumValues).describe('Of its MX record. The record to create is on its page in the email database.'), providerTakes: z.boolean().nullable().describe('Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.') });
+const receivingDomainSchema = z.object({ id: z.string(), name: z.string(), state: z.enum(emailReceivingStateEnum.enumValues).describe('Of its MX record. The record to create is on its page in the email database.'), providerTakes: z.boolean().nullable().describe('Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.'), testConnection: z.boolean().describe('It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one.'), problems: z.array(z.enum(['receiving_domain', 'mail_unreadable'])).describe('Those of `problems` of the channel that are of this domain, or of its connection.') });
 const channelSchema = z.object({
   linked: z
     .object({

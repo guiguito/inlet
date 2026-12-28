@@ -72,10 +72,19 @@ function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost'
 /** Whether what the provider said is of now: before the last set-up, which may have been another domain's, it was of something else. */
 const isTold = ({ problemsReadAt, setUpAt }: Pick<EmailReceivingDomainRow, 'problemsReadAt' | 'setUpAt'>): boolean => problemsReadAt !== null && (setUpAt === null || problemsReadAt >= setUpAt);
 
-/** Whether the provider takes its mail, as it said last. Null: not known. Its reasons are for who may open the email database. */
-export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'problems' | 'problemsReadAt' | 'setUpAt'>): boolean | null => (isTold(row) ? row.problems.length === 0 : null);
+/**
+ * What `check` of each adapter may answer that only says that Inlet cannot tell, or is of something else: mail may arrive every day all the
+ * same. Every other code keeps the mail away, one that is added later included, until it is written here. `receiving_permission` is here
+ * for Amazon SES, whose credential may not look at the domain, and not for Resend, whose key then cannot fetch what was received.
+ */
+const DOUBTS: Record<string, readonly string[]> = { ses: ['receiving_permission', 'receipt_rule_stopped'], resend: ['webhook_events_missing'] };
+export const stopsMail = (provider: string, { code }: Pick<Reason, 'code'>): boolean => !DOUBTS[provider]?.includes(code);
 
-export function receivingDomainView(row: EmailReceivingDomainRow) {
+/** Whether the provider takes its mail, as it said last. Null: not known, or it has nothing against it but doubts. Its reasons are for who may open the email database. */
+export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'problems' | 'problemsReadAt' | 'setUpAt'>, { provider }: Pick<EmailConnectionRow, 'provider'>): boolean | null =>
+  !isTold(row) ? null : row.problems.length === 0 ? true : row.problems.some((one) => stopsMail(provider, one)) ? false : null;
+
+export function receivingDomainView(row: EmailReceivingDomainRow, connection: Pick<EmailConnectionRow, 'provider'>) {
   const { name, zone, state, mxHost, mxPriority } = row;
   // Once ours is the one that is asked, another behind it is a choice of the team's.
   const replaces = state === 'found' ? [] : others(row);
@@ -89,7 +98,9 @@ export function receivingDomainView(row: EmailReceivingDomainRow) {
     found: row.mxFound,
     replaces,
     suggestedName: replaces.length > 0 && !name.startsWith('help.') ? `help.${name}` : null,
-    ...(isTold(row) ? { problems: row.problems, problemsReadAt: row.problemsReadAt } : { problems: [], problemsReadAt: null }),
+    ...(isTold(row) ? { problems: row.problems.map((one) => ({ ...one, stopsMail: stopsMail(connection.provider, one) })), problemsReadAt: row.problemsReadAt } : { problems: [], problemsReadAt: null }),
+    providerTakes: providerTakes(row, connection),
+    testConnection: isSimulated(connection),
     setUpAt: row.setUpAt,
     lastMailAt: row.lastMailAt,
     unknownMail: row.unknownMail,
@@ -100,10 +111,17 @@ export function receivingDomainView(row: EmailReceivingDomainRow) {
 }
 
 export async function listReceivingDomains(ctx: AppContext, databaseId: string) {
-  return (await ctx.db.select().from(emailReceivingDomains).where(eq(emailReceivingDomains.emailDatabaseId, databaseId)).orderBy(asc(emailReceivingDomains.name))).map(receivingDomainView);
+  const rows = await ctx.db.select({ row: emailReceivingDomains, provider: emailConnections.provider }).from(emailReceivingDomains).innerJoin(emailConnections, eq(emailConnections.id, emailReceivingDomains.connectionId)).where(eq(emailReceivingDomains.emailDatabaseId, databaseId)).orderBy(asc(emailReceivingDomains.name));
+  return rows.map(({ row, provider }) => receivingDomainView(row, { provider }));
 }
 
-export const readReceivingDomain = async (ctx: AppContext, databaseId: string, domainId: string) => receivingDomainView(await findReceivingDomain(ctx.db, databaseId, domainId));
+export async function readReceivingDomain(ctx: AppContext, databaseId: string, domainId: string) {
+  const row = await findReceivingDomain(ctx.db, databaseId, domainId);
+  const [connection] = await ctx.db.select({ provider: emailConnections.provider }).from(emailConnections).where(eq(emailConnections.id, row.connectionId));
+  // It goes with its connection.
+  if (!connection) throw notFound();
+  return receivingDomainView(row, connection);
+}
 
 // --- One at a time at the provider ----------------------------------------------------------
 

@@ -37,12 +37,12 @@ function useReceivingDomains() {
 /** What setting up again puts right. Anything else is done on another page, or waited for. */
 const REPAIRED = new Set(['receiving_settings', 'receiving_not_set_up', 'receiving_off', 'receiving_domain_missing', 'receipt_rule_missing', 'receipt_rule_changed', 'mail_queue_missing', 'mail_bucket_missing']);
 /** By hand or by the template, it is right too. */
-export const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) ;
+export const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code, stopsMail }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission' && stopsMail));
 /** The provider has not answered since the last set-up, or at all. */
 const isUntold = ({ problemsReadAt }: ReceivingDomain) => problemsReadAt === null;
-/** What the provider needs comes before the record: mail that is brought to it before that is refused. Resend finds the record itself, so that one is no fault. */
+/** What the provider needs comes before the record: mail that is brought to it before that is refused. Resend finds the record itself, so that one is no fault, nor is what Inlet only cannot tell. */
 export const providerFirst = (domain: ReceivingDomain) => toSetUp(domain) || domain.record === null || (domain.setUpAt === null && isUntold(domain)) || faultsOf(domain).length > 0;
-export const faultsOf = ({ problems }: ReceivingDomain) => problems.filter(({ code }) => code !== 'receiving_not_verified');
+export const faultsOf = ({ problems }: ReceivingDomain) => problems.filter(({ code, stopsMail }) => stopsMail && code !== 'receiving_not_verified');
 export const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
 
 function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'waiting'; words: string } {

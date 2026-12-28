@@ -310,6 +310,15 @@ export function errorText(error: unknown, fallback = 'That did not complete. Che
   }
 }
 
+/** Of a deletion that did not succeed: whether it was done all the same. Without an answer it may have been, or be under way; a refusal says that it was not. */
+export const isGone = async (error: unknown, read: () => Promise<unknown>): Promise<boolean> =>
+  !(error instanceof ApiError && error.status !== 404) &&
+  read().then(
+    () => false,
+    (reading: unknown) => reading instanceof ApiError && reading.status === 404,
+  );
+export const LOST_DELETION = 'No answer came, so it may be deleted already, or still be under way. Load this page again before you try once more.';
+
 /** A read that failed, where its answer would be. */
 export function Failed({ error, retry }: { error: unknown; retry: () => unknown }) {
   return (

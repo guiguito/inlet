@@ -605,6 +605,98 @@ test('the test connection is never said to work', async ({ page, request }) => {
   await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0);
 });
 
+test('a receiving domain on the test connection is never said to receive, though replies leave through a provider', async ({ page, request }) => {
+  const s = await seed(request, 'half');
+  const mail = await harbourMail(request, s, ses, dns);
+  const trial = (await mail.api('/connections')).connections.find(({ test: isTest }: { test: boolean }) => isTest).id as string;
+  const name = mail.name('trial');
+  const { id } = await mail.api('/receiving-domains', { connectionId: trial, domain: name });
+  await signIn(page);
+  await page.goto(at(s));
+  await expect(page.getByTestId('channel-link').getByLabel('Answers come to').locator('option:checked')).toHaveText(`${name}, for tests`);
+  await mail.link(id);
+  const { id: address } = await mail.support('/addresses', { address: `support@${name}`, name: 'Trial' });
+  await page.reload();
+  await expect(now(page)).toContainText(`Let ${name} receive mail`);
+  await expect(now(page)).toContainText('on the test connection, which receives nothing from people');
+  await expect(now(page).getByRole('link', { name: 'Add a receiving domain' })).toHaveAttribute('href', `/email-databases/${mail.emailId}?tab=delivery&panel=domains&open=new-receiving-domain`);
+  await expect(page.getByTestId('channel-trial')).toHaveCount(0);
+  await expect(page.getByText('Receives mail')).toHaveCount(0);
+  await expect(page.getByTestId('dns-record')).toHaveCount(0);
+  await expect(page.getByTestId('address-row')).toContainText('For tests');
+  await page.goto(`${at(s)}&open=${address}`);
+  await expect(page.getByTestId('forwarding-waits')).toContainText('Wait: mail to it does not arrive yet.');
+  await expect(page.getByTestId('forwarding-waits')).toContainText('test connection');
+  await expect(page.getByTestId('confirmation-window')).toHaveCount(0);
+  await expect(page.getByTestId('address-test')).toContainText('on the test connection');
+  await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0);
+});
+
+test('what Inlet cannot tell of a provider hides neither the record nor the test, and calls no mail lost', async ({ page, request }) => {
+  const s = await seed(request, 'doubt');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const { id } = await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' });
+  const doubt = `problems = '[{"code": "receipt_rule_stopped", "message": "Another rule comes first."}]', problems_read_at = now()`;
+  await domainIs(help.id, `state = 'pending', mx_found = '[]', ${doubt}`);
+  await signIn(page);
+  await page.goto(at(s));
+  await expect(page.getByTestId('dns-record')).toBeVisible();
+  await expect(now(page)).toContainText('Create its MX record');
+  await domainIs(help.id, `state = 'found', ${doubt}`);
+  await page.reload();
+  await expect(now(page)).toContainText('Whether the mail provider takes its mail is not known');
+  await expect(now(page)).toContainText('Another rule comes first.');
+  await page.goto(`${at(s)}&open=${id}`);
+  await expect(page.getByTestId('forwarding-waits')).toContainText('it is not known yet whether mail to it arrives');
+  await expect(page.getByRole('button', { name: 'Send a test' })).toBeVisible();
+  // Mail arrives there every day.
+  await sql(`update support_addresses set last_mail_at = now() where id = $1`, [id]);
+  await page.reload();
+  await expect(page.getByTestId('confirmation-window')).toContainText('opens a conversation in the Inbox');
+  // An open problem says more than an old message, for as long as it is open.
+  await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving_domain', $3, now(), '{}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${help.id} record`]);
+  await page.reload();
+  await expect(page.getByTestId('forwarding-waits')).toContainText('it is not known yet whether mail to it arrives');
+  await page.goto(at(s));
+  await expect(now(page)).toContainText(`Let ${help.name} receive mail`);
+});
+
+test('mail that cannot be read on one connection says nothing of an address on another', async ({ page, request }) => {
+  const s = await seed(request, 'other');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const trial = (await mail.api('/connections')).connections.find(({ test: isTest }: { test: boolean }) => isTest).id as string;
+  await mail.api('/receiving-domains', { connectionId: trial, domain: mail.name('trial') });
+  const { id } = await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' });
+  await mail.support('/addresses', { address: `support@${mail.name('trial')}`, name: 'Trial' });
+  await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving', $3, now(), '{"code": "mail_unreadable"}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${trial} reading`]);
+  await signIn(page);
+  await page.goto(`${at(s)}&open=${id}`);
+  await expect(page.getByTestId('channel-problems')).toContainText('cannot be read at the mail provider');
+  await expect(page.getByTestId('confirmation-window')).toContainText('opens a conversation in the Inbox');
+});
+
+test('a support or an email database whose deletion had no answer is not said to be there', async ({ page, request }) => {
+  const s = await seed(request, 'silence');
+  const mail = await harbourMail(request, s, ses, dns);
+  await signIn(page);
+  for (const [path, url, name] of [[`/email-databases/${mail.emailId}`, `**/v1/email-databases/${mail.emailId}`, 'Harbour mail'], [`/support-databases/${s.databaseId}`, `**/v1/support-databases/${s.databaseId}`, 'Mobile support']] as const) {
+    await page.goto(`${path}?tab=settings&panel=general`);
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await dialog(page).getByLabel(/to confirm/).fill(name);
+    await page.route(url, (route) => (route.request().method() === 'DELETE' ? route.abort() : route.continue()));
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(dialog(page).getByRole('alert')).toContainText('No answer came, so it may be deleted already');
+    await page.unroute(url);
+    await page.route(url, (route) => (route.request().method() === 'DELETE' ? loses(route) : route.continue()));
+    await dialog(page).getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${s.projectId}$`));
+  }
+});
+
 test('signatures, the delay, and an acknowledgement in the languages of the people who write', async ({ page, request }) => {
   const s = await seed(request, 'signed');
   await signIn(page);
@@ -803,6 +895,11 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
     await page.goto(at(s));
     await expect(page.getByTestId('channel-linked')).toBeVisible();
     await expect(asked).toHaveCount(0);
+    // Only the email database is held now. It is released elsewhere, and the page hears of it.
+    await page.goto(`${at(s)}&open=${address}`);
+    await expect(page.getByTestId('address-test')).toContainText('The email database it is linked to was restored from a backup');
+    expect((await context.request.post(`/v1/email-databases/${mail.emailId}/hold/release`, { data: { label } })).ok()).toBe(true);
+    await expect(page.getByRole('button', { name: 'Send a test' })).toBeVisible({ timeout: 25_000 });
     await context.close();
   } finally {
     if (server.exitCode === null) await new Promise((resolve) => (server.once('exit', resolve), server.kill('SIGTERM')));

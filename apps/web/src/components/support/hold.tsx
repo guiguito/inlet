@@ -17,7 +17,7 @@ import { canEdit, subjectOf } from './parts';
 const holdKey = (databaseId: string) => ['support-hold', databaseId];
 /** Asked once a page, and again only while there is something to follow. */
 export const useHold = (databaseId: string) =>
-  useQuery({ queryKey: holdKey(databaseId), queryFn: () => channelApi.hold(databaseId), staleTime: 15_000, refetchInterval: (query) => (query.state.data && (query.state.data.held || query.state.data.toDecide.replies > 0) ? 15_000 : false) });
+  useQuery({ queryKey: holdKey(databaseId), queryFn: () => channelApi.hold(databaseId), staleTime: 15_000, refetchInterval: (query) => (query.state.data && (query.state.data.held || query.state.data.emailDatabaseHeld || query.state.data.toDecide.replies > 0) ? 15_000 : false) });
 
 const replies = (count: number) => pluralize(count, 'reply', 'replies');
 

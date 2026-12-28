@@ -111,6 +111,82 @@ describe('the email channel', () => {
     expect(await told()).toBeNull();
   });
 
+  describe('what the provider has against a receiving domain (SU-052, SU-053)', () => {
+    /** Every code that `check` of the two adapters gives, and whether it keeps the mail away or only says that Inlet cannot tell. */
+    const CODES: [string, string, false | null][] = [
+      ['ses', 'receiving_settings', false], ['ses', 'receipt_rule_missing', false], ['ses', 'receipt_rule_changed', false], ['ses', 'domain_not_verified', false],
+      ['ses', 'receipt_rule_stopped', null], ['ses', 'receiving_permission', null],
+      ['resend', 'receiving_not_set_up', false], ['resend', 'receiving_domain_missing', false], ['resend', 'receiving_off', false], ['resend', 'receiving_not_verified', false],
+      // The key may only send: Inlet cannot fetch what Resend receives.
+      ['resend', 'receiving_permission', false],
+      ['resend', 'webhook_missing', false], ['resend', 'webhook_address', false], ['resend', 'webhook_disabled', false], ['resend', 'webhook_receiving_missing', false], ['resend', 'signing_secret_missing', false], ['resend', 'signing_secret_wrong', false],
+      // Of what was sent. Whether it posts received mail is a problem of its own.
+      ['resend', 'webhook_events_missing', null],
+    ];
+    const has = async (provider: string, codes: string[]) => {
+      await h.ctx.db.execute(sql`update email_connections set provider = ${provider} where id = ${connectionId}`);
+      await h.ctx.db.execute(sql`update email_receiving_domains set problems_read_at = now(), problems = ${JSON.stringify(codes.map((code) => ({ code, message: `About ${code}.` })))}::jsonb`);
+    };
+    const takes = async () => {
+      const { receivingDomain: own } = (await ok(byAdmin('GET', '/channel'))).linked;
+      expect((await addresses())[0].receivingDomain.providerTakes).toBe(own.providerTakes);
+      const page = await ok(mail('GET', `/receiving-domains/rcd_${DOMAIN}`));
+      expect(page.providerTakes).toBe(own.providerTakes);
+      return [own.providerTakes, page.problems.map(({ stopsMail }: { stopsMail: boolean }) => stopsMail)];
+    };
+    beforeEach(async () => {
+      await linked();
+      await ok(add(), 201);
+    });
+
+    it.each(CODES)('%s, %s', async (provider, code, expected) => {
+      await has(provider, [code]);
+      expect(await takes()).toEqual([expected, [expected === false]]);
+    });
+
+    it('is false for one that stops mail, whatever else cannot be told', async () => {
+      await has('ses', ['receipt_rule_stopped', 'receiving_permission']);
+      expect(await takes()).toEqual([null, [false, false]]);
+      await has('ses', ['receipt_rule_stopped', 'domain_not_verified']);
+      expect(await takes()).toEqual([false, [false, true]]);
+    });
+
+    const incident = (kind: string, subject: string, code: string) => h.ctx.db.execute(sql`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values (${`ein_${kind}_${subject}`}, ${emailId}, ${kind}, ${subject}, now(), ${JSON.stringify({ code })}::jsonb)`);
+    const open = async () => {
+      const { problems, receivingDomain: own } = (await ok(byAdmin('GET', '/channel'))).linked;
+      return [problems.map(({ code }: { code: string }) => code), own.problems, Object.fromEntries((await addresses()).map(({ address, receivingDomain: of }) => [address, of.problems]))];
+    };
+
+    it('is no problem of the channel while Inlet cannot tell whether mail arrives', async () => {
+      await has('ses', ['receipt_rule_stopped']);
+      await incident('receiving_domain', `rcd_${DOMAIN} provider`, 'receipt_rule_stopped');
+      expect(await open()).toEqual([[], [], { [HELLO]: [] }]);
+      // Something that stops it came since, and the incident is the same one.
+      await has('ses', ['receipt_rule_stopped', 'receipt_rule_missing']);
+      expect(await open()).toEqual([['receiving_domain'], ['receiving_domain'], { [HELLO]: ['receiving_domain'] }]);
+    });
+
+    it('is told of the domains it is about, and of the connection whose mail cannot be read', async () => {
+      const other = 'other.example.com';
+      const { rows } = await h.ctx.db.execute<{ id: string }>(sql`select id from email_connections where email_database_id = ${emailId} and provider = 'test'`);
+      await receivingDomain(h.ctx, emailId, rows[0]!.id, other);
+      await ok(add(`hello@${other}`), 201);
+      expect(await open()).toEqual([[], [], { [HELLO]: [], [`hello@${other}`]: [] }]);
+      await incident('receiving', `${rows[0]!.id} reading`, 'mail_unreadable');
+      expect(await open()).toEqual([['mail_unreadable'], [], { [HELLO]: [], [`hello@${other}`]: ['mail_unreadable'] }]);
+      await incident('receiving_domain', `rcd_${DOMAIN} record`, 'mx_lost');
+      expect(await open()).toEqual([['receiving_domain', 'mail_unreadable'], ['receiving_domain'], { [HELLO]: ['receiving_domain'], [`hello@${other}`]: ['mail_unreadable'] }]);
+    });
+
+    it('says that a domain is on the test connection, though replies leave through a provider', async () => {
+      expect((await ok(byAdmin('GET', '/channel'))).linked.receivingDomain.testConnection).toBe(false);
+      await h.ctx.db.execute(sql`update email_receiving_domains set connection_id = (select id from email_connections where email_database_id = ${emailId} and provider = 'test')`);
+      const { linked: of } = await ok(byAdmin('GET', '/channel'));
+      expect([of.testConnection, of.receivingDomain.testConnection, (await addresses())[0].receivingDomain.testConnection]).toEqual([false, true, true]);
+      expect((await ok(mail('GET', '/receiving-domains'))).domains[0].testConnection).toBe(true);
+    });
+  });
+
   describe('linking (SU-050)', () => {
     it('names an email database, one of its senders and one of its receiving domains, and says how they are', async () => {
       expect(await ok(byAdmin('GET', '/channel'))).toEqual({ linked: null, repliesWaiting: 0 });
@@ -119,7 +195,7 @@ describe('the email channel', () => {
         linked: {
           emailDatabaseId: emailId, name: 'Harbour letters', testConnection: false, problems: [],
           sender: { id: senderId, fromName: 'Harbour', fromAddress: 'hello@mail.example.com' },
-          receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null, unknownMail: 0 },
+          receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null, testConnection: false, problems: [], unknownMail: 0 },
         },
         repliesWaiting: 0,
       });
@@ -213,7 +289,7 @@ describe('the email channel', () => {
     it('are at most ten, on a receiving domain of the linked database, each of one support database', async () => {
       const made = await ok(add('Hello@IN.example.com', { name: ' Hello\nthere ' }), 201);
       expect(made).toEqual({
-        id: expect.stringMatching(/^sad_/), address: HELLO, name: 'Hello there', tagIds: [], receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null },
+        id: expect.stringMatching(/^sad_/), address: HELLO, name: 'Hello there', tagIds: [], receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null, testConnection: false, problems: [] },
         automaticMailUntil: expect.any(String), lastMailAt: null, lastTestBackAt: null, test: null, createdAt: expect.any(String),
       });
       expect(await refused(add(), 409, 'support_address_taken')).toMatch(/already/);

@@ -19,7 +19,7 @@ import { formatDateTime, formatRelative, languageName, pluralize } from '@/lib/f
 import { ActivityPanel } from './activity';
 import { AnalyticsLinkCard } from './analytics-link';
 import { dayText, focusTitle } from './delivery-parts';
-import { Choice, editsOf, Failed, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
+import { Choice, editsOf, Failed, isGone, LOST_DELETION, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
 import { HeldCard, KeySwitch } from './held';
 import { WebhookPage, WebhooksPanel } from './webhooks';
 
@@ -553,12 +553,16 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
   const impact = useQuery({ queryKey: ['email-deletion-impact', database.id], queryFn: () => api.emailDeletionImpact(database.id), enabled: open, refetchInterval: 20_000 });
   const remove = useAct({
     mutationFn: (accepted: boolean) => api.deleteEmailDatabase(database.id, accepted),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['email-databases', database.projectId] });
-      toast.success('Email database deleted.');
-      await navigate(`/projects/${database.projectId}`, { replace: true, state: SETTLED });
+    onSuccess: () => done(),
+    onError: async (error) => {
+      if (await isGone(error, () => api.getEmailDatabase(database.id))) await done();
     },
   });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['email-databases', database.projectId] });
+    toast.success('Email database deleted.');
+    await navigate(`/projects/${database.projectId}`, { replace: true, state: SETTLED });
+  };
   const losing = useLosingReplies(remove.error, impact.data?.supportRepliesWaiting ?? 0, 'Delete');
   const figure = (count: number, noun: string) => <strong className="numeric text-foreground">{pluralize(count, noun)}</strong>;
 
@@ -634,7 +638,7 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
           }
         >
           {losing.ask}
-          <Problem>{losing.error ? (losing.error instanceof ApiError ? losing.error.message : 'The deletion did not complete. Check your connection and try again.') : null}</Problem>
+          <Problem>{losing.error ? (losing.error instanceof ApiError ? losing.error.message : LOST_DELETION) : null}</Problem>
         </ConfirmDialog>
       </CardContent>
     </Card>

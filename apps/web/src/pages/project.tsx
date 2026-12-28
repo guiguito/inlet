@@ -18,7 +18,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
 import { ActProblem } from '@/components/email/delivery-parts';
-import { useAct } from '@/components/email/parts';
+import { isGone, LOST_DELETION, useAct } from '@/components/email/parts';
 import { ErasePanel } from '@/components/erase-panel';
 import { useLosingReplies } from '@/components/losing-replies';
 import { Problem } from '@/components/page-parts';
@@ -988,12 +988,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
     onSuccess: () => done(),
     // Without an answer it may have been done, or be under way.
     onError: async (error) => {
-      if (error instanceof ApiError && error.status !== 404) return;
-      const isGone = await api.getProject(projectId).then(
-        () => false,
-        (reading: unknown) => reading instanceof ApiError && reading.status === 404,
-      );
-      if (isGone) await done();
+      if (await isGone(error, () => api.getProject(projectId))) await done();
     },
   });
   const done = async () => {
@@ -1082,7 +1077,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         }
       >
         {losing.ask}
-        <ActProblem error={losing.error} lost="No answer came, so it may be deleted already, or still be under way. Look at your projects before you try again." />
+        <ActProblem error={losing.error} lost={LOST_DELETION} />
       </ConfirmDialog>
     </div>
   );

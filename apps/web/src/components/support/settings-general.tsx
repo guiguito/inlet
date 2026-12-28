@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { api, ApiError, type SupportDatabase } from '@/lib/api';
 import { inboxApi } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Field, editsOf, errorText, useAct, useEdits } from '@/components/email/parts';
+import { Field, LOST_DELETION, editsOf, errorText, isGone, useAct, useEdits } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving, SETTLED } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
@@ -256,12 +256,16 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
   const project = useQuery({ queryKey: ['project', database.projectId], queryFn: () => api.getProject(database.projectId) });
   const remove = useAct({
     mutationFn: () => api.deleteSupportDatabase(database.id, database.name),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
-      toast.success('Support database deleted.');
-      await navigate(project.data ? `/projects/${database.projectId}` : '/', { replace: true, state: SETTLED });
+    onSuccess: () => done(),
+    onError: async (error) => {
+      if (await isGone(error, () => api.getSupportDatabase(database.id))) await done();
     },
   });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
+    toast.success('Support database deleted.');
+    await navigate(project.data ? `/projects/${database.projectId}` : '/', { replace: true, state: SETTLED });
+  };
   const exported = (format: 'csv' | 'json', words: string) => (
     <a className="font-medium text-foreground underline underline-offset-4" href={inboxApi.exportHref(database.id, format)} download>
       {words}
@@ -280,7 +284,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
         </Button>
         <ConfirmDialog
           open={open}
-          onOpenChange={(next) => (remove.reset(), setOpen(next))}
+          onOpenChange={(next) => remove.isBusy() || (remove.reset(), setOpen(next))}
           title={`Delete ${database.name}?`}
           confirmText={database.name}
           blocked={!impact.data}
@@ -309,7 +313,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
             )
           }
         >
-          <Problem>{remove.error ? errorText(remove.error, 'The deletion did not complete.') : null}</Problem>
+          <Problem>{remove.error ? errorText(remove.error, LOST_DELETION) : null}</Problem>
         </ConfirmDialog>
       </CardContent>
     </Card>

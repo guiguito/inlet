@@ -438,7 +438,7 @@ describe('receiving domains', () => {
       // Nothing was learnt: what was known stays.
       room.answers = false;
       await later();
-      expect((await read(domainId)).problems).toEqual(room.problems);
+      expect((await read(domainId)).problems).toMatchObject(room.problems);
       room.answers = true;
       room.problems = [];
       await later();

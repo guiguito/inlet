@@ -3760,7 +3760,7 @@ is, with the `sender`, the `receivingDomain` and the `problems` of now, and `rep
 says when it came back. `forwarding: true` says that its page was opened to set up forwarding: until `automaticMailUntil`, 24 hours later, automatic mail opens a conversation there, so that the confirmation of a
 mailbox provider is seen.
 
-`receivingDomain.state` is that of its MX record, and `providerTakes` whether the provider takes its mail: null when that is not known. `lastMailAt` of an address leaves tests out, and `lastTestBackAt` is when one last came back.
+`receivingDomain.state` is that of its MX record, and `providerTakes` whether the provider takes its mail: null when that is not known, as when the credential may not look, and mail may then arrive all the same. `testConnection` says that the domain is on the test connection, which receives nothing from people, whatever replies leave through, and `problems` what is open against it now. `lastMailAt` of an address leaves tests out, and `lastTestBackAt` is when one last came back.
 
 **What goes with replies by email** is in `PATCH /v1/support-databases/{id}`: `emailDelayMinutes` (0 to 1,440), `commonSignature`, `acknowledges`, and `acknowledgements`, the texts by language, sent whole. A key may change the first alone.
 

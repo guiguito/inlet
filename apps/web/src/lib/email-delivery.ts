@@ -117,8 +117,12 @@ export type ReceivingDomain = {
   replaces: { host: string; priority: number }[];
   suggestedName: string | null;
   /** What the provider has against its mail; without a date below, it has not said since the last set-up. */
-  problems: Reason[];
+  problems: (Reason & { /** False: it only says that Inlet cannot tell. */ stopsMail: boolean })[];
   problemsReadAt: string | null;
+  /** Null: not known. */
+  providerTakes: boolean | null;
+  /** It receives nothing from people. */
+  testConnection: boolean;
   setUpAt: string | null;
   lastMailAt: string | null;
   unknownMail: number;

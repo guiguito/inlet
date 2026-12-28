@@ -12,7 +12,7 @@ import { compileContext } from '../email/content.js';
 import { deleteEmailDatabase, invalidField, lockEmailDatabase, repliesWaiting } from '../email/databases.js';
 import { nudgeDelivery } from '../email/delivery.js';
 import { isHeld } from '../email/hold.js';
-import { findReceivingDomain, providerTakes } from '../email/inbound/domains.js';
+import { findReceivingDomain, providerTakes, stopsMail } from '../email/inbound/domains.js';
 import { assertSendRate } from '../email/messages.js';
 import { errorName, isSimulated } from '../email/provider-clients.js';
 import { queueMessage } from '../email/queue.js';
@@ -52,6 +52,8 @@ export type Channel = {
   /** That of the transactional stream. */
   connection: EmailConnectionRow;
   receivingDomain: EmailReceivingDomainRow;
+  /** That of the connection of `receivingDomain`, which may be another than `connection`. */
+  receivingProvider: string;
   /** Of the reply addresses. */
   domain: string;
   problem: { code: 'connection_not_ready' | 'domain_not_verified'; message: string } | null;
@@ -64,6 +66,7 @@ export async function channelOf(tx: Db, { emailDatabaseId, emailSenderId, receiv
   const [found] = await tx
     .select({
       emailDatabase: emailDatabases, sender: emailSenders, connection: emailConnections, receivingDomain: emailReceivingDomains,
+      receivingProvider: sql<string>`(select provider from ${emailConnections} rc where rc.id = ${emailReceivingDomains.connectionId})`,
       verified: sql<boolean>`exists (select 1 from ${emailDomains} where ${emailDomains.connectionId} = ${emailConnections.id} and ${emailDomains.name} = ${emailSenders.fromDomain} and ${emailDomains.state} = 'verified')`,
     })
     .from(emailDatabases)
@@ -78,19 +81,37 @@ export async function channelOf(tx: Db, { emailDatabaseId, emailSenderId, receiv
   return { ...channel, domain: channel.receivingDomain.name, problem: code && { code, message: CHANNEL_PROBLEMS[code] } };
 }
 
-/** SU-053, SU-130: all that is wrong now, sending first. Receiving is what the email side has an open incident for, of a domain that is used here or of its connection. A domain not found yet is being set up, and is none. */
-async function problemsOf(tx: Db, databaseId: string, channel: Channel): Promise<ChannelProblem[]> {
-  const { rows } = await tx.execute<{ code: ChannelProblem }>(sql`
-    with used as (
-      select r.id, r.connection_id from email_receiving_domains r
-      where r.id = ${channel.receivingDomain.id} or r.id in (select receiving_domain_id from support_addresses where support_database_id = ${databaseId}))
-    select distinct case i.kind when 'receiving' then 'mail_unreadable' else 'receiving_domain' end as code from email_incidents i
-    where i.email_database_id = ${channel.emailDatabase.id} and i.closed_at is null
-      and ((i.kind = 'receiving_domain' and split_part(i.subject, ' ', 1) in (select id from used))
-        or (i.kind = 'receiving' and i.figures ->> 'code' = 'mail_unreadable' and split_part(i.subject, ' ', 1) in (select connection_id from used)))
+type ReceivingTrouble = 'receiving_domain' | 'mail_unreadable';
+/**
+ * What the email side has an open incident for, of these domains or of their connections. A domain not found yet is being set up, and has none.
+ * Nor has one of which Inlet only cannot tell any more whether its mail arrives: that is said there, and here nothing is known to fail.
+ */
+async function troublesOf(tx: Db, domainIds: readonly string[]): Promise<Map<string, ReceivingTrouble[]>> {
+  const { rows } = await tx.execute<{ id: string; code: ReceivingTrouble; subject: string; problems: { code: string }[]; provider: string }>(sql`
+    select r.id, case i.kind when 'receiving' then 'mail_unreadable' else 'receiving_domain' end as code, i.subject, r.problems, c.provider
+      from email_receiving_domains r join email_connections c on c.id = r.connection_id join email_incidents i on i.email_database_id = r.email_database_id
+    where r.id = any(${sql.param([...domainIds])}::text[]) and i.closed_at is null
+      and ((i.kind = 'receiving_domain' and split_part(i.subject, ' ', 1) = r.id)
+        or (i.kind = 'receiving' and i.figures ->> 'code' = 'mail_unreadable' and split_part(i.subject, ' ', 1) = r.connection_id))
     order by code desc`);
-  return [...(channel.problem ? [channel.problem.code] : []), ...rows.map(({ code }) => code)];
+  const found = new Map<string, ReceivingTrouble[]>(domainIds.map((id) => [id, []]));
+  for (const { id, code, subject, problems, provider } of rows) {
+    if (code === 'receiving_domain' && subject.endsWith(' provider') && problems.length > 0 && !problems.some((one) => stopsMail(provider, one))) continue;
+    if (!found.get(id)!.includes(code)) found.get(id)!.push(code);
+  }
+  return found;
 }
+
+/** SU-053, SU-130: all that is wrong now, sending first. Receiving is of every domain that is used here. */
+async function problemsOf(tx: Db, databaseId: string, channel: Channel): Promise<{ all: ChannelProblem[]; ofDomain: ReceivingTrouble[] }> {
+  const used = await tx.selectDistinct({ id: supportAddresses.receivingDomainId }).from(supportAddresses).where(eq(supportAddresses.supportDatabaseId, databaseId));
+  const troubles = await troublesOf(tx, [...new Set([channel.receivingDomain.id, ...used.map(({ id }) => id)])]);
+  const some = new Set([...troubles.values()].flat());
+  return { all: [...(channel.problem ? [channel.problem.code] : []), ...(['receiving_domain', 'mail_unreadable'] as const).filter((code) => some.has(code))], ofDomain: troubles.get(channel.receivingDomain.id)! };
+}
+
+/** What is said of a receiving domain wherever one is named. */
+const asReceiving = (domain: EmailReceivingDomainRow, provider: string) => ({ providerTakes: providerTakes(domain, { provider }), testConnection: isSimulated({ provider }) });
 
 /** What the Channels page shows. The email database's name is for who may open it, and what its provider says stands there. */
 export async function readChannel(db: Db, principal: Principal, databaseId: string) {
@@ -99,15 +120,16 @@ export async function readChannel(db: Db, principal: Principal, databaseId: stri
   const channel = await channelOf(db, database);
   const waiting = await repliesWaiting(db, sql`select ${databaseId}`);
   if (!channel) return { linked: null, repliesWaiting: waiting };
-  const { emailDatabase, sender, connection, receivingDomain } = channel;
+  const { emailDatabase, sender, connection, receivingDomain, receivingProvider } = channel;
+  const problems = await problemsOf(db, databaseId, channel);
   return {
     linked: {
       emailDatabaseId: emailDatabase.id,
       name: (await emailDatabaseRoleOf(db, principal, emailDatabase)) === null ? null : emailDatabase.name,
       sender: { id: sender.id, fromName: sender.fromName, fromAddress: sender.fromAddress },
-      receivingDomain: { id: receivingDomain.id, name: receivingDomain.name, state: receivingDomain.state, providerTakes: providerTakes(receivingDomain), unknownMail: receivingDomain.unknownMail },
+      receivingDomain: { id: receivingDomain.id, name: receivingDomain.name, state: receivingDomain.state, ...asReceiving(receivingDomain, receivingProvider), problems: problems.ofDomain, unknownMail: receivingDomain.unknownMail },
       testConnection: isSimulated(connection),
-      problems: (await problemsOf(db, databaseId, channel)).map((code) => ({ code, message: CHANNEL_PROBLEMS[code] })),
+      problems: problems.all.map((code) => ({ code, message: CHANNEL_PROBLEMS[code] })),
     },
     repliesWaiting: waiting,
   };
@@ -133,7 +155,7 @@ export async function linkChannel(ctx: AppContext, principal: Principal, databas
 
     // What is wrong from the start is read by whoever links, and is no news: it is known without a date, and its end is not told either.
     const known = row.emailDatabaseId === null || row.channelProblem === null;
-    const [problem = null] = known ? await problemsOf(tx, database.id, (await channelOf(tx, link))!) : [];
+    const [problem = null] = known ? (await problemsOf(tx, database.id, (await channelOf(tx, link))!)).all : [];
     await tx.update(supportDatabases).set({ ...link, ...(known ? { channelProblem: problem, channelProblemSince: null } : {}), updatedAt: new Date() }).where(eq(supportDatabases.id, database.id));
     await recordSupportActivity(tx, {
       databaseId: database.id, kind: row.emailDatabaseId === null ? 'channel_linked' : 'channel_changed', principal, subjectId: input.emailDatabaseId,
@@ -252,16 +274,18 @@ const addressNotFound = () => apiError('not_found', 'That support address does n
 
 export async function listAddresses(db: Db, databaseId: string, id?: string) {
   const rows = await db
-    .select({ address: a, domain: emailReceivingDomains })
+    .select({ address: a, domain: emailReceivingDomains, provider: emailConnections.provider })
     .from(a)
     .innerJoin(emailReceivingDomains, eq(emailReceivingDomains.id, a.receivingDomainId))
+    .innerJoin(emailConnections, eq(emailConnections.id, emailReceivingDomains.connectionId))
     .where(and(eq(a.supportDatabaseId, databaseId), id === undefined ? undefined : eq(a.id, id)))
     .orderBy(asc(a.address));
   const given = [...new Set(rows.flatMap(({ address }) => address.tagIds))];
   const tags = new Set(given.length === 0 ? [] : (await db.select({ id: supportTags.id }).from(supportTags).where(and(eq(supportTags.supportDatabaseId, databaseId), inArray(supportTags.id, given)))).map((tag) => tag.id));
-  return rows.map(({ address: row, domain }) => ({
+  const troubles = await troublesOf(db, [...new Set(rows.map(({ domain }) => domain.id))]);
+  return rows.map(({ address: row, domain, provider }) => ({
     id: row.id, address: row.address, name: row.name, tagIds: row.tagIds.filter((tag) => tags.has(tag)),
-    receivingDomain: { id: domain.id, name: domain.name, state: domain.state, providerTakes: providerTakes(domain) },
+    receivingDomain: { id: domain.id, name: domain.name, state: domain.state, ...asReceiving(domain, provider), problems: troubles.get(domain.id)! },
     automaticMailUntil: new Date(row.forwardingOpenedAt.getTime() + DAY_MS),
     lastMailAt: row.lastMailAt,
     lastTestBackAt: row.testBackAt,
@@ -418,7 +442,7 @@ async function watch(tx: Db, databaseId: string): Promise<void> {
   const [database] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, databaseId));
   const channel = database && (await channelOf(tx, database));
   if (!channel) return;
-  const [problem = null] = await problemsOf(tx, databaseId, channel);
+  const [problem = null] = (await problemsOf(tx, databaseId, channel)).all;
   const { channelProblem: known, channelProblemSince: since } = database;
   if ((problem === null) === (known === null)) return;
   // Of two that look at once, one finds it written.

@@ -74763,15 +74763,31 @@
                                 },
                                 "message": {
                                   "type": "string"
+                                },
+                                "stopsMail": {
+                                  "type": "boolean",
+                                  "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same."
                                 }
                               },
                               "required": [
                                 "code",
-                                "message"
+                                "message",
+                                "stopsMail"
                               ],
                               "additionalProperties": false
                             },
-                            "description": "What else keeps its mail from arriving, at the provider. Empty: nothing that is known."
+                            "description": "What the provider has against its mail. Empty: nothing that is known."
+                          },
+                          "providerTakes": {
+                            "description": "Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.",
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "testConnection": {
+                            "type": "boolean",
+                            "description": "It is on the test connection, which receives nothing from people."
                           },
                           "problemsReadAt": {
                             "anyOf": [
@@ -74846,6 +74862,8 @@
                           "replaces",
                           "suggestedName",
                           "problems",
+                          "providerTakes",
+                          "testConnection",
                           "problemsReadAt",
                           "setUpAt",
                           "lastMailAt",
@@ -75089,15 +75107,31 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "stopsMail": {
+                            "type": "boolean",
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same."
                           }
                         },
                         "required": [
                           "code",
-                          "message"
+                          "message",
+                          "stopsMail"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "What else keeps its mail from arriving, at the provider. Empty: nothing that is known."
+                      "description": "What the provider has against its mail. Empty: nothing that is known."
+                    },
+                    "providerTakes": {
+                      "description": "Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "testConnection": {
+                      "type": "boolean",
+                      "description": "It is on the test connection, which receives nothing from people."
                     },
                     "problemsReadAt": {
                       "anyOf": [
@@ -75172,6 +75206,8 @@
                     "replaces",
                     "suggestedName",
                     "problems",
+                    "providerTakes",
+                    "testConnection",
                     "problemsReadAt",
                     "setUpAt",
                     "lastMailAt",
@@ -75414,15 +75450,31 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "stopsMail": {
+                            "type": "boolean",
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same."
                           }
                         },
                         "required": [
                           "code",
-                          "message"
+                          "message",
+                          "stopsMail"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "What else keeps its mail from arriving, at the provider. Empty: nothing that is known."
+                      "description": "What the provider has against its mail. Empty: nothing that is known."
+                    },
+                    "providerTakes": {
+                      "description": "Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "testConnection": {
+                      "type": "boolean",
+                      "description": "It is on the test connection, which receives nothing from people."
                     },
                     "problemsReadAt": {
                       "anyOf": [
@@ -75497,6 +75549,8 @@
                     "replaces",
                     "suggestedName",
                     "problems",
+                    "providerTakes",
+                    "testConnection",
                     "problemsReadAt",
                     "setUpAt",
                     "lastMailAt",
@@ -75891,15 +75945,31 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "stopsMail": {
+                            "type": "boolean",
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same."
                           }
                         },
                         "required": [
                           "code",
-                          "message"
+                          "message",
+                          "stopsMail"
                         ],
                         "additionalProperties": false
                       },
-                      "description": "What else keeps its mail from arriving, at the provider. Empty: nothing that is known."
+                      "description": "What the provider has against its mail. Empty: nothing that is known."
+                    },
+                    "providerTakes": {
+                      "description": "Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "testConnection": {
+                      "type": "boolean",
+                      "description": "It is on the test connection, which receives nothing from people."
                     },
                     "problemsReadAt": {
                       "anyOf": [
@@ -75978,6 +76048,8 @@
                     "replaces",
                     "suggestedName",
                     "problems",
+                    "providerTakes",
+                    "testConnection",
                     "problemsReadAt",
                     "setUpAt",
                     "lastMailAt",
@@ -76287,15 +76359,31 @@
                               },
                               "message": {
                                 "type": "string"
+                              },
+                              "stopsMail": {
+                                "type": "boolean",
+                                "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same."
                               }
                             },
                             "required": [
                               "code",
-                              "message"
+                              "message",
+                              "stopsMail"
                             ],
                             "additionalProperties": false
                           },
-                          "description": "What else keeps its mail from arriving, at the provider. Empty: nothing that is known."
+                          "description": "What the provider has against its mail. Empty: nothing that is known."
+                        },
+                        "providerTakes": {
+                          "description": "Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.",
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "testConnection": {
+                          "type": "boolean",
+                          "description": "It is on the test connection, which receives nothing from people."
                         },
                         "problemsReadAt": {
                           "anyOf": [
@@ -76370,6 +76458,8 @@
                         "replaces",
                         "suggestedName",
                         "problems",
+                        "providerTakes",
+                        "testConnection",
                         "problemsReadAt",
                         "setUpAt",
                         "lastMailAt",
@@ -169230,11 +169320,26 @@
                                   "description": "Of its MX record. The record to create is on its page in the email database."
                                 },
                                 "providerTakes": {
-                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                                   "type": [
                                     "boolean",
                                     "null"
                                   ]
+                                },
+                                "testConnection": {
+                                  "type": "boolean",
+                                  "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                                },
+                                "problems": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "receiving_domain",
+                                      "mail_unreadable"
+                                    ]
+                                  },
+                                  "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                                 },
                                 "unknownMail": {
                                   "type": "integer",
@@ -169248,6 +169353,8 @@
                                 "name",
                                 "state",
                                 "providerTakes",
+                                "testConnection",
+                                "problems",
                                 "unknownMail"
                               ],
                               "additionalProperties": false,
@@ -169460,11 +169567,26 @@
                                   "description": "Of its MX record. The record to create is on its page in the email database."
                                 },
                                 "providerTakes": {
-                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                                   "type": [
                                     "boolean",
                                     "null"
                                   ]
+                                },
+                                "testConnection": {
+                                  "type": "boolean",
+                                  "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                                },
+                                "problems": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "receiving_domain",
+                                      "mail_unreadable"
+                                    ]
+                                  },
+                                  "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                                 },
                                 "unknownMail": {
                                   "type": "integer",
@@ -169478,6 +169600,8 @@
                                 "name",
                                 "state",
                                 "providerTakes",
+                                "testConnection",
+                                "problems",
                                 "unknownMail"
                               ],
                               "additionalProperties": false,
@@ -169691,11 +169815,26 @@
                                   "description": "Of its MX record. The record to create is on its page in the email database."
                                 },
                                 "providerTakes": {
-                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                                  "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                                   "type": [
                                     "boolean",
                                     "null"
                                   ]
+                                },
+                                "testConnection": {
+                                  "type": "boolean",
+                                  "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                                },
+                                "problems": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "receiving_domain",
+                                      "mail_unreadable"
+                                    ]
+                                  },
+                                  "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                                 },
                                 "unknownMail": {
                                   "type": "integer",
@@ -169709,6 +169848,8 @@
                                 "name",
                                 "state",
                                 "providerTakes",
+                                "testConnection",
+                                "problems",
                                 "unknownMail"
                               ],
                               "additionalProperties": false,
@@ -170406,18 +170547,35 @@
                                 "description": "Of its MX record. The record to create is on its page in the email database."
                               },
                               "providerTakes": {
-                                "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                                "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                                 "type": [
                                   "boolean",
                                   "null"
                                 ]
+                              },
+                              "testConnection": {
+                                "type": "boolean",
+                                "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                              },
+                              "problems": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "receiving_domain",
+                                    "mail_unreadable"
+                                  ]
+                                },
+                                "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                               }
                             },
                             "required": [
                               "id",
                               "name",
                               "state",
-                              "providerTakes"
+                              "providerTakes",
+                              "testConnection",
+                              "problems"
                             ],
                             "additionalProperties": false
                           },
@@ -170643,18 +170801,35 @@
                           "description": "Of its MX record. The record to create is on its page in the email database."
                         },
                         "providerTakes": {
-                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                           "type": [
                             "boolean",
                             "null"
                           ]
+                        },
+                        "testConnection": {
+                          "type": "boolean",
+                          "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                        },
+                        "problems": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "receiving_domain",
+                              "mail_unreadable"
+                            ]
+                          },
+                          "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                         }
                       },
                       "required": [
                         "id",
                         "name",
                         "state",
-                        "providerTakes"
+                        "providerTakes",
+                        "testConnection",
+                        "problems"
                       ],
                       "additionalProperties": false
                     },
@@ -170912,18 +171087,35 @@
                           "description": "Of its MX record. The record to create is on its page in the email database."
                         },
                         "providerTakes": {
-                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                           "type": [
                             "boolean",
                             "null"
                           ]
+                        },
+                        "testConnection": {
+                          "type": "boolean",
+                          "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                        },
+                        "problems": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "receiving_domain",
+                              "mail_unreadable"
+                            ]
+                          },
+                          "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                         }
                       },
                       "required": [
                         "id",
                         "name",
                         "state",
-                        "providerTakes"
+                        "providerTakes",
+                        "testConnection",
+                        "problems"
                       ],
                       "additionalProperties": false
                     },
@@ -171210,18 +171402,35 @@
                           "description": "Of its MX record. The record to create is on its page in the email database."
                         },
                         "providerTakes": {
-                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.",
+                          "description": "Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up, or since what it answered leaves it open, as when the credential may not look: mail may arrive all the same. False: something there keeps the mail away, whatever the record; its page in the email database says what.",
                           "type": [
                             "boolean",
                             "null"
                           ]
+                        },
+                        "testConnection": {
+                          "type": "boolean",
+                          "description": "It is on the test connection, which receives nothing from people. Another connection than the one replies leave through may be the test one."
+                        },
+                        "problems": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "receiving_domain",
+                              "mail_unreadable"
+                            ]
+                          },
+                          "description": "Those of `problems` of the channel that are of this domain, or of its connection."
                         }
                       },
                       "required": [
                         "id",
                         "name",
                         "state",
-                        "providerTakes"
+                        "providerTakes",
+                        "testConnection",
+                        "problems"
                       ],
                       "additionalProperties": false
                     },

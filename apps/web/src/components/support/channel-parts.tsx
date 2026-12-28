@@ -38,8 +38,10 @@ export function useReceivingDomain(linked: Pick<LinkedChannel, 'emailDatabaseId'
 }
 
 /** Whether mail to it arrives, as far as is known: the record brings it, and the provider takes it, or something was seen to arrive. */
-export const receives = ({ state, providerTakes }: Pick<SupportAddress['receivingDomain'], 'state' | 'providerTakes'>, wasSeen: boolean): 'yes' | 'no' | 'unknown' =>
-  state !== 'found' || providerTakes === false ? 'no' : providerTakes || wasSeen ? 'yes' : 'unknown';
+export const receives = ({ state, providerTakes, testConnection, problems }: Pick<SupportAddress['receivingDomain'], 'state' | 'providerTakes' | 'testConnection' | 'problems'>, wasSeen: boolean): 'yes' | 'no' | 'unknown' =>
+  testConnection || state !== 'found' || providerTakes === false ? 'no' : !problems.includes('receiving_domain') && (providerTakes || wasSeen) ? 'yes' : 'unknown';
+/** Of a domain on the test connection, and what to do. */
+export const forTests = (name: string) => `${name} is on the test connection, which receives nothing from people. Add a receiving domain on the connection of your mail provider, and choose it with Change in Channels, Email.`;
 export const wasSeen = ({ lastMailAt, lastTestBackAt }: SupportAddress) => lastMailAt !== null || lastTestBackAt !== null;
 
 export const names = (some: string[]) => new Intl.ListFormat('en').format(some);

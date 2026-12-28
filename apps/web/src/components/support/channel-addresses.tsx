@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { addressesKey, EmailLink, onceDrawn, onDomain, receives, useAddresses, useClock, wasSeen } from './channel-parts';
+import { addressesKey, EmailLink, forTests, onceDrawn, onDomain, receives, useAddresses, useClock, wasSeen } from './channel-parts';
 import { useHold } from './hold';
 import { canEdit, type SupportPanelProps } from './parts';
 import { sameTags, TagChoice } from './tag-choice';
@@ -92,16 +92,17 @@ export function AddressesCard({ database, role, linked, addresses, isNext }: { d
   );
 }
 
-const isUnreadable = ({ problems }: LinkedChannel) => problems.some(({ code }) => code === 'mail_unreadable');
+const isUnreadable = ({ receivingDomain: { problems } }: SupportAddress) => problems.includes('mail_unreadable');
 
 /** What is known of whether mail arrives: a test proves the moment it came back, and what fails since goes before it. */
 function Standing({ one, linked }: { one: SupportAddress; linked: LinkedChannel }) {
   const { receivingDomain: domain, test } = one;
+  if (domain.testConnection && !linked.testConnection) return <State tone="waiting">For tests: it receives nothing from people</State>;
   if (domain.state === 'lost') return <State tone="bad">Its mail no longer arrives</State>;
   if (domain.state === 'pending') return <State tone="waiting">Waiting for the MX record of {domain.name}</State>;
   if (domain.providerTakes === false) return <State tone="bad">The mail provider does not take its mail</State>;
   if (test?.receivedAt) {
-    return <State tone={isUnreadable(linked) ? 'waiting' : 'good'}>The last test came back {formatRelative(test.receivedAt)}</State>;
+    return <State tone={receives(domain, true) !== 'yes' || isUnreadable(one) ? 'waiting' : 'good'}>The last test came back {formatRelative(test.receivedAt)}</State>;
   }
   if (linked.testConnection) return <State tone="waiting">Cannot be tested through the test connection</State>;
   if (test) return <State tone={Date.now() - Date.parse(test.sentAt) > LATE_MS ? 'warn' : 'waiting'}>A test is not back yet</State>;
@@ -222,7 +223,7 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
   });
   const waits = test !== null && test.receivedAt === null;
   const late = waits && now - Date.parse(test.sentAt) > LATE_MS;
-  const arrives = domain.state === 'found' && domain.providerTakes !== false;
+  const arrives = receives(domain, true) !== 'no';
   // Refused while a restore is held, here or in the email database.
   const hold = useHold(database.id).data;
   const seconds = test?.receivedAt ? Math.max(1, Math.round((Date.parse(test.receivedAt) - Date.parse(test.sentAt)) / 1_000)) : 0;
@@ -234,7 +235,7 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {/* Without its ages, which change with the clock. */}
-        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone={arrives && !isUnreadable(linked) ? 'good' : 'waiting'}>The test came back.</State>}</div>
+        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone={receives(domain, true) === 'yes' && !isUnreadable(one) ? 'good' : 'waiting'}>The test came back.</State>}</div>
         {test ? (
           <p className="text-[13px] text-muted-foreground">
             {waits ? `Sent ${formatRelative(test.sentAt)}. This page looks for it by itself.` : `Sent on ${formatDateTime(test.sentAt)}, and back ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.round(seconds / 60)} minutes`} later. It says how it was then, and not how it is now.`}
@@ -259,7 +260,7 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
             {hold.held && hold.emailDatabaseHeld ? 'This support database and its email database were' : hold.held ? 'This support database was' : 'The email database it is linked to was'} restored from a backup, and nothing leaves by email until an Admin releases {hold.held && hold.emailDatabaseHeld ? 'both' : 'it'}. Test the address after that.
           </p>
         ) : !arrives ? (
-          <p>{domain.state === 'found' ? `The mail provider does not take the mail of ${domain.name}, so a test would not come back.` : domain.state === 'lost' ? `The MX record of ${domain.name} is not found any more, so a test would not come back.` : `The MX record of ${domain.name} is not found yet. Test the address once it is.`}</p>
+          <p>{domain.testConnection ? forTests(domain.name) : domain.state === 'found' ? `The mail provider does not take the mail of ${domain.name}, so a test would not come back.` : domain.state === 'lost' ? `The MX record of ${domain.name} is not found any more, so a test would not come back.` : `The MX record of ${domain.name} is not found yet. Test the address once it is.`}</p>
         ) : (
           <Button variant={test?.receivedAt ? 'outline' : 'default'} size="sm" disabled={send.isPending} onClick={() => send.mutate()}>
             {send.isPending ? 'Sending' : test ? 'Send another test' : 'Send a test'}
@@ -272,12 +273,23 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
   );
 }
 
+/** What is missing for mail to the address to arrive, or what is not known. */
+function whyWaits(one: SupportAddress, linked: LinkedChannel): string {
+  const { name, state, providerTakes, testConnection, problems } = one.receivingDomain;
+  if (testConnection) return `${forTests(name)} Then add an address there.`;
+  if (state === 'lost') return `The MX record of ${name} is not as it was any more.`;
+  if (state === 'pending') return `The MX record of ${name} is not found yet.${providerTakes === false ? ' The mail provider does not take its mail either, and that comes first.' : ''}`;
+  if (providerTakes === false) return `The mail provider does not take the mail of ${name}.`;
+  if (receives(one.receivingDomain, wasSeen(one)) === 'yes') return 'What people write by email cannot be read at the mail provider.';
+  return `${problems.includes('receiving_domain') ? `A problem is open for ${name}, and its page says which.` : `The MX record of ${name} is found, and Inlet does not know whether the mail provider takes its mail.`}${linked.testConnection ? '' : ' A test of the address tells.'}`;
+}
+
 /** SU-052, SU-062: a mailbox provider asks for a confirmation, which is an automatic message, and is let through for a day once an Admin says that it is awaited. */
 function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatabase; one: SupportAddress; linked: LinkedChannel; isAdmin: boolean }) {
   const now = useClock();
   const { keep, look } = useKept(database.id);
   const { receivingDomain: domain } = one;
-  const unreadable = isUnreadable(linked);
+  const unreadable = isUnreadable(one);
   const stands = receives(domain, wasSeen(one));
   // What is forwarded to an address that does not receive is lost: until it does, nothing here says how.
   const waits = unreadable || stands !== 'yes';
@@ -307,8 +319,8 @@ function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatab
                 : {
                     action: (
                       <Button variant="outline" size="sm" className="max-w-full" asChild>
-                        <EmailLink to={linked.emailDatabaseId} search={unreadable ? 'tab=delivery&panel=health' : onDomain(domain.id)} className="">
-                          <span className="truncate">{unreadable ? 'See what the provider says' : `Open ${domain.name}`}</span>
+                        <EmailLink to={linked.emailDatabaseId} search={domain.testConnection ? onDomain('new-receiving-domain') : unreadable ? 'tab=delivery&panel=health' : onDomain(domain.id)} className="">
+                          <span className="truncate">{domain.testConnection ? 'Add a receiving domain' : unreadable ? 'See what the provider says' : `Open ${domain.name}`}</span>
                         </EmailLink>
                       </Button>
                     ),
@@ -316,15 +328,7 @@ function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatab
             >
               <p className="font-medium">{stands === 'unknown' ? 'Wait: it is not known yet whether mail to it arrives.' : `Wait: mail to it does not arrive ${stands === 'yes' || domain.state === 'lost' ? 'now' : 'yet'}.`}</p>
               <p>
-                {stands === 'yes'
-                  ? 'What people write by email cannot be read at the mail provider.'
-                  : domain.state === 'lost'
-                    ? `The MX record of ${domain.name} is not as it was any more.`
-                    : domain.state === 'pending'
-                      ? `The MX record of ${domain.name} is not found yet.${domain.providerTakes === false ? ' The mail provider does not take its mail either, and that comes first.' : ''}`
-                      : domain.providerTakes === false
-                        ? `The mail provider does not take the mail of ${domain.name}.`
-                        : `The MX record of ${domain.name} is found, and the mail provider has not said whether it takes its mail.${linked.testConnection ? '' : ' A test of the address tells.'}`}
+                {whyWaits(one, linked)}
                 {linked.name === null ? ' You cannot open the email database, where it is seen to. Ask an Admin of the project.' : ''}
               </p>
               <p>How to forward your mailbox shows here once mail to this address arrives. What is forwarded before that may be lost.</p>
