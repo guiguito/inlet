@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { newId } from '@inlet/shared';
 import { nextState, type SupportCause } from '@inlet/shared/support-core';
@@ -21,7 +21,7 @@ import {
 import type { AppContext } from '../../context.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { departureNow, type Departure } from './members.js';
-import { reached, situationOf, unsnoozed } from './undo.js';
+import { reached, situationOf, stateToTell, unsnoozed, type Unseen } from './undo.js';
 
 /**
  * The timeline of a conversation, and the only writer of `support_entries` (SU-016, section 9.3).
@@ -78,7 +78,7 @@ type Attached = { ownerKey: string; ids: string[] };
 
 type EntryInsert = typeof supportEntries.$inferInsert;
 /** What an entry keeps of the email it came by, written by inbound.ts alone (SU-054 to SU-063). */
-export type MailEntry = Required<Pick<EntryInsert, 'verdict' | 'senderAddress' | 'mailFault' | 'automatic' | 'foldedReason' | 'foldedText' | 'cc' | 'inboundId' | 'emailMessageId' | 'leftOut'>>;
+export type MailEntry = { /** SU-010: of this message, in the sender's words. */ subject: string | null } & Required<Pick<EntryInsert, 'verdict' | 'senderAddress' | 'mailFault' | 'automatic' | 'foldedReason' | 'foldedText' | 'cc' | 'inboundId' | 'emailMessageId' | 'leftOut'>>;
 
 /**
  * Whether a message counts as one of somebody who takes part: it starts the wait, ends a snooze, makes a proposal old, and lets a key
@@ -129,7 +129,7 @@ export async function createConversation(
   tx: Db,
   databaseId: string,
   { requester, context = null, limit, ...values }: NewConversation,
-): Promise<{ conversation: SupportConversationRow; requester: SupportParticipantRow }> {
+): Promise<{ conversation: SupportConversationRow; requester: SupportParticipantRow; brought: Map<string, string> }> {
   const [database] = await tx
     .update(supportDatabases)
     .set({ nextNumber: sql`${supportDatabases.nextNumber} + 1` })
@@ -165,7 +165,20 @@ export async function createConversation(
     .insert(supportParticipants)
     .values({ ...requester, id: newId('conversationParticipant'), supportDatabaseId: databaseId, conversationId: conversation!.id, isRequester: true, createdAt: now })
     .returning();
-  return { conversation: conversation!, requester: participant! };
+  const brought = values.continues ? await bringParticipants(tx, databaseId, values.continues, conversation!.id) : new Map<string, string>();
+  return { conversation: conversation!, requester: participant!, brought };
+}
+
+/**
+ * SU-013: who else takes part goes on in the conversation that goes on: those a member added, and the other addresses that a merge left the
+ * person with. What was stored of a device or an installation stays where it was (`asRequester`). Answers the new ID of each.
+ */
+async function bringParticipants(tx: Db, databaseId: string, fromId: string, conversationId: string): Promise<Map<string, string>> {
+  const p = supportParticipants;
+  const others = await tx.select().from(p).where(and(eq(p.conversationId, fromId), eq(p.isRequester, false), isNull(p.removedAt)));
+  const copies = others.map(({ id: was, email, emailCertainty, name, userId, userIdVerified, addedBy, addedAt, mergedFrom }) => ({ was, row: { id: newId('conversationParticipant'), supportDatabaseId: databaseId, conversationId, isRequester: false, email, emailCertainty, name, userId, userIdVerified, addedBy, addedAt, mergedFrom } }));
+  if (copies.length > 0) await tx.insert(p).values(copies.map(({ row }) => row));
+  return new Map(copies.map(({ was, row }) => [was, row.id]));
 }
 
 /**
@@ -374,9 +387,11 @@ export async function appendEntry(tx: Db, conversation: SupportConversationRow, 
   if (await isFull(tx, conversation, limit)) throw entriesFull(limit);
   if (entry.kind === 'message') {
     const { sent, mail, channel = 'app', toClient = true, ...message } = entry;
-    const row = await write(tx, conversation, { ...message, ...sent, ...mail, channel }, { seen: toClient, counts: counts(entry) });
+    const { subject = null, ...columns } = mail ?? {};
+    const row = await write(tx, conversation, { ...message, ...sent, ...columns, ...(subject !== null && { details: { subject } }), channel }, { seen: toClient, counts: counts(entry) });
     if (attachments) await bindAttachments(tx, row, attachments);
-    if (counts(entry)) await endSnooze(tx, conversation, { kind: 'person', participantId: entry.participantId! });
+    // SU-055: that the person did it is said only where it is known.
+    if (counts(entry)) await (mail && mail.verdict !== 'verified' ? endSnooze(tx, conversation, { kind: 'inlet' }, { entryId: row.id }) : endSnooze(tx, conversation, { kind: 'person', participantId: entry.participantId! }));
     return row;
   }
   const { author, sent, ...text } = entry;
@@ -439,41 +454,79 @@ async function unassignDeparted(tx: Db, conversation: SupportConversationRow): P
 
 export const appendDeparture = (tx: Db, conversation: SupportConversationRow, from: string, reason: Departure) => appendActivity(tx, conversation, { kind: 'inlet' }, 'assigned', { from, to: null, reason });
 
+/** The replies on their way, the latest first. Under the conversation's lock. */
+export const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> => {
+  const e = supportEntries;
+  return (await tx.select({ undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position))).flatMap(({ undo }) => undo ?? []);
+};
+
+/** What changed the state and the person is not told of, as `stateToTell` takes it. */
+export const unseenIn = (conversationId: SQLWrapper | string) => sql<Unseen[] | null>`(select json_agg(json_build_object('from', u.details -> 'from', 'at', u.details -> 'at', 'since', u.details -> 'since')) from support_entries u where u.conversation_id = ${conversationId} and u.activity_kind = 'state_changed' and u.details ->> 'at' is not null)`;
+
+/** What the person knows of its state: without the replies on their way, nor the emails that their application does not show. Under the conversation's lock. */
+export async function toldState(tx: Db, conversation: SupportConversationRow): Promise<ReturnType<typeof stateToTell>> {
+  const { rows } = await tx.execute<{ unseen: Unseen[] | null }>(sql`select ${unseenIn(conversation.id)} as unseen`);
+  return stateToTell(conversation, await leavingOf(tx, conversation.id), rows[0]?.unseen ?? []);
+}
+
+/** Of a cause that the person's application is not told of: its activity keeps the state from before it, which `stateToTell` gives them. `entryId`: the message that made it, by whoever sent it. */
+export type Untold = { entryId?: string };
+
 /**
  * SU-012, by `nextState`. A cause that leaves the state writes nothing but what a reply on its way would restore: had that reply
  * alone made it open, whatever else opens it now does so for good (`reached`). Solving ends the wait (SU-124)
  * and the snooze (SU-015); leaving `solved` is a reopening, whatever for, and what a member who left had solved is nobody's then.
+ *
+ * **What the person was told decides what they are told** (SU-039). A state is known by when it began, so no two begin at once.
  */
-export async function applyCause(tx: Db, conversation: SupportConversationRow, cause: SupportCause, actor: Actor): Promise<SupportConversationRow> {
+export async function applyCause(tx: Db, conversation: SupportConversationRow, cause: SupportCause, actor: Actor, untold?: Untold): Promise<SupportConversationRow> {
   const from = conversation.state;
   const to = nextState(from, cause);
+  const now = new Date(Math.max(Date.now(), conversation.stateSince.getTime() + 1));
+  const change = (of: Pick<Unseen, 'from' | 'since'>) => appendActivity(tx, conversation, actor, 'state_changed', { from: of.from, to, cause, ...(untold && { ...untold, at: now.toISOString(), since: of.since }) });
   if (to === from) {
-    if (to === 'open' && cause !== 'unseen_message' && nextState('waiting', cause) === 'open') await tellOpen(tx, conversation);
-    const one = to === 'open' && cause !== 'reply_and_open' ? reached(situationOf(conversation), cause, await leavingIn(tx, conversation.id)) : null;
+    if (to !== 'open') return conversation;
+    if (!untold) {
+      const told = await toldState(tx, conversation);
+      if (told.hidden.length > 0 && nextState(told.state, cause) === 'open') {
+        // A reply that opens it says so once it has left: until then its `before` leads to what they know.
+        if (cause === 'reply_and_open') await updateConversation(tx, conversation, { stateSince: now });
+        else await tellOpen(tx, conversation.id, told.hidden);
+      }
+    }
+    if (cause === 'reply_and_open') return conversation;
+    const leaving = await leavingIn(tx, conversation.id);
+    const one = reached(situationOf(conversation), cause, leaving, untold && now.toISOString());
     if (one) await keepUndo(tx, one.id, one.undo);
+    if (one && untold) {
+      const { state, stateSince } = leaving.find(({ id }) => id === one.id)!.undo.before;
+      await change({ from: state, since: stateSince });
+    }
     return conversation;
   }
-  const now = new Date();
-  const since = conversation.stateSince;
+  const since = conversation.stateSince.toISOString();
   await updateConversation(tx, conversation, {
     state: to,
     stateSince: now,
     ...(to === 'solved' ? { solvedAt: now, awaitingSince: null } : {}),
     ...(from === 'solved' ? { timesReopened: sql`${supportConversations.timesReopened} + 1` } : {}),
   });
-  await appendActivity(tx, conversation, actor, 'state_changed', { from, to, cause, ...(cause === 'unseen_message' && { at: now.toISOString(), since: since.toISOString() }) });
+  await change({ from, since });
   if (to === 'solved') await endSnooze(tx, conversation, actor);
   if (from === 'solved') await unassignDeparted(tx, conversation);
   return conversation;
 }
 
-/**
- * What made it open first was a message that the person's application does not show, and is not told of (`unseenOf`). Whatever would
- * open it now makes it open for them too.
- */
-async function tellOpen(tx: Db, { id, stateSince }: SupportConversationRow): Promise<void> {
-  const e = supportEntries;
-  await tx.update(e).set({ details: sql`${e.details} - 'at'` }).where(and(eq(e.conversationId, id), eq(e.activityKind, 'state_changed'), sql`${e.details} ->> 'at' = ${stateSince.toISOString()}`));
+const unseenChange = (conversationId: string) => and(eq(supportEntries.conversationId, conversationId), eq(supportEntries.activityKind, 'state_changed'), sql`${supportEntries.details} ->> 'at' is not null`);
+
+/** Something that they are told of would open it now: what opened it before is no secret any more. */
+const tellOpen = (tx: Db, conversationId: string, hidden: string[]) =>
+  tx.update(supportEntries).set({ details: sql`${supportEntries.details} - 'at'` }).where(and(unseenChange(conversationId), sql`${supportEntries.details} ->> 'at' = any(${sql.param(hidden)}::text[])`));
+
+/** SU-082: a reply is taken back that no other has the state of. What opened the conversation after it, untold, opened it from what stood before the reply. */
+export async function unseenWithout(tx: Db, conversationId: string, { before, after }: ReplyUndo): Promise<void> {
+  const d = supportEntries.details;
+  await tx.update(supportEntries).set({ details: sql`${d} || ${JSON.stringify({ from: before.state, since: before.stateSince })}::jsonb` }).where(and(unseenChange(conversationId), sql`${d} ->> 'from' = ${after.state} and ${d} ->> 'since' = ${after.stateSince}`));
 }
 
 /**

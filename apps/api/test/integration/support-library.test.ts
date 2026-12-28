@@ -336,6 +336,7 @@ describe('the library of a support database', () => {
         conversations_assigned: [{ count: 12 }, '12 conversations were assigned at once.'],
         notifications_changed: [{ changed: ['enabled', 'webhookUrl'], before: { enabled: true }, after: { enabled: false } }, 'Slack notifications changed: sending from on to off, webhook.'],
         conversations_held: [{}, 'Conversations began to be held in Filtered, because too many were opened at once.'],
+        mail_held: [{}, 'New conversations by email began to go in Filtered, because too much mail arrived at once.'],
         replies_proposed: [{}, 'Replies were proposed, and wait for a member.'],
         tag_deleted: [{ conversations: 100_000 }, 'A tag was deleted, and taken from 100,000 conversations.'],
         saved_reply_deleted: [{}, 'A saved reply was deleted.'],

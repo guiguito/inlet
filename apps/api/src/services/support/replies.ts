@@ -17,7 +17,7 @@ import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -65,9 +65,11 @@ const viewColumns = {
   leavesAt: e.leavesAt,
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
-  // SU-087: a tag is named as it is now, and one that was deleted as it was then.
+  // SU-087: a tag is named as it is now, and one that was deleted as it was then. What a message by email did says whose it was.
   details: sql<Record<string, unknown> | null>`case when ${e.activityKind} in ('tag_added', 'tag_removed')
-    then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}') else ${e.details} end`,
+    then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}')
+    when ${e.details} ? 'entryId' then ${e.details} - 'at' - 'since' || coalesce((select jsonb_build_object('sender', w.sender_address, 'verified', w.verdict = 'verified', 'partOfConversation', w.participant_id is not null) from support_entries w where w.id = ${e.details} ->> 'entryId'), '{}')
+    else ${e.details} end`,
   readBeforeMerge: e.readBeforeMerge,
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
@@ -87,6 +89,8 @@ export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'crea
     partOfConversation: boolean;
     /** The application of the person shows it, if they have one. */
     shownToPerson: boolean;
+    /** Of this message, in the words of its sender. */
+    subject: string | null;
     /** SU-062. */
     automatic: boolean;
     /** SU-054: `text` is then Inlet's words. */
@@ -124,12 +128,12 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .limit(limit);
   return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, channel, verdict, senderAddress, mailFault, automatic, foldedReason, foldedText, cc, leftOut, ...row }) => ({
     ...row,
-    // By its address, whoever is not part of it: the name they chose may be somebody else's.
-    author: { kind: participantId || row.kind === 'message' ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name: participantId || row.kind !== 'message' ? name : (senderAddress ?? 'Unknown sender') },
+    // By its address, whoever is not part of it: the name they chose may be somebody else's. The same of what an unproven message did: it was neither the person nor Inlet.
+    author: details && 'entryId' in details ? { kind: 'person', id: null, name: (details.sender as string | null | undefined) ?? 'Unknown sender' } : { kind: participantId || row.kind === 'message' ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name: participantId || row.kind !== 'message' ? name : (senderAddress ?? 'Unknown sender') },
     email:
       row.kind !== 'message' || channel !== 'email'
         ? null
-        : { verified: verdict === 'verified', sender: senderAddress, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [] },
+        : { verified: verdict === 'verified', sender: senderAddress, subject: (details?.subject as string | undefined) ?? null, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [] },
     status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo || readBeforeMerge ? 'read' : 'sent',
     activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
   }));
@@ -339,6 +343,7 @@ async function handOver(tx: Db, conversation: SupportConversationRow, reply: Sen
   const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), countsSql('support_entries'), gt(e.position, reply.position)))) > 0;
   // One sent in a conversation that was merged since answered nothing here.
   const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
+  if (!since.inherited) await unseenWithout(tx, conversation.id, undo);
 
   const now = without(situationOf(conversation), undo, since);
   // SU-015: the wait begins again, unless the link was removed meanwhile.

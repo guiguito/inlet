@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { CHANNEL_PROBLEMS, SUPPORT_SLACK_HEADINGS, type ChannelProblem } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -115,6 +115,7 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;
     case 'conversations_assigned': return `${some(details.count, 'conversation')} ${details.count === 1 ? 'was' : 'were'} assigned at once.`;
     case 'conversations_held': return 'Conversations began to be held in Filtered, because too many were opened at once.';
+    case 'mail_held': return 'New conversations by email began to go in Filtered, because too much mail arrived at once.';
     case 'replies_proposed': return 'Replies were proposed, and wait for a member.';
     case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;
     case 'saved_reply_deleted': return 'A saved reply was deleted.';

@@ -32,11 +32,13 @@ export type SupportConversationRow = {
   assignee: { id: string; name: string } | null;
   requester: SupportRequester;
   tags: { id: string; name: string; color: TagColor }[];
-  lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean } | null;
+  lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean; /** Of one that came by email. */ email: MailSender | null } | null;
   proposal: { stale: boolean } | null;
   unread: boolean | null;
   presence: { userId: string; writing: boolean }[];
 };
+/** Who sent a message that came by email: `verified` by their provider, and part of the conversation or not (SU-055, SU-057). */
+export type MailSender = { verified: boolean; sender: string | null; partOfConversation: boolean };
 export type SupportEntry = {
   id: string;
   position: number;
@@ -45,6 +47,8 @@ export type SupportEntry = {
   author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
   /** Of a reply: the name the person sees. */
   shownName: string | null;
+  /** Of a message that came by email. */
+  email: MailSender | null;
   preparedByLabel: string | null;
   text: string | null;
   markdown: string | null;

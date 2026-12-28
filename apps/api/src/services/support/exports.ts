@@ -215,7 +215,7 @@ type PersonConversation = Held & {
   /** What came by email from their address and that their application does not show: nothing proves that they wrote it, or a robot did. */
   unproven: { why: string; messages: ToldEntry[] };
 };
-type ToldEntry = { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; attachments: string[] };
+type ToldEntry = { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; /** SU-059: what stands folded in the timeline: their signature, and what their mail quotes. */ foldedText: string | null; attachments: string[] };
 export type PersonExport = {
   supportDatabaseId: string;
   exportedAt: Date;
@@ -227,7 +227,7 @@ export type PersonExport = {
 };
 
 const ABOUT =
-  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
+  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. `foldedText` is what the team sees folded below a message that came by email: the signature, and the earlier messages that it quotes, which others may have written. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
 const UNPROVEN =
   'These arrived by email under the address of the person, and nothing proves that they wrote them: the sender could not be verified, or the message is automatic, blocked, judged spam, or could not be read. Read them before you hand them over.';
 const NOTES =
@@ -257,8 +257,9 @@ export async function exportPerson(ctx: AppContext, { database }: SupportDatabas
         if ((kind !== 'message' && kind !== 'reply') || entry.status === 'leaving') return [];
         // SU-057: not a word of a stranger, nor of whom a member added.
         if (email && !theirs.has(entry.author.id ?? '')) return [];
-        if (shown === (email !== null && !email.shownToPerson)) return [];
-        return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, attachments: names(entry.attachments) }];
+        // One without text is not shown to them either, and is proven all the same.
+        if (shown === (email !== null && !(email.shownToPerson || (email.verified && !email.automatic && !email.folded && !email.fault)))) return [];
+        return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, foldedText: email?.foldedText ?? null, attachments: names(entry.attachments) }];
       });
       answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told(true), unproven: { why: UNPROVEN, messages: told(false) } });
       answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));

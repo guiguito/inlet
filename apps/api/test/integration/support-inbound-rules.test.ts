@@ -99,7 +99,7 @@ describe('the rules of what arrives by email', () => {
     for (let i = 0; i < 21; i += 1) await m.arrive({ from: 'zoe@example.org', verified: false });
     await m.arrive({ from: 'zoe@example.org' });
     expect((await reasons()).slice(4)).toEqual([...Array<null>(20).fill(null), 'too_many', null]);
-    await withLimit('supportMailPerHour', 26, async () => void (await m.arrive({ from: 'bo@example.org' })));
+    await withLimit('supportMailPerHour', 23, async () => void (await m.arrive({ from: 'bo@example.org' })));
     await withLimit('supportMailMegabytesPerDay', 0, async () => {
       await m.arrive({ from: 'cy@example.org' });
       // To one that exists: kept, without its files.
@@ -113,6 +113,20 @@ describe('the rules of what arrives by email', () => {
     const spam = (await m.conversations())[0]!;
     await m.admin('POST', `${s.base}/conversations/${spam.id}/restore`);
     expect(await one(spam.id)).toMatchObject({ filteredReason: null, state: 'new', awaitingSince: spam.awaitingSince });
+  });
+
+  it('says once that too much mail came, and counts neither spam, viruses nor blocked senders', async () => {
+    await announces();
+    await block('address', 'lea@example.net');
+    await withLimit('supportMailPerHour', 2, async () => {
+      for (let i = 0; i < 4; i += 1) await m.arrive({ ...LEA, spam: i % 2 === 0 });
+      for (let i = 0; i < 2; i += 1) await m.arrive({ spam: true });
+      for (const from of ['a', 'b', 'c', 'd']) await m.arrive({ from: `${from}@example.org` });
+    });
+    expect((await reasons()).slice(6)).toEqual([null, null, 'too_much_mail', 'too_much_mail']);
+    expect((await announced()).filter((kind) => kind === 'support_held')).toHaveLength(1);
+    const { activity } = await m.admin('GET', `${s.base}/activity`);
+    expect(activity[0].summary).toContain('mail');
   });
 
   it('puts in Filtered what the inbox has no room for', async () => {

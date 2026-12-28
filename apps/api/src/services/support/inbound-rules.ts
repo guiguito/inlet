@@ -30,11 +30,15 @@ export async function isSenderBlocked(tx: Db, databaseId: string, key: string): 
   return (await tx.$count(b, sql`${eq(b.supportDatabaseId, databaseId)} and ((${b.kind} = 'address' and ${b.value} = any(${sql.param(values)}::text[])) or (${b.kind} = 'domain' and ${b.value} = ${domainOf(key)}))`)) > 0;
 }
 
-/** Of all that arrived for this support database, by the ledger, the message at hand not counted. */
+/** What the ledger keeps of a mail from a blocked sender. */
+export const BLOCKED = 'blocked';
+
+/** Of all that arrived for this support database, by the ledger, the message at hand not counted, nor what nobody waits for: spam and blocked senders would otherwise close the inbox to everybody. */
 export async function isTooMuch(tx: Db, databaseId: string, limits: OperatorLimits): Promise<boolean> {
   const { rows } = await tx.execute<{ messages: number; bytes: number }>(sql`
     select (count(*) filter (where created_at > now() - interval '1 hour'))::int as messages, coalesce(sum(bytes), 0)::float8 as bytes
-      from email_inbound_mail where consumer_database_id = ${databaseId} and created_at > now() - interval '1 day'`);
+      from email_inbound_mail where consumer_database_id = ${databaseId} and created_at > now() - interval '1 day'
+       and outcome is distinct from ${BLOCKED} and verdicts ->> 'spam' is distinct from 'fail' and verdicts ->> 'virus' is distinct from 'fail'`);
   const { messages, bytes } = rows[0]!;
   return messages >= limits.supportMailPerHour || bytes >= limits.supportMailMegabytesPerDay * 1_000_000;
 }

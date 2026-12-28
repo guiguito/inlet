@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { notificationDeliveries, supportConversations, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { takeMail } from '../../src/services/email/inbound/mail.js';
+import { wakeSnoozed } from '../../src/services/support/changes.js';
 import { supportConsumer } from '../../src/services/support/inbound.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { asAdmin } from '../setup/api.js';
@@ -107,10 +108,37 @@ describe('what arrives by email', () => {
       expect(await m.conversations()).toHaveLength(2);
       expect(await m.messages(next!.id)).toHaveLength(3);
       expect(await one(id)).toMatchObject({ state: 'solved' });
-      // A stranger opens nothing, and is read where they wrote.
+      // A stranger opens no other, and is read where they wrote, by the team alone.
       expect(await m.arrive({ to: reply, from: LEA })).toMatchObject({ outcome: 'added' });
       expect(await m.conversations()).toHaveLength(2);
       expect(await m.messages(id)).toHaveLength(2);
+      expect(await one(id)).toMatchObject({ state: 'open', awaitingSince: null });
+    });
+
+    it('is not led into Filtered by what somebody else wrote, and goes first where we answered', async () => {
+      const { id, person } = await m.begun();
+      await h.ctx.db.execute(sql`insert into support_emails (message_id, support_database_id, kind, conversation_id, participant_id, entry_ids, sender, subject, provider_message_id) values ('msg_1', ${s.databaseId}, 'reply', ${id}, ${person.id}, '{}', '{}', 'Re', 'ses-0102')`);
+      // Forged under her address, with the ID of a message of hers to come.
+      const trap = await m.begun({ verified: false, headers: ['Message-ID: <hers@example.org>'] });
+      expect(await m.arrive({ headers: ['In-Reply-To: <hers@example.org>'] })).toMatchObject({ outcome: 'opened' });
+      const own = await m.begun({ headers: ['Message-ID: <own@example.org>'] });
+      expect(await m.arrive({ headers: ['In-Reply-To: <own@example.org>', 'References: <ses-0102@eu-west-3.amazonses.com>'] })).toMatchObject({ outcome: 'added' });
+      expect(await m.messages(id)).toHaveLength(2);
+      await m.admin('POST', `${s.base}/conversations/${own.id}/spam`);
+      expect(await m.arrive({ headers: ['In-Reply-To: <own@example.org>'] })).toMatchObject({ outcome: 'opened' });
+      expect(await m.messages(trap.id)).toHaveLength(1);
+    });
+
+    it('keeps both addresses of one person in the conversation that goes on', async () => {
+      const both = [await m.begun(), await m.begun({ from: 'Ana <ana@work.example>' })] as const;
+      for (const { person } of both) await h.ctx.db.execute(sql`update support_participants set user_id = 'u1', user_id_verified = true where id = ${person.id}`);
+      await m.admin('POST', `${s.base}/conversations/${both[1].id}/merge`, { into: both[0].id });
+      await m.set(both[0].id, 'solved');
+      await ago(both[0].id, 31);
+      expect(await m.arrive({ to: both[0].reply })).toMatchObject({ outcome: 'opened' });
+      const next = (await m.conversations()).at(-1)!;
+      expect(await m.arrive({ to: both[1].reply, from: 'ana@work.example' })).toMatchObject({ outcome: 'added' });
+      expect((await m.read(next.id)).entries.findLast(({ kind }: any) => kind === 'message').email).toMatchObject({ sender: 'ana@work.example', partOfConversation: true, shownToPerson: true });
     });
 
     it('goes on in another when one is full, and puts in Filtered what may open none', async () => {
@@ -135,8 +163,12 @@ describe('what arrives by email', () => {
       const { id, reply } = await m.begun();
       const first = await m.arrive({ to: reply });
       expect(await m.arrive({ to: HELLO, as: first.messageId, verified: false })).toMatchObject({ outcome: 'same_message' });
+      // The other way round: the support address is dealt with first.
+      const other = await m.arrive({ to: HELLO, verified: false }, false);
+      const last = await m.arrive({ to: reply, as: other.messageId, verified: false });
+      expect(last).toMatchObject({ outcome: 'added' });
       expect(await m.conversations()).toHaveLength(1);
-      expect(await m.messages(id)).toHaveLength(2);
+      expect(await m.messages(id)).toHaveLength(3);
     });
   });
 
@@ -164,19 +196,53 @@ describe('what arrives by email', () => {
       expect(await h.ctx.db.$count(supportParticipants)).toBe(1);
     });
 
-    it('a stranger reopens nothing, wakes nothing and starts no wait, and the team is told', async () => {
+    it('a stranger opens it for the team, and wakes nothing and starts no wait', async () => {
       const { id, reply } = await m.begun();
       await h.ctx.db.execute(sql`insert into slack_notifications (feedback_database_id, enabled, webhook_url) values (${s.databaseId}, true, 'x')`);
       for (const state of ['waiting', 'solved'] as const) {
         await m.set(id, state);
         if (state === 'waiting') await m.admin('PATCH', `${s.base}/conversations/${id}`, { snooze: { untilReply: true } });
-        const before = await one(id);
+        const { snoozedUntilReply, awaitingSince, lastPersonAt, lastClientPosition } = await one(id);
         await m.arrive({ to: reply, from: LEA, text: 'I am their colleague' });
-        const { state: now, stateSince, snoozedUntilReply, awaitingSince, lastPersonAt, timesReopened, lastClientPosition } = await one(id);
-        expect({ now, stateSince, snoozedUntilReply, awaitingSince, lastPersonAt, timesReopened, lastClientPosition }).toEqual({ now: before.state, stateSince: before.stateSince, snoozedUntilReply: before.snoozedUntilReply, awaitingSince: before.awaitingSince, lastPersonAt: before.lastPersonAt, timesReopened: before.timesReopened, lastClientPosition: before.lastClientPosition });
-        expect((await m.read(id)).unread).toBe(true);
+        expect(await one(id)).toMatchObject({ state: 'open', snoozedUntilReply, awaitingSince, lastPersonAt, lastClientPosition });
+        const { entries } = await m.read(id);
+        // Neither Inlet nor the person did it.
+        expect(entries.at(-1)).toMatchObject({ author: { kind: 'person', id: null, name: 'lea@example.net' }, activity: { kind: 'state_changed', details: { from: state, to: 'open', cause: 'unseen_message', sender: 'lea@example.net', verified: true, partOfConversation: false } } });
+        await m.admin('PATCH', `${s.base}/conversations/${id}`, { snooze: null });
       }
       expect((await h.ctx.db.select().from(notificationDeliveries)).map(({ kind }) => kind)).toEqual(['support_person_replied']);
+    });
+
+    it('lists and pages in To answer what a stranger opened, after those who wait', async () => {
+      const waits = await m.begun();
+      const opened: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const { id, reply } = await m.begun();
+        await m.set(id, 'solved');
+        await m.arrive({ to: reply, from: LEA });
+        opened.push(id);
+      }
+      const seen: string[] = [];
+      for (let cursor = ''; ; ) {
+        const page = await m.admin('GET', `${s.base}/conversations?view=to_answer&limit=1${cursor}`);
+        expect(page.counts.to_answer).toBe(4);
+        seen.push(...page.conversations.map(({ id }: { id: string }) => id));
+        if (!page.nextCursor) break;
+        cursor = `&cursor=${encodeURIComponent(page.nextCursor)}`;
+      }
+      expect(seen[0]).toBe(waits.id);
+      expect(seen.slice(1).sort()).toEqual(opened.sort());
+    });
+
+    it('says of an unproven message who sent it, in the list, in the timeline and nowhere that the person did', async () => {
+      const { id, reply } = await m.begun();
+      await m.admin('PATCH', `${s.base}/conversations/${id}`, { state: 'waiting', snooze: { untilReply: true } });
+      await m.arrive({ to: reply, verified: false, text: 'Forged' });
+      const { entries, lastMessage } = await m.read(id);
+      expect(lastMessage).toEqual({ kind: 'message', line: 'Forged', leaving: false, email: { verified: false, sender: 'ana@example.org', partOfConversation: true } });
+      for (const kind of ['snooze_ended', 'state_changed']) expect(entries.findLast(({ activity }: any) => activity?.kind === kind)).toMatchObject({ author: { id: null, name: 'ana@example.org' }, activity: { details: { verified: false, sender: 'ana@example.org' } } });
+      await m.arrive({ to: reply, from: LEA, text: 'Of Léa' });
+      expect((await m.read(id)).lastMessage).toMatchObject({ line: 'Of Léa', email: { sender: 'lea@example.net', partOfConversation: false } });
     });
 
     it('one who takes part reopens it and ends the snooze, verified or not', async () => {
@@ -262,6 +328,89 @@ describe('what arrives by email', () => {
       for (const word of hidden) expect(answers).not.toContain(word);
     });
 
+    describe.each([['a forger', { verified: false }], ['a stranger', { from: LEA }]] as [string, Letter][])('nothing of the state that %s caused', (_, letter) => {
+      type Talk = Awaited<ReturnType<typeof fromTheApp>>;
+      const told = async ({ id, secret }: Pick<Talk, 'id' | 'secret'>) => (await client(`/conversations/${id}`, secret)).conversation.state as string;
+      const send = async (id: string, then: 'wait' | 'solve' | 'open') => m.admin('POST', `${s.base}/conversations/${id}/replies`, { markdown: 'Yes', then, lastSeen: (await m.read(id)).entries.at(-1).position });
+      const undo = (id: string, entryId: string) => m.admin('POST', `${s.base}/conversations/${id}/replies/${entryId}/undo`);
+      const release = () => releaseDueReplies(h.ctx, Date.now() + 60_000);
+
+      it('beside a reply that opens it', async () => {
+        for (const back of [true, false]) {
+          const talk = await fromTheApp();
+          await m.set(talk.id, 'waiting');
+          const sent = await send(talk.id, 'open');
+          await m.arrive({ ...letter, to: talk.reply });
+          expect(await told(talk)).toBe('answered');
+          if (back) await undo(talk.id, sent.id);
+          else await release();
+          expect((await one(talk.id)).state).toBe('open');
+          expect(await told(talk)).toBe(back ? 'answered' : 'open');
+        }
+        // The mail first.
+        const talk = await fromTheApp();
+        await m.set(talk.id, 'waiting');
+        await m.arrive({ ...letter, to: talk.reply });
+        await send(talk.id, 'open');
+        expect(await told(talk)).toBe('answered');
+        await release();
+        expect(await told(talk)).toBe('open');
+      });
+
+      it('after a reply that solved it is taken back', async () => {
+        const talk = await fromTheApp();
+        const sent = await send(talk.id, 'solve');
+        await m.arrive({ ...letter, to: talk.reply });
+        expect(await told(talk)).toBe('open');
+        await undo(talk.id, sent.id);
+        expect(await told(talk)).toBe('open');
+      });
+
+      it('after a reply to a solved one is taken back', async () => {
+        const talk = await fromTheApp();
+        await m.set(talk.id, 'solved');
+        const sent = await send(talk.id, 'wait');
+        await m.arrive({ ...letter, to: talk.reply });
+        expect(await told(talk)).toBe('solved');
+        await undo(talk.id, sent.id);
+        expect((await one(talk.id)).state).toBe('open');
+        expect(await told(talk)).toBe('solved');
+      });
+
+      it('once a snooze of the team is over', async () => {
+        const talk = await fromTheApp();
+        await m.set(talk.id, 'solved');
+        await m.arrive({ ...letter, to: talk.reply });
+        await m.admin('PATCH', `${s.base}/conversations/${talk.id}`, { snooze: { until: new Date(Date.now() + 60_000).toISOString() } });
+        await wakeSnoozed(h.ctx, Date.now() + 120_000);
+        expect(await one(talk.id)).toMatchObject({ state: 'open', snoozedUntil: null });
+        expect(await told(talk)).toBe('solved');
+      });
+
+      it('through a merge, whichever it came to', async () => {
+        for (const toTarget of [true, false]) {
+          const talk = await fromTheApp();
+          const other = (await s.openAs({ secret: talk.secret }, message('Another'))).conversation.id;
+          for (const id of [talk.id, other]) await m.set(id, 'solved');
+          await m.arrive({ ...letter, to: talk.reply });
+          const [from, into] = toTarget ? [other, talk.id] : [talk.id, other];
+          await m.admin('POST', `${s.base}/conversations/${from}/merge`, { into });
+          expect((await one(into)).state).toBe('open');
+          expect(await told({ id: into, secret: talk.secret })).toBe('solved');
+        }
+      });
+    });
+
+    it('shows no empty message for a mail without text', async () => {
+      const { id, secret, reply } = await fromTheApp();
+      const before = await client(`/conversations/${id}`, secret);
+      await m.arrive({ to: reply, text: ' ' });
+      expect(await client(`/conversations/${id}`, secret)).toEqual(before);
+      expect(await m.messages(id)).toHaveLength(2);
+      const file = await m.admin('POST', `${s.base}/export/person`, { kind: 'address', id: 'ana@example.org' });
+      expect(file.claimed[0].unproven.messages).toEqual([]);
+    });
+
     it('is open for them once they write themselves, and stays closed for them what a forger reopened', async () => {
       const { id, secret, reply } = await fromTheApp();
       await m.set(id, 'solved');
@@ -286,11 +435,12 @@ describe('what arrives by email', () => {
       const { id, reply } = await fromTheApp();
       await m.arrive({ to: reply, from: LEA, text: 'WORDS of Léa' });
       await m.arrive({ to: reply, verified: false, text: 'WORDS unproven' });
-      await m.arrive({ to: reply, text: 'WORDS of Ana' });
+      await m.arrive({ to: reply, text: 'WORDS of Ana\r\n\r\nSent from my iPhone' });
       const file = await m.admin('POST', `${s.base}/export/person`, { kind: 'address', id: 'ana@example.org' });
       const [held] = file.claimed;
       expect(held.id).toBe(id);
       expect(held.entries.map(({ text }: { text: string }) => text)).toEqual(['It crashes', 'WORDS of Ana']);
+      expect(held.entries.map(({ foldedText }: { foldedText: string | null }) => foldedText)).toEqual([null, 'Sent from my iPhone']);
       expect(held.unproven.messages.map(({ text }: { text: string }) => text)).toEqual(['WORDS unproven']);
       expect(JSON.stringify(file)).not.toContain('Léa');
       expect(JSON.stringify(file)).not.toContain('lea@');
@@ -336,6 +486,22 @@ describe('what arrives by email', () => {
       expect((await one(id)).subject.length).toBeLessThanOrEqual(200);
     });
 
+    it('stores what is cut inside a character, and an ID longer than an index takes', async () => {
+      const b = 'x';
+      const long = `${'a'.repeat(199)}😀.pdf`;
+      expect(await m.arrive({
+        original: Buffer.from([
+          `From: "${'n'.repeat(99)}😀" <ana@example.org>`, `Subject: ${'s'.repeat(199)}😀`, `Message-ID: <${'漢'.repeat(990)}>`, `References: <${'漢'.repeat(990)}>`, `Content-Type: multipart/mixed; boundary=${b}`, '',
+          `--${b}`, 'Content-Type: text/plain; charset=utf-8', '', `${'t'.repeat(19_999)}😀${'f'.repeat(49_997)}😀 end`, `--${b}`, 'Content-Type: application/pdf', `Content-Disposition: attachment; filename="${long}"`, '', 'pdf', `--${b}--`,
+        ].join('\r\n')),
+      })).toMatchObject({ outcome: 'opened' });
+      const [opened] = await m.conversations();
+      const [entry] = await m.messages(opened!.id);
+      expect(entry!.emailMessageId).toBeNull();
+      expect(entry!.leftOut![0]!.name).toBe('a'.repeat(199));
+      expect(JSON.stringify([opened, entry, (await m.requester(opened!.id)).name])).not.toMatch(/\uFFFD|\\ud83d/i);
+    });
+
     it('keeps what cannot be read, as an entry that says so', async () => {
       const broken = Buffer.from('From: ana@example.org\r\nContent-Type: text/plain; charset=x-nobody\r\n\r\n\xff\xfe\xfd', 'latin1');
       expect(await m.arrive({ original: broken })).toMatchObject({ outcome: 'opened' });
@@ -347,7 +513,8 @@ describe('what arrives by email', () => {
     it('puts what was lost in the conversation its recipient names, or in Filtered', async () => {
       const { id, reply } = await m.begun();
       expect(await m.arrive({ to: reply, lost: { from: 'Ana <ana@example.org>', subject: 'My answer' } })).toMatchObject({ state: 'failed' });
-      expect((await m.messages(id)).at(-1)).toMatchObject({ mailFault: 'lost', text: expect.stringContaining('“My answer”') });
+      expect((await m.messages(id)).at(-1)!.text).not.toContain('My answer');
+      expect((await m.read(id)).entries.findLast(({ kind }: any) => kind === 'message').email).toMatchObject({ fault: 'lost', subject: 'My answer' });
       expect(await m.arrive({ lost: { from: null, subject: null }, returnPath: null })).toMatchObject({ state: 'failed' });
       const [, other] = await m.conversations();
       expect(other).toMatchObject({ filteredReason: 'lost', subject: 'A message that was lost' });

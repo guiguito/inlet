@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { activityWords, authorOf } from './entry-words';
-import { CLAIMED } from './parts';
+import { CLAIMED, senderWords } from './parts';
 import { ReplyMarkdown } from './reply-markdown';
 import { isNewTo, usePageSeen, useStill } from './use-conversation';
 
@@ -280,7 +280,8 @@ function Changes({ entries, userId, personName, nameOf, crashOf }: { entries: Su
 
 /** Three kinds, told apart by side, by label and by colour (8.1); a note also by its frame and its icon. */
 const Entry = memo(function Entry({ databaseId, entry, userId, personName, claimed }: { databaseId: string; entry: SupportEntry; userId: string; personName: string; claimed: boolean }) {
-  const { kind, createdAt, text, markdown, status, attachments, shownName, preparedByLabel } = entry;
+  const { kind, createdAt, text, markdown, status, attachments, shownName, preparedByLabel, email } = entry;
+  const about = email ? senderWords(email) : claimed && !preparedByLabel ? CLAIMED : null;
   const who = authorOf(entry, userId, personName);
   return (
     <li
@@ -302,7 +303,7 @@ const Entry = memo(function Entry({ databaseId, entry, userId, personName, claim
           <strong className="font-semibold text-foreground" dir="auto">
             {who}
           </strong>
-          {kind === 'message' ? (claimed && !preparedByLabel ? ` (${CLAIMED}) wrote` : ' wrote') : kind === 'reply' ? ' replied' : null}
+          {kind === 'message' ? (about ? ` (${about}) wrote` : ' wrote') : kind === 'reply' ? ' replied' : null}
           {kind === 'reply' && shownName ? <Fragment> as {shownName}</Fragment> : null}
           {preparedByLabel ? <Fragment>{kind === 'message' ? ', added by the key ' : ', prepared by the key '}{preparedByLabel}</Fragment> : null}
         </span>

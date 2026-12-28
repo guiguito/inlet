@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import type { SupportState, SupportView, TagColor } from '@inlet/shared/support-core';
 import { api, type Member, type SupportDatabase, type SupportDatabasePatch } from '@/lib/api';
-import type { SupportRequester } from '@/lib/support-inbox';
+import type { MailSender, SupportRequester } from '@/lib/support-inbox';
 import { errorText, useAct } from '@/components/email/parts';
 
 /** What the panels of a support database share. */
@@ -55,15 +55,19 @@ export const subjectOf = (subject: string) => (isSeen(subject) ? subject : 'No s
 export const capital = (words: string) => words.replace(/^./, (first) => first.toUpperCase());
 
 type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId' | 'userIdVerified'>;
-/** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. */
+/** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. A mail provider proves an address, and not the name that its holder chose. */
 export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => {
   // Without what turns the direction of the words after it: `claimed, not verified` stands there, also in a title or a toast.
-  const known = withoutDirection(name ?? (emailCertainty !== 'claimed' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '');
+  const proven = emailCertainty === 'verified' && !userIdVerified ? email : null;
+  const known = withoutDirection(proven ?? name ?? (emailCertainty !== 'claimed' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '');
   return isSeen(known) ? known : 'Somebody without a name';
 };
 /** SU-103, journey 5.7: nothing but their own word says that they are who that name says. */
 export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && emailCertainty !== 'verified' && (name ?? email ?? userId) !== null;
 export const CLAIMED = 'claimed, not verified';
+/** SU-057: what is to be known of who sent an email, beside their address. Null: they take part, and are who they say. */
+export const senderWords = ({ verified, partOfConversation }: MailSender): string | null =>
+  partOfConversation ? (verified ? null : 'sender not verified') : `not part of this conversation${verified ? '' : ', sender not verified'}`;
 
 /** How long, in the fewest words: a wait is compared at a glance. */
 export function ageWords(since: string): string {

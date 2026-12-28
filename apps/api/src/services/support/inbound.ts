@@ -1,5 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
-import { newId } from '@inlet/shared';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { normalizeAddress, type NormalizedAddress } from '@inlet/shared/email';
 import { subjectFrom, SUPPORT_LIMITS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
@@ -10,13 +9,13 @@ import { stillWaits, type InboundMail, type LostMail, type LostReason, type Mail
 import { foldAt } from '../email/inbound/quoted.js';
 import type { ReadMail } from '../email/inbound/read.js';
 import { arrivedAt, replyAddressee } from './channel.js';
-import { asRequester, isClosed, leavingOf, oneLine } from './client.js';
-import { filteredFor, isSenderBlocked, isTooMuch, type Arriving } from './inbound-rules.js';
+import { asRequester, isClosed, oneLine } from './client.js';
+import { BLOCKED, filteredFor, isSenderBlocked, isTooMuch, type Arriving } from './inbound-rules.js';
 import { personSees } from './live.js';
-import { announceConversation, announceMessage } from './notices.js';
+import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { deviceOwner, holdDeviceOf, userOwner } from './proof.js';
 import { isReplyLocal, withoutReplyAddresses } from './reply-address.js';
-import { appendActivity, appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type MailEntry } from './timeline.js';
+import { appendActivity, appendEntry, applyCause, createConversation, endOf, isFull, leavingOf, lockConversation, shareDatabase, type MailEntry } from './timeline.js';
 import { isBlocked, readersOf, type FilteredReason } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -27,7 +26,7 @@ import { stateToTell } from './undo.js';
  * | --- | --- | --- | --- |
  * | Who takes part, verified | theirs | open, waits, awake | shows it, when it is its own person's |
  * | Who takes part by the address given, not verified | theirs, marked | the same | shows nothing, nor that it is open |
- * | Anybody else | with their address, marked | as it was; the team is told | shows nothing |
+ * | Anybody else | with their address, marked | open, and neither waits nor wakes | shows nothing, nor that it is open |
  * | A robot, a blocked sender, spam | marked, or folded | as it was, and nobody is told | shows nothing |
  *
  * Neither a subject nor a number finds a conversation: both can be guessed (SU-056).
@@ -45,7 +44,7 @@ const TEXT_MAX = SUPPORT_LIMITS.replyMax;
 const FOLDED_MAX = 50_000;
 const CC_MAX = 50;
 const LEFT_OUT_MAX = 50;
-/** RFC 5322: what a line may hold. An index takes no longer one than some thousands. */
+/** In bytes. RFC 5322: what a line may hold. An index takes no longer one than some thousands. */
 const MESSAGE_ID_MAX = 998;
 /** What is forwarded is what they write about. Outlook marks it in the subject alone. */
 const FORWARD = /^\s*(?:FW|Fwd|TR|WG|RV)\s*:/i;
@@ -66,7 +65,10 @@ type Said = Omit<Arriving, 'blocked' | 'tooMuch'> & {
   tooLong: boolean;
 };
 
-const line = (text: string, max: number): string => oneLine(withoutReplyAddresses(text)).slice(0, max).trim();
+/** Never inside a character: PostgreSQL takes no half of one. */
+const cut = (text: string, max: number): string => (text.length > max && /[\uD800-\uDBFF]/.test(text[max - 1]!) ? text.slice(0, max - 1) : text.slice(0, max));
+const line = (text: string, max: number): string => cut(oneLine(withoutReplyAddresses(text)), max).trim();
+const isStorable = (messageId: string): boolean => Buffer.byteLength(messageId) <= MESSAGE_ID_MAX;
 /** One who writes from a reply address is nobody: Inlet writes from none. */
 const addressOf = (written: string | null | undefined): NormalizedAddress | null => {
   const address = written ? normalizeAddress(written) : null;
@@ -78,8 +80,9 @@ function partsOf({ text, subject }: ReadMail): { text: string; foldedText: strin
   const whole = withoutReplyAddresses(text);
   const { shown, folded } = FORWARD.test(subject) ? { shown: whole, folded: '' } : foldAt(whole);
   const said = shown.trim();
-  const rest = [said.slice(TEXT_MAX), folded.trim()].filter((part) => part !== '').join('\n\n');
-  return { text: said.slice(0, TEXT_MAX), foldedText: rest.slice(0, FOLDED_MAX) || null, tooLong: rest.length > FOLDED_MAX };
+  const kept = cut(said, TEXT_MAX);
+  const rest = [said.slice(kept.length), folded.trim()].filter((part) => part !== '').join('\n\n');
+  return { text: kept, foldedText: cut(rest, FOLDED_MAX) || null, tooLong: rest.length > FOLDED_MAX };
 }
 
 function saidIn(mail: InboundMail): Said {
@@ -89,14 +92,16 @@ function saidIn(mail: InboundMail): Said {
   const verified = mail.verified && read?.from != null && sender?.key === read.from.key;
   const { text, foldedText, tooLong } = read ? partsOf(read) : { text: 'This message arrived by email and could not be read. Its original can be downloaded for 30 days.', foldedText: null, tooLong: false };
   const automatic = mail.returnPath === '' || (read?.automatic ?? false);
+  const subject = line(read?.subject ?? '', SUPPORT_LIMITS.subjectMax);
   return {
     sender, key: sender?.key ?? null, verified, automatic, spam: mail.verdicts.spam === 'fail',
     name: line(read?.fromName ?? '', 100) || null,
-    subject: line(read?.subject ?? '', SUPPORT_LIMITS.subjectMax) || (read ? subjectFrom(text) || 'No subject' : 'A message that could not be read'),
+    subject: subject || (read ? subjectFrom(text) || 'No subject' : 'A message that could not be read'),
     text, tooLong,
-    references: read?.references.filter((id) => id.length <= MESSAGE_ID_MAX) ?? [],
+    references: read?.references.filter(isStorable) ?? [],
     files: read?.files.map(({ name }) => line(name, 200) || 'file') ?? [],
     entry: {
+      subject: subject || null,
       verdict: verified ? 'verified' : 'not_verified',
       senderAddress: sender?.key ?? null,
       mailFault: read ? null : 'unreadable',
@@ -104,7 +109,7 @@ function saidIn(mail: InboundMail): Said {
       foldedText,
       cc: [...new Set(read?.cc.flatMap((one) => addressOf(one)?.key ?? []) ?? [])].slice(0, CC_MAX),
       inboundId: mail.id,
-      emailMessageId: read?.messageId && read.messageId.length <= MESSAGE_ID_MAX ? read.messageId : null,
+      emailMessageId: read?.messageId && isStorable(read.messageId) ? read.messageId : null,
     },
   };
 }
@@ -117,7 +122,7 @@ const WHY: Record<LostReason['code'], string> = {
   not_taken: 'Inlet has it, and could not add it here for 24 hours.',
 };
 
-/** SU-054: what the provider told, in a sentence of Inlet's. */
+/** SU-054. The sentence is Inlet's, and holds no word of the sender: the subject that the provider told is in a field of its own. */
 function saidOfLost(mail: LostMail, { code }: LostReason): Said {
   const written = /<([^<>]*)>\s*$/.exec(mail.from ?? '')?.[1] ?? mail.from;
   const sender = addressOf(written) ?? addressOf(mail.returnPath);
@@ -125,8 +130,8 @@ function saidOfLost(mail: LostMail, { code }: LostReason): Said {
   return {
     sender, key: sender?.key ?? null, verified: false, automatic: mail.returnPath === '', spam: false,
     name: null, subject: subject || 'A message that was lost', references: [], files: [], tooLong: false,
-    text: `A message arrived by email and is not here. ${WHY[code]}${subject === '' ? '' : ` Its subject: “${subject}”.`}${mail.stored ? ' Its original can be downloaded for 30 days.' : ' Ask whoever sent it to write again.'}`,
-    entry: { verdict: 'not_verified', senderAddress: sender?.key ?? null, mailFault: 'lost', automatic: mail.returnPath === '', foldedText: null, cc: [], inboundId: mail.id, emailMessageId: null },
+    text: `A message arrived by email and is not here. ${WHY[code]}${mail.stored ? ' Its original can be downloaded for 30 days.' : ' Ask whoever sent it to write again.'}`,
+    entry: { subject: subject || null, verdict: 'not_verified', senderAddress: sender?.key ?? null, mailFault: 'lost', automatic: mail.returnPath === '', foldedText: null, cc: [], inboundId: mail.id, emailMessageId: null },
   };
 }
 
@@ -148,17 +153,22 @@ async function placeOf(tx: Db, recipient: string): Promise<Place | null> {
   return found && { databaseId: found.supportDatabaseId, reply: found };
 }
 
-/** SU-056: a conversation in which this address takes part, by a message of it, of theirs or of ours. The provider's ID is what the `Message-ID` it gives begins with. The latest message named goes first. */
+/**
+ * SU-056: a conversation in which this address takes part, by a message of it. One of ours goes first, since its ID is the provider's, then the latest
+ * named. The sender of any other writes its ID: it counts where they are proven, or who writes under this address could lead what comes later astray.
+ * None in Filtered, where nobody would look for an answer. The provider's ID is what the `Message-ID` it gives begins with.
+ */
 async function byReferences(tx: Db, databaseId: string, key: string, references: string[]): Promise<string | null> {
   if (references.length === 0) return null;
   const { rows } = await tx.execute<{ id: string }>(sql`
     with named as (select id, place from unnest(${sql.param(references)}::text[]) with ordinality as r(id, place))
     select p.conversation_id as id from (
-        select e.conversation_id, named.place from named join support_entries e on e.support_database_id = ${databaseId} and e.email_message_id = named.id
+        select e.conversation_id, named.place, 1 as rank from named join support_entries e on e.support_database_id = ${databaseId} and e.email_message_id = named.id and e.verdict = 'verified'
         union all
-        select m.conversation_id, named.place from named join support_emails m on m.support_database_id = ${databaseId} and m.provider_message_id in (named.id, btrim(named.id, '<>'), split_part(btrim(named.id, '<>'), '@', 1))
+        select m.conversation_id, named.place, 0 from named join support_emails m on m.support_database_id = ${databaseId} and m.provider_message_id in (named.id, btrim(named.id, '<>'), split_part(btrim(named.id, '<>'), '@', 1))
       ) found join support_participants p on p.conversation_id = found.conversation_id and lower(p.email) = ${key} and p.removed_at is null
-     order by found.place limit 1`);
+      join support_conversations c on c.id = found.conversation_id and c.filtered_reason is null
+     order by found.rank, found.place limit 1`);
   return rows[0]?.id ?? null;
 }
 
@@ -177,6 +187,15 @@ const isThere = async (tx: Db, mail: Mail, databaseId: string, conversationId: s
     select 1 from email_inbound_mail mine join email_inbound_mail other on other.connection_id = mine.connection_id and other.provider_message_id = mine.provider_message_id and other.id <> mine.id
       join support_entries e on e.inbound_id = other.id
      where mine.id = ${mail.id} and e.support_database_id = ${databaseId} ${conversationId === null ? sql`` : sql`and e.conversation_id = ${conversationId}`} limit 1`)).rows.length > 0;
+
+/** It is on its way to a reply address of this support database too, whose conversation is the better place for it. */
+async function goesToReply(tx: Db, mail: Mail, databaseId: string): Promise<boolean> {
+  const { rows } = await tx.execute<{ recipient: string }>(sql`
+    select other.recipient from email_inbound_mail mine join email_inbound_mail other on other.connection_id = mine.connection_id and other.provider_message_id = mine.provider_message_id and other.id <> mine.id
+     where mine.id = ${mail.id} and other.state in ('stored', 'fetched')`);
+  for (const { recipient } of rows) if ((await replyAddressee(tx, recipient))?.supportDatabaseId === databaseId) return true;
+  return false;
+}
 
 // --- The transaction -------------------------------------------------------------------------------------
 
@@ -238,7 +257,7 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
     tagIds = arrived.address.tagIds;
     expected = arrived.address.forwardingOpenedAt.getTime() + DAY_MS > ctx.now();
   }
-  if (await isThere(tx, mail, databaseId, reply && conversation ? conversation.id : null)) return 'same_message';
+  if ((await isThere(tx, mail, databaseId, reply && conversation ? conversation.id : null)) || (!reply && (await goesToReply(tx, mail, databaseId)))) return 'same_message';
 
   const arriving: Arriving = { ...said, blocked: said.key !== null && (await isSenderBlocked(tx, databaseId, said.key)), tooMuch: await isTooMuch(tx, databaseId, ctx.env.limits) };
   if (conversation) return add(ctx, tx, conversation, said, arriving, { reply, noRoom, touched });
@@ -252,16 +271,22 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   touched.add(opened.id);
   await write(ctx, tx, opened, said, arriving, { participantId: requester.id, isOwn: true, folded: null });
   await tag(tx, opened, tagIds);
-  if (filteredReason) return 'filtered';
+  if (filteredReason) return filtered(tx, opened, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', opened.id);
   return 'opened';
+}
+
+/** SU-063: nobody is told of one, but once that too much came at a time. What comes from a blocked sender is known by its outcome (`isTooMuch`). */
+async function filtered(tx: Db, conversation: SupportConversationRow, reason: FilteredReason): Promise<string> {
+  if (reason === 'too_much_mail') await announceHeld(tx, conversation, 'mail_held');
+  return reason === 'blocked' ? BLOCKED : 'filtered';
 }
 
 /** `isOwn`: of the person whose conversation it is, whose application may show it. */
 type Author = { participantId: string | null; isOwn: boolean; folded: string | null };
 
-/** The one place that decides what the person's application shows: what they wrote themselves, by their provider's word. Neither an answer that their mailbox gave for them, nor Inlet's words on a message it does not have. */
-const isShown = ({ verified, automatic, entry }: Said, { participantId, isOwn, folded }: Author): boolean => participantId !== null && isOwn && verified && !automatic && folded === null && entry.mailFault === null;
+/** The one place that decides what the person's application shows: what they wrote themselves, by their provider's word. Neither an answer that their mailbox gave for them, nor Inlet's words on a message it does not have, nor an empty one, whose files Task 9 adds. */
+const isShown = ({ verified, automatic, text, entry }: Said, { participantId, isOwn, folded }: Author): boolean => participantId !== null && isOwn && verified && !automatic && folded === null && entry.mailFault === null && text !== '';
 
 function write(ctx: AppContext, tx: Db, conversation: SupportConversationRow, said: Said, { tooMuch }: Arriving, author: Author, { continues = null, limit = ctx.env.limits.supportEntriesMax }: { continues?: string | null; limit?: number } = {}) {
   const named = said.files.slice(0, LEFT_OUT_MAX).map((name) => ({ name, reason: tooMuch ? 'too_much_mail' : 'not_taken_yet' }));
@@ -308,14 +333,13 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
     return goOn(ctx, tx, conversation, all, sender, said, arriving, author, { why: counts ? null : 'conversation_full', noRoom, touched, channelClosed: reply?.closed ?? false });
   }
 
-  await write(ctx, tx, conversation, said, arriving, author, { limit });
-  if (author.folded !== null || said.automatic) return 'added';
-  // SU-130: the team is told of a stranger too, whose message leaves the conversation where it is.
+  const { id: entryId } = await write(ctx, tx, conversation, said, arriving, author, { limit });
+  if (author.folded !== null || said.automatic) return author.folded === 'blocked' ? BLOCKED : 'added';
   await announceMessage(tx, conversation);
-  if (counts) {
-    await applyCause(tx, conversation, isShown(said, author) ? 'person_message' : 'unseen_message', { kind: 'person', participantId: sender.id });
-    await prove(tx, sender, said);
-  }
+  // SU-012: whoever sent it. One of a stranger stays in a conversation that was solved for long, and opens it: another would have a requester nobody proved.
+  if (counts && isShown(said, author)) await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: sender.id });
+  else await applyCause(tx, conversation, 'unseen_message', { kind: 'inlet' }, { entryId });
+  if (counts) await prove(tx, sender, said);
   if (reply?.closed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
   return 'added';
 }
@@ -336,31 +360,22 @@ async function prove(tx: Db, { id, email, emailCertainty, deviceId, userId, user
   if (email !== null && verified && entry.mailFault === null && emailCertainty !== 'verified' && !typed) await tx.update(supportParticipants).set({ emailCertainty: 'verified' }).where(and(eq(supportParticipants.id, id), sql`lower(${supportParticipants.email}) = ${key}`));
 }
 
-/** SU-005, SU-013: another conversation of the same person, whoever wrote, that names the one that is closed or full. Those a member added take part in it too. */
+/** SU-005, SU-013: another conversation of the same person, whoever wrote, that names the one that is closed or full. Whoever else took part does so there (`bringParticipants`). */
 async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, participants: SupportParticipantRow[], sender: SupportParticipantRow | null, said: Said, arriving: Arriving, author: Author, { why, noRoom, touched, channelClosed }: { why: FilteredReason | null; noRoom: boolean; touched: Set<string>; channelClosed: boolean }): Promise<string> {
   const databaseId = earlier.supportDatabaseId;
   const person = participants.find(({ isRequester }) => isRequester)!;
   const filteredReason = why ?? (await filteredFor(tx, databaseId, arriving, false, ctx.env.limits)) ?? (noRoom ? 'database_full' : null);
-  const { conversation, requester } = await createConversation(tx, databaseId, {
+  const { conversation, requester, brought } = await createConversation(tx, databaseId, {
     // The person reads the subject once the team has answered: none that they did not write themselves.
     source: 'email', subject: isShown(said, author) ? said.subject : earlier.subject, language: earlier.language, attributes: earlier.attributes, continues: earlier.id, filteredReason,
     requester: asRequester(person), limit: ctx.env.limits.supportConversationsMax,
   });
   touched.add(conversation.id);
-  const now = new Map([[person.id, requester.id]]);
-  const p = supportParticipants;
-  const added = await tx.select().from(p).where(and(eq(p.conversationId, earlier.id), isNotNull(p.addedAt), isNull(p.removedAt)));
-  for (const { id, email, emailCertainty, name, addedBy, addedAt } of added) {
-    const copy = newId('conversationParticipant');
-    await tx.insert(p).values({ id: copy, supportDatabaseId: databaseId, conversationId: conversation.id, isRequester: false, email, emailCertainty, name, addedBy, addedAt });
-    now.set(id, copy);
-  }
-  // Who was the requester of a conversation merged into the earlier one is this person too.
-  const participantId = sender && (now.get(sender.id) ?? requester.id);
+  const participantId = sender && (brought.get(sender.id) ?? requester.id);
   await write(ctx, tx, conversation, said, arriving, { ...author, participantId }, { continues: earlier.id });
   if (sender && participantId !== null && author.folded === null && !said.automatic) await prove(tx, { ...sender, id: participantId }, said);
   if (channelClosed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
-  if (filteredReason) return 'filtered';
+  if (filteredReason) return filtered(tx, conversation, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', conversation.id);
   return 'opened';
 }

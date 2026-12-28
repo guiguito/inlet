@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { WhoElse, whoElse } from './conversation';
-import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, isSeen, personName, quoted, subjectOf } from './parts';
+import { CLAIMED, FILTERED_WORDS, STATE_WORDS, TagDot, ageWords, isClaimed, isSeen, personName, quoted, senderWords, subjectOf } from './parts';
 import { useStill } from './use-conversation';
 
 const TAGS_SHOWN = 3;
@@ -54,7 +54,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
   const name = personName(requester);
   const others = whoElse(row.presence, userId, nameOf);
   /** A subject is the beginning of the first message, until somebody changes it: until then, saying both says one thing twice. */
-  const repeats = lastMessage?.kind === 'message' && lastMessage.line.trimEnd() === row.subject;
+  const repeats = lastMessage?.kind === 'message' && !(lastMessage.email && senderWords(lastMessage.email)) && lastMessage.line.trimEnd() === row.subject;
   const snooze = row.snoozedGroup ? 'Until a crash is fixed' : row.snoozedUntilReply ? 'Until they write' : row.snoozedUntil ? `Until ${formatDateTime(row.snoozedUntil)}` : null;
   return (
     <li data-still={row.id} className={cn('relative flex gap-2.5 px-3 py-2.5 hover:bg-accent/50', open && 'bg-primary/6 hover:bg-primary/6', selected && !open && 'bg-accent/70')}>
@@ -91,6 +91,7 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
             ) : (
               <>
                 {lastMessage?.kind === 'reply' ? <span className="text-foreground">{lastMessage.leaving ? 'Reply on its way: ' : 'Replied: '}</span> : null}
+                {lastMessage?.email && senderWords(lastMessage.email) ? <span className="text-foreground">{lastMessage.email.sender ?? 'An unknown sender'} ({senderWords(lastMessage.email)}): </span> : null}
                 {lastMessage?.line ?? 'Nothing written yet'}
               </>
             )}

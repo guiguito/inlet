@@ -181,7 +181,7 @@ export type ConversationRowView = Pick<
   requester: Requester;
   tags: { id: string; name: string; color: TagColor }[];
   /** The first line of the last message or reply, but for one that is folded. `leaving`: a reply its author can still take back. */
-  lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean } | null;
+  lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean; /** Of one that came by email: whether, and by whom, is not said by the conversation's name. */ email: { verified: boolean; sender: string | null; partOfConversation: boolean } | null } | null;
   /** SU-152: one waits for a member. */
   proposal: Pick<ProposalView, 'stale'> | null;
   /** SU-112: whether somebody else wrote after the reader's marker. Null for a key. */
@@ -219,7 +219,8 @@ const rowColumns = (reader: string | null) => ({
   requester: requesterColumns,
   tags: sql<ConversationRowView['tags']>`(select coalesce(json_agg(json_build_object('id', g.id, 'name', g.name, 'color', g.color) order by g.name_key), '[]') from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id})`,
   lastMessage: sql<ConversationRowView['lastMessage']>`(
-    select json_build_object('kind', l.kind, 'line', left(split_part(btrim(l.text, E' \\t\\r\\n'), E'\\n', 1), 200), 'leaving', l.kind = 'reply' and l.released_at is null)
+    select json_build_object('kind', l.kind, 'line', left(split_part(btrim(l.text, E' \\t\\r\\n'), E'\\n', 1), 200), 'leaving', l.kind = 'reply' and l.released_at is null,
+      'email', case when l.kind = 'message' and l.channel = 'email' then json_build_object('verified', l.verdict = 'verified', 'sender', l.sender_address, 'partOfConversation', l.participant_id is not null) end)
       from support_entries l where l.conversation_id = ${c.id} and l.kind in ('message', 'reply') and l.folded_reason is null order by l.position desc limit 1)`,
   proposal: sql<ConversationRowView['proposal']>`(select json_build_object('stale', ${staleSql(sql`q.conversation_id`, sql`q.last_seen`)}) from support_proposals q where q.conversation_id = ${c.id})`,
   unread:

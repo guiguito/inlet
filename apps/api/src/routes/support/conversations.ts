@@ -92,6 +92,7 @@ export const entryViewSchema = z.object({
       automatic: z.boolean().describe('SU-062: such as an out-of-office answer. It changed nothing.'),
       fault: z.enum(['unreadable', 'lost']).nullable().describe('SU-054: `text` is then Inlet’s, and not the sender’s.'),
       folded: z.string().nullable().describe('SU-063: `blocked` or `spam`, when all of it is folded.'),
+      subject: z.string().nullable().describe('Of this message, in the words of its sender.'),
       foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
       cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
       leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe('SU-060: what of it is not here, and why: `not_taken_yet`, `too_much_mail` or `too_long`.'),
@@ -133,7 +134,7 @@ const conversationRowSchema = z.object({
   assignee: z.object({ id: z.string(), name: z.string() }).nullable(),
   requester: requesterSchema,
   tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),
-  lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean() }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
+  lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean(), email: z.object({ verified: z.boolean(), sender: z.string().nullable(), partOfConversation: z.boolean() }).nullable().describe('Of a message that came by email: who sent it, and whether that is proven. It may not be the requester.') }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
   proposal: z.object({ stale: z.boolean() }).nullable().describe('SU-152: a reply waits there for a member to send it. `stale`: the person has written since what its author had read.'),
   unread: z.boolean().nullable().describe('SU-112: somebody else wrote since the reader’s own marker. Null for an API key.'),
   presence: z.array(z.object({ userId: z.string(), writing: z.boolean() })).describe('SU-084: the members looking at it now. Always empty for an API key.'),
@@ -213,7 +214,7 @@ const personHeldSchema = z.object({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()),
 });
-const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), attachments: z.array(z.string()).describe('By name.') });
+const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), foldedText: z.string().nullable().describe('SU-059: of a message by email, its signature and what it quotes.'), attachments: z.array(z.string()).describe('By name.') });
 const personConversationSchema = personHeldSchema.extend({
   merged: z.array(personHeldSchema).describe('SU-017: what the conversations merged into it still hold. Their entries are among its own.'),
   person: z

@@ -33,7 +33,8 @@ export type SupportDatabaseNews =
   /** A selection. */
   | { kind: 'support_assigned'; count: number; assignee: string }
   | { kind: 'support_unassigned'; count: number; accessRemoved: boolean }
-  | { kind: 'support_proposals_waiting' | 'support_held'; count: number }
+  | { kind: 'support_proposals_waiting'; count: number }
+  | { kind: 'support_held'; count: number; mail: boolean }
   /** Null: it works again. */
   | { kind: 'support_channel_problem'; problem: ChannelProblem | null };
 
@@ -67,7 +68,7 @@ function words(input: AboutConversation | SupportDatabaseNews): string {
     case 'support_proposals_waiting':
       return `${some(input.count, 'proposed reply waits', 'proposed replies wait')} for a member.`;
     case 'support_held':
-      return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because too many were opened at once.`;
+      return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because ${input.mail ? 'too much mail arrived' : 'too many were opened'} at once.`;
     case 'support_channel_problem':
       return input.problem === null ? 'the email channel works again.' : CHANNEL_PROBLEMS[input.problem];
     default: {

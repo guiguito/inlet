@@ -1,17 +1,26 @@
 import type { CrashLink, SupportConversation, SupportEntry } from '@/lib/support-inbox';
 import { formatDateTime } from '@/lib/format';
-import { FILTERED_WORDS, STATE_WORDS, capital, crashWords, quoted } from './parts';
+import { FILTERED_WORDS, STATE_WORDS, capital, crashWords, quoted, senderWords } from './parts';
 
 /** Who an entry is by, for the team: a key and Inlet are named as such, never as somebody. */
-export function authorOf({ author }: Pick<SupportEntry, 'author'>, userId: string, personName: string): string {
+export function authorOf({ author, email }: Pick<SupportEntry, 'author' | 'email'>, userId: string, personName: string): string {
   if (author.kind === 'user') return author.id === userId ? 'You' : (author.name ?? 'Somebody who left');
   if (author.kind === 'key') return author.name ? `The key ${author.name}` : 'A key';
   if (author.kind === 'inlet') return 'Inlet';
+  // Of an email its address: the name in it is whatever its sender chose.
+  if (email) return email.sender ?? 'An unknown sender';
   return author.name ?? personName;
 }
 
 /** SU-015: why a conversation that waited for a crash group is back. It stays true, whatever becomes of the group. */
 const BACK: Record<string, string> = { group_resolved: 'was resolved', group_ignored: 'was ignored', group_deleted: 'was deleted' };
+
+/** Who a message by email was from that did something nobody proves the person did (SU-055). Null: they wrote. */
+const mailWords = ({ entryId, sender, verified, partOfConversation }: Record<string, unknown>): string | null => {
+  if (entryId === undefined) return null;
+  const about = senderWords({ sender: null, verified: verified === true, partOfConversation: partOfConversation === true });
+  return `an email came from ${typeof sender === 'string' ? sender : 'an unknown sender'}${about === null ? '' : ` (${about})`}`;
+};
 
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
@@ -28,8 +37,8 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       if (details.cause === 'assigned') return 'Open, since somebody has it';
       if (details.cause === 'merged_for_team') return 'Open, since one of the two waited for you';
       if (to === 'solved') return `${who} solved it`;
-      if (details.from === 'solved') return details.cause === 'person_message' || details.cause === 'unseen_message' ? 'Open again: they wrote' : `${who} opened it again`;
-      if (details.cause === 'person_message' || details.cause === 'unseen_message') return 'Open: they wrote';
+      if (details.from === 'solved') return details.cause === 'person_message' || details.cause === 'unseen_message' ? `Open again: ${mailWords(details) ?? 'they wrote'}` : `${who} opened it again`;
+      if (details.cause === 'person_message' || details.cause === 'unseen_message') return `Open: ${mailWords(details) ?? 'they wrote'}`;
       if (to === 'waiting') return 'Now waiting for the person';
       return `${who} marked it as ${(STATE_WORDS[to] ?? '').toLowerCase()}`;
     }
@@ -53,7 +62,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return details.until ? `${who} snoozed it until ${formatDateTime(text(details.until))}` : `${who} snoozed it until they write`;
     case 'snooze_ended':
       if (BACK[text(details.reason)]) return `The snooze is over: ${crashWords(crashOf(text(details.groupId)))} ${BACK[text(details.reason)]}`;
-      return details.reason === 'time' ? 'The snooze is over' : `The snooze ended${entry.author.kind === 'person' ? ': they wrote' : `: ${who === 'You' ? 'you' : who} ended it`}`;
+      return details.reason === 'time' ? 'The snooze is over' : `The snooze ended${entry.author.kind === 'person' ? `: ${mailWords(details) ?? 'they wrote'}` : `: ${who === 'You' ? 'you' : who} ended it`}`;
     case 'crash_linked':
       return `${who} linked it to ${crashWords(crashOf(text(details.groupId)))}`;
     case 'crash_unlinked':

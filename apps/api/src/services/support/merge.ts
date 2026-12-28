@@ -5,9 +5,9 @@ import { supportConversations, supportConversationTags, supportCrashLinks, suppo
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
-import { leavingOf, SESSIONS_KEPT } from './client.js';
+import { SESSIONS_KEPT } from './client.js';
 import { personSees } from './live.js';
-import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, lockForMerge, updateConversation } from './timeline.js';
+import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -105,6 +105,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
       // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
       const waits = waitsForTeam(stateToTell(from, await leavingOf(tx, from.id))) || waitsForTeam(into);
+      const told = waitsForTeam(await toldState(tx, from)) || waitsForTeam(await toldState(tx, into));
       const { read, ...positions } = await joinEntries(tx, from, into, ctx.env.limits.supportEntriesMax);
 
       const p = supportParticipants;
@@ -140,7 +141,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         continues: await continuesOf(tx, into),
       });
       await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
-      if (waits) await openForTeam(tx, into, actor);
+      if (waits) await openForTeam(tx, into, actor, told);
       // SU-124: the first message no reply answered, of the two. A solved conversation has none.
       if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
     });
@@ -154,11 +155,11 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 }
 
 /**
- * SU-012: `open`, without a snooze. So would it be without the replies of its own that are on their way:
+ * SU-012: `open`, without a snooze. Not `told`: only what the person is not shown waits, and they know of neither that it does (SU-039). So would it be without the replies of its own that are on their way:
  * to take one back must not give it the state (`applyCause`) or the snooze from before the merge (SU-082).
  */
-async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>): Promise<void> {
-  await applyCause(tx, into, 'merged_for_team', actor);
+async function openForTeam(tx: Db, into: SupportConversationRow, actor: ReturnType<typeof conversationActor>, told: boolean): Promise<void> {
+  await applyCause(tx, into, 'merged_for_team', actor, told ? undefined : {});
   await endSnooze(tx, into, actor);
   await forgetSnooze(tx, into.id);
 }

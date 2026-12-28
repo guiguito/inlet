@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNull, lte, sql, type SQLWrapper } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { ANALYTICS_LIMITS, ANALYTICS_PLATFORMS, canonicalLocale, CONFIG_ATTRIBUTE_KEY_PATTERN, CONFIG_CONTEXT_LIMITS, identityUuidSchema, isId, isPlaceholderUserId, sanitizeText } from '@inlet/shared';
 import { emailAddressSchema, normalizeAddress } from '@inlet/shared/email';
@@ -12,9 +12,9 @@ import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
+import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
-import { stateToTell, type Unseen } from './undo.js';
+import { stateToTell } from './undo.js';
 
 /**
  * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
@@ -141,18 +141,6 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
 
 /** SU-013. Asked of the state the person is told (`stateToTell`), or what they meet would tell them of a reply on its way. */
 export const isClosed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
-
-/** The replies on their way, the latest first. Under the conversation's lock. */
-export const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
-  (await tx.select({ undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position))).flatMap(({ undo }) => undo ?? []);
-
-const unseenIn = (conversationId: SQLWrapper | string) => sql<Unseen[] | null>`(select json_agg(json_build_object('from', u.details -> 'from', 'at', u.details -> 'at', 'since', u.details -> 'since')) from support_entries u where u.conversation_id = ${conversationId} and u.activity_kind = 'state_changed' and u.details ->> 'at' is not null)`;
-
-/** What the person knows of its state: without the replies on their way, nor the emails that their application does not show. Under the conversation's lock. */
-export async function toldState(tx: Db, conversation: SupportConversationRow): Promise<ReturnType<typeof stateToTell>> {
-  const { rows } = await tx.execute<{ unseen: Unseen[] | null }>(sql`select ${unseenIn(conversation.id)} as unseen`);
-  return stateToTell(conversation, await leavingOf(tx, conversation.id), rows[0]?.unseen ?? []);
-}
 
 type View = { conversation: ClientConversation; epoch: number; last: number };
 

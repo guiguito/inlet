@@ -6,12 +6,12 @@ import { supportParticipants, type SupportConversationRow, type SupportParticipa
 import { apiError } from '../../lib/errors.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { changeTags } from './changes.js';
-import { asRequester, isClosed, toldState } from './client.js';
+import { asRequester, isClosed } from './client.js';
 import { once, type Opened } from './idempotency.js';
 import { personSees, type Owner } from './live.js';
 import { announceConversation, announceMessage } from './notices.js';
 import { holdDeviceOf, userOwner } from './proof.js';
-import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase } from './timeline.js';
+import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase, toldState } from './timeline.js';
 import { isBlocked, readersOf } from './triage.js';
 
 /**

@@ -27,6 +27,9 @@ export const situationColumns = (of: ReplySituation) => ({
   awaitingSince: date(of.awaitingSince),
 });
 
+type Moment = Pick<ReplySituation, 'state' | 'stateSince'>;
+type Step = { at?: string; before: Moment & Partial<Pick<ReplySituation, 'solvedAt'>>; after: Moment };
+
 /** The `details` of a `state_changed` that a message made which the person's application does not show: the state from before it, since when, and when it was changed. */
 export type Unseen = { from: SupportState; at: string; since: string };
 
@@ -78,15 +81,15 @@ export function without(now: ReplySituation, { before, after }: ReplyUndo, { ans
 /**
  * SU-012: `cause` leaves the state `now`, and would not have without the replies on their way, the latest first: one of them had
  * made it so already. Of that one, what it restores is what the cause would have made of it. Null when there is none. Only
- * one: what an earlier reply restores is not the present state any more, once this one is taken back.
+ * one: what an earlier reply restores is not the present state any more, once this one is taken back. `since`: when what it restores then began.
  */
-export function reached<T extends { undo: ReplyUndo }>(now: ReplySituation, cause: SupportCause, leaving: T[]): T | null {
+export function reached<T extends { undo: ReplyUndo }>(now: ReplySituation, cause: SupportCause, leaving: T[], since = now.stateSince): T | null {
   let told: Pick<ReplySituation, 'state' | 'stateSince'> = now;
   for (const one of leaving) {
     const { before, after } = one.undo;
     if (!sameState(told, after)) continue;
     const state = nextState(before.state, cause);
-    if (state !== before.state) return { ...one, undo: { ...one.undo, before: { ...before, state, stateSince: now.stateSince, timesReopened: before.timesReopened + (before.state === 'solved' ? 1 : 0) } } };
+    if (state !== before.state) return { ...one, undo: { ...one.undo, before: { ...before, state, stateSince: since, timesReopened: before.timesReopened + (before.state === 'solved' ? 1 : 0) } } };
     told = before;
   }
   return null;
@@ -101,15 +104,18 @@ export function unsnoozed(undo: ReplyUndo): ReplyUndo | null {
 
 /**
  * SU-039: the state as the person may know it, without the replies on their way, nor the messages they are not shown. A
- * state that says `answered` would announce a reply they cannot read, and one that may be taken back.
+ * state that says `answered` would announce a reply they cannot read, and one that may be taken back. `hidden`: which of `unseen` stand between.
  */
-export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[], unseen: Unseen[] = []): Pick<SupportConversationRow, 'state' | 'solvedAt'> {
+export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[], unseen: Unseen[] = []): Pick<SupportConversationRow, 'state' | 'solvedAt'> & { hidden: string[] } {
   let told: Pick<ReplySituation, 'state' | 'stateSince' | 'solvedAt'> = { state: row.state, stateSince: row.stateSince.toISOString(), solvedAt: iso(row.solvedAt) };
   // Each leads to a state from before it, so in whatever order they come, each is used once.
-  const steps = [...leaving, ...unseen.map(({ from, at, since }) => ({ before: { state: from, stateSince: since }, after: { state: 'open' as const, stateSince: at } }))];
+  const steps: Step[] = [...leaving, ...unseen.map(({ from, at, since }) => ({ at, before: { state: from, stateSince: since }, after: { state: 'open' as const, stateSince: at } }))];
+  const hidden: string[] = [];
   for (;;) {
     const next = steps.findIndex(({ before, after }) => sameState(told, after) && !sameState(before, after));
-    if (next < 0) return { state: told.state, solvedAt: date(told.solvedAt) };
-    told = { ...told, ...steps.splice(next, 1)[0]!.before };
+    if (next < 0) return { state: told.state, solvedAt: date(told.solvedAt), hidden };
+    const { at, before } = steps.splice(next, 1)[0]!;
+    if (at) hidden.push(at);
+    told = { ...told, ...before };
   }
 }
