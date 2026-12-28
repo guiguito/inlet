@@ -34,6 +34,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       if (details.cause === 'auto_solved') return 'Solved by itself: nobody wrote for days';
       if (details.cause === 'snooze_ended') return 'Open again after its snooze';
       if (details.cause === 'group_regressed') return 'Open again: the crash came back';
+      if (details.cause === 'delivery_failed') return 'Open again: they did not receive a reply by email';
       if (details.cause === 'assigned') return 'Open, since somebody has it';
       if (details.cause === 'merged_for_team') return 'Open, since one of the two waited for you';
       if (to === 'solved') return `${who} solved it`;
@@ -62,6 +63,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return details.until ? `${who} snoozed it until ${formatDateTime(text(details.until))}` : `${who} snoozed it until they write`;
     case 'snooze_ended':
       if (BACK[text(details.reason)]) return `The snooze is over: ${crashWords(crashOf(text(details.groupId)))} ${BACK[text(details.reason)]}`;
+      if (details.reason === 'delivery_failed') return 'The snooze is over: they did not receive the reply it waited on';
       return details.reason === 'time' ? 'The snooze is over' : `The snooze ended${entry.author.kind === 'person' ? `: ${mailWords(details) ?? 'they wrote'}` : `: ${who === 'You' ? 'you' : who} ended it`}`;
     case 'crash_linked':
       return `${who} linked it to ${crashWords(crashOf(text(details.groupId)))}`;
@@ -77,6 +79,10 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return `${who} merged conversation ${String(details.number)} into this one`;
     case 'channel_closed':
       return 'Email is no longer linked: nobody can answer this message by email';
+    case 'email_outcome':
+      return `${details.outcome === 'delivered' ? 'A reply arrived by email at' : 'A reply did not arrive by email at'} ${details.oldAddress === true ? 'an address that is no longer theirs' : 'the address of somebody who was added'}`;
+    case 'sent_again':
+      return `${who} sent a reply again by email`;
     default:
       return 'Something changed';
   }

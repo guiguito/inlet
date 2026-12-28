@@ -16,6 +16,7 @@ import { recordSupportActivity } from '../../services/support/activity.js';
 import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { sendAgain } from '../../services/support/delivery-news.js';
 import { reach } from '../../services/support/deliveries.js';
 import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
 import { ENTRIES_MAX, listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
@@ -964,6 +965,29 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         return undoReply(ctx, access, principal, request.params.conversationId, request.params.entryId);
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/replies/:entryId/resend',
+      {
+        schema: {
+          tags,
+          summary: 'Send a reply again by email',
+          description:
+            'SU-069. Creator or Admin, signed in: an API key is refused with `insufficient_scope`, whatever key replies say. To those whose email is `bounced`, `failed` or `unknown`, at the address they have now. For an unknown one, which may arrive twice, `mayReceiveTwice` is required. Refused with `sending_state_conflict` when nobody needs it, as when it was sent again already or was read in the application, and as a reply is when it would reach nobody.',
+          params: replyParams,
+          body: z.object({
+            participantIds: z.array(z.string().min(1)).min(1).max(20).optional().describe('Of those, only these. All of them by default.'),
+            mayReceiveTwice: z.boolean().default(false).describe('The person who asks knows that an `unknown` one may have arrived.'),
+          }),
+          response: { 200: entryViewSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return sendAgain(ctx, database, principal, request.params.conversationId, request.params.entryId, request.body);
       },
     );
 

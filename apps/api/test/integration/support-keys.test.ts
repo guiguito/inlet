@@ -106,6 +106,7 @@ describe('keys, proposals and conversations the team opens', () => {
       const tries: Record<string, Try> = {
         [`POST ${C}/replies`]: { body: said, answer: 'key_replies_disabled' },
         [`POST ${C}/replies/{entryId}/undo`]: { of: { entryId: mine }, answer: 'forbidden' },
+        [`POST ${C}/replies/{entryId}/resend`]: { of: { entryId: mine }, body: () => ({ mayReceiveTwice: true }), answer: 'insufficient_scope' },
         [`PUT ${C}/proposal`]: { body: said, answer: 200 },
         [`POST ${C}/proposal/send`]: { body: async () => ({ ...said(), createdAt: (await proposals())[0]!.createdAt }), answer: 'insufficient_scope' },
         [`DELETE ${C}/proposal`]: { of: { conversationId: theirs }, answer: 'not_found' },

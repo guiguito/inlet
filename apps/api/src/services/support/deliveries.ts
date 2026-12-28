@@ -34,9 +34,9 @@ const m = supportEmails;
 
 /** What an email's images may weigh together, as those of one reply (SU-081): joining makes none that a provider refuses. */
 const FILES_BYTES_MAX = 10 * 1024 * 1024;
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 /** `state_reason` of the message, and `reason` of the delivery. */
-const READ = 'read_in_application';
+export const READ = 'read_in_application';
 
 // --- Who is reached (SU-065) --------------------------------------------------------------------------------
 
@@ -179,8 +179,11 @@ export async function queueReplies(ctx: AppContext, now: Date): Promise<void> {
   if (queued) nudgeDelivery(ctx);
 }
 
-const settle = (tx: Db, entryIds: readonly string[], participants: readonly string[], set: Partial<typeof d.$inferInsert>) =>
+export const settle = (tx: Db, entryIds: readonly string[], participants: readonly string[], set: Partial<typeof d.$inferInsert>) =>
   tx.update(d).set({ stateAt: new Date(), ...set }).where(and(inArray(d.entryId, [...entryIds]), inArray(d.participantId, [...participants]), eq(d.channel, 'email')));
+
+/** SU-069: who sent it again last, and when: it is theirs then, and its day begins anew. By its activity, which is all that says so. */
+const againSql = sql<{ by: string | null; at: string } | null>`(select json_build_object('by', a.user_id, 'at', a.created_at) from support_entries a where a.conversation_id = ${e.conversationId} and a.activity_kind = 'sent_again' and a.details ->> 'replyId' = ${e.id} order by a.position desc limit 1)`;
 
 /** False: it cannot be queued now, and waits. */
 async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversationRow, asked: string, now: Date): Promise<boolean> {
@@ -190,11 +193,12 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   // Merged since: the one who is left is who is written to, and whose reply address it is.
   const ids = isPerson ? own : [asked];
   const to = reached.participants.find(({ participantId }) => participantId === (isPerson ? requester.id : asked));
-  let replies = await tx
-    .select({ id: e.id, releasedAt: e.releasedAt, clientPosition: e.clientPosition, readBeforeMerge: e.readBeforeMerge, userId: e.userId, credentialId: e.credentialId })
+  let replies = (await tx
+    .select({ id: e.id, releasedAt: e.releasedAt, clientPosition: e.clientPosition, readBeforeMerge: e.readBeforeMerge, userId: e.userId, credentialId: e.credentialId, again: againSql })
     .from(d).innerJoin(e, eq(e.id, d.entryId))
     .where(and(unqueued, eq(e.conversationId, conversation.id), inArray(d.participantId, ids)))
-    .orderBy(asc(e.position));
+    .orderBy(asc(e.position))
+  ).map(({ again, releasedAt, ...one }) => ({ ...one, since: again ? new Date(again.at) : releasedAt!, isAgain: again !== null, ...(again && { userId: again.by, credentialId: null }) }));
   const end = async (which: typeof replies, set: Partial<typeof d.$inferInsert>) => {
     if (which.length > 0) await settle(tx, which.map(({ id }) => id), ids, set);
     replies = replies.filter((one) => !which.includes(one));
@@ -202,7 +206,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   if (isPerson) await end(replies.filter((one) => isRead(one, requester.readClientPosition)), { state: 'canceled', reason: READ, readAt: new Date() });
   if (!to) await end(replies, { state: 'canceled', reason: 'participant_removed' });
   // SU-050. A fault that lasts, or a link that lost its connection: nothing waits for ever.
-  await end(replies.filter(({ releasedAt }) => now.getTime() - releasedAt!.getTime() > DAY_MS + reached.delayMs), { state: 'failed', reason: 'expired' });
+  await end(replies.filter(({ since }) => now.getTime() - since.getTime() > DAY_MS + reached.delayMs), { state: 'failed', reason: 'expired' });
   if (replies.length === 0) return true;
   if (!to || !channel) return false;
   if (!to.email) return end(replies, { state: 'failed', reason: 'no_address' }).then(() => true);
@@ -224,9 +228,9 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   }
 
   const { when } = to.email;
-  // From its release, also when it is queued again: the day of SU-050 does not begin anew.
+  // From its release, also when it is queued again for another address: the day of SU-050 does not begin anew.
   const clock = Date.now();
-  const due = replies.map(({ id, releasedAt }) => ({ id, at: when === 'now' ? new Date(Math.min(clock, releasedAt!.getTime())) : new Date(releasedAt!.getTime() + reached.delayMs) }));
+  const due = replies.map(({ id, since, isAgain }) => ({ id, at: when === 'now' || isAgain ? new Date(Math.min(clock, since.getTime())) : new Date(since.getTime() + reached.delayMs) }));
   const inMessage = async (messageId: string, set: Partial<typeof d.$inferInsert> = {}) => {
     for (const { id, at } of due) await settle(tx, [id], ids, { messageId, participantId: to.participantId, dueAt: at, ...set });
   };
@@ -315,7 +319,7 @@ async function join(tx: Db, conversation: SupportConversationRow, ids: string[],
 
 // --- Out of it again ---------------------------------------------------------------------------------------------
 
-const isRead = ({ clientPosition, readBeforeMerge }: Pick<SupportEntryRow, 'clientPosition' | 'readBeforeMerge'>, to: number): boolean => readBeforeMerge || (clientPosition !== null && clientPosition <= to);
+export const isRead = ({ clientPosition, readBeforeMerge }: Pick<SupportEntryRow, 'clientPosition' | 'readBeforeMerge'>, to: number): boolean => readBeforeMerge || (clientPosition !== null && clientPosition <= to);
 
 /**
  * SU-065: what its person has read in the application, up to `to`, is not emailed, unless it was handed to a provider already. An email that holds another reply too leaves
@@ -329,32 +333,37 @@ export async function cancelRead(tx: Db, conversation: SupportConversationRow, t
     .orderBy(asc(e.position));
   const read = rows.filter((row) => isRead(row, to));
   if (read.length === 0) return;
-  const out = read.filter(({ messageId }) => messageId === null);
-
-  const messageIds = [...new Set(read.flatMap(({ messageId }) => messageId ?? []))];
-  if (messageIds.length > 0) {
-    const changes: MessageChange[] = [];
-    for (const before of await holdMessages(tx, messageIds)) {
-      const theirs = read.filter(({ messageId }) => messageId === before.id);
-      const left = rows.filter((row) => row.messageId === before.id && !theirs.includes(row));
-      if (left.length === 0) {
-        const patch = cancelation(before, READ);
-        if (!patch) continue;
-        changes.push({ before, patch });
-      } else if (before.state === 'queued' && before.repeatedAt === null) {
-        // Attempted before and not taken, its next attempt is a batch of its own, whose bytes these are.
-        await tx.update(m).set({ entryIds: left.map(({ entryId }) => entryId) }).where(eq(m.messageId, before.id));
-        changes.push({ before, patch: { notBefore: new Date(Math.max(before.notBefore.getTime(), Math.min(...left.map(({ dueAt }) => dueAt!.getTime())))) } });
-      } else continue;
-      out.push(...theirs);
-    }
-    await writeMessages(tx, changes);
-  }
+  const out = await takeOut(tx, await holdMessages(tx, [...new Set(read.flatMap(({ messageId }) => messageId ?? []))]), rows, read, READ);
   if (out.length > 0) await settle(tx, out.map(({ entryId }) => entryId), out.map(({ participantId }) => participantId), { state: 'canceled', reason: READ, readAt: new Date() });
 }
 
+type Waiting = { entryId: string; participantId: string; messageId: string | null; dueAt: Date | null };
+
+/** Of the deliveries that wait (`waiting`), `gone` leave the messages they are in, which the caller holds. Answers those that are out: the others are with a worker or a provider. */
+export async function takeOut<T extends Waiting>(tx: Db, messages: readonly MessageFacts[], waiting: readonly T[], gone: readonly T[], reason: string): Promise<T[]> {
+  const out = gone.filter(({ messageId }) => messageId === null);
+  const changes: MessageChange[] = [];
+  for (const before of messages) {
+    const theirs = gone.filter(({ messageId }) => messageId === before.id);
+    if (theirs.length === 0) continue;
+    const left = waiting.filter((row) => row.messageId === before.id && !theirs.includes(row));
+    if (left.length === 0) {
+      const patch = cancelation(before, reason);
+      if (!patch) continue;
+      changes.push({ before, patch });
+    } else if (before.state === 'queued' && before.repeatedAt === null) {
+      // Attempted before and not taken, its next attempt is a batch of its own, whose bytes these are.
+      await tx.update(m).set({ entryIds: left.map(({ entryId }) => entryId) }).where(eq(m.messageId, before.id));
+      changes.push({ before, patch: { notBefore: new Date(Math.max(before.notBefore.getTime(), Math.min(...left.map(({ dueAt }) => dueAt!.getTime())))) } });
+    } else continue;
+    out.push(...theirs);
+  }
+  if (changes.length > 0) await writeMessages(tx, changes);
+  return out;
+}
+
 /** Messages, after their email databases, as everywhere. */
-async function holdMessages(tx: Db, ids: readonly string[]): Promise<MessageFacts[]> {
+export async function holdMessages(tx: Db, ids: readonly string[]): Promise<MessageFacts[]> {
   if (ids.length === 0) return [];
   await tx.execute(sql`select id from email_databases where id in (select email_database_id from email_messages where id = any(${sql.param([...ids])}::text[])) order by id for key share`);
   return lockMessages(tx, ids);

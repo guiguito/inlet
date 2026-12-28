@@ -1,6 +1,7 @@
 import type { AppContext } from '../../context.js';
 import { watchChannels } from './channel.js';
 import { solveSilent, tellRegressions, wakeForCrashGroups, wakeSnoozed } from './changes.js';
+import { carryNews, missedNews } from './delivery-news.js';
 import { forgetOldKeys } from './idempotency.js';
 import { releaseDueReplies } from './replies.js';
 import { runSupportRetention } from './retention.js';
@@ -13,6 +14,8 @@ type Pass = { name: string; intervalMs: number; run: (ctx: AppContext) => Promis
 
 const passes: Pass[] = [
   { name: 'replies on their way', intervalMs: 1_000, run: (ctx) => releaseDueReplies(ctx) },
+  { name: 'what became of emails', intervalMs: 2_000, run: (ctx) => carryNews(ctx) },
+  { name: 'emails that nothing was told of', intervalMs: 60_000, run: (ctx) => missedNews(ctx) },
   { name: 'snoozes at their end', intervalMs: 30_000, run: (ctx) => wakeSnoozed(ctx) },
   { name: 'snoozes on a crash group', intervalMs: 5_000, run: (ctx) => wakeForCrashGroups(ctx) },
   { name: 'crashes that came back', intervalMs: 5_000, run: (ctx) => tellRegressions(ctx) },

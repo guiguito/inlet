@@ -335,6 +335,7 @@ describe('the support tools', () => {
     'PUT /conversations/{conversationId}/draft': { kind: 'reply', markdown: 'x' },
     'DELETE /conversations/{conversationId}/draft': undefined,
     'POST /conversations/{conversationId}/proposal/send': { createdAt: new Date(), lastSeen: 1 },
+    'POST /conversations/{conversationId}/replies/{entryId}/resend': {},
     'GET /members/me': undefined,
     'PATCH /members/me': { shownName: null },
     'POST project/user-tokens/revoke': undefined,

@@ -54,7 +54,9 @@ export type ConversationActivityKind =
   | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
   | 'crash_linked' | 'crash_unlinked' | 'group_regressed'
   /** SU-050: an answer came by email, and none can leave that way any more. */
-  | 'channel_closed';
+  | 'channel_closed'
+  /** SU-068, SU-069: `delivery-news.ts`. */
+  | 'email_outcome' | 'sent_again';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;

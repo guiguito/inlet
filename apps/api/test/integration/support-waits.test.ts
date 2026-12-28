@@ -77,6 +77,7 @@ describe('while a support database is being deleted', () => {
       discard: () => s.client('DELETE', `/uploads/${attachment.id}`, undefined, proof),
       claim: () => s.client('GET', '/conversations', undefined, { ...proof, token }),
       reply: () => lea.call('POST', `/conversations/${id}/replies`, { markdown: 'Yes', attachmentIds: [], then: 'wait', lastSeen: 1, assign: true }),
+      sendAgain: () => lea.call('POST', `/conversations/${id}/replies/ent_none/resend`, {}),
       note: () => lea.call('POST', `/conversations/${id}/notes`, { markdown: 'Look' }),
       memberRead: () => lea.call('POST', `/conversations/${id}/read`, { position: 1 }),
       draft: () => lea.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Half' }),
