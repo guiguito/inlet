@@ -51,7 +51,7 @@ execFileSync('npm', ['run', 'build'], {
   env: { ...process.env, INLET_WEB_OUT_DIR: WEB_DIST },
 });
 
-const child = spawn('node', ['--import', './e2e/server-fakes.mjs', 'apps/api/dist/server.js'], {
+const child = spawn('node', ['--import', './e2e/server-watch.mjs', '--import', './e2e/server-fakes.mjs', 'apps/api/dist/server.js'], {
   cwd: repoRoot,
   stdio: 'inherit',
   env: { ...process.env, ...serverEnv() },
