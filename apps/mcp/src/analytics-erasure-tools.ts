@@ -62,7 +62,7 @@ export function registerAnalyticsErasureTools(server: McpServer, client: InletCl
     {
       title: 'Erase an installation ID, a user ID or an address across the project',
       description: [
-        'FD-033, AN-183 to AN-185, RC-100, EM-146, SU-142. Permanently deletes what preview_erasure lists, and rewrites the config rules it counts, in the databases named in `databases`. Pass the same ID or address again as `confirm` (confirmation_mismatch otherwise). Crash reports and submissions go at once; analytics events are unreadable when it answers and leave the event store within the deployment’s bound, 30 days by default. Events the same IDs send afterwards are kept. Answers what it deleted per database; `deferred` for an analytics database the event store could not reach. Recorded with its actor, time and counts, never the ID or the address.',
+        'FD-033, AN-183 to AN-185, RC-100, EM-146, SU-142. Permanently deletes what preview_erasure lists, and rewrites the config rules it counts, in the databases named in `databases`. In support, a user ID or an installation ID does not reach what the person wrote by email: tell the user to erase the address too. Tell them what `limits` of the answer says can stay. Pass the same ID or address again as `confirm` (confirmation_mismatch otherwise). Crash reports and submissions go at once; analytics events are unreadable when it answers and leave the event store within the deployment’s bound, 30 days by default. Events the same IDs send afterwards are kept. Answers what it deleted per database; `deferred` for an analytics database the event store could not reach. Recorded with its actor, time and counts, never the ID or the address.',
         ERASURE_SEMANTICS,
       ].join(' '),
       inputSchema: {

@@ -211,7 +211,7 @@ You need an [email database](EMAIL.md) in the same project, connected to Amazon 
    [Receiving domains](EMAIL.md#receiving-domains) has the details for each provider.
 3. **Link the two.** In the support database, **Channels, Email**: choose the email database, the sender that people see, and the receiving domain that their answers come to. It takes an Admin of both databases.
 4. **Add a support address**, such as `support@help.example.com`. A support database has 10 at most, unless the operator changed that. Tags you give it are put on each conversation that begins there.
-5. **Test it**, on the page of the address. A message leaves as a reply would and comes back through your provider. It opens no conversation.
+5. **Test it**, on the page of the address. A message leaves as a reply would and comes back through your provider. It opens no conversation. An address on a receiving domain of the test connection cannot be tested: it is for tests, and receives nothing from people.
 6. **Give people the address**, or forward to it the mailbox they know already.
 
 ### Forward a mailbox you have
@@ -250,6 +250,8 @@ The reply box says it before you write.
 | Neither uses it nor has an address | Is refused: nobody would receive it |
 
 - **Several replies in a row** may leave as one email.
+- **An address that a member gave** goes before every other of the person, a proven one too. It says nothing of who holds it until they write from it.
+- **If somebody else changes who receives it** while you write, your reply is not sent. You see who receives it now, and send it again.
 - **What became of it** stands under the reply, for each person it went to. When an email bounces, the conversation is open again and says so. A member can press **Send again**, also after changing the address.
 - **When email cannot leave**, because of the provider or the domain, Channels says why, and Slack is told if you turned that on. What waits is tried for 24 hours.
 - **An address on the suppression list** of the email database receives nothing. An Admin of that database can lift it.
@@ -474,7 +476,13 @@ age. One in Filtered is deleted after 30 days.
 
 **When somebody asks to be forgotten**: erase their user ID, their address or their installation ID from the
 [settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole, with their files, their emails and what the email log said of them. An address that took part in the conversation of somebody else is taken out of it, with what it
-wrote. **Erase the address as well as the user ID**: by the user ID alone, what they wrote by email from an address may stay. The answer of the erasure says what it cannot reach, such as a sentence of theirs that somebody typed again. The preview names the conversations that stay and lose part of
+wrote and what the emails of others quote of it. **Erase the address too**: a user ID or an installation ID does not reach the conversations they began by email, nor what they wrote by email in those of others. When a member had replaced their address, erase the old one as well: the conversation
+is found whole by the address it has now.
+
+**Some quotes can stay**, and the answer of the erasure lists which: one that Inlet does not recognise as a quote, one with the answer below or between its lines, a forwarded email, words that somebody else wrote too, and a line in which somebody names the person in their own words. Search the inbox
+for them where it matters. The name of the person is known only from emails they sent in the last 30 days, so do not wait long.
+
+The preview names the conversations that stay and lose part of
 what stands beside them, because it came from what you erase. It does not reach your backups, the files you exported,
 what Slack received, the copies of your mail provider, the mailboxes that mail came from or went to, or what the provider of your agent's model kept of what the agent read.
 

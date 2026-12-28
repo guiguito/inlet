@@ -1518,7 +1518,7 @@ seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and 
 3. Write in the **Reply** box, which goes to the person, or in the **Note** box, which only your team sees.
 4. **Send** makes the conversation wait for the person. **Send and solve** closes it. Either way you have ten seconds to take the reply back. If the person writes again, it returns to To answer.
 
-If a colleague or the person wrote while you were typing, your reply is not sent. You see what is new, above your text, and decide.
+If a colleague or the person wrote while you were typing, or a colleague changed who receives the reply, it is not sent. You see what is new, and decide.
 
 | To | Do |
 | --- | --- |
@@ -1625,7 +1625,8 @@ What it does:
   remembered as a code that names nobody, so that an import cannot subscribe them again
   ([EMAIL.md](EMAIL.md#forgetting-a-person)). The dialog that deletes a contact opens this erasure too.
 - **In a support database** whole conversations go, with their files, their received mail and what the email log said of their messages. An address that
-  took part in the conversation of somebody else is taken out of it, with what it wrote; the conversation stays. By user ID, the preview counts apart those that
+  took part in the conversation of somebody else is taken out of it, with what it wrote and what the emails of others quote of it; the conversation stays. **Erase the address too**: a user ID does not reach
+  what the person wrote by email. Some quotes can stay, and the answer says which ([SUPPORT.md](SUPPORT.md#the-personal-data-it-holds)). By user ID, the preview counts apart those that
   only claim it: anybody can type an ID, so somebody else may have written them, and they go too. When the same device
   also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
   person's. Conversations from before they signed in go too, when analytics knows the

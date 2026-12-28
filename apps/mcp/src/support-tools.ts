@@ -706,7 +706,7 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
 
   server.registerTool(
     'list_support_addresses',
-    { title: 'List the support addresses', description: 'The addresses people write to by email, with when the last message came, and how the last test went: `receivedAt` null, it has not come back. `receivingDomain` false in `providerTakes`, or not `found` in `state`: mail does not arrive, and list_email_receiving_domains says why. Only a signed-in Admin adds, changes or deletes one.', inputSchema: { supportDatabaseId }, annotations: reads },
+    { title: 'List the support addresses', description: 'The addresses people write to by email, with when the last message came, and how the last test went: `receivedAt` null, it has not come back. `lastMailAt` leaves tests out, and `lastTestBackAt` is when any test last came back. Of `receivingDomain`, `state` not `found` or `providerTakes` false: mail does not arrive, and list_email_receiving_domains says why. `providerTakes` null: not known, and mail may arrive all the same, so test the address. `testConnection` true: it is for tests, and receives nothing from people. `problems` are open against it now. Only a signed-in Admin adds, changes or deletes one.', inputSchema: { supportDatabaseId }, annotations: reads },
     async ({ supportDatabaseId: id }) => guard(async () => json(await client.request('GET', at(id, '/addresses')))),
   );
 

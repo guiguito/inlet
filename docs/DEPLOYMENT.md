@@ -1054,7 +1054,7 @@ Nothing is sent or received by email for support until an Admin [sets it up](SUP
 
 #### Going back from it
 
-The previous version runs on the upgraded database, and everything it knows works, on what was collected since too. It does not know support. **Above all: somebody you remove from a project meanwhile keeps the role they were given in a support database itself**, and can read and answer again
+The previous version runs on the upgraded database, and everything it knows works, on what was collected since too. It does not know support, or knows it without email. **Above all: somebody you remove from a project meanwhile keeps the role they were given in a support database itself**, and can read and answer again
 as soon as the new version is back. In this order:
 
 **1. Before, while the new version runs**
@@ -1067,16 +1067,17 @@ as soon as the new version is back. In this order:
   ```
 
 - Delete the projects you no longer want, if they have a support database. The previous version would leave its images in the bucket and its Slack address in the database, for good.
-
-- If support is linked to email, wait until no reply waits to leave: `repliesWaiting` of `GET /v1/support-databases/{id}/channel` is 0.
+- If support is linked to email, wait until no reply waits to leave: `repliesWaiting` of `GET /v1/support-databases/{id}/channel` is 0. What still waits fails under the previous version, without leaving, and a member has to send it again. An acknowledgement that waits is lost.
 
 **2. Go back**: start the previous version, as [described for Email](#going-back).
 
 **3. Meanwhile**
 
-- Remove nobody, erase nobody and delete no project that has a support database, or note whom and what for step 4.
+- Remove nobody, erase nobody, and delete no project that has a support database and no email database that support uses, or note whom and what for step 4. The previous version would leave the originals of received mail in the bucket.
+- **Some pages answer an error** (`500`): the message log and the activity of an email database that support used. If the version you go back to has support without email, so do the inbox and its search, once a conversation came by email or from a submission, and the activity and the blocks of support. Nothing is lost by it: they work again with the new version.
 - The applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
-- What people write by email waits at the provider: 14 days in the queue of Amazon SES, 30 days at Resend. The new version takes it when it is back.
+- What people write by email waits at the provider: 14 days in the queue of Amazon SES, 30 days at Resend. The new version takes it when it is back: from Amazon SES at once, from Resend within an hour.
+- A submission stored meanwhile opens no conversation by a rule, then or later. Open one by hand from its page.
 - Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted.
 - If a key leaks, do the [steps for a leaked key](SUPPORT.md#who-should-hold-a-secret-key) as far as they go. The previous version can neither end the user tokens nor show who is in a support database.
 
@@ -1084,10 +1085,12 @@ as soon as the new version is back. In this order:
 
 1. **Take away the access of whoever was removed meanwhile**: in Settings, Access of each support database of the project, or `DELETE /v1/support-databases/{id}/members/{userId}`. This gives their conversations back to the team too.
 2. If a key leaked meanwhile, do all the steps for a leaked key again, from the first.
-3. Erase again whoever was erased meanwhile, and those you noted before. In a support database, nothing of them was erased.
+3. Erase again whoever was erased meanwhile, and those you noted before. In a support database, nothing of them was erased, or not all: a version that has support without email leaves their address on the mail it received.
 4. If you did delete a project with a support database, revoke its webhook in Slack: its address is still in the database.
+5. If you did delete a project or an email database that received mail, delete what is left under `email/{id}/inbound/` in the bucket, with the ID of that email database. No page names it any more.
+6. In the inbox, look for replies whose email failed, and press **Send again**. Their conversations are open.
 
-Replies that were on their way leave now, late, and snoozes end. So does the wait for a crash that was resolved, ignored or deleted meanwhile. No other conversation, reply or setting of support is touched by the previous version.
+Replies that were on their way leave now, late, and snoozes end. So does the wait for a crash that was resolved, ignored or deleted meanwhile. No other conversation, reply or setting of support is touched by a previous version that does not know support.
 
 #### If you run the first part of support already
 

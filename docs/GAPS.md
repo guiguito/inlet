@@ -65,9 +65,12 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | An animated image in the HTML of a message is not shown there | It is among the files |
 | The acknowledgement is not in the conversation | The log of the email database has it |
 | The language of a person who writes by email is what their program says | Some programs write that of the program. The acknowledgement may then be in the wrong one |
-| An erasure does not find an address that somebody else wrote in the `To` of their email, nor words of the person typed again in the message of another | The answer of the erasure says so. The original goes after 30 days |
+| An erasure does not find an address that somebody else wrote in the `To` of their email, nor every quote of the person in the emails of others | A quote that Inlet does not recognise, with the answer below or between its lines, or in a forwarded email. The answer of the erasure says which can stay. The original goes after 30 days |
 | A user ID can be attached to a conversation only while a proof of it is here | After the conversation that held it was deleted, the person has to sign in or write again first |
 | A submission may be stored without the conversation that a rule asks for | Only when a table is held for long and the server stops before it was tried again. The log names it, and a person can open one |
+| A support database takes 1,000 emails an hour by default | Beyond, new conversations wait in Filtered. A team that receives more raises `INLET_LIMIT_SUPPORT_MAIL_PER_HOUR` ([operator limits](DEPLOYMENT.md#operator-limits)) |
+| A provider that cannot be reached while receiving is set up answers `internal_error` | It reads as a fault of Inlet. Look at the network of the server, then set up again: it goes on from what was made |
+| The dialogs that delete a crash, analytics, config or feedback database say "did not complete" when no answer came | It may be deleted all the same. Load the page again before trying once more. Those of support and email say so |
 | The replies that wait are not counted before a project is deleted | The refusal says how many there are |
 
 ## Email
