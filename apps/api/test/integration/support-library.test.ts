@@ -353,6 +353,7 @@ describe('the library of a support database', () => {
         channel_recovered: [{}, 'The email channel works again.'],
         rule_added: [{ options: 2 }, 'A rule was added: the new submissions with one of 2 answers of a feedback database open a conversation.'],
         rule_deleted: [{}, 'A rule was removed: submissions open no conversation by it any more.'],
+        conversations_late: [{ count: 2 }, '2 conversations had waited for longer than the reply target, and were announced together.'],
         restore_released: [{ unknown: 1 }, 'It was released after a restore. 1 reply may have left or not, and is sent again only by a person.'],
         webhook_created: [{ name: 'Tracker' }, 'The webhook Tracker was added.'],
         webhook_changed: [{ name: 'Tracker' }, 'The webhook Tracker was changed.'],
