@@ -346,8 +346,8 @@ it('a doubtful batch is sent again with the same bytes');
 
 **Files:** create `support/participants.ts`, `test/integration/support-participants.test.ts`; modify `support/{merge,behalf,conversations}.ts`, `routes/support/{conversations,uploads}.ts`.
 
-- [ ] **Step 1:** Failing tests: ten added, by a member and never by an email; each has their own message and address and nothing earlier; a removed one receives nothing, and what they send is added and marked; a member changes the requester's address; attach to a verified user ID, which clears the device and lets them read it (SU-032), only where the ID is verified somewhere; a conversation opened to an address (SU-073); a key's vouched address (SU-074); merging by an address verified on both, with the warning; ten attachments of any kind to who has email alone, images alone otherwise.
-- [ ] **Step 2:** Implement. The number of bytes is the smaller of both capabilities' limits. Run with `support-triage`, `support-client`, `support-keys`. Commit.
+- [x] **Step 1:** Failing tests: ten added, by a member and never by an email; each has their own message and address and nothing earlier; a removed one receives nothing, and what they send is added and marked; a member changes the requester's address; attach to a verified user ID, which clears the device and lets them read it (SU-032), only where the ID is verified somewhere; a conversation opened to an address (SU-073); a key's vouched address (SU-074); merging by an address verified on both, with the warning; ten attachments of any kind to who has email alone, images alone otherwise.
+- [x] **Step 2:** Implement. The number of bytes is the smaller of both capabilities' limits. Run with `support-triage`, `support-client`, `support-keys`. Commit.
 
 ### Task 13: Signatures, acknowledgement, the hold
 
