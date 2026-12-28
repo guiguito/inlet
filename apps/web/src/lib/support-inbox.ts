@@ -28,6 +28,8 @@ export type SupportConversationRow = {
   snoozedGroup: string | null;
   /** SU-124: since when the person waits for an answer. */
   awaitingSince: string | null;
+  /** SU-124: they have waited for longer than the reply target. */
+  isLate: boolean;
   filteredReason: string | null;
   filteredAt: string | null;
   createdAt: string;
