@@ -14,19 +14,23 @@ export const ATTACHMENTS_BYTES_MAX = 10_000_000;
 export type AttachmentInput = { filename?: string | undefined; contentType?: string | undefined; content?: string | undefined; mediaId?: string | undefined };
 export type ReadAttachment = { filename: string; contentType: string; content: Buffer; scanStatus: 'clean' | 'skipped' | 'error' };
 
-/**
- * What runs, installs or leads elsewhere when it is opened, by the last extension of the name: what Gmail refuses, what Outlook blocks (both read in
- * December 2026) but for its certificates, Access databases and pages of a web server, and the same of macOS and Linux, which neither lists.
- */
+/** What mail systems refuse because opening it runs it, by the last extension of the name. Whoever sends by the API is refused these alone: a longer list would end what they send today. */
 const EXECUTABLE = new Set(
-  [
-    'ade adp apk app appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe gadget hta img inf ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 ps1xml psc1 psm1 reg scf scr sct sh shb shs sys url vb vbe vbs vhd vhdx vxd ws wsc wsf wsh xll',
+  'ade adp apk app appx appxbundle bat cab chm cmd com cpl diagcab diagcfg diagpkg dll dmg ex ex_ exe gadget hta img inf ins iso isp jar jnlp js jse lib lnk mde mjs msc msi msix msixbundle msp mst nsh pif ps1 ps1xml psc1 psm1 reg scf scr sct sh shb shs sys url vb vbe vbs vhd vhdx vxd ws wsc wsf wsh xll'.split(' '),
+);
+/**
+ * Of what a stranger sends, and of what a member gives to one: all that runs, installs or leads elsewhere when it is opened. What Outlook blocks beside
+ * the first (read in December 2026), but for its certificates, Access databases and pages of a web server, and the same of macOS and Linux, which it does not list.
+ */
+const EXECUTABLE_FROM_STRANGERS = new Set([
+  ...EXECUTABLE,
+  ...[
     'appcontent-ms application appref-ms bgi cdxml fxp grp hlp hpj htc its library-ms msh msh1 msh2 mshxml msh1xml msh2xml msu ops osd pcd plg prf prg printerexport ps2 ps2xml psc2 psd1 psdm1 pssc search-ms settingcontent-ms theme vbp vsmacros vsw webpnp website wsb xbap xnk',
     'bash csh ksh zsh pl py pyc pyo pyw pyz pyzw',
     'action command mpkg pkg scpt scptd terminal tool workflow',
     'appimage deb desktop flatpak flatpakref rpm run snap',
   ].flatMap((some) => some.split(' ')),
-);
+]);
 const EXECUTABLE_TYPE = /^(?:application\/(?:x-)?(?:ms-?dos-program|msdownload|dosexec|executable|elf|mach-binary|sh|bat|java-archive|msi|vnd\.microsoft\.portable-executable|vnd\.android\.package-archive|javascript|ecmascript)|text\/(?:javascript|x-shellscript|vbscript))$/;
 
 /** The first bytes of a program, whatever its name says: Windows, Linux, macOS, a script with its interpreter. */
@@ -48,9 +52,12 @@ export function cleanName(name: string): string {
   return plainName(letters.slice(0, NAME_MAX - Array.from(end).length).join('') + end);
 }
 
+type NamedFile = { filename: string; contentType: string; content: Buffer };
 /** By its name, by the type its sender gives it, or by its bytes. The name as it was given, and as it is once it is cut. */
-export const isExecutable = ({ filename, contentType, content }: { filename: string; contentType: string; content: Buffer }): boolean =>
-  [plainName(filename), cleanName(filename)].some((name) => EXECUTABLE.has(name.split('.').slice(1).at(-1)?.toLowerCase() ?? '')) || EXECUTABLE_TYPE.test(contentType.toLowerCase()) || isProgram(content);
+const runs = (extensions: ReadonlySet<string>, { filename, contentType, content }: NamedFile): boolean =>
+  [plainName(filename), cleanName(filename)].some((name) => extensions.has(name.split('.').slice(1).at(-1)?.toLowerCase() ?? '')) || EXECUTABLE_TYPE.test(contentType.toLowerCase()) || isProgram(content);
+/** SU-060, SU-081: by the longer list, in the conversations of support. */
+export const isExecutable = (file: NamedFile): boolean => runs(EXECUTABLE_FROM_STRANGERS, file);
 
 /** EM-076. Nothing is stored yet, so a refusal leaves nothing behind. */
 export async function readAttachments(ctx: AppContext, database: EmailDatabaseRow, inputs: readonly AttachmentInput[]): Promise<ReadAttachment[]> {
@@ -75,7 +82,7 @@ export async function readAttachments(ctx: AppContext, database: EmailDatabaseRo
       file = { filename: cleanName(input.filename!), contentType: input.contentType!.toLowerCase(), content: Buffer.from(text, 'base64') };
     }
     if (file.filename === '') throw wrong(index, 'invalid', 'Give the attachment a file name.');
-    if (isExecutable(file)) {
+    if (runs(EXECUTABLE, file)) {
       throw wrong(index, 'executable', `${file.filename} is a program or a script, which mail providers refuse. Send a link to it.`);
     }
     bytes += file.content.length;
