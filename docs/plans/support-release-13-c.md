@@ -369,8 +369,8 @@ it('a doubtful batch is sent again with the same bytes');
 
 **Files:** create `support/submissions.ts`, `test/integration/support-submissions.test.ts`; modify `services/intents.ts` (its savepoint), `routes/support/conversations.ts`, `support/worker.ts`.
 
-- [ ] **Step 1:** Failing tests (SU-070, 071): the answers each under its question as it was asked, images copied, `submission_has_conversation` naming it; user ID and address claimed; the first email has the fixed subject and never the words typed; warned when nobody can be reached; a rule for all, or for the options of one choice question; for what is stored after it was made; from the API and from a hosted form; never twice, a replay included; a rule whose question is gone opens nothing and says so; a support database that is busy, full or being deleted leaves the submission stored, as fast as before, and the conversation comes later or the page says why not.
-- [ ] **Step 2:** Implement. The submission's transaction writes one row, "to open"; the support worker opens the conversation and copies the images. A submission of more than 10,000 characters is several entries. Run with `submissions` and `hosted-forms`. Commit.
+- [x] **Step 1:** Failing tests (SU-070, 071): the answers each under its question as it was asked, images copied, `submission_has_conversation` naming it; user ID and address claimed; the first email has the fixed subject and never the words typed; warned when nobody can be reached; a rule for all, or for the options of one choice question; for what is stored after it was made; from the API and from a hosted form; never twice, a replay included; a rule whose question is gone opens nothing and says so; a support database that is busy, full or being deleted leaves the submission stored, as fast as before, and the conversation comes later or the page says why not.
+- [x] **Step 2:** Implement. The submission's transaction writes one row, "to open"; the support worker opens the conversation and copies the images. A submission of more than 10,000 characters is several entries. Run with `submissions` and `hosted-forms`. Commit.
 
 ### Task 16: The screens
 
