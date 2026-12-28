@@ -95,8 +95,8 @@ describe('the webhooks of a support database', () => {
       const number = (await row(id)).number;
       const about = { conversationId: id, number, address: 'Ada@example.com', addressVerified: false, userId: 'user-1', userIdVerified: false };
       const of = (event: string) => got.filter((one) => one.event === event).map(({ data }) => data);
-      expect(of('conversation.opened')).toEqual([{ ...about, state: 'new', entryId, text: 'It crashes', senderVerified: true }]);
-      expect(of('message.received')).toEqual([{ ...about, state: 'new', entryId: said.entry.id, text: 'Still there?', senderVerified: true, fromRequester: true }]);
+      expect(of('conversation.opened')).toEqual([{ ...about, state: 'new', entryId, text: 'It crashes', senderVerified: null, fromRequester: true }]);
+      expect(of('message.received')).toEqual([{ ...about, state: 'new', entryId: said.entry.id, text: 'Still there?', senderVerified: null, fromRequester: true }]);
       expect(of('conversation.tagged')).toEqual([{ ...about, state: 'new', added: expect.arrayContaining([{ id: expect.stringMatching(/^tag_/), name: 'billing' }, { id: expect.stringMatching(/^tag_/), name: 'vip' }]), removed: [] }]);
       expect(of('reply.sent')).toEqual([{ ...about, state: 'solved', entryId: answer, text: 'It is fixed' }]);
       expect(of('conversation.state_changed')).toEqual([{ ...about, state: 'solved', previousState: 'new', mergedInto: null }]);
@@ -312,7 +312,7 @@ describe('the webhooks of a support database', () => {
       expect(JSON.stringify(forged)).not.toContain(at.split('@')[0]);
       await m.arrive({ to: at, from: 'Eve <eve@example.net>', returnPath: 'eve@example.net', text: 'I am new' });
       const [stranger] = await news();
-      expect(stranger).toMatchObject({ event: 'message.received', address: 'ana@example.org', fromRequester: false, text: 'I am new' });
+      expect(stranger).toMatchObject({ event: 'message.received', address: 'ana@example.org', fromRequester: false, senderVerified: true, text: 'I am new' });
       expect(JSON.stringify(stranger)).not.toContain('eve@');
       // Pasted in an application (SU-067).
       const pasted = await open(`I wrote to ${at}`);
@@ -322,6 +322,17 @@ describe('the webhooks of a support database', () => {
       await m.arrive({ to: at, from: 'Eve <eve@example.net>', returnPath: 'eve@example.net', text: 'Again' });
       await m.arrive({ from: 'Spam <x@example.net>', returnPath: 'x@example.net', spam: true });
       expect(await news()).toEqual([]);
+    });
+
+    it('does not give the words of somebody who was added as those of the person, where they open the conversation that follows', async () => {
+      await webhook();
+      const { id, reply: at } = await m.begun({ text: 'Nothing happens.' });
+      await ok(call('POST', `/conversations/${id}/participants`, { email: 'eve@example.net' }));
+      await change(id, { state: 'solved' });
+      await h.ctx.db.execute(sql`update support_conversations set solved_at = now() - interval '31 days', state_since = now() - interval '31 days' where id = ${id}`);
+      await news();
+      await m.arrive({ to: at, from: 'Eve <eve@example.net>', returnPath: 'eve@example.net', text: 'Eve wrote this' });
+      expect((await news()).find(({ event: name }) => name === 'conversation.opened')).toMatchObject({ address: 'ana@example.org', addressVerified: true, text: 'Eve wrote this', senderVerified: true, fromRequester: false });
     });
 
     it('tells why a reply did not arrive, once for each cause', async () => {

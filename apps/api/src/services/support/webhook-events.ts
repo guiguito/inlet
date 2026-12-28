@@ -97,6 +97,8 @@ export async function tellChanges(tx: Db, databaseId: string, before: Standings)
 
 // --- The queue ----------------------------------------------------------------------------------------------
 
+const ROWS_AT_ONCE = 10_000;
+
 /** Under the lock of their conversations, and once what happened is written: the state in the data is that of the end. */
 export async function queueSupportEvents(tx: Db, databaseId: string, events: readonly SupportEvent[]): Promise<void> {
   if (events.length === 0) return;
@@ -129,18 +131,21 @@ export async function queueSupportEvents(tx: Db, databaseId: string, events: rea
     };
     return to.map((endpoint) => ({ id: newId('webhookDelivery', 16), endpoint_id: endpoint.id, ...row }));
   });
-  await tx.execute(sql`
-    insert into support_webhook_deliveries (id, endpoint_id, event, occurred_at, conversation_id, address_hash, data)
-    select id, endpoint_id, event, occurred_at, conversation_id, address_hash, data
-    from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as r (id text, endpoint_id text, event text, occurred_at timestamptz, conversation_id text, address_hash text, data jsonb)`);
+  // In parts: one `jsonb` holds 256 MB, and a member who leaves may leave tens of thousands of conversations to ten endpoints.
+  for (let from = 0; from < rows.length; from += ROWS_AT_ONCE) {
+    await tx.execute(sql`
+      insert into support_webhook_deliveries (id, endpoint_id, event, occurred_at, conversation_id, address_hash, data)
+      select id, endpoint_id, event, occurred_at, conversation_id, address_hash, data
+      from jsonb_to_recordset(${JSON.stringify(rows.slice(from, from + ROWS_AT_ONCE))}::jsonb) as r (id text, endpoint_id text, event text, occurred_at timestamptz, conversation_id text, address_hash text, data jsonb)`);
+  }
 }
 
 const writtenColumns = {
   id: e.id, conversationId: e.conversationId, createdAt: e.createdAt, releasedAt: e.releasedAt,
   /** Inlet's own words on a mail that it could not read are not theirs. */
   text: sql<string | null>`case when ${e.mailFault} is null then ${e.text} end`,
-  /** SU-055: false where anybody may have written it. */
-  senderVerified: sql<boolean>`${e.verdict} is distinct from 'not_verified'`,
+  /** SU-055: of an email alone. Null for what came another way: `addressVerified` and `userIdVerified` say what is proven of the person then. */
+  senderVerified: sql<boolean | null>`${e.verdict} = 'verified'`,
   /** Not of somebody a member added, nor of a stranger. */
   fromRequester: sql<boolean>`exists (select 1 from support_participants q where q.id = support_entries.participant_id and q.added_at is null)`,
 };
@@ -161,19 +166,19 @@ async function aboutOf(tx: Db, events: readonly SupportEvent[], known: ReadonlyM
     tagNames: new Map(tags.map(({ id, name }) => [id, name])),
   };
 }
-type Written = { id: string; text: string | null; senderVerified: boolean; fromRequester: boolean };
+type Written = { id: string; text: string | null; senderVerified: boolean | null; fromRequester: boolean };
 
 function dataOf(one: SupportEvent, said: Written | undefined, tagNames: ReadonlyMap<string, string>): Record<string, unknown> {
   // A person may paste their own reply address in the application (SU-067).
   const text = said?.text == null ? null : withoutReplyAddresses(said.text);
   const tags = (ids: readonly string[]) => ids.flatMap((id) => (tagNames.has(id) ? [{ id, name: tagNames.get(id)! }] : []));
   switch (one.event) {
-    case 'conversation.opened': return { entryId: said?.id ?? null, text, senderVerified: said?.senderVerified ?? null };
+    case 'conversation.opened': return { entryId: said?.id ?? null, text, senderVerified: said?.senderVerified ?? null, fromRequester: said?.fromRequester ?? null };
     case 'conversation.state_changed': return { previousState: one.previousState, mergedInto: one.mergedInto ?? null };
     case 'conversation.assigned': return { assigneeId: one.assigneeId, previousAssigneeId: one.previousAssigneeId };
     case 'conversation.tagged': return { added: tags(one.added), removed: tags(one.removed) };
     case 'conversation.rated': return { answer: one.answer };
-    case 'message.received': return { entryId: one.entryId, text, senderVerified: said?.senderVerified ?? false, fromRequester: said?.fromRequester ?? false };
+    case 'message.received': return { entryId: one.entryId, text, senderVerified: said?.senderVerified ?? null, fromRequester: said?.fromRequester ?? false };
     case 'reply.sent': return { entryId: one.entryId, text };
     case 'reply.failed': return { entryId: one.entryId, participantId: one.participantId, reason: one.reason };
   }

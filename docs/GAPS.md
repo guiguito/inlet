@@ -74,6 +74,14 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | The dialogs that delete a crash, analytics, config or feedback database say "did not complete" when no answer came | It may be deleted all the same. Load the page again before trying once more. Those of support and email say so |
 | The replies that wait are not counted before a project is deleted | The refusal says how many there are |
 
+## Customer Support, stage D
+
+| Gap | What it means |
+| --- | --- |
+| A webhook does not tell what a team changed on a conversation while it was in Filtered | Its assignee and its tags from then are not told when it comes back. A program that needs them reads the conversation |
+| A webhook may give one text twice | When a key adds a message of the person to a conversation that the team opened, within its first ten seconds. The `entryId` is the same |
+| A conversation that the team opened, marked as spam before its first reply left and brought back, is never told as opened | Its later messages are |
+
 ## Email
 
 | Gap | What it means |
