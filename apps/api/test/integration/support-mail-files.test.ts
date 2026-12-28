@@ -248,6 +248,18 @@ describe('files, HTML and originals of mail', () => {
           expect(reasons(email.leftOut)).toEqual(['1.txt: not_scanned', '2.txt: not_scanned', 'virus.txt: not_scanned']);
         })));
 
+    it('gives no original that the scanner is there for and does not get through', () =>
+      slowly({}, async () => {
+        const { at, view } = await brings([{ name: 'a.pdf', bytes: PDF }]);
+        const scan = vi.spyOn(h.ctx.scanner, 'scan').mockResolvedValue({ status: 'error', reason: 'the scanner did not answer in time' });
+        const answer = await asAdmin(h, 'GET', `${at}/original`);
+        expect(errorCode(answer)).toBe('file_too_large');
+        expect(answer.body).toContain('did not get through');
+        expect((await view()).email.hasOriginal).toBe(true);
+        scan.mockRestore();
+        expect((await asAdmin(h, 'GET', `${at}/original`)).statusCode).toBe(200);
+      }));
+
     it('keeps the original while a download cannot look at all that was kept of it', () =>
       slowly({}, async () => {
         const asks = h.ctx.scanner;
@@ -358,6 +370,26 @@ describe('files, HTML and originals of mail', () => {
       expect(await blocked.view()).toMatchObject(left('blocked'));
       expect((await asAdmin(h, 'GET', `${blocked.at}/original`)).statusCode).toBe(200);
       expect(await stored()).toHaveLength(2);
+      await isWhole();
+    });
+
+    it('asks the scanner nothing about it, however much of it comes, and at a download', async () => {
+      const { conversation } = await s.openAs({}, message('It crashes', { email: 'dev@example.org' }));
+      const person = await m.requester(conversation.id);
+      const reply = await m.replyTo(person.id);
+      await m.admin('POST', `${s.base}/blocks`, { kind: 'device', value: person.deviceId! });
+      scanning();
+      const asked = clamd.received.length;
+      const bad = { name: 'b.txt', bytes: VIRUS };
+      const blocked = await brings([bad], { html, from: 'dev@example.org' }, { to: reply });
+      await brings([bad], { html }, { spam: true });
+      const limits = h.ctx.env.limits;
+      h.ctx.env.limits = { ...limits, supportMailMegabytesPerDay: 0 };
+      const flood = await brings([bad], { html }).finally(() => void (h.ctx.env.limits = limits));
+      expect([blocked.mail.outcome, (await flood.view()).email.leftOut[0].reason]).toEqual(['blocked', 'too_much_mail']);
+      expect(clamd.received.length).toBe(asked);
+      expect(errorCode(await asAdmin(h, 'GET', `${blocked.at}/original`))).toBe('malware_detected');
+      expect((await blocked.view()).email.hasOriginal).toBe(false);
       await isWhole();
     });
 

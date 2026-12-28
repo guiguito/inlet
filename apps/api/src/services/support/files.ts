@@ -267,8 +267,8 @@ export async function keepFiles(ctx: AppContext, databaseId: string, { id: mailI
   });
   let html = read?.html ? { name: HTML, reason: whole as string | null } : null;
 
-  // The original holds what was left out, or could not be read: it is looked at whole.
-  const unseen = read === null || files.some(({ reason }) => reason !== null) || (html !== null && html.reason !== null);
+  // The original holds what was left out, or could not be read: it is looked at whole. Not that of refused mail, whose scans no ceiling would hold: a download has it scanned.
+  const unseen = whole === null && (read === null || files.some(({ reason }) => reason !== null));
   const { ask, encode, toStore } = costsOf(ctx, original);
   const refusalOf = async (bytes: Buffer, of?: object) => {
     const answer = await ask(bytes, of);
@@ -439,14 +439,12 @@ export async function entryOriginal(ctx: AppContext, databaseId: string, convers
   const [mail] = inboundId === null ? [] : await ctx.db.select({ storageKey: emailInboundMail.storageKey }).from(emailInboundMail).where(eq(emailInboundMail.id, inboundId));
   const original = mail?.storageKey && (await readObject(ctx, mail.storageKey));
   if (!original) throw apiError('not_found', 'The original of that message is not here any more. It is kept for 30 days, and not at all when a virus is found in it.');
-  try {
-    await ctx.scanner.scan(original, ctx.log);
-  } catch (error) {
-    if (error instanceof ApiError && error.code === 'malware_detected') {
-      if (await removeInfected(ctx, mail.storageKey!)) await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
-    }
-    throw error;
+  const answer = await scannerOf(ctx)(original);
+  if (answer === 'infected') {
+    if (await removeInfected(ctx, mail.storageKey!)) await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
+    throw apiError('malware_detected', 'A virus was found in the original of that message.');
   }
+  if (answer === 'not_scanned') throw apiError('file_too_large', 'The malware scanner did not get through the original of that message, so it is not given. Try again later, or raise the limits of the scanner.');
   return withoutReplyAddressesIn(original);
 }
 
