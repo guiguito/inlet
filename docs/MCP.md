@@ -593,7 +593,7 @@ data, and end before any send. In Claude Code they are `/mcp__inlet__triage_inbo
 `/mcp__inlet__propose_reply_to_conversation`.
 
 **From the other types.** `get_submission`, `get_crash_report`, `get_analytics_profile` and `get_email_contact` add `supportConversations`, the conversations that carry the same IDs, and `get_crash_group` how many are linked and how many wait. Nothing is
-added where there are none; `null` says that it could not be read. `get_submission` adds `openedInSupport` too: for each support database, the conversation opened from this submission, or why nobody would receive a reply to one. With them the whole answer is marked as data, since people wrote the subjects.
+added where there are none; `null` says that it could not be read. `get_submission` adds `openedInSupport` too: for each support database, the conversation opened from this submission, or why nobody would receive a reply to one. With them the whole answer is marked as data, since people wrote the subjects. That of `get_submission` always is.
 
 The shared tools for members, invitations, Slack settings, deletion impact and erasure accept a
 `sup_` ID. `update_slack_notifications` takes `supportKinds` for one: what it announces. Its

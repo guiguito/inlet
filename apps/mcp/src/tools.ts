@@ -29,7 +29,7 @@ import { registerConfigTools } from './config-tools.js';
 import { registerConfigDraftTools } from './config-draft-tools.js';
 import { registerConfigPublishTools } from './config-publish-tools.js';
 import { acceptLosingReplies, guard as guardEmail, losing, registerEmailTools } from './email-tools.js';
-import { CONVERSATIONS_ADDED, OPENED_ADDED, openedInSupport, registerSupportTools, withConversations } from './support-tools.js';
+import { CONVERSATIONS_ADDED, OPENED_ADDED, marked, openedInSupport, quoted, registerSupportTools, withConversations } from './support-tools.js';
 
 /**
  * The MCP tool surface (FR-120 to FR-125).
@@ -277,7 +277,8 @@ export function registerTools(server: McpServer, client: InletClient): void {
       guard(async () => {
         const path = `/v1/feedback-databases/${id}/submissions/${submission}`;
         const [found, opened] = await Promise.all([client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', path), openedInSupport(client, path)]);
-        return withConversations(client, { ...found, ...opened }, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+        // Whoever fills in a form is a stranger, with an ID or without.
+        return withConversations(client, { ...found, ...opened }, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, (value) => marked(quoted(value)));
       }),
   );
 

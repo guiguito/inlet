@@ -144,6 +144,16 @@ describe('the email channel', () => {
       expect(await takes()).toEqual([expected, [expected === false]]);
     });
 
+    it('is not known while the MX record is not found, for the one code that waits for it: Resend says so until the record is there', async () => {
+      for (const state of ['pending', 'lost']) {
+        await h.ctx.db.execute(sql`update email_receiving_domains set state = ${state}`);
+        await has('resend', ['receiving_not_verified']);
+        expect(await takes()).toEqual([null, [false]]);
+        await has('resend', ['receiving_not_verified', 'receiving_off']);
+        expect(await takes()).toEqual([false, [false, true]]);
+      }
+    });
+
     it('is false for one that stops mail, whatever else cannot be told', async () => {
       await has('ses', ['receipt_rule_stopped', 'receiving_permission']);
       expect(await takes()).toEqual([null, [false, false]]);

@@ -1395,8 +1395,8 @@ curl -s -X POST "$API/receiving-domains/rcd_…/check" -H "$AUTH"
 ```
 
 - **The provider first, the MX record second.** With the record there and nobody to take the mail, what comes in between is refused.
-- **Take a name that has no mail.** The record leads every address of the name to Inlet. On a domain where people have mailboxes, they would receive nothing more. `replaces` names the records that are there, and `suggestedName` a name that has none.
-- **`state` is that of the MX record alone**: `pending`, `found` or `lost`. `problems` is what the provider has against it, and says nothing while `problemsReadAt` is null: the provider has not answered yet. A problem with `stopsMail` false only says that Inlet cannot tell, and `providerTakes` sums them up: true, false, or null when it is not known. Inlet looks for the record every minute until it is there, then daily.
+- **Take a name that has no mail.** The record leads every address of the name to Inlet. On a domain where people have mailboxes, they would receive nothing more. `replaces` names the records that are there, and `suggestedName` a name to try, which nothing has looked up.
+- **`state` is that of the MX record alone**: `pending`, `found` or `lost`. `problems` is what the provider has against it, and says nothing while `problemsReadAt` is null: the provider has not answered yet. A problem with `stopsMail` false only says that Inlet cannot tell, and `providerTakes` sums them up: true, false, or null when it is not known. **With Resend, `receiving_not_verified` stands until the MX record is there.** When it is the only problem left, create the record, and do not wait for it to go. Inlet looks for the record every minute until it is there, then daily.
 - **Mail to an address that nobody uses is deleted unread**, and counted in `unknownMail`.
 - **An original larger than 40 MB is not read.** The team is told that a message was lost, as for one that could not be fetched for 24 hours.
 - **Deleting one** ends receiving at the provider for that domain, and the answer names what stays there. Remove the MX record yourself. It is refused while a support database uses the domain.

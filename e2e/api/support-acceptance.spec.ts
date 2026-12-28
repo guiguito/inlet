@@ -785,12 +785,12 @@ test.describe('Email', () => {
     const s = await seed(request, 'forged');
     const team = by(request, s);
     const mail = await byEmail(request, s);
-    // Whatever Inlet says by itself to who writes, it would say now.
-    await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
     const first = mail.arrive({ subject: 'My invoice', from: 'Ana <ana@forged.example>' });
     const [{ id, number }] = await about(team, 'My invoice');
     await ok(reply(team, id, 'It is on its way.'));
-    await receives('ana@forged.example', 2);
+    await receives('ana@forged.example');
+    // Whatever Inlet says by itself to who writes, it would say from now on: Ana has had none, of which there is one a day for an address.
+    await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
     const reference = written('ana@forged.example').find(({ text }) => text.includes('It is on its way.'))!;
 
     // The right subject, the number, and the message it answers: all that somebody may have seen.
@@ -810,7 +810,7 @@ test.describe('Email', () => {
     mail.arrive({ subject: 'Hello', from: 'Zoe <zoe@forged.example>' });
     await receives('zoe@forged.example');
     await pause(3_000);
-    expect(written('ana@forged.example')).toHaveLength(2);
+    expect(written('ana@forged.example')).toHaveLength(1);
   });
 
   test('a stranger who writes to a reply address they were forwarded is added to the timeline and marked, and receives no reply unless a member adds them', async ({ request }) => {

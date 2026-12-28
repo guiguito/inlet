@@ -39,9 +39,9 @@ const NOTICE =
 const ROOM = 30_000;
 
 /** What some terminals take for the end of a line is escaped, as JSON escapes the others. */
-const quoted = (value: unknown, replacer?: (key: string, one: unknown) => unknown): string => JSON.stringify(value, replacer, 2).replace(/[\u0085\u2028\u2029]/g, (line) => `\\u${line.charCodeAt(0).toString(16).padStart(4, '0')}`);
+export const quoted = (value: unknown, replacer?: (key: string, one: unknown) => unknown): string => JSON.stringify(value, replacer, 2).replace(/[\u0085\u2028\u2029]/g, (line) => `\\u${line.charCodeAt(0).toString(16).padStart(4, '0')}`);
 /** The mark, then the data. `said` is Inlet's own, about the answer, and stands before the mark. */
-const marked = (text: string, said = ''): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${NOTICE}` : NOTICE }, { type: 'text', text }] });
+export const marked = (text: string, said = ''): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${NOTICE}` : NOTICE }, { type: 'text', text }] });
 
 /** Null when it is late: the answer does not wait for what it can do without. */
 async function inTime<T>(request: Promise<T>, ms: number): Promise<T | null> {
@@ -457,10 +457,11 @@ export function registerSupportTools(server: McpServer, client: InletClient): vo
     },
     async ({ supportDatabaseId: id, person, ...body }) =>
       guard(async () => {
-        if (!person) return data(id, await client.request('POST', at(id, '/export'), body));
+        const proven = 'In this export, `email.verified` of a message that came by email tells what is proven: false, and anybody may have written it under that address.';
+        if (!person) return data(id, await client.request('POST', at(id, '/export'), body), proven);
         // Ignored, a filter would give more than was asked for.
         if (Object.values(body).some((value) => value !== undefined)) throw new InletError(400, 'validation_failed', 'The export of a person takes no filter and has one page. Pass `person` alone.');
-        return data(id, await client.request('POST', at(id, '/export/person'), person));
+        return data(id, await client.request('POST', at(id, '/export/person'), person), `${proven} \`unproven\` holds such messages apart.`);
       }),
   );
 

@@ -57,7 +57,7 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | --- | --- |
 | The words of support emails in 18 languages were not read by a fluent person | The [list](plans/support-release-13-words.md) to read, before they are first used |
 | The mail of a domain that signs nothing is never verified | Its people are answered, and marked as not verified. Forwarding by a mailbox often leaves the signature as the only proof |
-| Received mail is read one message after the other | Mail with many files, or a provider that does not answer, makes the other mail wait, for minutes. Nothing is lost by it |
+| Received mail is read one message after the other | At a busy time a message may show some minutes late. Nothing is lost by it |
 | An answer that comes in without its reply address is found by its `References` alone | Where neither leads to a conversation, a new one opens |
 | A reply does not say that it left through the test connection | The reply box says how it is now, and not how it was for each reply |
 | An old Office file, or a text that is not UTF-8, may have no known type | It is offered as a download, as any other file. Nothing says whether an old Office file has macros |

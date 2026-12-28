@@ -1398,7 +1398,7 @@ closing the database pool. A call to a provider lasts 10 seconds at most, so giv
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
 
-Received mail is read one message at a time, for all databases. A message may be 40 MB, and the heaviest one tried took 0.7 GB of memory for a second: leave the container that much. One mail with many files may keep the others waiting for a few minutes.
+Received mail is read one message at a time, for all databases. A message may be 40 MB. Leave the container 1 GB of memory beside what it uses otherwise.
 
 One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, those that wait for a crash within five seconds of its resolution, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
 and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.

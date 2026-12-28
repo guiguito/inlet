@@ -87,16 +87,16 @@ type ReceivingTrouble = 'receiving_domain' | 'mail_unreadable';
  * Nor has one of which Inlet only cannot tell any more whether its mail arrives: that is said there, and here nothing is known to fail.
  */
 async function troublesOf(tx: Db, domainIds: readonly string[]): Promise<Map<string, ReceivingTrouble[]>> {
-  const { rows } = await tx.execute<{ id: string; code: ReceivingTrouble; subject: string; problems: { code: string }[]; provider: string }>(sql`
-    select r.id, case i.kind when 'receiving' then 'mail_unreadable' else 'receiving_domain' end as code, i.subject, r.problems, c.provider
+  const { rows } = await tx.execute<{ id: string; code: ReceivingTrouble; subject: string; problems: { code: string }[]; state: EmailReceivingDomainRow['state']; provider: string }>(sql`
+    select r.id, case i.kind when 'receiving' then 'mail_unreadable' else 'receiving_domain' end as code, i.subject, r.problems, r.state, c.provider
       from email_receiving_domains r join email_connections c on c.id = r.connection_id join email_incidents i on i.email_database_id = r.email_database_id
     where r.id = any(${sql.param([...domainIds])}::text[]) and i.closed_at is null
       and ((i.kind = 'receiving_domain' and split_part(i.subject, ' ', 1) = r.id)
         or (i.kind = 'receiving' and i.figures ->> 'code' = 'mail_unreadable' and split_part(i.subject, ' ', 1) = r.connection_id))
     order by code desc`);
   const found = new Map<string, ReceivingTrouble[]>(domainIds.map((id) => [id, []]));
-  for (const { id, code, subject, problems, provider } of rows) {
-    if (code === 'receiving_domain' && subject.endsWith(' provider') && problems.length > 0 && !problems.some((one) => stopsMail(provider, one))) continue;
+  for (const { id, code, subject, problems, state, provider } of rows) {
+    if (code === 'receiving_domain' && subject.endsWith(' provider') && problems.length > 0 && !problems.some((one) => stopsMail(provider, one, state))) continue;
     if (!found.get(id)!.includes(code)) found.get(id)!.push(code);
   }
   return found;

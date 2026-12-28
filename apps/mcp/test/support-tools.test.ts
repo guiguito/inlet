@@ -338,6 +338,11 @@ describe('data and instructions (SU-153)', () => {
     expect(JSON.parse((await call('get_support_database')).text)).toEqual({ id: 'sup_1', channel: { linked: null, repliesWaiting: 0 } });
   });
 
+  it('export_conversations says before the data what tells proven mail from the rest', async () => {
+    const { call } = await connect({ answers: { [`POST ${B}/export`]: () => Response.json({ conversations: [], nextCursor: null }) } });
+    expect((await call('export_conversations')).parts[0]).toMatch(/^In this export[^\n]*`email\.verified`[^]*people outside your team/);
+  });
+
   it('takes no ID that is a path', async () => {
     const { call, calls } = await connect();
     for (const conversationId of ['../../projects', 'cnv_1/replies', '..', 'cnv_1?x=1', '']) expect((await call('get_conversation', { conversationId })).isError, conversationId).toBe(true);
@@ -520,7 +525,7 @@ describe('the conversations beside what the other tools read (SU-104)', () => {
 
   it('asks nothing for a submission that carries no ID', async () => {
     const { call, calls } = await connect({ answers: { 'GET /v1/feedback-databases/fdb_1/submissions/sub_1': () => Response.json({ id: 'sub_1', userId: null, installationId: null, sessionId: null }) } });
-    expect(JSON.parse((await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' })).text)).not.toHaveProperty('supportConversations');
+    expect(JSON.parse((await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' })).parts.at(-1)!)).not.toHaveProperty('supportConversations');
     expect(calls.map(({ path }) => path)).not.toContain(FIND.split(' ')[1]);
   });
 
@@ -533,6 +538,9 @@ describe('the conversations beside what the other tools read (SU-104)', () => {
       const { isError, parts } = await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' });
       await close?.();
       expect(isError).toBe(false);
+      // An anonymous visitor has no ID, and their words are a stranger's all the same.
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toMatch(MARK);
       return JSON.parse(parts.at(-1)!);
     };
     expect(await read({ [`GET ${S}/support-conversations`]: () => Response.json({ databases }) })).toEqual({ ...submission, openedInSupport: databases });

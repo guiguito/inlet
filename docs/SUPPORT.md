@@ -290,7 +290,8 @@ All of them are in **Settings, Replies**, and are used in emails alone.
 
 ### When you stop
 
-**Unlink** stops email both ways and deletes the support addresses. Conversations stay. If replies still wait to leave, you are told how many, and must agree to lose them. Deleting the email database or the project
+**Unlink**: no reply leaves by email any more, new messages stop arriving, and the support addresses are deleted. Conversations stay, and people who use your application go on reading your answers there. Answers to replies already sent still arrive in
+their conversations, which say that nobody can answer by email. Deleting the [receiving domain](EMAIL.md#receiving-domains) ends that too. If replies still wait to leave, you are told how many, and must agree to lose them. Deleting the email database or the project
 asks the same. **Stop the forwarding of your mailboxes too**: mail to an address that nobody uses is deleted unread.
 
 ## Conversations from a form
@@ -481,6 +482,9 @@ is found whole by the address it has now.
 
 **Some quotes can stay**, and the answer of the erasure lists which: one that Inlet does not recognise as a quote, one with the answer below or between its lines, a forwarded email, words that somebody else wrote too, and a line in which somebody names the person in their own words. Search the inbox
 for them where it matters. The name of the person is known only from emails they sent in the last 30 days, so do not wait long.
+
+**Words of others can be lost with a quote**, though rarely: what they wrote below or between the lines of a quote without `>` marks, as Outlook writes it, when something stands above it. An email that was
+nothing but a marked quote of the person is empty afterwards, and disappears from the application of whoever sent it. One that begins with Outlook's headers, with nothing above them, is left whole: it is one of the quotes that can stay.
 
 The preview names the conversations that stay and lose part of
 what stands beside them, because it came from what you erase. It does not reach your backups, the files you exported,

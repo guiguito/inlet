@@ -76,13 +76,15 @@ const isTold = ({ problemsReadAt, setUpAt }: Pick<EmailReceivingDomainRow, 'prob
  * What `check` of each adapter may answer that only says that Inlet cannot tell, or is of something else: mail may arrive every day all the
  * same. Every other code keeps the mail away, one that is added later included, until it is written here. `receiving_permission` is here
  * for Amazon SES, whose credential may not look at the domain, and not for Resend, whose key then cannot fetch what was received.
+ * `receiving_not_verified` is what Resend says until it has found the MX record: while there is none, that is no word on whether it takes the mail,
+ * and whoever waited for it before creating the record would never create it.
  */
 const DOUBTS: Record<string, readonly string[]> = { ses: ['receiving_permission', 'receipt_rule_stopped'], resend: ['webhook_events_missing'] };
-export const stopsMail = (provider: string, { code }: Pick<Reason, 'code'>): boolean => !DOUBTS[provider]?.includes(code);
+export const stopsMail = (provider: string, { code }: Pick<Reason, 'code'>, state: EmailReceivingDomainRow['state']): boolean => !DOUBTS[provider]?.includes(code) && !(code === 'receiving_not_verified' && state !== 'found');
 
 /** Whether the provider takes its mail, as it said last. Null: not known, or it has nothing against it but doubts. Its reasons are for who may open the email database. */
-export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'problems' | 'problemsReadAt' | 'setUpAt'>, { provider }: Pick<EmailConnectionRow, 'provider'>): boolean | null =>
-  !isTold(row) ? null : row.problems.length === 0 ? true : row.problems.some((one) => stopsMail(provider, one)) ? false : null;
+export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'state' | 'problems' | 'problemsReadAt' | 'setUpAt'>, { provider }: Pick<EmailConnectionRow, 'provider'>): boolean | null =>
+  !isTold(row) ? null : row.problems.length === 0 ? true : row.problems.some((one) => stopsMail(provider, one, row.state)) ? false : null;
 
 export function receivingDomainView(row: EmailReceivingDomainRow, connection: Pick<EmailConnectionRow, 'provider'>) {
   const { name, zone, state, mxHost, mxPriority } = row;
@@ -98,7 +100,7 @@ export function receivingDomainView(row: EmailReceivingDomainRow, connection: Pi
     found: row.mxFound,
     replaces,
     suggestedName: replaces.length > 0 && !name.startsWith('help.') ? `help.${name}` : null,
-    ...(isTold(row) ? { problems: row.problems.map((one) => ({ ...one, stopsMail: stopsMail(connection.provider, one) })), problemsReadAt: row.problemsReadAt } : { problems: [], problemsReadAt: null }),
+    ...(isTold(row) ? { problems: row.problems.map((one) => ({ ...one, stopsMail: stopsMail(connection.provider, one, state) })), problemsReadAt: row.problemsReadAt } : { problems: [], problemsReadAt: null }),
     providerTakes: providerTakes(row, connection),
     testConnection: isSimulated(connection),
     setUpAt: row.setUpAt,

@@ -500,7 +500,7 @@ describe('profiles', () => {
       const response = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers, payload: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } } });
       const body = response.body.trim().startsWith('{') ? response.body : response.body.split('\n').find((line) => line.startsWith('data:'))!.slice(5);
       const result = JSON.parse(body).result as { content: { text: string }[]; isError?: boolean };
-      return { text: result.content[0]!.text, isError: result.isError === true };
+      return { text: result.content.at(-1)!.text, isError: result.isError === true };
     }
 
     it('returns at most 1,000 events per call with a cursor, and finds, reads and exports profiles', async () => {
