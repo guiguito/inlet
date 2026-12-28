@@ -135,7 +135,12 @@ function splitOf(by: ReportSplit, { role }: SupportDatabaseAccess, principal: Pr
 }
 
 /** Without a tag, in the group that has none. */
-const keysOf = (by: ReportSplit, key: string | null): (string | null)[] => (by !== 'tag' ? [key] : key ? key.split(',') : [null]);
+const keysOf = (by: ReportSplit, key: string | null, tags: ReadonlyMap<string, unknown>): (string | null)[] => {
+  if (by !== 'tag') return [key];
+  // A tag that was deleted names nothing any more.
+  const there = key ? key.split(',').filter((id) => tags.has(id)) : [];
+  return there.length > 0 ? there : [null];
+};
 
 /** Of what To answer holds, by the reader's own view (`selected`). */
 async function waitingNow(tx: Db, databaseId: string, key: SQL, isTag: boolean): Promise<Map<string | null, Waiting>> {
@@ -181,6 +186,7 @@ export async function readReport(ctx: AppContext, access: SupportDatabaseAccess,
       const totals = { current: new Tally(), previous: new Tally() };
       const days = Array.from({ length }, () => new Tally());
       const groups = new Map<string | null, typeof totals>();
+      const tags = new Map((await tx.select({ id: supportTags.id, name: supportTags.name, color: supportTags.color }).from(supportTags).where(eq(supportTags.supportDatabaseId, database.id))).map((tag) => [tag.id, tag]));
       const secondsOf = ({ seconds }: Counted) => (seconds === null ? [] : seconds.split(',').map(Number));
       const splitting = split && splitOf(split, access, principal);
       const isTag = split === 'tag';
@@ -189,7 +195,7 @@ export async function readReport(ctx: AppContext, access: SupportDatabaseAccess,
         const period = isCurrent ? 'current' : 'previous';
         totals[period].add(row.kind, row.count, seconds);
         if (isCurrent) days[row.day - length - 1]!.add(row.kind, row.count, seconds);
-        if (split) for (const key of keysOf(split, row.key)) groupOf(key)[period].add(row.kind, row.count, seconds);
+        if (split) for (const key of keysOf(split, row.key, tags)) groupOf(key)[period].add(row.kind, row.count, seconds);
       }
       goOn();
       function groupOf(key: string | null) {
@@ -201,12 +207,11 @@ export async function readReport(ctx: AppContext, access: SupportDatabaseAccess,
       const all = await waitingNow(tx, database.id, sql`null::text`, false);
       const waiting = splitting ? await waitingNow(tx, database.id, splitting.keyNow, isTag) : new Map<string | null, Waiting>();
       for (const key of waiting.keys()) groupOf(key);
-      const tags = new Map((await tx.select({ id: supportTags.id, name: supportTags.name, color: supportTags.color }).from(supportTags).where(eq(supportTags.supportDatabaseId, database.id))).map((tag) => [tag.id, tag]));
-      // A tag that was deleted names nothing any more.
-      if (isTag) for (const key of groups.keys()) if (key !== null && !tags.has(key)) groups.delete(key);
       const shown = [...groups].sort(([a, x], [b, y]) => y.current.counts.opened - x.current.counts.opened || y.previous.counts.opened - x.previous.counts.opened || (String(a) < String(b) ? -1 : 1));
       const people = split === 'assignee' ? new Map((await tx.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, shown.flatMap(([key]) => key ?? [])))).map(({ id, name }) => [id, name])) : null;
-      const nameOf = (key: string | null) => (key === null || key === OTHERS ? null : people ? (people.get(key) ?? null) : isTag ? tags.get(key)!.name : key);
+      // An application may write the version `*`.
+      const areOthers = (key: string | null) => split === 'assignee' && key === OTHERS;
+      const nameOf = (key: string | null) => (key === null || areOthers(key) ? null : people ? (people.get(key) ?? null) : isTag ? tags.get(key)!.name : key);
 
       const periods: [Date, Date, Date] = [start, middle, end];
       // Joined to the tags there are, or one that was deleted would take a place of the ten.
@@ -226,7 +231,7 @@ export async function readReport(ctx: AppContext, access: SupportDatabaseAccess,
           ? {
               by: split,
               more: Math.max(0, shown.length - GROUPS_SHOWN),
-              groups: shown.slice(0, GROUPS_SHOWN).map(([key, group]) => ({ key: key === OTHERS ? null : key, name: nameOf(key), others: key === OTHERS, waiting: waiting.get(key) ?? NOBODY_WAITS, current: group.current.figures(), previous: group.previous.figures() })),
+              groups: shown.slice(0, GROUPS_SHOWN).map(([key, group]) => ({ key: areOthers(key) ? null : key, name: nameOf(key), others: areOthers(key), waiting: waiting.get(key) ?? NOBODY_WAITS, current: group.current.figures(), previous: group.previous.figures() })),
             }
           : null,
         tags: topTags.flatMap(({ key, ...counts }) => { const tag = tags.get(key); return tag ? [{ ...tag, ...counts }] : []; }),

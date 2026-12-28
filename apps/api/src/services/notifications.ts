@@ -803,7 +803,7 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
   };
 }
 
-/** SU-130: how many wait is counted now, and nothing is said once none does. What a departure left or a selection gave is counted as it was then. */
+/** SU-130: how many wait is counted now, and nothing is said once none does. Of Late, those alone that this message is about. What a departure left or a selection gave is counted as it was then. */
 async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
     .select({ activity: supportActivity.kind, details: supportActivity.details, subjectId: supportActivity.subjectId, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
@@ -827,7 +827,7 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
       return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
     case 'support_late': {
       const [target] = await ctx.db.select({ hours: supportDatabases.replyTargetHours }).from(supportDatabases).where(eq(supportDatabases.id, databaseId));
-      return target?.hours ? send('&view=to_answer', { kind, targetHours: target.hours, count: await ctx.db.$count(c, and(mine, lateSql(ctx.now()))) }) : 'nothing';
+      return target?.hours ? send('&view=to_answer', { kind, targetHours: target.hours, count: await ctx.db.$count(c, and(mine, lateSql(ctx.now()), sql`${c.awaitingSince} between ${String(details.since)}::timestamptz and ${String(details.until)}::timestamptz`)) }) : 'nothing';
     }
     case 'support_webhook_disabled': {
       // One that was resumed or deleted since is no news.

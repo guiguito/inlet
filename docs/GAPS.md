@@ -79,6 +79,9 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | Gap | What it means |
 | --- | --- |
 | A webhook does not tell what a team changed on a conversation while it was in Filtered | Its assignee and its tags from then are not told when it comes back. A program that needs them reads the conversation |
+| A figure may be of another day after a reply that was taken back within its ten seconds | When the conversation was solved just before, or opened again. The totals stay right |
+| Erasing an address may take the time to first reply of a conversation that stays out of past figures | When the person began it from that address, and a member changed it since |
+| A conversation snoozed at the moment its Late message leaves is not announced when the snooze ends | It is marked Late, and first in To answer |
 | A webhook may give one text twice | When a key adds a message of the person to a conversation that the team opened, within its first ten seconds. The `entryId` is the same |
 | A conversation that the team opened, marked as spam before its first reply left and brought back, is never told as opened | Its later messages are |
 

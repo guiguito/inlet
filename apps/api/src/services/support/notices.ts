@@ -86,10 +86,10 @@ export async function announceSelection(tx: Db, databaseId: string, principal: P
   return recordAndAnnounce(tx, databaseId, 'support_assigned', { kind: 'conversations_assigned', principal, subjectId: assigneeId, details: { count: 1 } }, SELECTION_GAP);
 }
 
-/** SU-124, SU-130: one by itself, several by their number. */
-export async function announceLateConversations(tx: Db, databaseId: string, ids: readonly string[]): Promise<void> {
+/** SU-124, SU-130: one by itself, several by their number. `waits`: when the first and the last of them began, by which they are counted when the message leaves. */
+export async function announceLateConversations(tx: Db, databaseId: string, ids: readonly string[], waits: { since: string; until: string }): Promise<void> {
   if (ids.length === 1) return announceConversation(tx, databaseId, 'support_late', ids[0]!);
-  await recordAndAnnounce(tx, databaseId, 'support_late', { kind: 'conversations_late', principal: null, details: { count: ids.length } });
+  await recordAndAnnounce(tx, databaseId, 'support_late', { kind: 'conversations_late', principal: null, details: { count: ids.length, ...waits } });
 }
 
 /**

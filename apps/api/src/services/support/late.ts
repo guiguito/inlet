@@ -1,6 +1,7 @@
 import { and, asc, inArray, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { supportConversations } from '../../db/schema.js';
+import { emailMayLeave } from './hold.js';
 import { lateSql } from './inbox.js';
 import { announceLateConversations, isOn } from './notices.js';
 
@@ -15,7 +16,8 @@ const BATCH = 1_000;
  *
  * `late_told_for` is written in the transaction that queues the announcement, under the lock of the conversation, and it holds the
  * wait and not a yes: a reply that is taken back gives the same wait back, which is not announced again. Whoever answers at this moment has that lock, and is passed over.
- * What was answered since it was queued is found when the message is written (`renderConversation`). Nothing is marked while nobody would be told.
+ * What was answered since it was queued is found when the message is written (`renderConversation`). Nothing is marked while nobody would be told, nor during the hold of a restore,
+ * whose original may have answered them.
  *
  * Answers how many are Late that were not before.
  */
@@ -23,7 +25,7 @@ export async function announceLate(ctx: AppContext, now: number = ctx.now()): Pr
   const due = and(lateSql(now), sql`${c.lateToldFor} is distinct from ${c.awaitingSince}`);
   const { rows: databases } = await ctx.db.execute<{ id: string }>(sql`
     select d.id from support_databases d where d.reply_target_hours is not null and ${isOn(sql`d.id`, 'support_late')}
-       and exists (select 1 from ${c} where ${c.supportDatabaseId} = d.id and ${due}) order by d.id`);
+       and ${emailMayLeave(ctx, sql`d.id`)} and exists (select 1 from ${c} where ${c.supportDatabaseId} = d.id and ${due}) order by d.id`);
   let told = 0;
   for (const { id: databaseId } of databases) {
     try {
@@ -34,7 +36,10 @@ export async function announceLate(ctx: AppContext, now: number = ctx.now()): Pr
           if (late.length === 0) return 0;
           const ids = late.map(({ id }) => id);
           // The rest of more than a thousand is in the number of the first message, which is counted when it leaves.
-          if (isFirst) await announceLateConversations(tx, databaseId, ids);
+          if (isFirst) {
+            const { rows } = await tx.execute<{ since: string; until: string }>(sql`select min(${c.awaitingSince})::text as since, max(${c.awaitingSince})::text as until from ${c} where ${c.supportDatabaseId} = ${databaseId} and ${due}`);
+            await announceLateConversations(tx, databaseId, ids, rows[0]!);
+          }
           await tx.update(c).set({ lateToldFor: sql`${c.awaitingSince}` }).where(inArray(c.id, ids));
           return late.length;
         });

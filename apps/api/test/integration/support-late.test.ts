@@ -153,9 +153,15 @@ describe('the reply target', () => {
 
     await target(4);
     expect(await announceLate(h.ctx)).toBe(2);
-    // As many as are Late when it leaves.
-    expect(await announced()).toEqual([expect.stringMatching(/^\*Late\*\nSupport: 3 conversations have waited for an answer for longer than 4 hours\.\n<http:\/\/inlet\.test\/support-databases\/sup_\w+\?tab=inbox&view=to_answer\|/)]);
+    // Those that this message is about, and not the one that was announced before.
+    expect(await announced()).toEqual([expect.stringMatching(/^\*Late\*\nSupport: 2 conversations have waited for an answer for longer than 4 hours\.\n<http:\/\/inlet\.test\/support-databases\/sup_\w+\?tab=inbox&view=to_answer\|/)]);
     expect((await ok(ana.call('GET', '/activity'))).activity[0]).toMatchObject({ kind: 'conversations_late', summary: '2 conversations had waited for longer than the reply target, and were announced together.' });
+
+    // All the new ones answered before it leaves: nothing is said, though those from before still wait.
+    const crossed = [await waited(5), await waited(5)];
+    expect(await announceLate(h.ctx)).toBe(2);
+    for (const { id } of crossed) await patch(id, { state: 'solved' });
+    expect(await announced()).toEqual([]);
 
     // Nothing is used up while nobody would be told.
     await slack({ supportKinds: { support_late: false } });
@@ -165,6 +171,17 @@ describe('the reply target', () => {
     expect(await announceLate(h.ctx)).toBe(2);
     for (const { id } of [...all, ...more]) await patch(id, { state: 'solved' });
     expect(await announced()).toEqual([]);
+  });
+
+  it('is not announced from a restored copy, until it is released', async () => {
+    await waited(5);
+    h.ctx.env.INLET_EMAIL_HOLD = 'copy';
+    try {
+      expect(await announceLate(h.ctx)).toBe(0);
+    } finally {
+      h.ctx.env.INLET_EMAIL_HOLD = '';
+    }
+    expect(await announceLate(h.ctx)).toBe(1);
   });
 
   it('is not announced again by a merge', async () => {
