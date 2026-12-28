@@ -268,7 +268,7 @@ it('an erasure finds who wrote in what waits');                                 
 
 **Consumes:** Tasks 1, 5, 7. **Produces:** the consumer; `appendEntry` takes `channel`, `mail` and `toClient: boolean`; blocks of kind `address` and `domain`; `block_invalid`.
 
-- [ ] **Step 1:** Failing tests of the way in (SU-055 to 058):
+- [x] **Step 1:** Failing tests of the way in (SU-055 to 058):
 
 ```ts
 it('opens a conversation, with the tags of its address');
@@ -285,7 +285,7 @@ it('keeps what cannot be read, as an entry that says so');
 it('puts what was lost in the conversation its recipient names, or in Filtered');
 ```
 
-- [ ] **Step 2:** Failing tests of the rules (SU-062 to 064):
+- [x] **Step 2:** Failing tests of the rules (SU-062 to 064):
 
 ```ts
 it('an automatic answer changes no state, no snooze and no wait, and announces nothing');     // with an empty return path too
@@ -297,8 +297,8 @@ it('gives a key no new reply for a message that is automatic, a stranger’s or 
 it('two databases that write to each other stop');
 ```
 
-- [ ] **Step 3:** Implement. Every place that tests `=== 'vouched'` is read again for `verified`: `grep -rn "vouched" apps/api/src` lists them, and the task's report says what each became. The list of public mailbox domains is one constant, with those of `MAILBOX_PROVIDERS`.
-- [ ] **Step 4:** Run every `support-*` file. Commit.
+- [x] **Step 3:** Implement. Every place that tests `=== 'vouched'` is read again for `verified`: `grep -rn "vouched" apps/api/src` lists them, and the task's report says what each became. The list of public mailbox domains is one constant, with those of `MAILBOX_PROVIDERS`.
+- [x] **Step 4:** Run every `support-*` file. Commit.
 
 ### Task 9: Files, HTML and originals
 
