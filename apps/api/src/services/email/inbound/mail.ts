@@ -412,7 +412,11 @@ async function handOver(ctx: AppContext, connection: EmailConnectionRow | undefi
     // Without its connection nobody knows any more what its verdicts say.
     verified: connection !== undefined && read !== null && verified(verdicts!, capabilitiesOf(connection), read),
   });
-  await ctx.db.update(emailInboundMail).set({ state: 'done', outcome: outcome.slice(0, 100), consumerDatabaseId: databaseId, attempts: 0, problem: null }).where(and(eq(emailInboundMail.id, id), eq(emailInboundMail.state, 'fetched')));
+  await ctx.db.transaction(async (tx) => {
+    const { rowCount } = await tx.update(emailInboundMail).set({ state: 'done', outcome: outcome.slice(0, 100), consumerDatabaseId: databaseId, attempts: 0, problem: null }).where(and(eq(emailInboundMail.id, id), eq(emailInboundMail.state, 'fetched')));
+    // Of no database, as when whoever it was for is gone since it was claimed: nobody could ever open it.
+    if (rowCount && databaseId === null) await deleteOriginals(tx, sql`select ${id}::text`);
+  });
 }
 
 function consumerNamed(name: string | null): MailConsumer {
@@ -561,6 +565,9 @@ export async function dropInfected(tx: Db, id: string, made?: { outcome: string;
   await releaseOriginals(tx, [mail.key]);
 }
 
+/** SU-067, SU-142: whoever it was the reply address of is gone. One of a support address stays, which names nobody and tells a notice that comes again. */
+const RECIPIENT = sql`case when ${emailInboundMail.recipient} ~ '^r[a-z2-7]{26}@' then 'gone-' || ${emailInboundMail.id} || substring(${emailInboundMail.recipient} from '@.*$') else ${emailInboundMail.recipient} end`;
+
 /**
  * With what was made of them (SU-004, SU-018): the originals of the rows that `ids` yields, each unless another row names it. In statements for all
  * of them, since a database may have received a hundred thousand, and no lock for each key would hold those. Every row that names one of them is
@@ -568,12 +575,12 @@ export async function dropInfected(tx: Db, id: string, made?: { outcome: string;
  */
 export async function deleteOriginals(tx: Db, ids: SQL): Promise<void> {
   const keys = sql`select storage_key from email_inbound_mail where id in (${ids}) and storage_key is not null`;
-  await tx.execute(sql`select count(*) from (select id from email_inbound_mail where storage_key in (${keys}) order by id for update) held`);
+  await tx.execute(sql`select count(*) from (select id from email_inbound_mail where id in (select id from email_inbound_mail where storage_key in (${keys}) union (${ids})) order by id for update) held`);
   await tx.execute(sql`
     insert into storage_purge_queue (storage_key)
     select distinct mine.storage_key from email_inbound_mail mine where mine.id in (${ids}) and mine.storage_key is not null
        and not exists (select 1 from email_inbound_mail other where other.storage_key = mine.storage_key and other.id not in (${ids}))`);
-  await tx.update(emailInboundMail).set(WITHOUT_ORIGINAL()).where(sql`${emailInboundMail.id} in (${ids}) and ${emailInboundMail.storageKey} is not null`);
+  await tx.update(emailInboundMail).set({ ...WITHOUT_ORIGINAL(), recipient: RECIPIENT }).where(sql`${emailInboundMail.id} in (${ids})`);
 }
 
 /** What is not dealt with stays, however old: an email database may be held for longer. */
@@ -606,13 +613,16 @@ export async function mailWrittenBy(db: Db, keys: readonly string[], naming: Ret
   return { ids: idsOf(theirs), messages: new Set(theirs.map(({ connectionId, providerMessageId }) => `${connectionId} ${providerMessageId}`)).size };
 }
 
-/** EM-146: neither handed over any more nor kept. The rows stay, without a name, so that the provider's copy goes too and nothing told again brings it back. */
-export async function eraseMail(tx: Db, ids: readonly string[]): Promise<void> {
+/**
+ * EM-146: neither handed over any more nor kept. The rows stay, without a name, so that the provider's copy goes too and nothing told again brings it back.
+ * `skipLocked`: for a caller who has messages or counters in hand already, which whoever deals with one of these may be waiting for.
+ */
+export async function eraseMail(tx: Db, ids: readonly string[], skipLocked = false): Promise<void> {
   if (ids.length === 0) return;
-  const held = await tx.select().from(emailInboundMail).where(inArray(emailInboundMail.id, [...ids])).orderBy(asc(emailInboundMail.id)).for('update');
+  const held = await tx.select().from(emailInboundMail).where(inArray(emailInboundMail.id, [...ids])).orderBy(asc(emailInboundMail.id)).for('update', skipLocked ? { skipLocked } : {});
   await tx
     .update(emailInboundMail)
-    .set({ state: 'done', outcome: ERASED, storageKey: null, verdicts: null, problem: null, attempts: 0, nextAttemptAt: new Date(), notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` })
+    .set({ state: 'done', outcome: ERASED, recipient: RECIPIENT, storageKey: null, verdicts: null, problem: null, attempts: 0, nextAttemptAt: new Date(), notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` })
     .where(inArray(emailInboundMail.id, idsOf(held)));
   await releaseOriginals(tx, held.map(({ storageKey }) => storageKey), held.some(({ state }) => state === 'stored'));
 }

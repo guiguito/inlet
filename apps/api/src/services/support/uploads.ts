@@ -10,6 +10,7 @@ import { Storage } from '../../lib/storage.js';
 import { requireSupportDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { cleanName, isExecutable } from '../email/attachments.js';
 import { invalidField } from '../email/databases.js';
+import { deleteOriginals } from '../email/inbound/mail.js';
 import { cleanFilename } from '../email/media.js';
 import { enqueuePurge } from '../purge.js';
 import { countImage, imageWait, spend, tooMany } from './client-limits.js';
@@ -194,6 +195,8 @@ export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void>
   await lockSoon(tx, sql`select id from support_databases where id in (${databaseIds}) order by id for update`, DELETION_WAIT_MS);
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where support_database_id in (${databaseIds})`);
   await purgeMail(tx, sql`select id from support_entries where support_database_id in (${databaseIds})`, databaseIds);
+  // What made no entry there, or whose conversation is gone: nobody can open it any more.
+  await deleteOriginals(tx, sql`select id from email_inbound_mail where consumer_database_id in (${databaseIds})`);
 }
 
 /**

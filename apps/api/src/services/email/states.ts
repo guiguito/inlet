@@ -4,6 +4,7 @@ import type { Db } from '../../db/index.js';
 import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, supportEmails, type EmailMessageRow } from '../../db/schema.js';
 import { COPIED_TYPES } from './analytics-link.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
+import { forgetMessagesInEventStore } from './event-store.js';
 import { goalsSinceAcceptance, holdEndingGoals } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
@@ -457,12 +458,18 @@ export async function recordMessageEvents(tx: Db, events: readonly MessageEvent[
  * A test that shows the contact's values to somebody else goes with them.
  *
  * `whose` in place of a contact, for an erasure (EM-146): any condition over `email_messages`. Answers how many there were.
+ *
+ * `support`: messages of Customer Support that go with what they were of (SU-018, SU-142), by their IDs, in the one statement that holds them all. What waits is canceled, for
+ * the reason given, and nothing of them stays in the event store, where no contact would find it.
  */
-export async function forgetRecipient(tx: Db, whose: string | SQL): Promise<number> {
-  const held = await tx.execute<{ id: string; state: MessageState; kind: MessageFacts['sendingKind'] }>(sql`select id, state, sending_kind as kind from email_messages where ${typeof whose === 'string' ? sql`(contact_id = ${whose} or shows_contact_id = ${whose})` : whose} order by id for update`);
+export async function forgetRecipient(tx: Db, whose: string | SQL, support: { ids: readonly string[]; reason: string } = { ids: [], reason: '' }): Promise<number> {
+  const condition = typeof whose === 'string' ? sql`(contact_id = ${whose} or shows_contact_id = ${whose})` : whose;
+  const held = await tx.execute<{ id: string; state: MessageState; kind: MessageFacts['sendingKind'] }>(sql`select id, state, sending_kind as kind from email_messages where ${support.ids.length === 0 ? condition : sql`(${condition} or id = any(${sql.param([...support.ids])}::text[]))`} order by id for update`);
   if (held.rows.length === 0) return 0;
+  const ofSupport = new Set(support.ids);
   await changeMessages(tx, held.rows.filter(({ state: now }) => now === 'pending' || now === 'queued' || now === 'sending').map((row) => row.id), (message) =>
-    message.state === 'sending' && !notAttempted(message) ? null : { state: 'skipped', stateReason: 'contact_deleted', leaseExpiresAt: null });
+    message.state === 'sending' && !notAttempted(message) ? null : { ...(ofSupport.has(message.id) ? { state: 'canceled', stateReason: support.reason } : { state: 'skipped', stateReason: 'contact_deleted' }), leaseExpiresAt: null });
+  if (ofSupport.size > 0) await forgetMessagesInEventStore(tx, support.ids);
   await rememberConfirmations(tx, held.rows.filter(({ kind }) => kind === 'confirmation').map((row) => row.id));
   const ids = sql`${sql.param(held.rows.map((row) => row.id))}::text[]`;
   await tx.execute(sql`

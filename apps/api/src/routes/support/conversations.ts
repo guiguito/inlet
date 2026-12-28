@@ -255,7 +255,7 @@ const personHeldSchema = z.object({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()),
 });
-const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), foldedText: z.string().nullable().describe('SU-059: of a message by email, its signature and what it quotes.'), attachments: z.array(z.string()).describe('By name.') });
+const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), foldedText: z.string().nullable().describe('SU-059: of a message by email, its signature and what it quotes.'), attachments: z.array(z.string()).describe('By name.'), email: z.object({ verified: z.boolean(), subject: z.string().nullable(), leftOut: z.array(z.object({ name: z.string(), reason: z.string() })) }).nullable().describe('SU-055: of a message that came by email.') });
 const personConversationSchema = personHeldSchema.extend({
   merged: z.array(personHeldSchema).describe('SU-017: what the conversations merged into it still hold. Their entries are among its own.'),
   person: z
@@ -284,6 +284,7 @@ const personExportSchema = z.object({
   about: z.string(),
   conversations: z.array(personConversationSchema),
   claimed: z.array(personConversationSchema).describe('Whose author gave the user ID or the address without a proof (SU-035).'),
+  inOthers: z.object({ why: z.string(), messages: z.array(toldEntrySchema.extend({ conversation: z.int().describe('Its number.') })) }).describe('SU-057, SU-058: of an address, what came from it in conversations that are somebody else’s.'),
   notes: z.object({ why: z.string(), notes: z.array(z.object({ conversation: z.int().describe('Its number.'), at: z.date(), text: z.string(), attachments: z.array(z.string()) })) }).describe('The team’s, apart: the law of some countries includes them.'),
 });
 const countsSchema = z.object(Object.fromEntries(SUPPORT_VIEWS.map((view) => [view, z.int()])) as Record<(typeof SUPPORT_VIEWS)[number], z.ZodInt>);
@@ -1258,7 +1259,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const person = await exportPerson(ctx, access, request.body);
+        const person = await withoutTheId(request, () => exportPerson(ctx, access, request.body), 'the export of a person failed');
         await inDatabase(ctx, access.database.id, (tx) => recordSupportActivity(tx, { databaseId: access.database.id, kind: 'person_exported', principal }));
         return reply.header('cache-control', 'no-store').send(person);
       },

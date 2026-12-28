@@ -88,6 +88,14 @@ export async function forgetInEventStore(tx: Db, database: Pick<EmailDatabaseRow
   await tx.insert(emailPendingErasures).values({ databaseKey: database.key, kind, subject, createdAt: sql`clock_timestamp()` });
 }
 
+/** SU-142: the same of these messages, which no contact names: all that was ever recorded of them, since only a domain and the ID of the message would be left. */
+export async function forgetMessagesInEventStore(tx: Db, messageIds: readonly string[]): Promise<void> {
+  await tx.execute(sql`
+    insert into email_pending_erasures (email_database_key, kind, subject, created_at)
+    select d.key, 'message', m.id, clock_timestamp() from email_messages m join email_databases d on d.id = m.email_database_id
+     where m.id = any(${sql.param([...messageIds])}::text[]) and exists (select 1 from email_message_events e where e.message_id = m.id)`);
+}
+
 const ERASED_AT_ONCE = 1_000;
 
 type Pending = typeof emailPendingErasures.$inferSelect;
@@ -114,6 +122,7 @@ export function goneSql(pending: readonly Pick<Pending, 'kind' | 'subject' | 'cr
   const all = [
     ...conditions('erasure', contacts),
     ...conditions('withdrawal', (some) => `(type IN ('opened', 'clicked') AND ${contacts(some)})`),
+    ...conditions('message', (some) => `message_id IN ${add(some.map((one) => one.subject), 'String')}`),
     ...conditions('event', (some) => `(event_id IN ${add(some.map((one) => one.subject), 'UUID')} AND type = 'unsubscribed')`),
   ];
   return { condition: all.length > 0 ? `(${all.join(' OR ')})` : '(0)', params };

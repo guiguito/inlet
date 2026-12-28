@@ -11,7 +11,7 @@ import { removeContact } from './contacts.js';
 import { afterCommit, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { forgetInEventStore } from './event-store.js';
-import { eraseMail, mailWrittenBy } from './inbound/mail.js';
+import { deleteOriginals, eraseMail, mailWrittenBy } from './inbound/mail.js';
 import { readCsv, readUtf8 } from './import-csv.js';
 import { firstFree } from './issue-pages.js';
 import { forgetContentVersions } from './outgoing.js';
@@ -195,8 +195,46 @@ export async function prepareEmailErasure(ctx: AppContext, database: EmailDataba
   return { database, subject, read: files.map(({ id }) => id), naming };
 }
 
-/** In a `contactTransaction`, with the record of the erasure. `contactsRemoved` once it has committed. */
-export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Principal, { database, subject, read, naming }: EmailErasurePlan): Promise<EmailErasureCounts> {
+/** Rows of the ledger that support gives beside those of the plans: `erased`, of the person; `without`, of somebody else, whose original quotes them. */
+export type ReceivedMail = { erased: readonly string[]; without: readonly string[] };
+
+/**
+ * What the ledger holds of the person, before anything else of the email databases: whoever deals with a mail holds its row, and then asks for messages and counters
+ * (services/support/inbound.ts). All of the rows are held in one statement and one order. Answers how many messages went of each plan, and whether any row did: what was made of it
+ * while this waited is there now, so support looks again.
+ */
+export async function eraseReceivedMail(tx: Db, plans: readonly EmailErasurePlan[], { erased, without }: ReceivedMail): Promise<{ found: boolean; messages: Map<string, number> }> {
+  const theirs = new Set(erased);
+  const named = new Set(without);
+  const messages = new Map<string, number>();
+  const cleaned: { databaseId: string; keys: string[] }[] = [];
+  for (const { database: { id: databaseId }, subject, database } of plans) {
+    await lockEmailDatabase(tx, databaseId);
+    const person = await findPerson(tx, database, subject);
+    const keys = [...person.keys, ...person.formerKeys];
+    const mail = await mailOf(tx, databaseId, person);
+    messages.set(databaseId, mail.messages);
+    for (const id of mail.ids) theirs.add(id);
+    if (keys.length === 0) continue;
+    cleaned.push({ databaseId, keys });
+    for (const { id } of (await tx.execute<{ id: string }>(sql`select id from email_inbound_mail where email_database_id = ${databaseId} and ${namesSql(sql`concat_ws(' ', notice::text, problem)`, keys)}`)).rows) named.add(id);
+  }
+  const all = [...new Set([...theirs, ...named])];
+  if (all.length === 0) return { found: false, messages };
+  await tx.execute(sql`select id from email_inbound_mail where id = any(${texts(all)}) order by id for update`);
+  await eraseMail(tx, [...theirs]);
+  const others = without.filter((id) => !theirs.has(id));
+  if (others.length > 0) await deleteOriginals(tx, sql`select unnest(${texts(others)})`);
+  // Of the mail of others: its subject, and why it could not be had.
+  for (const { databaseId, keys } of cleaned) {
+    await forgetIn(tx, databaseId, keys)('email_inbound_mail', 'notice', true);
+    await forgetIn(tx, databaseId, keys)('email_inbound_mail', 'problem');
+  }
+  return { found: theirs.size > 0, messages };
+}
+
+/** In a `contactTransaction`, with the record of the erasure, after `eraseReceivedMail`, whose figure is `receivedMail`. `contactsRemoved` once it has committed. `support`: the messages of conversations that go, of any email database. */
+export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Principal, { database, subject, read, naming }: EmailErasurePlan, receivedMail: number, support: { ids: readonly string[]; reason: string }): Promise<EmailErasureCounts> {
   const databaseId = database.id;
   await lockEmailDatabase(tx, databaseId);
   // The addresses first, as every write about people: an import or a page that is making them a contact again ends before, or begins after.
@@ -212,7 +250,9 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
 
   for (const key of keys) await tx.execute(sql`update email_messages set reply_to = null where lower(reply_to) = ${key} and reply_to is not null and email_database_id = ${databaseId}`);
   // Their messages of any time, and those on their way: an attempt that has begun finds no address, and its batch is not repeated (EM-224).
-  const messages = await forgetRecipient(tx, messagesOf(databaseId, person));
+  const { rows: ofSupport } = await tx.execute<{ id: string }>(sql`select id from email_messages where id = any(${texts(support.ids)}) and email_database_id = ${databaseId}`);
+  const alone = ofSupport.length === 0 ? 0 : (await tx.execute<{ n: number }>(sql`select count(*)::int as n from email_messages where id = any(${texts(ofSupport.map(({ id }) => id))}) and not ${messagesOf(databaseId, person)}`)).rows[0]!.n;
+  const messages = (await forgetRecipient(tx, messagesOf(databaseId, person), { ids: ofSupport.map(({ id }) => id), reason: support.reason })) - alone;
   for (const contact of contacts) {
     await removeContact(tx, contact, true);
     await forgetInEventStore(tx, database, 'erasure', contact.id);
@@ -242,11 +282,11 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
     delete from email_idempotency_keys k where k.email_database_id = ${databaseId} and (
       exists (select 1 from unnest(${texts([...keys.flatMap(formsOf), ...ids])}) as named (part) where position(lower(named.part) in lower(k.key)) > 0)
       or exists (select 1 from unnest(${texts(person.userIds)}) as named (part) join email_messages m on m.id = k.message_id where m.address_removed and position(named.part in k.key) > 0))`);
-  const mail = await mailOf(tx, databaseId, person);
-  await eraseMail(tx, mail.ids);
+  // What was told of since. One that somebody deals with at this moment came after the erasure had begun.
+  await eraseMail(tx, (await mailOf(tx, databaseId, person)).ids, true);
   if (keys.length > 0) await forgetInTexts(tx, databaseId, keys);
   if (contacts.length > 0) await recordEmailActivity(tx, { databaseId, kind: 'contact_deleted', principal, details: { contacts: contacts.length, erased: true } });
-  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents, receivedMail: mail.messages };
+  return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents, receivedMail };
 }
 
 const GONE = '[erased]';
@@ -358,9 +398,6 @@ async function forgetInTexts(tx: Db, databaseId: string, keys: readonly string[]
   await forget('email_incidents', 'figures', true);
   for (const column of ['reason', 'pause_reason', 'bulk_pause_reason']) await forget('email_domains', column);
   await forget('email_imports', 'filename', false, true);
-  // Of the mail of others: its subject, and why it could not be had.
-  await forget('email_inbound_mail', 'notice', true);
-  await forget('email_inbound_mail', 'problem');
   await forget('email_segments', 'name');
   await forget('email_segments', 'description');
 

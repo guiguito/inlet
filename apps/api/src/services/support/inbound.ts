@@ -155,7 +155,7 @@ class Elsewhere extends Error {
 
 type Place = { databaseId: string; /** By its reply address (SU-056). */ reply: { participantId: string; conversationId: string; closed: boolean } | null };
 
-async function placeOf(tx: Db, recipient: string): Promise<Place | null> {
+export async function placeOf(tx: Db, recipient: string): Promise<Place | null> {
   const [address] = await tx.select({ databaseId: supportAddresses.supportDatabaseId }).from(supportAddresses).where(eq(supportAddresses.address, recipient));
   if (address) return { databaseId: address.databaseId, reply: null };
   const found = await replyAddressee(tx, recipient);

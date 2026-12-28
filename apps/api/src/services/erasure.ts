@@ -43,10 +43,11 @@ import { forgetDraftStates } from './config-draft.js';
 import { configChanged } from './config-publish.js';
 import { contactTransaction } from './email/contacts-transaction.js';
 import { contactsRemoved } from './email/contacts.js';
-import { eraseFromEmail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
+import { eraseFromEmail, eraseReceivedMail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
 import { readAddress } from './email/suppressions.js';
 import { carrying, eraseCrashReports, eraseSubmissions, idsTaken } from './erasure-deletes.js';
-import { countForErasure, eraseFromSupport, forgetPerson, recordErasure, type SupportErasure } from './support/erasure.js';
+import { countForErasure, emailsOfErasure, eraseFromSupport, forgetPerson, holdForErasure, recordErasure, type SupportErasure } from './support/erasure.js';
+import { forgetEmails } from './support/forgotten-mail.js';
 import type { Owner } from './support/live.js';
 
 /**
@@ -84,7 +85,7 @@ export const ERASURE_LIMITS_NOTE =
 
 /** EM-145: said in place of the first for an address. */
 export const ADDRESS_MATCHES_NOTE =
-  'An address is looked for in email and support databases only: in the first, the contact who has it, or had it before another, and every message sent to it, contact or not; in the second, the conversations of whoever gave it, or was given it by your backend. Other databases know the person by a user ID.';
+  'An address is looked for in email and support databases only: in the first, the contact who has it, or had it before another, and every message sent to it, contact or not; in the second, the conversations of whoever gave it, wrote from it, or was given it by your backend, and what came from it in those of others. Other databases know the person by a user ID.';
 
 /** EM-146: what the erasure in an email database leaves, and what it cannot reach. */
 export const EMAIL_LIMITS_NOTE =
@@ -92,7 +93,7 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their images, which leave the storage within minutes. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, nor tags, saved replies and what else the notes of other blocks say; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their files, which leave the storage within minutes, and the messages sent for them stay in the counts of the email database without naming anybody. An address that took part in the conversation of somebody else is taken out of it, with what came from it. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, the To line of their emails included, which only the original has, for 30 days at most; nor tags, saved replies and what else the notes of other blocks say; nor what an address of theirs wrote to the conversations of others, when you erase by a user ID or an installation: erase the address too. An address that refused mail stays in the suppressions of the email database until you erase it there. It does not reach your mail provider’s copies, nor the mailboxes that mail came from, through or to; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
 
 /** SU-142: what is left of a block, which depends on what was asked for. */
 const BLOCK_NOTES: Record<ErasureKind, string> = {
@@ -361,6 +362,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
   let touched: { key: number; installationIds: string[] }[] = [];
   let rewrittenConfig: string[] = [];
   const people: Owner[] = [];
+  const readers: Owner[] = [];
   const selectedOf = (type: ErasureDatabaseType) => selected.filter((id) => byId.get(id)!.type === type);
   // It runs again after a lost race with whoever writes about the same contact, so it begins with nothing.
   const work = contactTransaction(ctx, async (tx) => {
@@ -376,6 +378,15 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
         kind: subject.kind,
       })
       .returning({ id: erasures.id });
+    // Then every lock of support and the ledger of what arrived, before anything else is: people write to the team, mail arrives and replies leave meanwhile, and each of them holds a
+    // conversation and asks for what is of the email databases.
+    const received = new Map<string, number>();
+    const held = await holdForErasure(tx, support.map((database) => ({ database, subject: supportSubject(subject, ids) })), async (mail) => {
+      const { found, messages } = await eraseReceivedMail(tx, plans, mail);
+      for (const [id, n] of messages) received.set(id, (received.get(id) ?? 0) + n);
+      return found;
+    });
+    const emails = { ids: await emailsOfErasure(tx, held), reason: 'conversation_deleted' };
     for (const database of scoped) {
       if (!selected.includes(database.id)) continue;
       const base = { type: database.type, id: database.id, name: database.name };
@@ -409,18 +420,22 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
         results.push(reached ? { ...base, status: 'erased', deleted: reached.counts } : { ...base, status: 'deferred', deleted: null });
       }
     }
-    for (const plan of plans) results.push({ type: 'email', id: plan.database.id, name: plan.database.name, status: 'erased', deleted: await eraseFromEmail(ctx, tx, principal, plan) });
+    for (const plan of plans) results.push({ type: 'email', id: plan.database.id, name: plan.database.name, status: 'erased', deleted: await eraseFromEmail(ctx, tx, principal, plan, received.get(plan.database.id) ?? 0, emails) });
+    // Of the email databases that are not erased from, whether or not whoever asks administers them (SU-142).
+    const { rows: elsewhere } = await tx.execute<{ id: string }>(sql`select id from email_messages where id = any(${sql.param(emails.ids)}::text[]) and email_database_id <> all(${sql.param(plans.map(({ database }) => database.id))}::text[])`);
+    await forgetEmails(tx, elsewhere.map(({ id }) => id), 'conversation_deleted');
     // EM-106: none of the contacts is there any more, so no copy of their email events begins. Those of a batch that is on its way are marked, and what it brings
     // is erased as it comes (`copyToAnalytics`). The erasure begins after what one that is over brought.
     const keys = touched.map(({ key }) => key);
     if (keys.length > 0 && subject.kind === 'user') await tx.update(emailAnalyticsCopies).set({ erased: true }).where(and(inArray(emailAnalyticsCopies.analyticsDatabaseKey, keys), eq(emailAnalyticsCopies.userId, subject.id)));
     if (plans.length > 0) await tx.update(analyticsPendingErasures).set({ createdAt: new Date(rowsReceivedTime(Date.now())) }).where(eq(analyticsPendingErasures.erasureId, record!.id));
-    // Last: people who write to the team wait for nothing else of an erasure.
-    for (const row of support) {
-      const { counts, owners } = await eraseFromSupport(tx, row, supportSubject(subject, ids));
-      people.push(...owners);
-      await recordErasure(tx, row.id, principal, counts);
-      results.push({ type: 'support', id: row.id, name: row.name, status: 'erased', deleted: counts });
+    for (const one of held) {
+      const { id, name } = one.database;
+      const { counts, ...told } = await eraseFromSupport(tx, one, emails.ids);
+      people.push(...told.owners);
+      readers.push(...told.readers);
+      await recordErasure(tx, id, principal, counts);
+      results.push({ type: 'support', id, name, status: 'erased', deleted: counts });
     }
     // AN-185: counts per database, never the ID; a deferred database has none to give.
     await tx
@@ -430,7 +445,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
     return record!.id;
   });
   // Also when it fails: a commit whose answer is lost stands all the same.
-  const erasureId = await work.finally(() => forgetPerson(people));
+  const erasureId = await work.finally(() => forgetPerson(people, readers));
 
   // From here every read skips the erased rows, the live feed no longer lists them, and ingest
   // forgets their install times (AN-037, AN-184, 9.4).

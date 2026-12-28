@@ -360,16 +360,21 @@ export async function settleFiles(ctx: AppContext, { id: mailId, original }: Pic
 }
 
 /**
- * SU-004, SU-018: the HTML of the entries that `entries` yields and the originals they were made of, queued before the rows go (FD-005). So is the
- * original of a mail that made no entry there, as of a message sent to two of our addresses: it has one original, and nobody could open it any more.
+ * The rows of the ledger that go with the entries that `entries` yields, in the databases `databaseIds`: those they were made of, and those of the same message that made
+ * no entry there, as of one sent to two of our addresses: it has one original, and nobody could open it any more.
  */
+export const mailRows = (entries: SQL, databaseIds: SQL | string): SQL => {
+  const theirs = sql`select inbound_id from support_entries where id in (${entries}) and inbound_id is not null`;
+  return sql`
+    select id from email_inbound_mail where id in (${theirs})
+    union select same.id from email_inbound_mail mine join email_inbound_mail same on same.connection_id = mine.connection_id and same.provider_message_id = mine.provider_message_id and same.consumer_database_id in (${databaseIds})
+     where mine.id in (${theirs}) and not exists (select 1 from support_entries e where e.inbound_id = same.id)`;
+};
+
+/** SU-004, SU-018: the HTML of the entries that `entries` yields and the originals they were made of, queued before the rows go (FD-005). */
 export async function purgeMail(tx: Db, entries: SQL, databaseIds: SQL | string): Promise<void> {
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select html_key from support_entries where id in (${entries}) and html_key is not null`);
-  const theirs = sql`select inbound_id from support_entries where id in (${entries}) and inbound_id is not null`;
-  await deleteOriginals(tx, sql`
-    select id from email_inbound_mail where id in (${theirs})
-    union select same.id from email_inbound_mail mine join email_inbound_mail same on same.storage_key = mine.storage_key and same.consumer_database_id in (${databaseIds})
-     where mine.id in (${theirs}) and not exists (select 1 from support_entries e where e.inbound_id = same.id)`);
+  await deleteOriginals(tx, mailRows(entries, databaseIds));
 }
 
 // --- What is handed out -----------------------------------------------------------------------------------

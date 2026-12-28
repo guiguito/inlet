@@ -9129,6 +9129,24 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **The link stays when the submission is deleted**, and says so to who can read its feedback database. It moves with a merge.
 - **Slack is told of what a rule or a key opens**, and not of what a member does.
 
+### 38.47 Stage C: forgetting (SU-004, SU-018, SU-064, SU-067, SU-140 to SU-142, FD-033, EM-146)
+
+- **An erasure holds everything of support before anything of the email side**, in one order for all its databases: devices, conversations, the email databases (`for key share`), the ledger of what arrived, the rows of the support databases; then addresses, contacts, messages and counters. Arriving mail, a release and the news of a delivery take theirs in that order with one conversation in hand, so nobody waits in a circle. `holdForErasure` looks again until nothing new is found, the last time with the rows of the databases in hand, taken in a savepoint: when something was opened meanwhile, they are let go before its conversation is asked for.
+- **All the messages of an erasure are held in one statement for each email database**, those of support beside those of the contact, since whoever has moved a counter must not ask for a message any more. *Rejected*: deleting one conversation after the other, as before: the second would ask for messages with the counters of the first in hand. *Rejected*: a transaction for each database, which would leave half an erasure when one fails.
+- **People who open a conversation wait while the email databases are erased**, about a second. Before, support came last and they waited for less, but in the wrong order.
+- **The ledger comes before the addresses of an email database too**, also where no support database is selected: a mail being dealt with holds its row and may queue an acknowledgement. What is told of during the erasure is taken if nobody has it in hand.
+- **What waits in the ledger for a support database, from an address that is erased, goes with it**, though the email database is not selected: it would open a conversation a second later.
+- **What a rule still wants for a submission of theirs is forgotten too** (`forgetWishesOf`), once the row of the support database is in hand and before the submissions go, by which it is found. The worker would open their conversation a moment later.
+- **An address in the conversation of somebody else is taken out of it.** What came from it goes, with its files, its originals and what was sent to it, whether it was added by a member or wrote as a stranger; so do its row and its place in every `Cc`. The conversation stays, in the state it had: whose turn it is, is the team's to say. The wait it alone had begun ends.
+- **What the mail of others quotes of it goes too**: the folded part that names it or repeats a line of it, with the HTML and the original, which hold the same. `left_out` then says `What it quotes`, `erased`. What the others wrote themselves stays as it is, the address included where they typed it: SU-142 says that erasure does not reach what others wrote. *Rejected*: writing `[erased]` over the words of somebody else, which their own application may show.
+- **An address that a member had replaced** is taken out in the same way, with the name and the subject that its mail had brought. The conversation is of the address there is now.
+- **Every deletion cleans the email log**, by the messages that `support_emails` names: address, diagnostics, payloads, and their rows in the event store, by a pending erasure of the kind `message`, since no contact names them. What waits is `canceled`, `conversation_deleted` or `support_database_deleted`, an acknowledgement and the test of an address included. For a whole database it is done by thousands before the deletion, and once more in it: counters are then not held during the cascade.
+- **A reply address in the ledger is written over** (`gone-<id>`) when its person goes. Other recipients stay: they are the team's, and a notice that is told again is known by them.
+- **A mail whose conversation went between its claim and its turn keeps neither its original nor the name in its notice.** No database has it, so nobody could open it for its 30 days.
+- **What stays, and names nobody**: a block as a keyed hash, the keyed hash of an acknowledged address for its 24 hours, the IDs of participants and entries in activities, and messages in the counts.
+- **An address that somebody else wrote in the `To` of their email, and nowhere else, is not found.** Only the original has it, for 30 days at most, and an erasure would have to read every original of the database. The answer says so. A `Cc` is a column and is found.
+- **The export of a person has what their address wrote in the conversations of others**, apart (`inOthers`), and nothing else of those.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

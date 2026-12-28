@@ -249,8 +249,8 @@ export const emailPendingErasures = pgTable(
   {
     id: integer('id').primaryKey().generatedByDefaultAsIdentity(),
     databaseKey: integer('email_database_key').notNull(),
-    kind: text('kind').$type<'erasure' | 'withdrawal' | 'event'>().notNull(),
-    /** The contact's ID, or the event's. */
+    kind: text('kind').$type<'erasure' | 'withdrawal' | 'event' | 'message'>().notNull(),
+    /** The contact's ID, the event's, or the message's. */
     subject: text('subject').notNull(),
     /** Rows recorded before this moment are concerned: a person may agree to tracking again. */
     createdAt,

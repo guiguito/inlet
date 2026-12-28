@@ -9,7 +9,9 @@ import { evictInstallations, removeFromLiveFeed } from './analytics-ingest.js';
 import { SqlParams, invalidateReadSkip, readSkip, resolveEventNames, type ReadSkip, type ReadStore } from './analytics-query.js';
 import { mutationRunning } from './analytics-retention.js';
 import { eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
-import { eraseFromSupport, forgetPerson, recordErasure } from './support/erasure.js';
+import { errorName } from './email/provider-clients.js';
+import { emailsOfErasure, eraseFromSupport, forgetPerson, holdForErasure, recordErasure } from './support/erasure.js';
+import { forgetEmails } from './support/forgotten-mail.js';
 import type { Owner } from './support/live.js';
 
 /**
@@ -172,8 +174,8 @@ export async function runAnalyticsErasures(ctx: AppContext, nowMs = Date.now()):
     try {
       finished += await eraseInDatabase(ctx, store, key, nowMs);
     } catch (error) {
-      // Never the erased ID in a log line (UX Analytics 11, AN-019): the key is enough to find it.
-      ctx.log.warn({ err: error, databaseKey: key }, 'an analytics erasure step failed; it runs again at the next tick');
+      // Never the erased ID in a log line (UX Analytics 11, AN-019): the key is enough to find it. The message of a failed query has its parameters.
+      ctx.log.warn({ error: errorName((error as { cause?: unknown }).cause ?? error), databaseKey: key }, 'an analytics erasure step failed; it runs again at the next tick');
     }
   }
   return finished;
@@ -291,25 +293,39 @@ async function resolveDeferred(tx: Db, store: EventStore, databaseKey: number, r
     if (installationIds.length > 0) resolved.push({ row, installationIds });
   }
   // Once the event store was asked for them all: this holds what people need to write to the team.
-  for (const { row, installationIds } of resolved) await eraseLinkedRecords(tx, row, installationIds, after);
+  await eraseLinkedRecords(tx, resolved, after);
 }
 
 /** The reports, submissions and conversations of installations resolved late, in the databases the erasure selected, added to its record. */
-async function eraseLinkedRecords(tx: Db, row: PendingRow, installationIds: string[], after: After): Promise<void> {
-  // The user ID's own reports, submissions and group associations went in the request.
-  const ids = { installationIds, userIds: [] };
-  const added: Record<string, Record<string, number>> = {};
-  for (const id of row.crashDatabaseIds) added[id] = await eraseCrashReports(tx, id, ids);
-  for (const id of row.feedbackDatabaseIds) added[id] = await eraseSubmissions(tx, id, ids);
-  // In the order of their IDs, as the request takes them. One that was deleted since holds nothing.
-  for (const id of row.supportDatabaseIds.toSorted()) {
-    const [database] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, id));
-    if (!database) continue;
-    const { counts, owners } = await eraseFromSupport(tx, database, { kind: 'user', id: row.erasedId, installationIds, before: row.createdAt });
-    after.people.push(...owners);
-    await recordErasure(tx, id, null, counts);
-    added[id] = counts;
+async function eraseLinkedRecords(tx: Db, resolved: readonly { row: PendingRow; installationIds: string[] }[], after: After): Promise<void> {
+  // The conversations of all of them first, as the request takes them. A support database that was deleted since holds nothing.
+  const asked = [];
+  for (const { row, installationIds } of resolved) {
+    for (const database of row.supportDatabaseIds.length === 0 ? [] : await tx.select().from(supportDatabases).where(inArray(supportDatabases.id, row.supportDatabaseIds))) asked.push({ row, database, subject: { kind: 'user' as const, id: row.erasedId, installationIds, before: row.createdAt } });
   }
+  const held = asked.length === 0 ? [] : await holdForErasure(tx, asked);
+  const added = new Map<PendingRow, Record<string, Record<string, number>>>();
+  for (const { row, installationIds } of resolved) {
+    // The user ID's own reports, submissions and group associations went in the request.
+    const ids = { installationIds, userIds: [] };
+    const counts: Record<string, Record<string, number>> = {};
+    for (const id of row.crashDatabaseIds) counts[id] = await eraseCrashReports(tx, id, ids);
+    for (const id of row.feedbackDatabaseIds) counts[id] = await eraseSubmissions(tx, id, ids);
+    added.set(row, counts);
+  }
+  const emails = await emailsOfErasure(tx, held);
+  await forgetEmails(tx, emails, 'conversation_deleted');
+  for (const one of held) {
+    const { counts, owners } = await eraseFromSupport(tx, one, emails);
+    after.people.push(...owners);
+    await recordErasure(tx, one.database.id, null, counts);
+    const { row } = asked.find(({ subject, database }) => subject === one.subject && database === one.database)!;
+    added.get(row)![one.database.id] = counts;
+  }
+  for (const [row, counts] of added) await addToRecord(tx, row, counts);
+}
+
+async function addToRecord(tx: Db, row: PendingRow, added: Record<string, Record<string, number>>): Promise<void> {
   if (row.erasureId === null || Object.keys(added).length === 0) return;
   const [record] = await tx.select({ counts: erasures.counts }).from(erasures).where(eq(erasures.id, row.erasureId));
   if (!record) return;

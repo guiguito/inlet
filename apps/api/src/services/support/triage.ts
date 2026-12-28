@@ -11,6 +11,7 @@ import { invalidField } from '../email/databases.js';
 import { readAddress } from '../email/suppressions.js';
 import { recordSupportActivity } from './activity.js';
 import { purgeMail } from './files.js';
+import { emailsOf, forgetEmails, holdEmailDatabases } from './forgotten-mail.js';
 import { forgetConversations } from './idempotency.js';
 import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
@@ -223,21 +224,32 @@ export async function deleteWhole(
 type Deleted = { owners: Owner[]; storageKeys: string[] };
 
 /**
- * The same in a transaction the caller has, and null for false: an erasure is one with its record (erasure.ts), and
- * holds every conversation it deletes. Nobody else waits with one in hand for another, so it waits for nobody in a circle.
- * The caller tells the owners once it has committed.
+ * The same in a transaction the caller has, and null for false. The caller tells the owners once it has committed. Of one conversation: after it the
+ * transaction holds messages and counters, which come after every conversation. An erasure, which takes many, does the same in steps (erasure.ts).
  */
-export async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string, first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true): Promise<Deleted | null> {
+async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string, first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true): Promise<Deleted | null> {
   const locked = await lockForDeletion(tx, databaseId, conversationId);
   if (!locked || !(await first(tx, locked.conversation))) return null;
-  const owners = await readersOf(tx, databaseId, locked.ids);
+  await holdEmailDatabases(tx, databaseId);
+  const deleted = await purgeWhole(tx, databaseId, locked.ids);
+  await forgetEmails(tx, await emailsOf(tx, locked.ids), 'conversation_deleted');
+  await dropWhole(tx, locked.ids);
+  return deleted;
+}
+
+/** Of conversations that are held, with those merged into them: their files, HTML and originals. The messages sent for them come after, whose locks are the last, and then the rows (`dropWhole`). */
+export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Promise<Deleted> {
+  const owners = await readersOf(tx, databaseId, ids);
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
-    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)} returning storage_key`);
-  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, locked.ids)}`, databaseId);
-  await forgetConversations(tx, locked.ids);
-  await tx.delete(c).where(inArray(c.id, locked.ids));
+    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, ids)} returning storage_key`);
+  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, ids)}`, databaseId);
   return { owners, storageKeys: rows.map((row) => row.storage_key) };
+}
+
+export async function dropWhole(tx: Db, ids: string[]): Promise<void> {
+  await forgetConversations(tx, ids);
+  await tx.delete(c).where(inArray(c.id, ids));
 }
 
 /** SU-018: by an Admin, who repeats its number. One that was merged is deleted with the conversation it is in now, and not by its own ID. */

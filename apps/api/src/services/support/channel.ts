@@ -159,13 +159,13 @@ export async function assertNoRepliesWaiting(tx: Db, databaseIds: SQL, accepted:
   return waiting;
 }
 
-/** SU-004: what a support database has in the email queue does not leave. The caller holds that database. */
-export async function cancelSupportMessages(tx: Db, databaseId: string, reason: 'support_unlinked' | 'support_database_deleted'): Promise<void> {
+/** SU-050: what a support database has in the email queue does not leave. The caller holds that database. */
+async function cancelSupportMessages(tx: Db, databaseId: string): Promise<void> {
   const { rows } = await tx.execute<{ id: string; email: string }>(sql`
     select m.id, m.email_database_id as email from support_emails e join email_messages m on m.id = e.message_id where e.support_database_id = ${databaseId} and ${QUEUED}`);
   if (rows.length === 0) return;
   await tx.execute(sql`select id from email_databases where id = any(${sql.param([...new Set(rows.map(({ email }) => email))])}::text[]) order by id for key share`);
-  await changeMessages(tx, rows.map(({ id }) => id), (message) => cancelation(message, reason));
+  await changeMessages(tx, rows.map(({ id }) => id), (message) => cancelation(message, 'support_unlinked'));
 }
 const QUEUED = sql`m.state in ('pending', 'queued', 'sending')`;
 
@@ -181,7 +181,7 @@ async function closeChannel(tx: Db, databaseId: string, principal: Principal, { 
   // Held after a restore, those of the backup may have left: they are in doubt, and not lost.
   await doubtRestored(tx, databaseId);
   const repliesLost = await repliesWaiting(tx, sql`select ${databaseId}`);
-  await cancelSupportMessages(tx, databaseId, 'support_unlinked');
+  await cancelSupportMessages(tx, databaseId);
   const waiting = sql`d.support_database_id = ${databaseId} and d.channel = 'email' and d.state = 'waiting'`;
   // What the log knows already, and the pass has not carried over yet: nobody can ask the log later.
   if (gone) await tx.execute(sql`

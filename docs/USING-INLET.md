@@ -1607,7 +1607,8 @@ What it does:
   imported files. Messages stay in the reports without an address, and what the person unsubscribed from is
   remembered as a code that names nobody, so that an import cannot subscribe them again
   ([EMAIL.md](EMAIL.md#forgetting-a-person)). The dialog that deletes a contact opens this erasure too.
-- **In a support database** whole conversations go, with their images. By user ID, the preview counts apart those that
+- **In a support database** whole conversations go, with their files, their received mail and what the email log said of their messages. An address that
+  took part in the conversation of somebody else is taken out of it, with what it wrote; the conversation stays. By user ID, the preview counts apart those that
   only claim it: anybody can type an ID, so somebody else may have written them, and they go too. When the same device
   also wrote conversations without the ID, the preview gives their numbers, and they stay: delete by hand what is this
   person's. Conversations from before they signed in go too, when analytics knows the

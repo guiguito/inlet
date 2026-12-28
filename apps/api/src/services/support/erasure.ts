@@ -2,17 +2,19 @@ import { and, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/index.js';
 import { supportAttachments, supportBlocks, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
 import type { Principal } from '../access.js';
-import { namesSql } from '../email/erasure.js';
+import { eraseReceivedMail, namesSql, type ReceivedMail } from '../email/erasure.js';
 import { readAddress } from '../email/suppressions.js';
 import type { ErasureSubject } from '../erasure.js';
 import type { TakenIds } from '../erasure-deletes.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetClientLimits } from './client-limits.js';
+import { conversationsBeside, emailsOf, emailsTo, holdEmailDatabases, mailToForget, takeOut, traceIn, type Trace } from './forgotten-mail.js';
 import { participantsWith } from './lookup.js';
 import { forgetOwnerAnswers, listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, erasedBlockValue, forgetDevice, userOwner } from './proof.js';
-import { lockWholeConversations, shareDatabase } from './timeline.js';
-import { deleteWholeIn } from './triage.js';
+import { forgetWishesOf } from './submissions.js';
+import { lockForDeletion, lockWholeConversations, shareDatabase } from './timeline.js';
+import { dropWhole, purgeWhole, readersOf } from './triage.js';
 
 /**
  * The project's erasure in a support database (SU-142, Foundations FD-033): by a user ID, an installation ID or an address.
@@ -21,13 +23,17 @@ import { deleteWholeIn } from './triage.js';
  * drafts, proposals, mentions, read markers, idempotency keys and announcements. What no conversation holds is looked for
  * apart: their devices, the images they had not sent, and the blocks on them, which stay as a keyed hash.
  *
- * What a later piece stores about a person is added here and to `support-erasure.test.ts`, which looks for them in every
- * column of every table.
+ * An address may have taken part in conversations of others, which stay: what came from it and what names it are taken out of them
+ * (forgotten-mail.ts), and so is everything of either in the ledger of what arrived and in the log of what was sent.
+ *
+ * What a later piece stores about a person is added here and to `support-erasure.test.ts`, or `support-mail-erasure.test.ts` for mail, which look
+ * for them in every column of every table.
  */
 
 const p = supportParticipants;
 const a = supportAttachments;
 const b = supportBlocks;
+const addressOf = (subject: ErasureSubject): string | null => (subject.kind === 'address' ? readAddress(subject.id).key : null);
 const texts = (values: readonly string[]) => sql`${sql.param([...values])}::text[]`;
 
 /**
@@ -131,10 +137,13 @@ const blocksOn = (databaseId: string, subject: SupportErasure, owners: Owner[]) 
   return sql`${b.supportDatabaseId} = ${databaseId} and (${of('user')} or ${of('device')} or ${address} or ${noted})`;
 };
 
-/** Apart, of a user ID: those that say it without a proof, which somebody else may have written, and those known by an installation alone. */
-const countsOf = (subject: SupportErasure, conversations: { how: How }[], rest: { images: number; devices: number; blocks: number }): Record<string, number> => {
-  const by = (how: How) => conversations.filter((one) => one.how === how).length;
-  return { ...(subject.kind === 'user' ? { conversations: by('proven'), claimedConversations: by('claimed'), installationConversations: by('installation') } : { conversations: conversations.length }), ...rest };
+/** Apart, of a user ID: those that say it without a proof, which somebody else may have written, and those known by an installation alone. Of an address, those of others that it is taken out of. */
+const countsOf = (subject: SupportErasure, conversations: How[], beside: number, rest: { images: number; devices: number; blocks: number }): Record<string, number> => {
+  const by = (how: How) => conversations.filter((one) => one === how).length;
+  return {
+    ...(subject.kind === 'user' ? { conversations: by('proven'), claimedConversations: by('claimed'), installationConversations: by('installation') } : { conversations: conversations.length }),
+    ...(subject.kind === 'address' && { otherConversations: beside }), ...rest,
+  };
 };
 
 const NAMED = 20;
@@ -159,9 +168,14 @@ export async function countForErasure(db: Db, databaseId: string, subject: Suppo
   const { conversations, userIds, others: signedIn, devices } = await tracesOf(db, databaseId, subject);
   const ids = texts(conversations.map(({ id }) => id));
   const owners = ownersOf(databaseId, subject, userIds, devices.map(({ id }) => id));
-  const images = await db.$count(a, sql`${a.entryId} in (select id from support_entries where conversation_id = any(${ids})) or (${unsentOf(databaseId, owners)})`);
+  const key = addressOf(subject);
+  const besideIds = key === null ? [] : await conversationsBeside(db, databaseId, key, conversations.map(({ id }) => id));
+  const traces: Trace[] = [];
+  for (const id of besideIds) traces.push(await traceIn(db, id, key!));
+  const images = await db.$count(a, sql`${a.entryId} in (select id from support_entries where conversation_id = any(${ids})) or ${a.entryId} = any(${texts(traces.flatMap(({ entryIds }) => entryIds))}) or (${unsentOf(databaseId, owners)})`);
   const blocks = await db.$count(b, blocksOn(databaseId, subject, owners));
-  const counts = countsOf(subject, conversations, { images, devices: devices.filter(({ stays }) => !stays).length, blocks });
+  const { rows: beside } = await db.execute<{ number: number }>(sql`select number from support_conversations where id = any(${texts(besideIds)}) order by number`);
+  const counts = countsOf(subject, conversations.map(({ how }) => how), besideIds.length, { images, devices: devices.filter(({ stays }) => !stays).length, blocks });
 
   const { rows: others } = await db.execute<{ number: number }>(sql`
     select distinct c.number from support_participants o join support_conversations c on c.id = o.conversation_id
@@ -174,62 +188,134 @@ export async function countForErasure(db: Db, databaseId: string, subject: Suppo
     ...(signedIn.length > 0
       ? [`Somebody in these conversations signed in as ${few(signedIn)}. It may be somebody else: ${subject.kind === 'address' ? 'they typed this address, and nothing proves that it is theirs' : 'an installation can be shared, and nothing proves whose it is'}. Do not erase that user ID on this basis alone.`]
       : []),
+    ...(beside.length > 0
+      ? [`Conversation${beside.length === 1 ? ' ' : 's '}${few(beside.map(({ number }) => number))} ${beside.length === 1 ? 'is' : 'are'} somebody else’s, and stay${beside.length === 1 ? 's' : ''}: this address took part, or stands in copy. It is taken out of ${beside.length === 1 ? 'it' : 'them'} with what it wrote, its files included, and what the mail of others quotes of it.`]
+      : []),
     ...(others.length > 0 ? [`The same device also wrote conversation${others.length === 1 ? '' : 's'} ${few(others.map(({ number }) => number))}, which do${others.length === 1 ? 'es' : ''} not carry it and stay${others.length === 1 ? 's' : ''}. Delete by hand what is this person’s.`] : []),
     ...(losing.length > 0 ? [`Conversation${losing.length === 1 ? '' : 's'} ${few(losing)} stay${losing.length === 1 ? 's' : ''} and would lose some of ${losing.length === 1 ? 'its' : 'their'} context: what this erasure takes in the crash, feedback, analytics and email databases carries an ID or an address of theirs.`] : []),
   ];
   return { counts, note: notes.length > 0 ? notes.join(' ') : null, userIds };
 }
 
-/**
- * In one transaction with the record of the erasure. The files are queued in it too. `forgetPerson` once it has committed.
- *
- * **What waits for it writes nothing.** A message, a note or an upload finds no conversation or no device; a first message or a
- * request sent again is refused or has its first answer (`lostDevice`, `once`). **What it waits for is found**: a message to a
- * closed conversation opens another one, with all that was known of the person (SU-013), so it looks until nothing is left,
- * and once more with the row of the database in hand, which every opening and every block takes.
- *
- * What begins after that is of somebody new, and so is what this could not know: a device that says nothing of the person and
- * is claimed by them at this moment was a stranger's when the erasure looked, and its claim is a new sign-in.
- *
- * Devices are locked before the conversations, as a message of theirs does. One seen only later is not waited for, or the two
- * could wait for each other: it stays with nothing in it, and `pruneUploads` ends it within a day or so.
- */
-export async function eraseFromSupport(tx: Db, database: SupportDatabaseRow, subject: SupportErasure): Promise<{ counts: Record<string, number>; storageKeys: string[]; owners: Owner[] }> {
-  const databaseId = database.id;
-  await shareDatabase(tx, databaseId);
-  const known = (await tracesOf(tx, databaseId, subject)).devices.map(({ id }) => id);
-  await tx.execute(sql`select id from support_devices where id = any(${texts(known)}) order by id for update`);
-  await lockWholeConversations(tx, databaseId);
+type Asked = { database: SupportDatabaseRow; subject: SupportErasure };
+/** What an erasure takes from one support database, all of it held. */
+export type HeldErasure = Asked & {
+  whole: Map<string, How>;
+  /** With those merged into them. */
+  wholeIds: string[];
+  beside: Map<string, Trace>;
+  devices: Set<string>;
+  userIds: Set<string>;
+};
 
-  const conversations: { how: How }[] = [];
-  const devices = new Set(known);
-  const userIds = new Set<string>();
-  const storageKeys: string[] = [];
-  const owners: Owner[] = [];
-  // ponytail: one after the other, a few milliseconds each. By sets if somebody ever has thousands.
-  for (let last = false; ; ) {
-    const found = await tracesOf(tx, databaseId, subject);
-    for (const { id } of found.devices) devices.add(id);
-    for (const id of found.userIds) userIds.add(id);
-    for (const { id, how } of found.conversations) {
-      const deleted = await deleteWholeIn(tx, databaseId, id);
-      // No merge and no other deletion can run, and a merged one has no participant.
-      if (!deleted) throw new Error('A conversation to erase was not there.');
-      conversations.push({ how });
-      storageKeys.push(...deleted.storageKeys);
-      owners.push(...deleted.owners);
-    }
-    if (found.conversations.length > 0) continue;
-    if (last) break;
-    await tx.execute(sql`select id from support_databases where id = ${databaseId} for no key update`);
-    last = true;
+/** Found before the row of the database was in hand. */
+class OpenedMeanwhile extends Error {}
+
+/** What was not held yet, now locked. Whoever else holds one conversation asks for no other, and nobody but this holds several: a merge and a member who leaves are kept out by `lockWholeConversations`. */
+async function holdMore(tx: Db, held: HeldErasure, lock = true): Promise<boolean> {
+  const { database: { id: databaseId }, subject, whole, wholeIds, beside, devices, userIds } = held;
+  const found = await tracesOf(tx, databaseId, subject);
+  for (const { id } of found.devices) devices.add(id);
+  for (const id of found.userIds) userIds.add(id);
+  const how = new Map(found.conversations.filter(({ id }) => !whole.has(id)).map((one) => [one.id, one.how]));
+  const key = addressOf(subject);
+  const others = key === null ? [] : (await conversationsBeside(tx, databaseId, key, [...whole.keys(), ...how.keys()])).filter((id) => !beside.has(id));
+  const all = [...how.keys(), ...others].sort();
+  if (!lock || all.length === 0) return all.length > 0;
+  for (const id of all) {
+    const locked = await lockForDeletion(tx, databaseId, id);
+    // No merge and no other deletion can run, and a merged one has neither a participant nor an entry.
+    if (!locked) throw new Error('A conversation to erase was not there.');
+    if (!how.has(id)) continue;
+    whole.set(id, how.get(id)!);
+    wholeIds.push(...locked.ids);
+    beside.delete(id);
   }
+  for (const id of others) beside.set(id, await traceIn(tx, id, key!));
+  return true;
+}
+
+/**
+ * The first step of an erasure, before it writes or holds anything else: every lock that whoever writes to the team takes before those of the email side. In this order: the
+ * devices, as a message of theirs does; the conversations; the email databases; the ledger of what arrived, by `received`, which writes it too; and the rows of the support databases, which an
+ * opening asks for with all of these in hand. Then come the email databases' own (`eraseFromEmail`, `forgetEmails`), and `eraseFromSupport`, which waits for nobody.
+ *
+ * **What waits for it writes nothing.** A message, a note or an upload finds no conversation or no device; a mail finds that it is over (`stillWaits`); a first message or a
+ * request sent again is refused or has its first answer (`lostDevice`, `once`). **What it waits for is found**: a message to a closed conversation opens another one, with all
+ * that was known of the person (SU-013), and so does a mail. So it looks until nothing is left, and once more with the rows of the databases in hand, which every opening
+ * and every block takes. When something is there after all, those rows are let go, or it would ask for a conversation while its writer asks for them.
+ *
+ * What begins after that is of somebody new, and so is what this could not know: a device that says nothing of the person and is claimed by them at this moment was a
+ * stranger's when the erasure looked, and its claim is a new sign-in. A device seen only later is not waited for: it stays with nothing in it, and `pruneUploads` ends it within a day or so.
+ *
+ * ponytail: people who open a conversation wait while the email databases are erased, a second or so. One transaction for each support database if that is ever felt.
+ */
+export async function holdForErasure(tx: Db, asked: readonly Asked[], received: (mail: ReceivedMail) => Promise<boolean> = async (mail) => (await eraseReceivedMail(tx, [], mail)).found): Promise<HeldErasure[]> {
+  const helds = asked.map((one): HeldErasure => ({ ...one, whole: new Map(), wholeIds: [], beside: new Map(), devices: new Set(), userIds: new Set() })).sort((x, y) => (x.database.id < y.database.id ? -1 : 1));
+  const databaseIds = [...new Set(helds.map(({ database }) => database.id))];
+  for (const id of databaseIds) await shareDatabase(tx, id);
+  for (const { database, subject, devices } of helds) for (const { id } of (await tracesOf(tx, database.id, subject)).devices) devices.add(id);
+  await tx.execute(sql`select id from support_devices where id = any(${texts(helds.flatMap(({ devices }) => [...devices]))}) order by id for update`);
+  for (const id of databaseIds) await lockWholeConversations(tx, id);
+
+  for (;;) {
+    for (let more = true; more; ) {
+      more = false;
+      for (const held of helds) if (await holdMore(tx, held)) more = true;
+      for (const id of databaseIds) await holdEmailDatabases(tx, id);
+      const mail = { erased: [] as string[], without: [] as string[] };
+      for (const { database, subject, wholeIds, beside } of helds) {
+        const { erased, without } = await mailToForget(tx, database.id, addressOf(subject), wholeIds, [...beside.values()]);
+        mail.erased.push(...erased);
+        mail.without.push(...without);
+      }
+      if (await received(mail)) more = true;
+    }
+    try {
+      await tx.transaction(async (nested) => {
+        for (const id of databaseIds) await nested.execute(sql`select id from support_databases where id = ${id} for no key update`);
+        for (const held of helds) if (await holdMore(nested, held, false)) throw new OpenedMeanwhile();
+      });
+      break;
+    } catch (error) {
+      if (!(error instanceof OpenedMeanwhile)) throw error;
+    }
+  }
+  // With those rows in hand, and before the submissions go: what a rule wants for them would be opened a moment later.
+  for (const { database, subject } of helds) await forgetWishesOf(tx, database.id, subject);
+  return helds;
+}
+
+/** The messages that were sent for what is held: of all the databases at once, since they share the counters of an email database. */
+export async function emailsOfErasure(tx: Db, helds: readonly HeldErasure[]): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const { subject, wholeIds, beside } of helds) {
+    for (const id of await emailsOf(tx, wholeIds)) ids.add(id);
+    const key = addressOf(subject);
+    if (key !== null) for (const id of await emailsTo(tx, key, [...beside.values()])) ids.add(id);
+  }
+  return [...ids];
+}
+
+/** Once `emailIds`, those of `emailsOfErasure`, are forgotten: their rows say to whom each went. `forgetPerson` once it has committed. `readers`: of conversations that stay, and that their application shows otherwise now. */
+export async function eraseFromSupport(tx: Db, { database, subject, whole, wholeIds, beside, devices, userIds }: HeldErasure, emailIds: readonly string[]): Promise<{ counts: Record<string, number>; owners: Owner[]; readers: Owner[] }> {
+  const databaseId = database.id;
+  const readers: Owner[] = [];
+  let images = 0;
+  for (const trace of beside.values()) {
+    const { storageKeys, shown } = await takeOut(tx, databaseId, addressOf(subject)!, trace, emailIds);
+    images += storageKeys.length;
+    if (shown) readers.push(...(await readersOf(tx, databaseId, [trace.conversationId])));
+  }
+  const { owners, storageKeys } = wholeIds.length === 0 ? { owners: [], storageKeys: [] } : await purgeWhole(tx, databaseId, wholeIds);
+  if (wholeIds.length > 0) await dropWhole(tx, wholeIds);
+  images += storageKeys.length;
 
   const theirs = ownersOf(databaseId, subject, userIds, devices);
-  const { rows: unsent } = await tx.execute<{ storage_key: string }>(sql`
+  const { rowCount: unsent } = await tx.execute(sql`
     with gone as (delete from ${a} where ${unsentOf(databaseId, theirs)} returning ${a.storageKey})
-    insert into storage_purge_queue (storage_key) select storage_key from gone returning storage_key`);
-  storageKeys.push(...unsent.map((row) => row.storage_key));
+    insert into storage_purge_queue (storage_key) select storage_key from gone`);
+  images += unsent ?? 0;
   const { rows: ended } = await tx.execute<{ id: string }>(sql`
     delete from support_devices where id in (select d.id from support_devices d where d.id = any(${texts([...devices])}) and not ${stillRead(databaseId, texts([]))} for update skip locked) returning id`);
 
@@ -238,11 +324,11 @@ export async function eraseFromSupport(tx: Db, database: SupportDatabaseRow, sub
   const gone = new Set(ended.map(({ id }) => id));
   const blocks = await tx.select({ id: b.id, kind: b.kind, value: b.value }).from(b).where(blocksOn(databaseId, subject, theirs));
   for (const { id, kind, value } of blocks) {
-    const erased = kind === 'device' ? gone.has(value) : kind === 'user' ? value === userOf(subject) : kind === 'address' && subject.kind === 'address' && value === readAddress(subject.id).key;
+    const erased = kind === 'device' ? gone.has(value) : kind === 'user' ? value === userOf(subject) : kind === 'address' && value === addressOf(subject);
     await tx.update(b).set({ note: null, ...(erased && { value: erasedBlockValue(database.secret, value) }) }).where(eq(b.id, id));
   }
 
-  return { counts: countsOf(subject, conversations, { images: storageKeys.length, devices: ended.length, blocks: blocks.length }), storageKeys, owners: [...owners, ...theirs] };
+  return { counts: countsOf(subject, [...whole.values()], beside.size, { images, devices: ended.length, blocks: blocks.length }), owners: [...owners, ...theirs], readers };
 }
 
 /** SU-134: that somebody was erased, and not who. Nothing for an erasure that found nothing. `principal` null: the worker, for one it completes. */
@@ -252,8 +338,9 @@ export async function recordErasure(tx: Db, databaseId: string, principal: Princ
   await recordSupportActivity(tx, { databaseId, kind: 'person_erased', principal, details: { conversations } });
 }
 
-/** What memory holds under their ID: the answers they were given, their secrets' devices, what they counted toward the limits. */
-export function forgetPerson(owners: Owner[]): void {
+/** What memory holds under their ID: the answers they were given, their secrets' devices, what they counted toward the limits. Of `readers`, the answers alone. */
+export function forgetPerson(owners: Owner[], readers: Owner[] = []): void {
+  for (const reader of readers) forgetOwnerAnswers(reader);
   for (const owner of owners) {
     forgetOwnerAnswers(owner);
     forgetClientLimits(listKey(owner));

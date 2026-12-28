@@ -4,12 +4,13 @@ import type { Db } from '../../db/index.js';
 import { supportConversations, supportEntries, supportParticipants, users } from '../../db/schema.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { csvText, jsonText } from '../email/exports.js';
-import { badCursor, grouped, readCursor, writeCursor } from '../email/suppressions.js';
+import { badCursor, grouped, readAddress, readCursor, writeCursor } from '../email/suppressions.js';
 import { normalizeSubject, type ErasureSubject } from '../erasure.js';
 import { conversationsWith } from './erasure.js';
 import { selected, tagIdOf, type InboxFilter } from './inbox.js';
+import { conversationsBeside, traceIn } from './forgotten-mail.js';
 import { isMergedSql } from './participants.js';
-import { entryViews } from './replies.js';
+import { entryViews, type EntryView } from './replies.js';
 import { endOf } from './timeline.js';
 
 /**
@@ -216,7 +217,7 @@ type PersonConversation = Held & {
   /** What came by email from their address and that their application does not show: nothing proves that they wrote it, or a robot did. */
   unproven: { why: string; messages: ToldEntry[] };
 };
-type ToldEntry = { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; /** SU-059: what stands folded in the timeline: their signature, and what their mail quotes. */ foldedText: string | null; attachments: string[] };
+type ToldEntry = { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; /** SU-059: what stands folded in the timeline: their signature, and what their mail quotes. */ foldedText: string | null; attachments: string[]; /** SU-055: of a message that came by email. */ email: { verified: boolean; subject: string | null; leftOut: { name: string; reason: string }[] } | null };
 export type PersonExport = {
   supportDatabaseId: string;
   exportedAt: Date;
@@ -224,15 +225,24 @@ export type PersonExport = {
   about: string;
   conversations: PersonConversation[];
   claimed: PersonConversation[];
+  /** SU-057, SU-058: what came from the address in conversations that are somebody else's, by their numbers. */
+  inOthers: { why: string; messages: (ToldEntry & { conversation: number })[] };
   notes: { why: string; notes: { conversation: number; at: Date; text: string; attachments: string[] }[] };
 };
 
 const ABOUT =
-  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. `foldedText` is what the team sees folded below a message that came by email: the signature, and the earlier messages that it quotes, which others may have written. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
+  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Files are named, and can be downloaded in the conversation. `inOthers` holds what came by email from the address in conversations of others. `foldedText` is what the team sees folded below a message that came by email: the signature, and the earlier messages that it quotes, which others may have written. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
 const UNPROVEN =
   'These arrived by email under the address of the person, and nothing proves that they wrote them: the sender could not be verified, or the message is automatic, blocked, judged spam, or could not be read. Read them before you hand them over.';
+const IN_OTHERS =
+  'These came by email from this address, in conversations that are somebody else’s, whose other entries are not given here. Where `verified` is false, nothing proves that the person wrote them. `foldedText` may quote what others wrote. Read them before you hand them over.';
 const NOTES =
   'These notes were written by the team for itself, and are not in the conversations above. The law of some countries gives a person a right to them too. Decide whether to hand them over, and take out what is about somebody else.';
+
+const toldEntry = ({ kind, email, releasedAt, createdAt: at, shownName, text, attachments }: EntryView): ToldEntry => ({
+  kind: kind as ToldEntry['kind'], at: releasedAt ?? at, author: kind === 'reply' ? (shownName ?? 'Support') : null, text: text!, foldedText: email?.foldedText ?? null, attachments: names(attachments),
+  email: email && { verified: email.verified, subject: email.subject, leftOut: email.leftOut },
+});
 
 /**
  * SU-141: to answer a request for access. It is meant to be handed over, so it names no member but as they are shown to people,
@@ -240,7 +250,7 @@ const NOTES =
  */
 export async function exportPerson(ctx: AppContext, { database }: SupportDatabaseAccess, asked: ErasureSubject): Promise<PersonExport> {
   const wanted = normalizeSubject(asked);
-  const answer: PersonExport = { supportDatabaseId: database.id, exportedAt: new Date(ctx.now()), subject: wanted, about: ABOUT, conversations: [], claimed: [], notes: { why: NOTES, notes: [] } };
+  const answer: PersonExport = { supportDatabaseId: database.id, exportedAt: new Date(ctx.now()), subject: wanted, about: ABOUT, conversations: [], claimed: [], inOthers: { why: IN_OTHERS, messages: [] }, notes: { why: NOTES, notes: [] } };
   return atOnce(ctx, async (tx) => {
     const found = new Map((await conversationsWith(tx, database.id, wanted)).map((one) => [one.id, one.how]));
     const rows = await tx.select({ ...heldColumns, lastPosition: c.lastPosition }).from(c).where(inArray(c.id, [...found.keys()])).orderBy(asc(c.number));
@@ -260,10 +270,18 @@ export async function exportPerson(ctx: AppContext, { database }: SupportDatabas
         if (email && !theirs.has(entry.author.id ?? '')) return [];
         // One without text is not shown to them either, and is proven all the same.
         if (shown === (email !== null && !(email.shownToPerson || (email.verified && !email.automatic && !email.folded && !email.fault)))) return [];
-        return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, foldedText: email?.foldedText ?? null, attachments: names(entry.attachments) }];
+        return [toldEntry(entry)];
       });
       answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told(true), unproven: { why: UNPROVEN, messages: told(false) } });
       answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));
+    }
+    if (wanted.kind === 'address') {
+      const key = readAddress(wanted.id).key;
+      for (const id of await conversationsBeside(tx, database.id, key, [...found.keys()])) {
+        const { entryIds } = await traceIn(tx, id, key);
+        const [row] = entryIds.length === 0 ? [] : await tx.select({ number: c.number }).from(c).where(eq(c.id, id));
+        if (row) for (const entry of await entryViews(tx, id, inArray(supportEntries.id, entryIds), entryIds.length)) answer.inOthers.messages.push({ conversation: row.number, ...toldEntry(entry) });
+      }
     }
     return answer;
   });

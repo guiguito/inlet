@@ -13,7 +13,7 @@ import { deleteNotificationRows } from '../projects.js';
 import { savedReplyGaps } from '@inlet/shared/support-core';
 import { here } from '../email/hold.js';
 import { recordSupportActivity } from './activity.js';
-import { cancelSupportMessages } from './channel.js';
+import { forgetEmailsOfDatabase, forgetSentBy } from './forgotten-mail.js';
 import { readTexts } from './library.js';
 import { forgetSupportDatabase } from './proof.js';
 import { purgeSupportFiles } from './uploads.js';
@@ -169,18 +169,14 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
   return { ...counts!, attachments, addresses: addresses.map(({ address }) => address), notice: SUPPORT_DELETION_NOTICE };
 }
 
-/** SU-004: the row takes everything with it by cascade but the notification rows and the files. */
+/** SU-004: the row takes everything with it by cascade but the notification rows, the files, and what the email log holds of its messages (SU-018). */
 export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
   if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
   try {
-    // Apart, and before: whoever cancels messages holds their counters until the end, and the cascade may take a minute, which every other reply through that email database would wait for.
-    await ctx.db.transaction(async (tx) => {
-      await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, database.id)).for('update');
-      await cancelSupportMessages(tx, database.id, 'support_database_deleted');
-    });
+    await forgetEmailsOfDatabase(ctx, database.id);
     await ctx.db.transaction(async (tx) => {
       await purgeSupportFiles(tx, sql`select ${database.id}`);
-      await cancelSupportMessages(tx, database.id, 'support_database_deleted');
+      await forgetSentBy(tx, database.id);
       await deleteNotificationRows(tx, sql`select ${database.id}`);
       const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
       if (!deleted[0]) throw notFound();
