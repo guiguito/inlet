@@ -9329,6 +9329,14 @@ All 2,231 and 2,129 webhooks arrived, at the first try. A report is at its limit
 
 **The version of stage C runs on the database of this one**: it started on it, read, answered, solved and deleted. Back on this version, what had been solved meanwhile was measured within 45 seconds, and the deleted conversation had left no measure that names it.
 
+### 38.59 A time limit is not made with `AbortSignal.any`
+
+The end-to-end suite on Linux failed at another place each time. `e2e/server-watch.mjs`, made for it and kept, showed why: the server stood still 31 times in a run, for 1 to 16 seconds and for longer each time, at work and not waiting for a disk, in no function of Inlet.
+
+A profile named Node's own code. `AbortSignal.any([AbortSignal.timeout(ms), stopping])` puts each signal in a set that `stopping` holds until it is collected, and for each one collected Node walks over all that are left. `stopping` lives as long as the process, and every reading of a provider's queue made one. With 60,000 of them, of which those with a listener stay the longest, one collection holds the thread for 0.7 seconds on a fast machine.
+
+`timeLimit` (`lib/time-limit.ts`) makes the same signal and lets go of `stopping` when its time is over: 60,000 leave nothing. A unit test refuses `AbortSignal.any` in the code of email. *Kept* where the other signal is of one request (`gone`), and ends with it. The release with Email has the fault as well; a deployment with one or two connections should make too few to notice, which was not measured.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds
