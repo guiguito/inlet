@@ -1,7 +1,7 @@
 import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, emailSendings, type EmailDatabaseRow } from '../../db/schema.js';
+import { emailConnections, emailDatabases, emailSendings, supportDatabases, type EmailDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { recordEmailActivity } from './activity.js';
@@ -198,8 +198,11 @@ async function readDatabase(db: Db, id: string): Promise<EmailDatabaseRow> {
   return row;
 }
 
-/** For the health of the deployment: how many email databases send nothing. Null without a hold. */
-export async function heldDatabases(ctx: AppContext): Promise<number | null> {
+/** For the health of the deployment: how many databases of either type send nothing. Each is released apart (Customer Support section 11). Null without a hold. */
+export async function heldDatabases(ctx: AppContext): Promise<{ heldEmailDatabases: number; heldSupportDatabases: number } | null> {
   const label = ctx.env.INLET_EMAIL_HOLD;
-  return label === '' ? null : ctx.db.$count(emailDatabases, sql`${emailDatabases.releasedHoldLabel} is distinct from ${label}`);
+  if (label === '') return null;
+  const count = (of: typeof emailDatabases | typeof supportDatabases) => ctx.db.$count(of, sql`${of.releasedHoldLabel} is distinct from ${label}`);
+  const [heldEmailDatabases, heldSupportDatabases] = await Promise.all([count(emailDatabases), count(supportDatabases)]);
+  return { heldEmailDatabases, heldSupportDatabases };
 }

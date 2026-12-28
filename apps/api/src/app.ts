@@ -176,7 +176,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
         if (ctx.eventStore?.readySinceStart) capabilities.push('analytics');
         // Email PRD section 11: a restored deployment that nobody has released sends nothing, which a monitor should say.
         const held = await heldDatabases(ctx);
-        return { status: 'ok', capabilities, ...(held === null ? {} : { heldEmailDatabases: held }) };
+        return { status: 'ok', capabilities, ...held };
       });
 
       await v1.register(authRoutes(ctx), { prefix: '/auth' });

@@ -275,7 +275,12 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     expect(Date.parse(missing.from)).toBeLessThanOrEqual(before);
     expect(Date.parse(missing.from)).toBeGreaterThan(before - 60_000);
     expect(Date.parse(missing.until)).toBeGreaterThanOrEqual(before - 1_000);
+    // Each is released apart, and a monitor is told of both.
+    const health = async () => (await app.inject({ url: '/v1/health' })).json();
+    expect(await health()).toMatchObject({ status: 'ok', heldEmailDatabases: 1, heldSupportDatabases: 1 });
     const released = await release();
+    expect(await health()).toMatchObject({ heldEmailDatabases: 1, heldSupportDatabases: 0 });
+    expect((await h.app.inject({ url: '/v1/health' })).json()).not.toHaveProperty('heldSupportDatabases');
     expect(released.json()).toMatchObject({ held: false, mailMissing: missing });
     expect((await release()).statusCode).toBe(200);
     const said = await h.ctx.db.select().from(supportActivity).where(eq(supportActivity.kind, 'restore_released'));
