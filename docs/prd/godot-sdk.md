@@ -7,7 +7,7 @@
 **Foundations:** Keys, the SDK's packaging and transport (FD-010 to FD-014), the cross-origin routes (FD-015), the shared SDK identity (FD-016), the proof of who a person is (FD-036), deployment and brand are on the Foundations PRD and are not repeated here.
 **Capabilities:** What each module does is specified in the PRD of its capability: Crash Reports 6 (CR-090 to CR-120), UX Analytics 6 (AN-220 to AN-242), Remote Config 6.12 (RC-110 to RC-129), Feedback Collection 25 (FR-190 to FR-211) and Customer Support 6.13 (SU-160 to SU-169). This page says how those requirements read in Godot, and where they differ. Where it says nothing, they hold.
 **Sources:** the product owner's request of December 28, 2026 (section 14), `inlet-sdk` 0.6.0 and its README, the documentation of Godot 4.8, the competitor research in Appendix A, and the Inlet codebase and PRDs.
-**Notion page:** NOTION_URL
+**Notion page:** https://app.notion.com/p/444d33dfffca812e8ea7d3ef65f16e53
 **Repository mirror:** `docs/prd/godot-sdk.md`
 **Last revised:** December 29, 2026
 
