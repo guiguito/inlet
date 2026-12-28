@@ -117,6 +117,8 @@ test('from a project without any email to an address that was seen to receive', 
   await expect(page.getByText('Receives mail')).toHaveCount(0);
   dns.set(help, { MX: [MX] });
   await page.waitForTimeout(5_100);
+  // As on a slow line: the button is disabled for longer than the browser keeps the focus on it.
+  await page.route('**/receiving-domains/*/check', async (route) => (await new Promise((resolve) => setTimeout(resolve, 700)), route.continue()));
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(now(page)).toContainText('Add a support address');
   // The button that was pressed went with its card.
@@ -942,7 +944,8 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
     // Only the email database is held now. It is released elsewhere, and the page hears of it.
     await page.goto(`${at(s)}&open=${address}`);
     await expect(page.getByTestId('address-test')).toContainText('The email database it is linked to was restored from a backup');
-    expect((await context.request.post(`/v1/email-databases/${mail.emailId}/hold/release`, { data: { label } })).ok()).toBe(true);
+    // Refused while the list of the provider is being read.
+    await expect.poll(async () => (await context.request.post(`/v1/email-databases/${mail.emailId}/hold/release`, { data: { label } })).status(), { timeout: 25_000 }).toBe(200);
     await expect(page.getByRole('button', { name: 'Send a test' })).toBeVisible({ timeout: 25_000 });
     await context.close();
   } finally {
