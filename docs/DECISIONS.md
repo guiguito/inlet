@@ -9291,6 +9291,14 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **A comment stays with its answer.** The same answer without one keeps it; the other answer does not take it over. It is in no webhook, no log and no notification.
 - **In the SDK, `rate` is one attempt that says what became of it**, and is in no queue: an answer that leaves days later is about something the person has forgotten. The same answer again changes nothing. Two presses leave in their order. In Electron a window sends the answer and the comment, and main gives the solution.
 
+### 38.57 Stage D: the screens (SU-120 to SU-125, SU-133, 8.1)
+
+- **Reports keeps its range, split and chosen days in the address**, is read again every minute, and is loaded on its own with the charts of UX Analytics. A refused report is not asked again by itself. A day without a time has no point, and each chart of times takes the unit of its longest.
+- **Each definition is a disclosure under its figure**, so that it is one press away by pointer and keyboard alike. A share of ratings below ten answers is words, never a figure.
+- **A split by assignee is ordered by name**, with "Unassigned" and the others last: an order by figures would be a ranking (SU-123). The other splits keep the server's order.
+- **The webhooks are the panel of Email** with what differs in a `WebhookKind` (the routes, the events, the words, no filters), inside the provider of People with the support database's ID. *Rejected*: a second panel.
+- **A rating stands in the timeline where it was first given**, and is no entry: it has no position and counts for nothing that is read. A long comment is folded to four lines. One given by the link of an email says who else may have pressed.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds
