@@ -16,6 +16,7 @@ import { receivingProblem, receivingRecovered, receivingSubject, type ReceivingT
 import { capabilitiesOf, clientOf, errorName } from '../provider-clients.js';
 import { ReceivingFailure, verified, type ReceivedEvent, type ReceivedNotice, type Verdicts } from '../providers/contract.js';
 import { readMail, UnreadableMail, type ReadMail } from './read.js';
+import { timeLimit } from '../../../lib/time-limit.js';
 
 /**
  * The ledger of what arrived (SU-054, EM-247): a row for each recipient of ours, and one original for each message.
@@ -286,7 +287,7 @@ async function answered(ctx: AppContext, connection: Pick<EmailConnectionRow, 'i
 
 /** No longer than its limit, nor than the process, also where `work` does not listen to its signal. */
 export async function within<T>(limitMs: number, stopping: AbortSignal | undefined, who: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const signal = AbortSignal.any([AbortSignal.timeout(limitMs), ...(stopping ? [stopping] : [])]);
+  const signal = timeLimit(limitMs, stopping);
   return new Promise<T>((resolve, reject) => {
     const over = () => reject(new TooLate(`${who} did not answer in time.`));
     if (signal.aborted) return over();

@@ -1,6 +1,7 @@
 import { DeleteMessageBatchCommand, ReceiveMessageCommand, type Message } from '@aws-sdk/client-sqs';
 import { GetSuppressedDestinationCommand } from '@aws-sdk/client-sesv2';
 import { sha256 } from '../../../lib/crypto.js';
+import { timeLimit } from '../../../lib/time-limit.js';
 import type { ProviderEvent, PulledEvents, Reason, ReceivedEvent } from './contract.js';
 import { awsError, deniedAction, isDenied, isMissing, readQueueUrl, type SesClients } from './ses-clients.js';
 import { REFERENCE_TAG } from './ses-send.js';
@@ -195,7 +196,7 @@ export class SesQueue {
       if (payload.bounce?.bounceSubType !== 'OnAccountSuppressionList' || typeof address !== 'string') continue;
       if (Date.now() > until) return;
       try {
-        const { SuppressedDestination: entry } = await this.clients.ses.send(new GetSuppressedDestinationCommand({ EmailAddress: address }), { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(LIST_LIMIT_MS)]) });
+        const { SuppressedDestination: entry } = await this.clients.ses.send(new GetSuppressedDestinationCommand({ EmailAddress: address }), { abortSignal: timeLimit(LIST_LIMIT_MS, signal) });
         if (entry?.Reason === 'BOUNCE' || entry?.Reason === 'COMPLAINT') payload.accountList = entry.Reason;
       } catch (error) {
         if (!isMissing(awsError(error))) return;
