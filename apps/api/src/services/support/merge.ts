@@ -1,11 +1,12 @@
 import { and, eq, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportEmails, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { SESSIONS_KEPT } from './client.js';
+import { followAddresses, moveEmails } from './deliveries.js';
 import { personSees } from './live.js';
 import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
@@ -115,7 +116,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const sessionIds = [...new Set([...kept.sessionIds.slice(0, 1), ...others])].slice(0, SESSIONS_KEPT);
       await tx.update(p).set({ readClientPosition: read, sessionIds, ...readsAs(gone, kept) }).where(eq(p.id, kept.id));
       // SU-056: an answer names a message that was sent for either.
-      await tx.update(supportEmails).set({ conversationId: into.id }).where(eq(supportEmails.conversationId, from.id));
+      await moveEmails(tx, from.id, into.id);
       const t = supportConversationTags;
       // Of the tags that are there: one being deleted at this moment is waited for, and left out.
       await tx.execute(sql`
@@ -144,6 +145,8 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       if (waits) await openForTeam(tx, into, actor, told);
       // SU-124: the first message no reply answered, of the two. A solved conversation has none.
       if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
+      // Either may have had the surer address (SU-065).
+      await followAddresses(tx, into);
     });
   } finally {
     // Asked after the commit, as `changing` does.

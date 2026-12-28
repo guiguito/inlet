@@ -14,7 +14,7 @@ import { cancelation, lockMessages, writeMessages, type MessageChange, type Mess
 import { addressHash, refusalsFor, type Refusal } from '../email/suppressions.js';
 import { channelOf, type Channel } from './channel.js';
 import { replyAddress, replyHash } from './reply-address.js';
-import { introduction, subjectOf, threadHeaders } from './support-mail.js';
+import { beganByEmail, introduction, subjectOf, threadHeaders } from './support-mail.js';
 import { countsSql, lockConversation } from './timeline.js';
 
 /**
@@ -91,8 +91,9 @@ export async function reach(tx: Db, conversation: Pick<SupportConversationRow, '
     : [];
   const byEmail = last?.channel === 'email' && last.verdict === 'verified';
 
-  const givenBefore = merged.filter(({ email }) => email !== null).sort((a, b) => CERTAINTY.indexOf(a.emailCertainty!) - CERTAINTY.indexOf(b.emailCertainty!) || b.createdAt.getTime() - a.createdAt.getTime())[0];
-  const theirs = requester.row.email === null ? (givenBefore ?? requester.row) : requester.row;
+  // The surest of one person's; the requester's own where another is no surer, then the latest.
+  const latest = merged.toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const theirs = [requester.row, ...latest].filter(({ email }) => email !== null).sort((a, b) => CERTAINTY.indexOf(a.emailCertainty!) - CERTAINTY.indexOf(b.emailCertainty!))[0] ?? requester.row;
   const wanted = [{ id: requester.row.id, app, from: theirs, when: app && !byEmail ? ('if_unread' as const) : ('now' as const) }, ...added.map((row) => ({ id: row.id, app: false, from: row, when: 'now' as const }))].map((one) => ({
     ...one, to: channel && one.from.email !== null ? normalizeAddress(one.from.email) : null,
   }));
@@ -223,7 +224,9 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   }
 
   const { when } = to.email;
-  const due = replies.map(({ id, releasedAt }) => ({ id, at: when === 'now' ? new Date() : new Date(releasedAt!.getTime() + reached.delayMs) }));
+  // From its release, also when it is queued again: the day of SU-050 does not begin anew.
+  const clock = Date.now();
+  const due = replies.map(({ id, releasedAt }) => ({ id, at: when === 'now' ? new Date(Math.min(clock, releasedAt!.getTime())) : new Date(releasedAt!.getTime() + reached.delayMs) }));
   const inMessage = async (messageId: string, set: Partial<typeof d.$inferInsert> = {}) => {
     for (const { id, at } of due) await settle(tx, [id], ids, { messageId, participantId: to.participantId, dueAt: at, ...set });
   };
@@ -232,7 +235,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
 
   const { sender, domain } = channel;
   const messageId = newId('emailMessage');
-  const frozen = await frozenFor(tx, conversation, ids);
+  const frozen = await frozenFor(tx, conversation, address.key);
   const first = earliest(due);
   let refusal: Refusal | null;
   try {
@@ -242,7 +245,8 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
       // Neither a contact, who may be deleted and whose events are copied elsewhere, nor a sending, by which counters are kept, nor the name they typed, which would be mailed to whoever has the address.
       contactId: null, sendingId: null, recipientName: null,
       sendingKind: 'support', stream: 'transactional', labels: ['support'], language: frozen.language, content: 'elsewhere', values: {}, storeContent: false,
-      senderId: sender.id, senderAddress: sender.fromAddress, sendAt: first.getTime() > Date.now() ? first : null,
+      senderId: sender.id, senderAddress: sender.fromAddress, // Null is "at once", in the log too.
+      sendAt: first.getTime() > clock || first.getTime() < clock - 60_000 ? first : null,
     })));
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
@@ -261,23 +265,25 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
 
 const earliest = (due: readonly { at: Date }[]): Date => new Date(Math.min(...due.map(({ at }) => at.getTime())));
 
-/** SU-066: all that its bytes depend on beside the replies, as it is now. `ids`: whoever it is for. */
-async function frozenFor(tx: Db, conversation: SupportConversationRow, ids: string[]) {
+/**
+ * SU-066: all that its bytes depend on beside the replies, as it is now. By the address (`key`) and not by the person: whoever has another one of theirs, given by a backend or a member, may
+ * be somebody else, who has neither written nor been told what this is.
+ */
+async function frozenFor(tx: Db, conversation: SupportConversationRow, key: string) {
   const [database] = await tx.select({ publicName: supportDatabases.publicName, defaultLanguage: supportDatabases.defaultLanguage }).from(supportDatabases).where(eq(supportDatabases.id, conversation.supportDatabaseId));
   const { publicName, defaultLanguage } = database!;
   const language = conversation.language ?? defaultLanguage;
-  const written = await tx.select({ messageId: e.emailMessageId }).from(e).where(and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), eq(e.channel, 'email'), inArray(e.participantId, ids), countsSql('support_entries'))).orderBy(asc(e.position));
+  const written = await tx.select({ messageId: e.emailMessageId }).from(e).where(and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), eq(e.channel, 'email'), eq(e.senderAddress, key), countsSql('support_entries'))).orderBy(asc(e.position));
   const answered = written.length > 0;
-  const { source, subject } = conversation;
-  // Until one of them has arrived, for all that is known: whoever did not write is told so in the first they see.
+  // Until one of them has arrived there, for all that is known: whoever did not write is told so in the first they see. Where the log has forgotten it, once more.
   const known =
-    source === 'email' || answered ||
+    beganByEmail(conversation) || answered ||
     (await tx.execute(sql`
-      select 1 from support_emails x left join email_messages g on g.id = x.message_id
-       where x.conversation_id = ${conversation.id} and x.participant_id = any(${sql.param(ids)}::text[]) and x.introduces and (g.state in ('accepted', 'delivered') or (g.id is null and x.provider_message_id is not null)) limit 1`)).rows.length > 0;
+      select 1 from support_emails x join email_messages g on g.id = x.message_id
+       where x.conversation_id = ${conversation.id} and x.introduces and g.address_normalized = ${key} and g.state in ('accepted', 'delivered') limit 1`)).rows.length > 0;
   return {
     language,
-    subject: subjectOf({ source, subject, language, publicName, answered }),
+    subject: subjectOf({ ...conversation, language, publicName, answered }),
     headers: threadHeaders(written.flatMap(({ messageId }) => messageId ?? [])),
     line: known ? null : introduction(language, publicName),
   };
@@ -302,8 +308,8 @@ async function join(tx: Db, conversation: SupportConversationRow, ids: string[],
   if (files!.bytes > FILES_BYTES_MAX) return null;
   await tx.update(m).set({ entryIds }).where(eq(m.messageId, message.id));
   const first = earliest(due);
-  // The day after which it is given up (EM-078) is counted from the last of them.
-  await writeMessages(tx, [{ before: message, patch: { scheduledAt: new Date(Math.max(...due.map(({ at }) => at.getTime()))), ...(first < message.notBefore ? { notBefore: first } : {}) } }]);
+  // The day after which it is given up (SU-050) stays that of its first reply, or one joined each day would keep it for ever.
+  if (first < message.notBefore) await writeMessages(tx, [{ before: message, patch: { notBefore: first } }]);
   return message.id;
 }
 
@@ -313,7 +319,7 @@ const isRead = ({ clientPosition, readBeforeMerge }: Pick<SupportEntryRow, 'clie
 
 /**
  * SU-065: what its person has read in the application, up to `to`, is not emailed, unless it was handed to a provider already. An email that holds another reply too leaves
- * without it, at the time of that one, or whole once a worker has it. Under the lock of the conversation.
+ * without it, not before that one is due, or whole once a worker has it. Under the lock of the conversation.
  */
 export async function cancelRead(tx: Db, conversation: SupportConversationRow, to: number): Promise<void> {
   const rows = await tx
@@ -327,24 +333,66 @@ export async function cancelRead(tx: Db, conversation: SupportConversationRow, t
 
   const messageIds = [...new Set(read.flatMap(({ messageId }) => messageId ?? []))];
   if (messageIds.length > 0) {
-    await tx.execute(sql`select id from email_databases where id in (select email_database_id from email_messages where id = any(${sql.param(messageIds)}::text[])) order by id for key share`);
     const changes: MessageChange[] = [];
-    for (const before of await lockMessages(tx, messageIds)) {
+    for (const before of await holdMessages(tx, messageIds)) {
       const theirs = read.filter(({ messageId }) => messageId === before.id);
       const left = rows.filter((row) => row.messageId === before.id && !theirs.includes(row));
       if (left.length === 0) {
         const patch = cancelation(before, READ);
         if (!patch) continue;
         changes.push({ before, patch });
-      } else if (isUntouched(before)) {
+      } else if (before.state === 'queued' && before.repeatedAt === null) {
+        // Attempted before and not taken, its next attempt is a batch of its own, whose bytes these are.
         await tx.update(m).set({ entryIds: left.map(({ entryId }) => entryId) }).where(eq(m.messageId, before.id));
-        changes.push({ before, patch: { notBefore: new Date(Math.min(...left.map(({ dueAt }) => dueAt!.getTime()))) } });
+        changes.push({ before, patch: { notBefore: new Date(Math.max(before.notBefore.getTime(), Math.min(...left.map(({ dueAt }) => dueAt!.getTime())))) } });
       } else continue;
       out.push(...theirs);
     }
     await writeMessages(tx, changes);
   }
   if (out.length > 0) await settle(tx, out.map(({ entryId }) => entryId), out.map(({ participantId }) => participantId), { state: 'canceled', reason: READ, readAt: new Date() });
+}
+
+/** Messages, after their email databases, as everywhere. */
+async function holdMessages(tx: Db, ids: readonly string[]): Promise<MessageFacts[]> {
+  if (ids.length === 0) return [];
+  await tx.execute(sql`select id from email_databases where id in (select email_database_id from email_messages where id = any(${sql.param([...ids])}::text[])) order by id for key share`);
+  return lockMessages(tx, ids);
+}
+
+/**
+ * An email that waits goes to nobody who is not to have it any more: called under the lock of the conversation by whoever changes an address, removes a participant or merges, once that is
+ * written. What was handed to no provider is canceled, and its replies are in no message again: the next pass queues them to the right address, or ends them where there is none. It may be called for nothing.
+ */
+export async function followAddresses(tx: Db, conversation: Pick<SupportConversationRow, 'id' | 'supportDatabaseId'>): Promise<void> {
+  const waiting = await tx
+    .selectDistinct({ messageId: d.messageId, participantId: d.participantId })
+    .from(d).innerJoin(e, eq(e.id, d.entryId))
+    .where(and(eq(e.conversationId, conversation.id), eq(d.channel, 'email'), eq(d.state, 'waiting'), isNotNull(d.messageId)));
+  if (waiting.length === 0) return;
+  const { channel, participants, own, requester } = await reach(tx, conversation);
+  // Unlinking ends them itself.
+  if (!channel) return;
+  const keyOf = (id: string): string | null => {
+    const address = participants.find(({ participantId }) => participantId === (own.includes(id) ? requester.id : id))?.email?.address;
+    return address === undefined ? null : normalizeAddress(address)!.key;
+  };
+  const wanted = new Map(waiting.map(({ messageId, participantId }) => [messageId!, keyOf(participantId)]));
+  const changes = (await holdMessages(tx, [...wanted.keys()])).flatMap((before) => {
+    const patch = before.addressNormalized === wanted.get(before.id) ? null : cancelation(before, 'address_changed');
+    return patch ? [{ before, patch }] : [];
+  });
+  if (changes.length === 0) return;
+  await writeMessages(tx, changes);
+  await tx.update(d).set({ messageId: null, stateAt: new Date() }).where(and(inArray(d.messageId, changes.map(({ before }) => before.id)), eq(d.state, 'waiting')));
+}
+
+/** SU-017, SU-056: an answer names a message that was sent for either. The messages first: `writeMessages` passes over a row that somebody holds, and its news would be lost. */
+export async function moveEmails(tx: Db, fromId: string, intoId: string): Promise<void> {
+  const rows = await tx.select({ id: m.messageId }).from(m).where(eq(m.conversationId, fromId));
+  if (rows.length === 0) return;
+  await holdMessages(tx, rows.map(({ id }) => id));
+  await tx.update(m).set({ conversationId: intoId }).where(eq(m.conversationId, fromId));
 }
 
 // --- How it stands (SU-068) -----------------------------------------------------------------------------------------

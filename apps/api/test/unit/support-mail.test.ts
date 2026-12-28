@@ -30,12 +30,15 @@ describe('an email of a conversation (SU-066)', () => {
   });
 
   it('answers the subject of who wrote by email, and never shows words typed elsewhere until they have', () => {
-    const typed = { subject: 'Cheap pills', publicName: 'Harbour', language: null };
+    const typed = { subject: 'Cheap pills', publicName: 'Harbour', language: null, continues: null };
     expect(subjectOf({ ...typed, source: 'email', answered: false })).toBe('Re: Cheap pills');
     for (const source of ['app', 'submission', 'backend'] as const) {
       expect(subjectOf({ ...typed, source, answered: false })).toBe('Your message to Harbour');
       expect(subjectOf({ ...typed, source, answered: true })).toBe('Re: Cheap pills');
     }
+    // Its words may be of the one it goes on from.
+    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: false })).toBe('Your message to Harbour');
+    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: true })).toBe('Re: Cheap pills');
     // The team wrote it.
     expect(subjectOf({ ...typed, source: 'team', answered: false })).toBe('Cheap pills');
     expect(subjectOf({ ...typed, source: 'team', answered: true })).toBe('Re: Cheap pills');
@@ -44,7 +47,7 @@ describe('an email of a conversation (SU-066)', () => {
   });
 
   it('says the subject and the line in every language', () => {
-    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', subject: 'x', publicName: 'Harbour', language, answered: false }), introduction(language, 'Harbour')]);
+    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', continues: null, subject: 'x', publicName: 'Harbour', language, answered: false }), introduction(language, 'Harbour')]);
     expect(new Set(said.map(([subject]) => subject)).size).toBe(WORDS_LANGUAGES.length);
     expect(new Set(said.map(([, line]) => line)).size).toBe(WORDS_LANGUAGES.length);
     for (const one of said) for (const words of one) expect(words).toContain('Harbour');

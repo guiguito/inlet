@@ -60,7 +60,7 @@ export type MessageFacts = Pick<EmailMessageRow, keyof typeof FACTS>;
 export type MessagePatch = Partial<
   Pick<
     EmailMessageRow,
-    | 'state' | 'stateReason' | 'diagnostic' | 'scheduledAt' | 'notBefore' | 'waitReason' | 'connectionId' | 'onTestConnection' | 'attempts' | 'firstAttemptAt' | 'lastAttemptAt' | 'leaseExpiresAt' | 'batchId' | 'batchPosition' | 'sendAlone' | 'repeatedAt'
+    | 'state' | 'stateReason' | 'diagnostic' | 'notBefore' | 'waitReason' | 'connectionId' | 'onTestConnection' | 'attempts' | 'firstAttemptAt' | 'lastAttemptAt' | 'leaseExpiresAt' | 'batchId' | 'batchPosition' | 'sendAlone' | 'repeatedAt'
     | 'providerMessageId' | 'trackedIndividually' | 'acceptedAt' | 'deliveredAt' | 'bouncedAt' | 'bounceClass' | 'complainedAt' | 'firstOpenedAt' | 'firstClickedAt' | 'lastOpenedAt' | 'lastClickedAt' | 'unsubscribedAt' | 'unsubscribeReason' | 'goalReachedAt' | 'language' | 'subject'
     | 'address' | 'addressNormalized' | 'recipientDomain' | 'wave' | 'variant'
   >
@@ -131,9 +131,10 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   const said = written.filter(({ before, after }) => before.bounceClass === 'undetermined' && after.bouncedAt === null).map(({ before }) => before.id);
   if (said.length > 0) await tx.execute(sql`update email_message_events set type = 'informational', bounce_class = null, copied_to_event_store = false where message_id = any(${sql.param(said)}::text[]) and type = 'bounced' and bounce_class = 'undetermined'`);
   await tellOutcomes(tx, written);
-  // SU-068: whoever holds a message never asks for a conversation, so a mark is left, which support carries to its replies.
+  // SU-068: whoever holds a message never asks for a conversation, so a mark is left, which support carries to its replies. Nor does it wait for a deletion, which holds the row until
+  // its cascade has ended: such a row needs no news. Whoever else writes to one holds its message first (`services/support/deliveries.ts`).
   const moved = written.filter(({ before, after }) => after.sendingKind === 'support' && after.state !== before.state).map(({ before }) => before.id);
-  if (moved.length > 0) await tx.update(supportEmails).set({ movedAt: at }).where(inArray(supportEmails.messageId, moved));
+  if (moved.length > 0) await tx.execute(sql`update support_emails set moved_at = ${at.toISOString()}::timestamptz where message_id in (select message_id from support_emails where message_id = any(${sql.param(moved)}::text[]) for update skip locked)`);
   await rememberRecipients(tx, written);
   await moveCounters(tx, written, also);
   return written.map(({ after }) => after);

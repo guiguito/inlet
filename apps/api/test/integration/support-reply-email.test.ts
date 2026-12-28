@@ -8,6 +8,7 @@ import { forgetSecretContent } from '../../src/services/email/secret-content.js'
 import { forgetReach } from '../../src/services/email/key-ceilings.js';
 import { settleEvents, countersAndTruth, deliver, messagesOf, batchesOf } from '../setup/mail.js';
 import { isReplyLocal, replyAddress } from '../../src/services/support/reply-address.js';
+import { moveEmails } from '../../src/services/support/deliveries.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { supportSource } from '../../src/services/support/support-mail.js';
 import { asAdmin, errorCode, withKey } from '../setup/api.js';
@@ -307,6 +308,106 @@ describe('replies by email', () => {
       expect(accepted()[3]).toMatchObject({ subject: 'Re: Cheap pills', text: 'Fourth', headers: [{ name: 'In-Reply-To', value: '<hers@example.net>' }, { name: 'References', value: '<hers@example.net>' }] });
     });
 
+    /** Their backend vouches for another address, with the next message they write. */
+    const vouches = async (one: { id: string; proof: Proof }, email: string) => {
+      const proof = { token: await s.token('u7', { email }) };
+      const answer = await s.client('POST', `/conversations/${one.id}/messages`, message('Me again'), { ...one.proof, ...proof });
+      expect(answer.statusCode, answer.body).toBe(201);
+      return proof;
+    };
+
+    it('is a stranger to another address of theirs, whatever the first one answered', async () => {
+      const one = await inApp({ email: 'bo@example.net', subject: 'Cheap pills http://pills.example' });
+      const to = await m.replyTo((await person(one.id)).id);
+      await m.arrive({ to, from: 'bo@example.net', headers: ['Message-ID: <hers@example.net>'] });
+      await replied(one.id, 'reply-1');
+      await deliver(h.ctx);
+      expect(accepted()[0]).toMatchObject({ to: { address: 'bo@example.net' }, subject: 'Re: Cheap pills http://pills.example', text: 'reply-1' });
+      await vouches(one, 'new@example.org');
+      await replied(one.id, 'reply-2');
+      await later();
+      await deliver(h.ctx);
+      expect(accepted()[1]).toMatchObject({ to: { address: 'new@example.org' }, subject: 'Your message to Support', headers: [], text: expect.stringMatching(/^This is an answer to your message.*\n\nreply-2$/) });
+    });
+
+    it('introduces itself to an address that no email has reached, though another has', async () => {
+      const one = await inApp();
+      await replied(one.id, 'reply-1');
+      await later();
+      await deliver(h.ctx);
+      await vouches(one, 'new@example.org');
+      await replied(one.id, 'reply-2');
+      await later();
+      await deliver(h.ctx);
+      expect(accepted().map(({ to, text }) => [to.address, text.startsWith('This is an answer')])).toEqual([['bo@example.net', true], ['new@example.org', true]]);
+    });
+
+    it('does not take a conversation that goes on by email for one that began so', async () => {
+      const most = h.ctx.env.limits.supportEntriesMax;
+      const one = await inApp({ email: 'bo@example.net', subject: 'Cheap pills' });
+      const to = await m.replyTo((await person(one.id)).id);
+      try {
+        h.ctx.env.limits.supportEntriesMax = 2;
+        expect(await m.arrive({ to, from: 'bo@example.net', headers: ['Auto-Submitted: auto-replied'] })).toMatchObject({ outcome: 'filtered' });
+      } finally {
+        h.ctx.env.limits.supportEntriesMax = most;
+      }
+      const next = (await m.conversations()).find(({ continues }) => continues === one.id)!;
+      expect(next).toMatchObject({ source: 'email', subject: 'Cheap pills' });
+      await m.admin('POST', `${s.base}/conversations/${next.id}/restore`);
+      await replied(next.id, 'reply-1');
+      await later();
+      await deliver(h.ctx);
+      expect(accepted()).toMatchObject([{ subject: 'Your message to Support', headers: [], text: expect.stringMatching(/^This is an answer/) }]);
+    });
+
+    it('follows them to the address that replaces theirs, also when a worker has it already', async () => {
+      for (const claimed of [false, true]) {
+        m.fake.accepted.length = 0;
+        const one = await inApp({ email: 'bo@example.net' });
+        const entry = await replied(one.id, 'reply-1');
+        let leaving: Promise<void> | undefined;
+        const held = gate();
+        if (claimed) {
+          await later();
+          registerContentSource('support', { ...supportSource, read: async (...args) => {
+            const said = await supportSource.read(...args);
+            await held.wait();
+            return said;
+          } });
+          leaving = deliver(h.ctx);
+          await held.arrived;
+        }
+        await vouches(one, 'new@example.org');
+        held.open();
+        await leaving;
+        registerContentSource('support', supportSource);
+        expect((await mail()).at(-1)).toMatchObject({ state: 'canceled', stateReason: 'address_changed' });
+        expect((await deliveries()).find(({ entryId }) => entryId === entry)).toMatchObject({ state: 'waiting', messageId: null });
+        await release();
+        await later();
+        await deliver(h.ctx);
+        expect(accepted().map(({ to, text }) => [to.address, text.includes('reply-1')])).toEqual([['new@example.org', true]]);
+        await h.ctx.db.execute(sql`delete from support_conversations`);
+        await h.ctx.db.execute(sql`delete from email_messages`);
+      }
+    });
+
+    it('takes the surest address of one person after a merge, and follows it', async () => {
+      const token = await s.token('u8', { email: 'vouched@example.org' });
+      const from = await inApp({}, token);
+      const plain = await s.token('u8');
+      const into = await inApp({ email: 'typed@example.org' }, plain);
+      await replied(into.id, 'reply-1');
+      expect((await mail()).map(({ address }) => address)).toEqual(['typed@example.org']);
+      expect((await ana.call('POST', `/conversations/${from.id}/merge`, { into: into.id })).statusCode).toBe(204);
+      expect((await reach(into.id)).participants).toMatchObject([{ app: true, email: { address: 'vouched@example.org', certainty: 'vouched' } }]);
+      await release();
+      await later();
+      await deliver(h.ctx);
+      expect(accepted().map(({ to }) => to.address)).toEqual(['vouched@example.org']);
+    });
+
     it('says it again when the first one never left', async () => {
       const { id, proof } = await inApp();
       const entry = await replied(id);
@@ -333,6 +434,7 @@ describe('replies by email', () => {
 
     it('shows a reply address nowhere but in the message itself, and nothing of the conversation in the email database', async () => {
       await m.admin('POST', `/v1/email-databases/${m.emailId}/webhooks`, { name: 'All', url: 'https://hooks.example.com/x', events: ['*'] });
+      await m.admin('POST', `/v1/email-databases/${m.emailId}/contacts`, { address: 'ana@example.org' });
       const { id } = await m.begun({ text: 'WORDS-OF-ANA', subject: 'SUBJECT-OF-ANA' });
       const entry = await replied(id, 'WORDS-OF-THE-TEAM');
       let address = '';
@@ -362,12 +464,21 @@ describe('replies by email', () => {
       expect(logs[2]).toMatchObject({ conversation: { conversationId: id }, attachments: [] });
       expect(logs[3]).toMatchObject({ notStored: true, content: null });
       expect(JSON.stringify(logs)).not.toMatch(/WORDS|SUBJECT-OF/);
+      // The exports that name messages: of those without a template, beside a receipt that is there, and of a contact with that address.
+      const receipt = (await m.admin('POST', `${base}/messages`, { to: 'ana@example.org', content: { en: { format: 'text', subject: 'Order', preheader: '', text: 'It left.' } } })).id as string;
+      const { rows: [contact] } = await h.ctx.db.execute<{ id: string }>(sql`select id from email_contacts`);
       const exported = await asAdmin(h, 'GET', `${base}/export/messages?sending=inline&format=json`);
+      const ofContact = await asAdmin(h, 'GET', `${base}/contacts/${contact!.id}/export`);
+      for (const file of [exported, ofContact]) {
+        expect(file.statusCode, file.body).toBe(200);
+        expect(file.body).toContain(receipt);
+        expect(file.body).not.toContain(message1!.id);
+      }
       const { rows: told } = await h.ctx.db.execute(sql`select * from email_webhook_deliveries`);
       expect(told.filter((one) => String(one.event).startsWith('message.'))).toEqual([]);
 
       const said = [
-        ...logs, exported.body, await m.read(id), await reach(id), await entryView(id, entry), await m.admin('GET', `${s.base}/channel`), await m.admin('GET', `${s.base}/addresses`), await m.admin('GET', `${s.base}/activity`), await m.admin('GET', s.base),
+        ...logs, exported.body, ofContact.body, await m.read(id), await reach(id), await entryView(id, entry), await m.admin('GET', `${s.base}/channel`), await m.admin('GET', `${s.base}/addresses`), await m.admin('GET', `${s.base}/activity`), await m.admin('GET', s.base),
         await m.admin('GET', `${s.base}/conversations?view=all`), (await asAdmin(h, 'GET', `${s.base}/export?format=json`)).body, (await asAdmin(h, 'GET', `${s.base}/export?format=csv`)).body, await m.admin('POST', `${s.base}/export/person`, { kind: 'address', id: 'ana@example.org' }), logged,
       ].map((one) => JSON.stringify(one)).join('\n').toLowerCase();
       expect(said).not.toContain(local);
@@ -563,6 +674,131 @@ describe('replies by email', () => {
       expect(accepted()).toEqual([]);
     });
 
+    it('reading takes a reply out of an email that is to be tried again', async () => {
+      const { id, proof } = await inApp();
+      const [one, two] = [await replied(id, 'reply-1'), await replied(id, 'reply-2')];
+      m.fake.answer = ({ messages }) => (m.fake.calls.length <= 2 ? every(messages, { outcome: 'retry', diagnostic: 'later' }) : undefined);
+      await later();
+      await deliver(h.ctx);
+      const [tried] = await mail();
+      expect(tried).toMatchObject({ state: 'queued', attempts: 1 });
+      await markRead(id, await position(one), proof);
+      // Not before the provider asked to be asked again.
+      expect((await mail())[0]!.notBefore.getTime()).toBeGreaterThanOrEqual(tried!.notBefore.getTime());
+      await later();
+      await deliver(h.ctx);
+      expect(m.fake.calls[1]!.messages[0]!.text).not.toContain('reply-1');
+      expect(m.fake.calls[1]!.messages[0]!.text).toContain('reply-2');
+      expect(new Set((await batchesOf(h.ctx, m.emailId)).map(({ requestHash }) => requestHash)).size).toBe(2);
+      await markRead(id, await position(two), proof);
+      expect(await states()).toEqual(['canceled']);
+      await later();
+      await deliver(h.ctx);
+      expect(accepted()).toEqual([]);
+    });
+
+    it('a day is counted from the first reply of an email, whatever joins it (SU-050)', async () => {
+      const { id } = await inApp();
+      await replied(id, 'reply-1');
+      const before = (await mail())[0]!;
+      await h.ctx.db.execute(sql`update email_messages set scheduled_at = scheduled_at - interval '23 hours', not_before = not_before - interval '23 hours'`);
+      await replied(id, 'reply-2');
+      expect((await mail())[0]!.scheduledAt!.getTime()).toBe(before.scheduledAt!.getTime() - 23 * 60 * MINUTE);
+      await h.ctx.db.execute(sql`update email_messages set scheduled_at = scheduled_at - interval '2 hours'`);
+      await forgetSecretContent(h.ctx);
+      expect(await states()).toEqual(['canceled']);
+    });
+
+    /** Within the time that somebody waits for a receipt. */
+    const soon = async (work: Promise<unknown>) => {
+      let timer: NodeJS.Timeout;
+      await Promise.race([work, new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('It waited.')), 4_000)))]).finally(() => clearTimeout(timer));
+    };
+    const receipt = () => m.admin('POST', `/v1/email-databases/${m.emailId}/messages`, { to: 'c@example.com', content: { en: { format: 'text', subject: 'Order', preheader: '', text: 'It left.' } } });
+
+    it('what is told of a message waits for no deletion of its conversations', async () => {
+      const { id } = await m.begun();
+      await replied(id, 'reply-1');
+      const held = gate();
+      const deleting = h.ctx.db.transaction(async (tx) => {
+        // As the cascade of a large support database, which takes a minute.
+        await tx.execute(sql`delete from support_emails`);
+        await held.wait();
+      });
+      await held.arrived;
+      const leaving = deliver(h.ctx);
+      try {
+        await soon(leaving);
+      } finally {
+        held.open();
+        await Promise.allSettled([deleting, leaving]);
+      }
+      expect(await states()).toEqual(['accepted']);
+    });
+
+    it('a support database that is being deleted keeps nothing of the email database waiting', async () => {
+      const { id } = await inApp();
+      await replied(id, 'reply-1');
+      // Another one, whose replies leave through the same email database.
+      const second = `/v1/support-databases/${(await m.admin('POST', `/v1/projects/${s.projectId}/support-databases`, { name: 'Second desk' })).id}`;
+      await m.link(second);
+      await m.address(`desk@${IN}`, {}, second);
+      await m.arrive({ to: `desk@${IN}`, from: 'lea@example.com' });
+      const there = (await m.admin('GET', `${second}/conversations?view=all`)).conversations[0];
+      await m.admin('POST', `${second}/conversations/${there.id}/replies`, { markdown: 'reply-2', lastSeen: 1 });
+      await release();
+      const held = gate();
+      // The cascade meets a row that somebody holds.
+      const holding = h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from support_conversations where id = ${id} for update`);
+        await held.wait();
+      });
+      await held.arrived;
+      const deleting = asAdmin(h, 'DELETE', s.base, { confirm: 'Support' });
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const sending = receipt().then(() => deliver(h.ctx));
+      try {
+        await soon(sending);
+      } finally {
+        held.open();
+        await Promise.allSettled([holding, deleting, sending]);
+      }
+      expect(accepted().map(({ text }) => text.match(/^It left|reply-2$/)?.[0]).toSorted()).toEqual(['It left', 'reply-2']);
+      expect((await deleting).statusCode).toBeLessThan(300);
+    });
+
+    it('a merge loses no news of a message that moves meanwhile', async () => {
+      const [from, into] = [await m.begun({ text: 'One' }), await m.begun({ text: 'Two' })];
+      await replied(from.id, 'reply-1');
+      const call = holdCall();
+      const leaving = deliver(h.ctx);
+      await call.arrived;
+      const held = gate();
+      const merging = h.ctx.db.transaction(async (tx) => {
+        await moveEmails(tx, from.id, into.id);
+        await held.wait();
+      });
+      await held.arrived;
+      call.open();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      held.open();
+      await Promise.all([merging, leaving]);
+      expect(await emails()).toMatchObject([{ conversationId: into.id, movedAt: expect.any(Date) }]);
+    });
+
+    it('replies that cannot be read in time are given back, and a receipt claimed with them leaves', { timeout: 30_000 }, async () => {
+      for (const one of ['1', '2', '3']) await replied((await m.begun({ from: `a${one}@example.org`, returnPath: `a${one}@example.org` })).id, `reply-${one}`);
+      await receipt();
+      let asked = 0;
+      registerContentSource('support', { ...supportSource, read: () => ((asked += 1), new Promise(() => undefined)) });
+      const began = Date.now();
+      await deliver(h.ctx);
+      expect(Date.now() - began).toBeLessThan(12_000);
+      expect(asked).toBe(1);
+      expect(accepted().map(({ subject }) => subject)).toEqual(['Order']);
+      expect((await states()).toSorted()).toEqual(['accepted', 'queued', 'queued', 'queued']);
+    });
+
     it('reading at the moment it is claimed cancels it, or it leaves, and the timeline says which', async () => {
       const claimed = await inApp();
       const first = await replied(claimed.id, 'reply-1');
@@ -620,6 +856,54 @@ describe('replies by email', () => {
         await deliver(h.ctx);
       }
       expect(got().toSorted()).toEqual(kept.toSorted());
+    });
+
+    it.each(['released', 'taken back'] as const)('a reply that is %s first stays so', async (first) => {
+      const { id } = await m.begun();
+      const entry = await sent(id, 'reply-1');
+      const undo = () => ana.call('POST', `/conversations/${id}/replies/${entry}/undo`);
+      const blocked = async (n: number) => {
+        for (let waiting = 0; waiting < n; ) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          waiting = (await h.ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n;
+        }
+      };
+      const held = gate();
+      const holding = h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from support_conversations where id = ${id} for update`);
+        await held.wait();
+      });
+      await held.arrived;
+      // Both wait for the conversation, in this order.
+      let undone!: ReturnType<typeof undo>;
+      let releasing!: ReturnType<typeof release>;
+      const steps = [() => (releasing = release()), () => (undone = undo())];
+      if (first === 'taken back') steps.reverse();
+      void steps[0]!();
+      await blocked(1);
+      void steps[1]!();
+      await blocked(2);
+      held.open();
+      await Promise.all([holding, releasing, undone]);
+      await release();
+      await deliver(h.ctx);
+      const answer = await undone;
+      if (first === 'released') expect([answer.statusCode, errorCode(answer), got()]).toEqual([409, 'reply_already_sent', ['reply-1']]);
+      else expect([answer.statusCode, got(), await deliveries()]).toEqual([200, [], []]);
+    });
+
+    it('a key past its ceiling does not join the email of a member either', async () => {
+      await link({ keyReplies: true, keyReplyName: 'Bot' });
+      const { id } = await inApp();
+      await replied(id, 'reply-1');
+      await h.ctx.db.execute(sql`update email_databases set key_addresses_per_day = 1`);
+      const byKey = await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations/${id}/replies`, { markdown: 'reply-2', lastSeen: await lastSeen(id) });
+      expect(byKey.statusCode, byKey.body).toBe(201);
+      await h.ctx.db.execute(sql`update email_key_reach set address_hash = 'somebody else'`);
+      forgetReach();
+      await release();
+      expect((await emails()).map(({ entryIds }) => entryIds.length)).toEqual([1]);
+      expect((await entryView(id, byKey.json().id)).deliveries).toMatchObject([{ state: 'failed', reason: 'rate_limit_exceeded' }]);
     });
 
     it('a key at its ceiling is refused when it replies; at the queue the email fails, and the application has the reply', async () => {
@@ -737,6 +1021,9 @@ describe('replies by email', () => {
       await replied(one.id, 'reply-3');
       await link({ publicName: 'Another name', defaultLanguage: 'fr' });
       await h.ctx.db.execute(sql`update support_conversations set subject = 'Another', language = 'de'`);
+      await h.ctx.db.execute(sql`update email_senders set from_name = 'Another sender', from_address = 'other@mail.example.com'`);
+      const into = await s.openAs(two.proof, message('Something else'));
+      expect((await ana.call('POST', `/conversations/${two.id}/merge`, { into: into.conversation.id })).statusCode).toBe(204);
       await h.ctx.db.execute(sql`update email_send_batches set resolve_at = now() - interval '1 second'`);
       await deliver(h.ctx);
       expect(m.fake.calls).toHaveLength(2);

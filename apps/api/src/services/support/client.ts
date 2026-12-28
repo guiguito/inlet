@@ -9,7 +9,7 @@ import { supportConversations, supportDevices, supportEntries, supportParticipan
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
-import { cancelRead } from './deliveries.js';
+import { cancelRead, followAddresses } from './deliveries.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
@@ -520,6 +520,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       const news = said(proof, body, requester, keepsAddress(proof, conversation, requester));
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
+      if (news.email && news.email !== requester.email) await followAddresses(tx, conversation);
       const latest = {
         ...(body.context ? { latestContext: body.context, ...(body.context.app?.version ? { appVersion: body.context.app.version } : {}) } : {}),
         ...(body.attributes ? { attributes: body.attributes } : {}),

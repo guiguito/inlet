@@ -4,6 +4,7 @@ import { replyHtml, replyText } from '@inlet/shared/support-markdown';
 import type { Db } from '../../db/index.js';
 import { supportAttachments, supportDatabases, supportEmails, supportEntries, type SupportConversationRow } from '../../db/schema.js';
 import type { ContentSource } from '../email/outgoing.js';
+import { grouped } from '../email/suppressions.js';
 import { replyAddress, withoutReplyAddresses } from './reply-address.js';
 
 /**
@@ -18,9 +19,13 @@ type Header = { name: string; value: string };
 /** Of sources whose subject is what somebody typed into something else than a message of theirs: it could be mailed to a stranger whose address they typed too. */
 const TYPED_ELSEWHERE: ReadonlySet<SupportConversationRow['source']> = new Set(['app', 'submission', 'backend']);
 
-/** `answered`: whoever it is for has written in it by email, and is no stranger. */
-export function subjectOf({ source, subject, publicName, language, answered }: Pick<SupportConversationRow, 'source' | 'subject' | 'language'> & { publicName: string; answered: boolean }): string {
-  if (!answered && TYPED_ELSEWHERE.has(source)) return fillWords(wordsFor(language).words.supportMessage.subject, { sender: publicName });
+/** One that goes on from another may have its subject, whatever it began with. */
+export const beganByEmail = ({ source, continues }: Pick<SupportConversationRow, 'source' | 'continues'>): boolean => source === 'email' && continues === null;
+
+/** `answered`: somebody has written in it from the address it goes to, which is then no stranger's. */
+export function subjectOf({ publicName, answered, ...conversation }: Pick<SupportConversationRow, 'source' | 'subject' | 'language' | 'continues'> & { publicName: string; answered: boolean }): string {
+  const { source, subject, language } = conversation;
+  if (!answered && (TYPED_ELSEWHERE.has(source) || (source === 'email' && !beganByEmail(conversation)))) return fillWords(wordsFor(language).words.supportMessage.subject, { sender: publicName });
   if (!answered && source === 'team') return subject;
   return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
 }
@@ -67,25 +72,27 @@ const nameOf = ({ name, storedType }: { name: string; storedType: string }): str
 
 /** Registered by the server before the email worker starts. */
 export const supportSource: ContentSource = {
-  async read(db, messageId) {
+  async read(db, messageIds) {
     const m = supportEmails;
-    const [email] = await db.select({ email: m, secret: supportDatabases.secret }).from(m).innerJoin(supportDatabases, eq(supportDatabases.id, m.supportDatabaseId)).where(eq(m.messageId, messageId));
-    if (!email) return null;
-    const { entryIds, participantId, replyDomain, sender, subject, headers, text: line } = email.email;
-    if (participantId === null || replyDomain === null) return null;
     const e = supportEntries;
     const a = supportAttachments;
-    const entries = new Map((await db.select({ id: e.id, markdown: e.markdown }).from(e).where(and(inArray(e.id, entryIds), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown }) => [id, markdown!]));
-    // Replies that have left their ten seconds, and never a note. Whole or not at all: with a reply missing it would be another email than the one that was attempted.
-    if (entryIds.length === 0 || entryIds.some((id) => !entries.has(id))) return null;
-    const files = await db.select({ entryId: a.entryId, storageKey: a.storageKey, name: a.name, storedType: a.storedType, bytes: a.bytes }).from(a).where(inArray(a.entryId, entryIds)).orderBy(asc(a.position), asc(a.id));
-    return {
-      from: sender,
-      replyTo: replyAddress(email, participantId, replyDomain),
-      subject, headers,
-      ...bodyOf(line, entryIds.map((id) => entries.get(id)!)),
-      files: entryIds.flatMap((id) => files.filter(({ entryId }) => entryId === id)).map(({ storageKey, bytes, ...file }) => ({ storageKey, bytes, filename: nameOf(file), contentType: file.storedType })),
-    };
+    const emails = await db.select({ email: m, secret: supportDatabases.secret }).from(m).innerJoin(supportDatabases, eq(supportDatabases.id, m.supportDatabaseId)).where(inArray(m.messageId, messageIds));
+    const ids = [...new Set(emails.flatMap(({ email }) => email.entryIds))];
+    if (ids.length === 0) return new Map();
+    // Replies that have left their ten seconds, and never a note.
+    const entries = new Map((await db.select({ id: e.id, markdown: e.markdown }).from(e).where(and(inArray(e.id, ids), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown }) => [id, markdown!]));
+    const files = grouped(await db.select({ entryId: a.entryId, storageKey: a.storageKey, name: a.name, storedType: a.storedType, bytes: a.bytes }).from(a).where(inArray(a.entryId, ids)).orderBy(asc(a.position), asc(a.id)), ({ entryId }) => entryId!);
+    return new Map(emails.flatMap(({ email: { messageId, entryIds, participantId, replyDomain, sender, subject, headers, text: line }, secret }) => {
+      // Whole or not at all: with a reply missing it would be another email than the one that was attempted.
+      if (participantId === null || replyDomain === null || entryIds.length === 0 || entryIds.some((id) => !entries.has(id))) return [];
+      return [[messageId, {
+        from: sender,
+        replyTo: replyAddress({ secret }, participantId, replyDomain),
+        subject, headers,
+        ...bodyOf(line, entryIds.map((id) => entries.get(id)!)),
+        files: entryIds.flatMap((id) => files.get(id) ?? []).map((file) => ({ storageKey: file.storageKey, bytes: file.bytes, filename: nameOf(file), contentType: file.storedType })),
+      }] as const];
+    }));
   },
   async link(db: Db, messageIds) {
     const m = supportEmails;

@@ -141,6 +141,11 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
 export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
   if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
   try {
+    // Apart, and before: whoever cancels messages holds their counters until the end, and the cascade may take a minute, which every other reply through that email database would wait for.
+    await ctx.db.transaction(async (tx) => {
+      await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.id, database.id)).for('update');
+      await cancelSupportMessages(tx, database.id, 'support_database_deleted');
+    });
     await ctx.db.transaction(async (tx) => {
       await purgeSupportFiles(tx, sql`select ${database.id}`);
       await cancelSupportMessages(tx, database.id, 'support_database_deleted');

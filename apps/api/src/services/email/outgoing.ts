@@ -87,8 +87,8 @@ export type SourcedContent = {
  * that nothing here imports it. `read` gives the same for the same message once it was attempted, or a batch in doubt could not go again (EM-224).
  */
 export type ContentSource = {
-  /** Null: it is gone, and the message never leaves. */
-  read(db: Db, messageId: string): Promise<SourcedContent | null>;
+  /** By message. One that is missing is gone, and never leaves. */
+  read(db: Db, messageIds: string[]): Promise<Map<string, SourcedContent>>;
   /** What the log shows in place of the content, by message. */
   link(db: Db, messageIds: string[]): Promise<Map<string, { supportDatabaseId: string; conversationId: string }>>;
   /** Of what a provider says: without what only the message itself may hold. */
@@ -111,20 +111,19 @@ export type Sourced = {
   /** Could not be read now. */
   unread: string[];
 };
-/** Before their files are loaded. One that fails is no matter of the others. */
+/** Before their files are loaded, and in the time that a file has: past it these wait, and whatever was claimed with them goes. */
 export async function readSources(ctx: AppContext, messages: readonly Pick<EmailMessageRow, 'id' | 'sendingKind'>[]): Promise<Sourced> {
-  const sourced: Sourced = { said: new Map(), unread: [] };
-  for (const { id, sendingKind } of messages.filter(isSourced)) {
-    try {
-      const source = sources.get(sendingKind);
-      if (!source) throw new Error(`Nothing is registered for the content of the messages of the kind ${sendingKind}.`);
-      sourced.said.set(id, await source.read(ctx.db, id));
-    } catch (error) {
-      ctx.log.error({ err: error, messageId: id }, 'what a message says could not be read, it waits');
-      sourced.unread.push(id);
-    }
+  const ids = messages.filter(isSourced).map(({ id }) => id);
+  if (ids.length === 0) return { said: new Map(), unread: [] };
+  try {
+    const source = sources.get('support');
+    if (!source) throw new Error('Nothing is registered for the content of the messages of support.');
+    const read = await inTime(source.read(ctx.db, ids), 'What the messages of support say was not read in ten seconds.');
+    return { said: new Map(ids.map((id) => [id, read.get(id) ?? null])), unread: [] };
+  } catch (error) {
+    ctx.log.error({ err: error, messages: ids.length }, 'what messages say could not be read, they wait');
+    return { said: new Map(), unread: ids };
   }
-  return sourced;
 }
 
 /** The counterpart of `renderOutgoing`. */
@@ -261,9 +260,9 @@ export type LoadedFiles = {
 
 /** For one file, and after it for beginning another: storage that hangs holds back the messages claimed with them no longer. */
 const READ_LIMIT_MS = 10_000;
-async function inTime<T>(work: Promise<T>): Promise<T> {
+async function inTime<T>(work: Promise<T>, words = 'Object storage did not answer in ten seconds.'): Promise<T> {
   let timer: NodeJS.Timeout;
-  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Object storage did not answer in ten seconds.')), READ_LIMIT_MS)));
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(words)), READ_LIMIT_MS)));
   // Cleared, or it holds the file it was read for until it rings.
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
