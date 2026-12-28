@@ -1562,7 +1562,9 @@ test.describe('Work', () => {
       await expect.poll(async () => (await view(team, silent.id)).state, { timeout: 20_000 }).toBe('solved');
     });
     expect(await ratingOf(silent.id, { secret: silent.secret! })).toBeNull();
-    const unasked = await clientOf(s)('POST', `/conversations/${silent.id}/rating`, { secret: silent.secret! }, { solution: new Date().toISOString(), answer: 'no' });
+    // Nor is an answer taken about that solution, named to the millisecond.
+    const [{ solved_at: solution }] = await sql<{ solved_at: Date }>('select solved_at from support_conversations where id = $1', [silent.id]);
+    const unasked = await clientOf(s)('POST', `/conversations/${silent.id}/rating`, { secret: silent.secret! }, { solution: solution.toISOString(), answer: 'no' });
     expect([unasked.status, code(unasked)]).toEqual([409, 'rating_closed']);
     expect((await view(team, silent.id)).state).toBe('solved');
   });
