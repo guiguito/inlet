@@ -557,6 +557,10 @@ test.describe('Access', () => {
     await client('POST', `${one}/read`, `/conversations/${id}/read`, { position: 2 });
     await client('POST', '/conversations', '/conversations', message('Another matter'));
     await client('GET', one, `/conversations/${id}?cursor=${read.cursor}`);
+    await ok(team('PATCH', '', { ratings: true }));
+    await ok(team('PATCH', `/conversations/${id}`, { state: 'solved' }));
+    const { solution } = (await client('GET', one, `/conversations/${id}`)).conversation.rating;
+    expect((await client('POST', `${one}/rating`, `/conversations/${id}/rating`, { solution, answer: 'yes', comment: 'Thanks' })).conversation.rating).toMatchObject({ answer: 'yes', comment: 'Thanks' });
 
     const { paths } = JSON.parse(readFileSync(join(SDK, '../../docs/openapi.json'), 'utf8')) as { paths: Record<string, object> };
     const routes = Object.entries(paths).flatMap(([path, methods]) => (path.includes('/client/') ? Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.split('/client')[1]}`) : []));

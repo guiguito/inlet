@@ -9306,6 +9306,29 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **The acceptance moves times in PostgreSQL** (a wait of five hours, a silence of two days), as it already did for the 31 days of SU-013, and makes a webhook of a backup due again. Everything else goes through public routes.
 - **A webhook over plain HTTP may name the loopback alone**, so for the load in a container `support-load-ses.mjs` carries a port of the loopback to the script's receiver. Nothing of the product changes.
 
+### 38.58 Stage D: the load measured, and going back a version (sections 9.4 and 12)
+
+On December 28, 2026: the workload of 38.52, with a reply target, ratings, a webhook for every event, and five members who each ask a report every ten seconds. Two runs of 11 minutes on a quiet machine (load 1 to 6). One before them, during which another project ran its tests on the same machine, is not counted.
+
+| 95th percentile | Run 1 | Run 2 | Budget |
+| --- | --- | --- | --- |
+| A view with its counts, all together | 20 ms | 20 ms | 300 ms |
+| Email, from the provider's event to an open inbox | 4.9 s | 5.0 s | 10 s |
+| The one of 40 MB, slowest member | 5.8 s | 5.2 s | 10 s |
+| A search for an ordinary word | 255 ms | 95 ms | 1 s |
+| Message from the application stored | 19 ms or less | 30 ms or less | 150 ms |
+| Client request with nothing new, on the server | 0.5 ms | 0.5 ms | 10 ms |
+| The slowest part of the context panel, usage | 90 ms | 88 ms | 1 s |
+| A report on 28 days of 200,000 conversations, the slowest split | 300 ms | 265 ms | 300 ms, ours |
+| A webhook, from its event to its arrival | 0.7 s | 0.9 s | none |
+| Peak memory of Inlet | 542 MB | 542 MB | |
+
+All 2,231 and 2,129 webhooks arrived, at the first try. A report is at its limit with 200,000 conversations: more of them, or a longer range, takes longer.
+
+**Late is found by its index.** Its condition stood inside a `coalesce`, through which PostgreSQL finds none: each pass read the 200,000 conversations, in 76 ms. It takes 10 ms now, and reads those of To answer alone.
+
+**The version of stage C runs on the database of this one**: it started on it, read, answered, solved and deleted. Back on this version, what had been solved meanwhile was measured within 45 seconds, and the deleted conversation had left no measure that names it.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds
