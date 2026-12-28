@@ -18,7 +18,7 @@ import { fillRelease10 } from '../setup/email.js';
  * A database of Release 10, which is deployed, becomes one of the version with Support by the ordinary migration (DECISIONS 38.1):
  * the same as a new one, with its data in it. And going back is starting the version before again: it only adds.
  * So does a database of stage A of Release 13, by the migration of stage B, one of both, by that of Release 11, which was merged after them, and one of
- * Release 11, by that of the email channel (stage C).
+ * Release 11, by that of the email channel (stage C), and one of stage C by that of the figures (stage D).
  */
 // `drop database` has PostgreSQL write to disk whatever the suites before left in memory, 20 seconds and more when three run at once.
 vi.setConfig({ testTimeout: 120_000 });
@@ -28,6 +28,7 @@ const OLD = `${TEST_DATABASE}_release_10`;
 const STAGE_A = `${TEST_DATABASE}_stage_a`;
 const RELEASE_13 = `${TEST_DATABASE}_release_13`;
 const RELEASE_11 = `${TEST_DATABASE}_release_11`;
+const STAGE_C = `${TEST_DATABASE}_stage_c`;
 const FRESH = `${TEST_DATABASE}_fresh_support`;
 
 const quiet = { info: () => undefined, warn: () => undefined };
@@ -36,6 +37,7 @@ const folder = mkdtempSync(path.join(tmpdir(), 'inlet-release-10-'));
 const folderA = mkdtempSync(path.join(tmpdir(), 'inlet-stage-a-'));
 const folder13 = mkdtempSync(path.join(tmpdir(), 'inlet-release-13-'));
 const folder11 = mkdtempSync(path.join(tmpdir(), 'inlet-release-11-'));
+const folderC = mkdtempSync(path.join(tmpdir(), 'inlet-stage-c-'));
 
 const recreate = async (name: string): Promise<DbHandle> => {
   await admin.query(`drop database if exists ${name} with (force)`);
@@ -48,6 +50,7 @@ const release10 = (of: DbHandle) => migrate(of.db, { migrationsFolder: folder, m
 const stageA = (of: DbHandle) => migrate(of.db, { migrationsFolder: folderA, migrationsTable: 'inlet_migrations' });
 const release13 = (of: DbHandle) => migrate(of.db, { migrationsFolder: folder13, migrationsTable: 'inlet_migrations' });
 const release11 = (of: DbHandle) => migrate(of.db, { migrationsFolder: folder11, migrationsTable: 'inlet_migrations' });
+const stageC = (of: DbHandle) => migrate(of.db, { migrationsFolder: folderC, migrationsTable: 'inlet_migrations' });
 
 /** The columns that 0003 (Release 11) adds to a table there was. */
 const ADDED_11 = [
@@ -101,7 +104,7 @@ const MAIL = `
 beforeAll(async () => {
   await admin.connect();
   const journal = JSON.parse(readFileSync(path.join(DRIZZLE, 'meta', '_journal.json'), 'utf8')) as { entries: { tag: string }[] };
-  for (const [to, count] of [[folder, 1], [folderA, 2], [folder13, 3], [folder11, 4]] as const) {
+  for (const [to, count] of [[folder, 1], [folderA, 2], [folder13, 3], [folder11, 4], [folderC, 5]] as const) {
     const entries = journal.entries.slice(0, count);
     mkdirSync(path.join(to, 'meta'));
     for (const { tag } of entries) cpSync(path.join(DRIZZLE, `${tag}.sql`), path.join(to, `${tag}.sql`));
@@ -109,9 +112,9 @@ beforeAll(async () => {
   }
 });
 afterAll(async () => {
-  for (const name of [OLD, STAGE_A, RELEASE_13, RELEASE_11, FRESH]) await admin.query(`drop database if exists ${name} with (force)`);
+  for (const name of [OLD, STAGE_A, RELEASE_13, RELEASE_11, STAGE_C, FRESH]) await admin.query(`drop database if exists ${name} with (force)`);
   await admin.end();
-  for (const one of [folder, folderA, folder13, folder11]) rmSync(one, { recursive: true });
+  for (const one of [folder, folderA, folder13, folder11, folderC]) rmSync(one, { recursive: true });
 });
 
 /** Both databases below are made from the same files, so they are alike also when a file is behind the code: the files are compared with it here. */
@@ -126,7 +129,7 @@ describe('the migrations', () => {
     expect(await generateMigration(last, generateDrizzleJson({ ...schema, extra }))).toEqual([expect.stringContaining('CREATE TABLE "extra"')]);
   });
 
-  it.each([[1, '0001_support.sql', []], [2, '0002_support_links.sql', [expect.stringMatching(/^UPDATE "support_participants" SET "session_ids"/)]], [3, '0003_newsletters_and_campaigns.sql', []], [4, '0004_support_email.sql', []]])('%i says what its snapshot says, and what no snapshot can', async (at, file, more) => {
+  it.each([[1, '0001_support.sql', []], [2, '0002_support_links.sql', [expect.stringMatching(/^UPDATE "support_participants" SET "session_ids"/)]], [3, '0003_newsletters_and_campaigns.sql', []], [4, '0004_support_email.sql', []], [5, '0005_support_figures.sql', []]])('%i says what its snapshot says, and what no snapshot can', async (at, file, more) => {
     const written = readFileSync(path.join(DRIZZLE, file), 'utf8').split('--> statement-breakpoint').map((one) => one.trim());
     const ofRows = (one: string) => one.startsWith('UPDATE');
     expect((await generateMigration(snapshot(names[at - 1]!), snapshot(names[at]!))).map((one) => one.trim())).toEqual(written.filter((one) => !ofRows(one)));
@@ -258,6 +261,40 @@ it('a database of Release 11 becomes the same as a new one, keeps every row, and
       delete from email_databases where id = 'eml_1b';`);
     expect((await old.pool.query("select id, email_database_id, email_sender_id, receiving_domain_id from support_databases where id = 'sup_1b'")).rows).toEqual([{ id: 'sup_1b', email_database_id: null, email_sender_id: null, receiving_domain_id: null }]);
     expect((await old.pool.query('select id from support_addresses')).rows).toEqual([]);
+  } finally {
+    await old.pool.end();
+    await fresh.pool.end();
+  }
+});
+
+it('a database of stage C becomes the same as a new one, keeps every row, and stage C still writes to it, and leaves no measure that leads to what it deletes', async () => {
+  const [old, fresh] = [await recreate(STAGE_C), await recreate(FRESH)];
+  try {
+    await stageC(old);
+    expect(await recorded(old)).toHaveLength(5);
+    await old.pool.query(ROWS + ROWS_A + ROWS_13 + ROWS_11);
+    await runMigrations(fresh.db, quiet);
+    const tables = await tablesOf(old);
+    const [before, schema] = [await contents(old, tables, []), await catalog(old)];
+
+    await runMigrations(old.db, quiet);
+    expect(await catalog(old)).toEqual(await catalog(fresh));
+    expect(await contents(old, tables, [])).toEqual(before);
+    const now = new Set(await catalog(old));
+    expect(schema.filter((line) => !now.has(line) && !line.startsWith('enum '))).toEqual([]);
+    // Nobody is Late, nor asked anything, by having been there.
+    expect((await old.pool.query('select reply_target_hours, ratings from support_databases')).rows).toEqual([{ reply_target_hours: null, ratings: false }]);
+    await stageC(old);
+    expect(await recorded(old)).toEqual(await recorded(fresh));
+
+    // Measured by the version after, then written to and deleted by this one, which knows of no measure.
+    await old.pool.query(`
+      insert into support_measures (conversation_id, support_database_id, opened_at, by_team, channel, measured_at) select id, support_database_id, now(), false, 'app', updated_at from support_conversations;
+      insert into support_conversations (id, support_database_id, number, subject, source) values ('cnv_3', 'sup_1', 3, 'Later', 'app');
+      delete from support_conversations where id = 'cnv_1';`);
+    expect((await old.pool.query('select conversation_id from support_measures order by 1')).rows).toEqual([{ conversation_id: 'cnv_2' }, { conversation_id: null }]);
+    await old.pool.query("delete from support_databases where id = 'sup_1'");
+    expect((await old.pool.query('select 1 from support_measures')).rowCount).toBe(0);
   } finally {
     await old.pool.end();
     await fresh.pool.end();
