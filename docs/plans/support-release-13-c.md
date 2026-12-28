@@ -353,8 +353,8 @@ it('a doubtful batch is sent again with the same bytes');
 
 **Files:** modify `support/{library,inbound,databases,replies}.ts`; create `support/hold.ts`, `test/integration/{support-acknowledgement,support-hold}.test.ts`.
 
-- [ ] **Step 1:** Failing tests: the member's signature, or the common one, in emails and never in the application, as it was when sent; the acknowledgement off by default, in the person's language, `Auto-Submitted: auto-replied`, once a day an address and 200 an hour, to a verified sender only, never to automatic, filtered or list mail, nor to an address of any support database here; a key cannot change either text (SU-151); after a restore nothing leaves until an Admin, never a key, releases both; what waited is then `unknown`, and sent again only by a person.
-- [ ] **Step 2:** Implement: `releaseDueReplies` queues no email while support is held, and `hold_label` with its time is written at the start, beside `beginHold`; `GET …/hold`, `POST …/hold/release`. Run with `email-hold`. Commit.
+- [x] **Step 1:** Failing tests: the member's signature, or the common one, in emails and never in the application, as it was when sent; the acknowledgement off by default, in the person's language, `Auto-Submitted: auto-replied`, once a day an address and 200 an hour, to a verified sender only, never to automatic, filtered or list mail, nor to an address of any support database here; a key cannot change either text (SU-151); after a restore nothing leaves until an Admin, never a key, releases both; what waited is then `unknown`, and sent again only by a person.
+- [x] **Step 2:** Implement: `releaseDueReplies` queues no email while support is held, and `hold_label` with its time is written at the start, beside `beginHold`; `GET …/hold`, `POST …/hold/release`. Run with `email-hold`. Commit.
 
 ### Task 14: Forgetting
 
