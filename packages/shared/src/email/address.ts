@@ -9,10 +9,11 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 /**
  * A domain in lower case and in ASCII, or null when it is not one. The URL parser of the platform
  * does the conversion (UTS #46), in Node.js and in a browser alike; what a URL accepts and a domain
- * does not hold is refused before it, and what it reads as a network address after.
+ * does not hold is refused before it, and what it reads as a network address after. So is what is far too long: the conversion
+ * takes a time that grows with its square, and whoever writes to Inlet writes the domain.
  */
 export function domainToAscii(domain: string): string | null {
-  if (/[\s/?#@:%\\[\]<>^|\u0000-\u001F\u007F]/.test(domain) || !URL.canParse(`http://${domain}`)) return null;
+  if (domain.length > 1_000 || /[\s/?#@:%\\[\]<>^|\u0000-\u001F\u007F]/.test(domain) || !URL.canParse(`http://${domain}`)) return null;
   const ascii = new URL(`http://${domain}`).hostname;
   const labels = ascii.split('.');
   if (ascii.length > 253 || labels.length < 2 || !labels.every((label) => LABEL.test(label))) return null;

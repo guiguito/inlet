@@ -39,9 +39,15 @@ function isProgram(content: Buffer): boolean {
   return magic.startsWith('4d5a') || magic === '7f454c46' || ['feedface', 'feedfacf', 'cefaedfe', 'cffaedfe', 'cafebabe'].includes(magic) || magic.startsWith('2321');
 }
 
+/** Back from the end, once: `/[. ]+$/` begins again at every dot, and a stranger may write a million of them. */
+function withoutEnd(name: string): string {
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === '.' || name[end - 1] === ' ')) end -= 1;
+  return name.slice(0, end);
+}
 /** One line, no path, and nothing that shows an extension it does not have (U+202E writes backwards). */
 const plainName = (name: string): string =>
-  sanitizeText(name).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\\/]/g, '_').trim().replace(/[. ]+$/, '');
+  withoutEnd(sanitizeText(name).replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/[\\/]/g, '_').trim());
 const NAME_MAX = 200;
 /** A long one is cut before its extension, which says what it is. */
 export function cleanName(name: string): string {

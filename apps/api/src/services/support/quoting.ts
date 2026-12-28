@@ -18,7 +18,9 @@ const RUNS_MAX = 500_000;
 /** Of a script that sets no space between words, each character is one. */
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[\p{L}\p{M}\p{N}]+/gu;
 const MARKS = /^[\s>]*>/;
-const wordsOf = (text: string): string[] => text.split('\n').map((line) => line.replace(MARKS, '')).join('\n').normalize('NFKC').toLowerCase().match(WORD) ?? [];
+/** More marks over one letter than any script writes: to put them in order takes the platform a time that grows with their square. */
+const PILES = /\p{M}{20,}/gu;
+const wordsOf = (text: string): string[] => text.split('\n').map((line) => line.replace(MARKS, '')).join('\n').replace(PILES, '').normalize('NFKC').toLowerCase().match(WORD) ?? [];
 
 /** Every line has its mark, but for the three at most that name the author. */
 const isMarked = (quote: string): boolean => {
@@ -172,7 +174,7 @@ const isDated = (line: string, words: readonly string[]): boolean => TIME.test(l
 function endsWithAddress(line: string, address: readonly string[]): boolean {
   const [, before, written, after] = /^([^<>]*)<([^<>]*)>([^<>]*)[:：]\s*$/.exec(line.replace(/\s+/g, ' ')) ?? [];
   if (written === undefined || wordsOf(written).join(' ') !== address.join(' ')) return false;
-  return isDated(`${before} ${after}`, wordsOf(`${before} ${after}`)) && !/\p{L}{4,}[.!?] /u.test(before!) && wordsOf(after!).filter((word) => !/^\d/.test(word)).length <= 5;
+  return isDated(`${before} ${after}`, wordsOf(`${before} ${after}`)) && !/\p{L}{4}[.!?] /u.test(before!) && wordsOf(after!).filter((word) => !/^\d/.test(word)).length <= 5;
 }
 
 /** The name or the address with a date or a time, or with a verb of writing right before the colon, in the languages of `foldAt`, and nothing else. */
@@ -186,15 +188,18 @@ function isAttribution(line: string, people: readonly (readonly string[])[]): bo
   const writes = VERBS.has(rest.at(-1) ?? '') && whole.trimEnd().endsWith(` ${rest.at(-1)}`);
   const others = writes ? rest.slice(0, -1) : rest;
   const numbers = others.filter((word) => /^\d+(?:st|nd|rd|th|h\d*|am|pm)?$/.test(word));
-  return (writes || isDated(line.replace(/\S+@\S+/g, ' '), others)) && others.every((word) => numbers.includes(word) || CALENDAR.has(word) || JOINING.has(word) || AUXILIARIES.has(word));
+  return (writes || isDated(line.split(/\s+/).filter((word) => !word.includes('@')).join(' '), others)) && others.every((word) => numbers.includes(word) || CALENDAR.has(word) || JOINING.has(word) || AUXILIARIES.has(word));
 }
 
 /** The line that names the author of a quote right above it, where `foldAt` does not know its form, over three lines at most. In doubt it is of whoever quotes, and stays. */
+/** No program writes a longer one, and the text above it is a stranger's. */
+const ATTRIBUTION_MAX = 1_000;
 /** `people`: the address first, then the names. */
 function withoutAttribution(text: string, people: readonly (readonly string[])[]): string {
   const lines = text.trimEnd().split('\n');
   for (let n = 1; n <= 3 && n <= lines.length && lines.at(-n)!.trim() !== ''; n += 1) {
     const last = lines.slice(-n).join('\n');
+    if (last.length > ATTRIBUTION_MAX) break;
     if (isAttribution(last, people) || endsWithAddress(last, people[0]!)) return lines.slice(0, -n).join('\n').trimEnd();
   }
   return text;

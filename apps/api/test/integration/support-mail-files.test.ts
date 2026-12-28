@@ -112,6 +112,17 @@ describe('files, HTML and originals of mail', () => {
       expect(reasons(email.leftOut)).toEqual(['c.txt: too_large']);
     });
 
+    it('takes in a moment a message whose file has a name of very many dots, and the next one after it', async () => {
+      const began = performance.now();
+      const { view } = await brings([{ name: `${'.'.repeat(1_000_000)}a`, bytes: Buffer.from('text') }, { name: `${'. '.repeat(400_000)}.exe`, bytes: Buffer.from('text') }]);
+      const { attachments, email } = await view();
+      expect(performance.now() - began).toBeLessThan(10_000);
+      expect(attachments).toHaveLength(1);
+      expect(attachments[0].name.length).toBeLessThanOrEqual(200);
+      expect(email.leftOut).toEqual([{ name: expect.any(String), reason: 'program' }]);
+      expect((await brings([{ name: 'b.txt', bytes: Buffer.from('text') }])).conversationId).toBeTruthy();
+    }, 30_000);
+
     it('keeps the end of a long name, and leaves out what is a program once it is cut', async () => {
       const letters = 'a'.repeat(197);
       const { view } = await brings([{ name: `${letters}.js.txt`, bytes: Buffer.from('text') }, { name: `${letters}.js.${'x'.repeat(40)}`, bytes: Buffer.from('text') }]);

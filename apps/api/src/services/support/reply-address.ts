@@ -53,8 +53,8 @@ const lower = (c: number): number => (c >= 65 && c <= 90 ? c + 32 : c);
 const ESCAPE = /[%=](?:25|3d){0,3}([0-9a-f]{2})|(=[ \t]*\r?\n)|&(?:amp;){0,3}(?:#0*(\d{1,7});?|#x0*([0-9a-f]{1,6});?|(shy);?|([a-z]{2,16});)|\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/iy;
 const NEXT_BYTE = /[%=](?:25|3d){0,3}([89ab][0-9a-f])/iy;
 const NAMED: Record<string, number> = { commat: AT, period: 46, gt: GREATER, newline: LF, tab: TAB, nbsp: 0xa0, zwnj: 0x200c, zwj: 0x200d, lrm: 0x200e, rlm: 0x200f, zerowidthspace: 0x200b, nobreak: 0x2060 };
-/** A `>` that begins a line is the mark of a quoted text, and ends no tag. */
-const TAG = /<(?:!--|\/?[a-z])[^<>]{0,2000}(?<!\n[ \t]*)>/iy;
+/** A `>` that begins a line is the mark of a quoted text, and ends no tag. Asked once there is one: before it, it would be asked at each of two thousand blanks, of all the blanks before. */
+const TAG = /<(?:!--|\/?[a-z])[^<>]{0,2000}>(?<!\n[ \t]*>)/iy;
 
 /** The character at `at`, and where the next one begins. */
 type Unit = { code: number; next: number };
@@ -192,16 +192,53 @@ const BASE64_MIN = 36;
 /** A message attached to a message that is attached to a message. */
 const DEPTH_MAX = 3;
 
-/** What a header writes in words of its own, one after the other: an address may begin in one and end in the next. */
-const ENCODED_WORDS = /=\?([^?\s]+)\?([BQ])\?[^?\s]*\?=(?:\s+=\?\1\?\2\?[^?\s]*\?=)*/gi;
-const inWords = (text: string): string =>
-  text.replace(ENCODED_WORDS, (words, charset: string, how: string) => {
-    const contents = Array.from(words.matchAll(/\?[BQ]\?([^?\s]*)\?=/gi), ([, content]) => content!);
-    const isBase64 = how.toUpperCase() === 'B';
-    const read = isBase64 ? Buffer.concat(contents.map((content) => Buffer.from(content, 'base64'))).toString('latin1') : contents.join('');
-    const cleaned = withoutReplyAddresses(read);
-    return cleaned === read ? words : `=?${charset}?${how}?${isBase64 ? Buffer.from(cleaned, 'latin1').toString('base64') : cleaned.replaceAll(' ', '_')}?=`;
-  });
+/** One word of a header in a charset of its own. */
+const ENCODED_WORD = /=\?([^?\s]+)\?([BQ])\?([^?\s]*)\?=/iy;
+const BLANKS = /\s*/y;
+/** What the 27 characters of a local part take there, in either encoding. */
+const WORDS_MIN = 27;
+/**
+ * The same of the words that a header writes one after the other, in one charset and one encoding: an address may begin in one and end in the next. One word after the other, and not by one pattern
+ * for all of them: a file of forty megabytes may hold four million, and what the platform keeps of each match is more memory than the process has.
+ */
+function inWords(text: string): string {
+  const kept: string[] = [];
+  let end = 0;
+  const wordAt = (at: number): RegExpExecArray | null => {
+    ENCODED_WORD.lastIndex = at;
+    return ENCODED_WORD.exec(text);
+  };
+  for (let at = text.indexOf('=?'); at >= 0; ) {
+    const first = wordAt(at);
+    if (!first) {
+      at = text.indexOf('=?', at + 1);
+      continue;
+    }
+    const [, charset, how] = first as unknown as [string, string, string];
+    let after = at + first[0].length;
+    let length = first[3]!.length;
+    for (;;) {
+      BLANKS.lastIndex = after;
+      BLANKS.test(text);
+      const next = BLANKS.lastIndex > after ? wordAt(BLANKS.lastIndex) : null;
+      if (!next || next[1]!.toLowerCase() !== charset.toLowerCase() || next[2]!.toLowerCase() !== how.toLowerCase()) break;
+      after = next.index + next[0].length;
+      length += next[3]!.length;
+    }
+    if (length >= WORDS_MIN) {
+      const isBase64 = how.toUpperCase() === 'B';
+      const contents = Array.from(text.slice(at, after).split(/\s+/), (word) => word.slice(word.lastIndexOf('?', word.length - 3) + 1, -2));
+      const read = isBase64 ? Buffer.concat(contents.map((content) => Buffer.from(content, 'base64'))).toString('latin1') : contents.join('');
+      const cleaned = withoutReplyAddresses(read);
+      if (cleaned !== read) {
+        kept.push(text.slice(end, at), `=?${charset}?${how}?${isBase64 ? Buffer.from(cleaned, 'latin1').toString('base64') : cleaned.replaceAll(' ', '_')}?=`);
+        end = after;
+      }
+    }
+    at = text.indexOf('=?', after);
+  }
+  return end === 0 ? text : kept.join('') + text.slice(end);
+}
 
 /**
  * The same of a file of text, or of a message as it was sent, with what it holds in base64: byte for byte, whatever its charset, and the
