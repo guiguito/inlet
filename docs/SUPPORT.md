@@ -6,8 +6,6 @@ whoever puts that in an application, for whoever sets up its email, and for whoe
 
 Beside each conversation, the inbox shows what else your Inlet knows of the person, their crashes first.
 
-These are the first three parts of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the last will add.
-
 ## Contents
 
 - [What it is](#what-it-is)
@@ -20,6 +18,10 @@ These are the first three parts of Customer Support. [What is not there yet](#wh
 - [Conversations from a form](#conversations-from-a-form)
 - [What your team sees beside a conversation](#what-your-team-sees-beside-a-conversation)
 - [Waiting for a crash to be fixed](#waiting-for-a-crash-to-be-fixed)
+- [Reports](#reports)
+- [The reply target](#the-reply-target)
+- [Ratings](#ratings)
+- [Webhooks](#webhooks)
 - [Messages from elsewhere](#messages-from-elsewhere)
 - [What an agent may do](#what-an-agent-may-do)
 - [Who should hold a secret key](#who-should-hold-a-secret-key)
@@ -375,6 +377,87 @@ It also comes back when the group is ignored or deleted, when the link is remove
 - Linking and waiting need a role that can read the crash database. Without one, somebody sees "a crash group you cannot open".
 - Nothing is sent to anybody when a conversation comes back, to Slack neither.
 
+## Reports
+
+**Reports**, beside the inbox, shows how your team answers: the days you choose, beside the same number of days just before. Anybody who can read the database can open it. It is split by channel, tag, assignee or app version.
+
+| Figure | What it counts |
+| --- | --- |
+| **Opened** | Conversations opened, on the day they were opened |
+| **Solved** | Times a conversation was solved, on that day. One opened again and solved once more counts twice |
+| **Reopened** | Times a solved conversation was opened again |
+| **Waiting for the team now** | Those in **To answer** today, whatever days you chose, with how long the oldest has waited |
+| **Time to first reply** | From the person's first message to the first reply that left, from a person, or from a key where keys may reply. The acknowledgement does not count. On the day the conversation was opened; one without a reply yet is not in it |
+| **Time to solution** | From the first message to the last time it was solved, on the day of that solution |
+| **Solved the problem** | The share of **Yes** among the [ratings](#ratings). Below 10 answers no share is shown |
+
+- Times are clock time, nights and weekends included, shown as the median (half were quicker) and the 90th percentile (nine of ten were quicker). Conversations that your team opened are in neither time.
+- Days are those of the reader's time zone. What happened in the last minute or so may be missing. A range is at most 366 days.
+- Conversations in **Filtered** are left out, and a merged one counts once.
+- Split by channel, the two groups are **By email** and **Not by email**: the application, a form, your backend or your team.
+- The ten tags and the ten app versions with the most conversations are listed, each beside the days before. Where the project measures crash-free sessions in an [analytics database](USING-INLET.md) that you can read, they stand beside the app version.
+- **Split by assignee** names a member only to an Admin, or to themselves. It is there to share the work, and ranks nobody.
+- **The figures outlive the conversations.** When retention or an erasure deletes one, last month does not change: what stays holds times to the quarter of an hour, a channel, tags, an app version, an assignee and ratings, and nothing that names the person. They go with the database.
+
+## The reply target
+
+How long somebody may wait for an answer. It is off until an Admin switches it on: **Settings, General, Reply target**, **Mark conversations Late**, and 1 to 168 hours.
+
+A conversation is **Late** when the person has waited for longer than that, it is new or open, and it is not snoozed. Nights and weekends count. It is marked in the list and in the conversation, and announced once for each wait, to [Slack](USING-INLET.md) if the database has it. When several become late together, as when you set the target while people already wait, one message gives their number.
+
+The wait runs from the first message of the person that your team has not answered, however much they write after it. Answer it and it is no longer Late.
+
+## Ratings
+
+**“Did this solve your problem?”**, with Yes, No and a comment if the person wishes (at most 1,000 characters, plain text). Off until an Admin switches it on: **Settings, General, Ratings**.
+
+1. A member, or a key, solves a conversation. A conversation that was solved by itself, after nobody answered, asks nothing.
+2. The person is asked in your application, if it [shows the question](../packages/sdk/README.md#asking-whether-it-was-solved): the SDK only says that there is one. Where the reply that solved it also left by email, the question stands at its foot with a link.
+3. A **No** opens the conversation again, and it waits for your team. A Yes changes nothing.
+4. The answer and the comment appear in the conversation, in the exports, and in **Reports**.
+
+- A first answer is taken for 30 days after the solution, and can be changed for seven days after the first. Each new solution asks anew. Nothing is asked in Filtered, or of a person you blocked.
+- **The link in an email answers for whoever has it**, such as somebody the email was forwarded to. The page shows your public name and nothing of the conversation. Opening the link records nothing, because mail scanners open links: only pressing a button does, and a program that says it is one records nothing. One link takes ten answers an hour.
+- The link leads to your server's own address (`INLET_PUBLIC_URL`). If that address is private and only a [link domain](DEPLOYMENT.md#link-domains-for-email) is public, the link leads nowhere: leave ratings off.
+- The words of the page come in 18 languages, chosen from the conversation's language.
+
+## Webhooks
+
+A webhook tells a program of yours what happens in a support database, within seconds. A signed-in Admin creates one in **Settings, Webhooks**, and chooses its events. A secret key can list them, read what was sent, pause, test, send again and delete, but not create or change one, since a webhook would outlive the key.
+
+**Before the first one**, whoever runs the server allows the address in `INLET_WEBHOOK_ORIGINS` and sets `INLET_ENCRYPTION_KEY` ([Deployment](DEPLOYMENT.md#outbound-webhooks)).
+
+| Event | When |
+| --- | --- |
+| `conversation.opened` | A conversation begins, with the message it began with. One the team opens is told once its first reply leaves; one brought back from Filtered is told when it comes back |
+| `conversation.state_changed` | It is `new`, `open`, `waiting` or `solved`, or was merged into another |
+| `conversation.assigned` | Its assignee changed |
+| `conversation.tagged` | Tags were added or removed |
+| `conversation.rated` | The person answered the question |
+| `message.received` | Another message came from the person |
+| `reply.sent`, `reply.failed` | A reply left; an email of one could not be delivered |
+
+`["*"]` asks for all of them. **Notes are never sent.** Nothing is sent of a conversation in Filtered, nor of an erasure. What a reply does is told when it leaves, so one you take back within ten seconds was never told. [API.md](API.md#what-each-support-event-carries) shows the data of each.
+
+**What a webhook holds is personal data**: the text of messages and replies, and the address and the user ID of the person, each with whether it is proven. Give it only to a program you would give the inbox to.
+
+### Checking a request
+
+A request looks like those of email databases, with `databaseId` of this support database, and is signed the same way:
+
+```
+Inlet-Webhook-Id: whd_4jm2v8qk6rtx9wzc
+Inlet-Webhook-Timestamp: 1766577600
+Inlet-Webhook-Signature: v1=5d1e…
+```
+
+The body is exactly what is signed, so read it raw, before any parser. Copy the `verify` function of [Telling your own programs](EMAIL.md#telling-your-own-programs-webhooks), with the secret shown once when you created the webhook. It refuses a request signed more than five minutes from your clock, so keep it set.
+
+- **Two secrets during a rotation.** After you rotate the secret, the old one signs too for 24 hours, so the header holds two signatures, split by a comma. The function accepts the request if either matches: change your program's secret within the day.
+- **The same event can come twice.** Every attempt of a delivery has the same `Inlet-Webhook-Id`. Keep the IDs you have handled, and drop those you know. The order is not promised: use `occurredAt`.
+- **Answer 2xx within 8 seconds**, and do the work afterwards. A redirect counts as a failure. A delivery is tried nine times over 24 hours. After three days of failures the webhook is disabled and the team is told in Slack; events wait for 30 days while it is paused or disabled.
+- At most 10 webhooks in a database. The log of deliveries is kept for 30 days.
+
 ## Messages from elsewhere
 
 Your backend can bring in what somebody said in a place Inlet does not know, such as a forum. This takes a secret key:
@@ -401,7 +484,7 @@ The `Idempotency-Key` makes the request safe to send again. [Sending again safel
 ## What an agent may do
 
 An agent connected over [MCP](MCP.md#customer-support-tools) works with a secret key of the project. It can read and search the inbox, read what the panel shows, from every database of the project, link crashes, set states, assign, tag, snooze,
-write notes, mark spam, block people, open a conversation from a submission, test a support address, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
+write notes, mark spam, block people, open a conversation from a submission, test a support address, read the reports, pause, test and delete webhooks, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
 
 **By default it cannot write to a person.** An Admin can allow it under **Settings, Keys and agents**, and chooses the name people then see. A key may then send one reply after
 each message the person wrote, and 100 an hour in all, in the application and by email. An email whose sender is not verified gives it no reply.
@@ -435,7 +518,7 @@ What to do about it:
 3. Revoke every secret key of the project, your own too, and give your servers new ones: an Admin of the project can make keys and change the value of yours, and the list does not say who did.
 4. Look at the members and invitations again: until step 3, a key could still invite. While somebody is new there, remove them and do steps 3 and 4 again, since they could make a key, and that key could invite.
 5. End the user tokens, under the project's API keys.
-6. Check where each database sends things: the Slack webhook, and the webhooks of email databases. Of a Slack webhook Inlet shows only the host and the last four characters: if you are not sure that it is yours, save yours again.
+6. Check where each database sends things: the Slack webhook, and the webhooks of email and support databases. Of a Slack webhook Inlet shows only the host and the last four characters: if you are not sure that it is yours, save yours again.
    Check that key replies are as you left them.
 
 If somebody the key had invited as an Admin removed you from the project or lowered your role, whoever runs the server can
@@ -449,6 +532,7 @@ Your team answers for this data, as the one who decides why it is collected. Inl
 - **Whoever hosts your server, your database, your object storage and your backups.**
 - **Your mail provider**, once email is set up. It takes every message before Inlet does, and every reply. Inlet deletes what it took from Amazon SES. Resend keeps received mail for 30 days, and gives no way to delete it sooner.
 - **Slack**, if you turn it on: see below.
+- **The programs of your webhooks**, which receive the texts, addresses and user IDs ([Webhooks](#webhooks)).
 - **The programs you give a secret key to**, and the files you export.
 
 Name them where you tell people what becomes of their data.
@@ -465,6 +549,7 @@ Name them where you tell people what becomes of their data.
 | Up to 20 attributes, such as a plan | Your application |
 | How far the person has read | The SDK |
 | Replies, notes, proposed replies, drafts, tags, and the reason of a block | Your team and your agents |
+| Whether they were helped, and their comment | The person, or whoever pressed the link of their email |
 
 **Not stored**: the network address, the country, the page, the user agent. Behind a trusted proxy the address is counted in memory, to slow down a flood, and never written.
 
@@ -513,8 +598,4 @@ mailbox provider, such as gmail.com, is refused, since it would silence everybod
 
 ## What is not there yet
 
-These are the first three of four parts. The rest is specified in the [requirements](prd/customer-support.md) and not built:
-
-- **Answers to newsletters and campaigns.** They do not open conversations.
-- **Figures.** No reports, no reply target, no ratings.
-- **Outbound webhooks** of support events. Slack is the one place that is told.
+**Answers to newsletters and campaigns do not open conversations.** It is specified in the [requirements](prd/customer-support.md) and comes with a later release.

@@ -3633,7 +3633,7 @@ the MCP tool ask for the exact name.
 ## Support databases
 
 A support database (`sup_…`) holds the conversations people open in your application, and what your team answers.
-[SUPPORT.md](SUPPORT.md) says what it is for, how to put it in an application, and what is not built yet. Every field of every route is in [`openapi.json`](openapi.json).
+[SUPPORT.md](SUPPORT.md) says what it is for and how to put it in an application. Every field of every route is in [`openapi.json`](openapi.json).
 
 There are two families of routes. The **client routes**, under `/client`, are what an application calls for one person. All the others are the team's: they take a
 secret server key or a signed-in member, and refuse a publishable key with `403 insufficient_scope`.
@@ -3673,6 +3673,7 @@ GET    /v1/support-databases/{id}/client/conversations                      one'
 GET    /v1/support-databases/{id}/client/conversations/{conversationId}     its entries, ?cursor=
 POST   …/client/conversations/{conversationId}/messages                     {messageId, text, attachmentIds?, …}
 POST   …/client/conversations/{conversationId}/read                         {position}
+POST   …/client/conversations/{conversationId}/rating                       {solution, answer: yes | no, comment?}
 POST   /v1/support-databases/{id}/client/uploads                            an image, multipart, in a part named file
 DELETE /v1/support-databases/{id}/client/uploads/{attachmentId}             one that was not sent
 GET    /v1/support-databases/{id}/client/attachments/{attachmentId}         an image of one's own conversation
@@ -3699,6 +3700,7 @@ The answer, `201`, holds `conversation`, `entry` and `participantSecret`. The se
 - **The state** a person is told is `open`, `answered` or `solved`. `writable` is false for a conversation solved for more than 30 days: a message sent to it opens another, which the
   answer returns with `continues`.
 - **An image missing from `entry.attachments`** was left out, because too many people without a user token were writing.
+- **`rating`** of a conversation is null when there is nothing to ask. Otherwise `{ "solution", "canRate", "answer", "comment" }`, about the last solution by your team. With `canRate` true, ask “Did this solve your problem?” and send `solution` back exactly as given, with `answer` and, if you wish, `comment` (1,000 characters of plain text; left out, what was written with the same answer stays, and `null` removes it). A No opens the conversation again. The answer may be changed for seven days, until the conversation is solved once more. `409 rating_closed`: nothing is asked about that solution, or not any more. A server without ratings sends no `rating`.
 - No answer holds a note, a tag, an assignee, an activity or a proposed reply. Each is sent with `Cache-Control: no-store`.
 
 ### The team's routes
@@ -3707,6 +3709,13 @@ The answer, `201`, holds `conversation`, `entry` and `participantSecret`. The se
 GET|POST          /v1/projects/{projectId}/support-databases                  {name, publicName?, defaultLanguage?}
 GET|PATCH|DELETE  /v1/support-databases/{id}                                  a deletion takes {confirm: the exact name}
 GET               /v1/support-databases/{id}/activity                         ?cursor=&limit=
+GET               /v1/support-databases/{id}/report                           ?from=&to=&split=&timezone=
+GET|POST          /v1/support-databases/{id}/webhooks                         {name, url, events}; creating: a signed-in Admin
+GET|PATCH|DELETE  /v1/support-databases/{id}/webhooks/{webhookId}             changing: a signed-in Admin
+POST              …/webhooks/{webhookId}/pause, …/test                        an Admin or a key
+POST              …/webhooks/{webhookId}/resume, …/rotate                     a signed-in Admin
+GET               …/webhooks/{webhookId}/deliveries                           ?failed=&cursor=&limit=
+POST              …/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver
 GET               /v1/support-databases/{id}/deletion-impact
 GET|POST          /v1/support-databases/{id}/conversations                    list a view; open one
 POST              …/conversations/search                                      {query, in?: inbox | filtered}
@@ -3801,6 +3810,37 @@ Once it may, it sends one reply after each message the person wrote themselves, 
 **Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId` or to an `email`, not both, with `subject` and `markdown`. With `"submission"`, a `feedbackDatabaseId` and a `submissionId` open one from the answers of a form; it sends nothing, and takes the user ID and the address as claimed. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
 ID is taken as proven, and the conversation is shown to that user, so never copy it from what somebody typed: leave it out and give the address, which is stored as vouched for by you. `"person"` and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
 
+**The reply target and the ratings** are in `PATCH /v1/support-databases/{id}`: `replyTargetHours` (1 to 168, `null` for off) and `ratings` (a boolean), both off at first. A conversation, in a list and alone, has `isLate`: it is `new` or `open`, not snoozed, and the person has waited for longer than the target. Alone, it has `ratings`, one for each solution that was answered: `solution`, `answer`, `comment` (written by a person), `by` (`app`, or `email` for the link of an email, which somebody it was forwarded to may have followed), `createdAt` and `changedAt`. The exports hold them, and the CSV has `rating` and `rating_comment`.
+
+### Support: the report
+
+`GET …/report?from=2027-01-01&to=2027-01-31&split=tag&timezone=Europe/Paris`, for a Viewer or a key. `from` and `to` are days in `timezone` (an IANA name, `UTC` when left out), both included, 366 at most. `split` is `channel`, `tag`, `assignee` or `version`. [SUPPORT.md](SUPPORT.md#reports) says what each figure counts.
+
+The answer has `range`, `previousRange` (as many days, just before), `timezone`, `readAt`, `waiting` (`count`, `oldestSince`, whatever the range), `current`, `previous`, `days` (one for each day, with the same figures), `split`, `tags` (ten at most), `versions` (ten at most, each with `crashFree` for each analytics database that you can read) and `crashFreeMissing`. Figures are `opened`, `solved`, `reopened`, `firstReply` and `solution` (`count`, `median`, `p90`, in seconds to the minute), and `ratings` (`answers`, and `share` of Yes from 0 to 1, null below 10). A `split` has `by`, `more` (groups left out past 50) and `groups`: `key` (`app` for whatever did not come by email, `email`, the ID of a tag or a member, or an app version; null for none), `name`, `others` (who is not an Admin reads every other member together), `waiting`, `current` and `previous`. `503 support_busy` says that it could not be read in time.
+
+### Support: webhooks
+
+A signed-in Admin creates them, at most 10 in a database, with `{ "name", "url", "events" }`. `events` is `["*"]` or some of the names below. `url` is refused as for [email webhooks](#outbound-webhooks) (`origin_not_allowed`, `invalid_url`); `encryption_key_missing` without `INLET_ENCRYPTION_KEY`, `support_limit_reached` past ten. The answer shows `secret` once. `GET …/webhooks` answers `webhooks`, `allowedOrigins` and `canStoreSecrets`. The routes, the states, the retries and the headers are those of [email webhooks](#outbound-webhooks), without filters; a test event is `test`. [SUPPORT.md](SUPPORT.md#checking-a-request) says how to check a request.
+
+#### What each support event carries
+
+Every body is `{id, event, occurredAt, databaseId, data}`. Every `data` has `conversationId`, `number`, `state` (at the end of what happened), `address`, `addressVerified`, `userId` and `userIdVerified`, the last four of the requester. **Never a note.**
+
+| Event | Also in `data` |
+| --- | --- |
+| `conversation.opened` | `entryId`, `text`, `senderVerified`, `fromRequester`, of the message it began with. All four are null when the team opened it |
+| `conversation.state_changed` | `previousState`, `mergedInto` (the ID of the conversation it is now part of, or null) |
+| `conversation.assigned` | `assigneeId`, `previousAssigneeId` |
+| `conversation.tagged` | `added` and `removed`, each `[{ "id", "name" }]` |
+| `conversation.rated` | `answer` (`yes` or `no`) |
+| `message.received` | `entryId`, `text`, `senderVerified`, `fromRequester` |
+| `reply.sent` | `entryId`, `text` |
+| `reply.failed` | `entryId`, `participantId`, `reason` |
+
+`senderVerified` is the verdict on an email, and **null for what did not come by email**: read `addressVerified` and `userIdVerified` for what is proven of the person then. `fromRequester` is false for a message of somebody who is not the person of the conversation, whose `address` is still the requester's. `text` is null where Inlet could not read the mail.
+
+`conversation.opened` is told once, also for one brought back from Filtered; a conversation the team opened is told when its first reply leaves. What a reply does is told when it leaves, and never for one taken back. Nothing is sent of a conversation in Filtered, of automatic messages, of blocked senders, or of an erasure, which deletes the deliveries about the person.
+
 ### Support: what Inlet knows of the person
 
 `GET …/context/{part}` answers one part, for a Viewer or above. Ask for the parts apart, at once: a slow one then delays no other. Each is looked for by the IDs of the person who writes, in the databases of the project that the
@@ -3869,6 +3909,7 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `support_address_taken` | 409 | That support address exists already, here or in another support database. |
 | `submission_has_conversation` | 409 | One was opened from this submission here already. The `code` of the detail is its ID. |
 | `block_invalid` | 400 | The domain of a public mailbox provider cannot be blocked. |
+| `rating_closed` | 409 | Nothing is asked about that solution, or not any more. |
 | `merge_refused` | 409 | The two conversations are not proven to be of one person. |
 | `key_replies_disabled` | 403 | A key asks for what a person would read, while key replies are off. |
 | `key_reply_limit` | 409 | A second reply by a key without a new message from the person, or more than 100 an hour. |
@@ -4073,6 +4114,11 @@ The codes you are most likely to handle:
 | Time to take a support reply back | 10 seconds |
 | Support conversations listed to a person | The latest 200 |
 | Support conversations changed at once | 200 |
+| Outbound webhooks per support database | 10 |
+| Reply target of support | 1 to 168 hours |
+| Comment of a rating | 1,000 characters |
+| Answers by one rating link | 10 an hour |
+| Days of a support report | 366 |
 | Config template | 500 parameters, 100 conditions, 10 rules a condition, 5 splits of at most 5 variants, 2 MiB as stored |
 | Config fetch body | 16 KiB |
 | Config versions per database | 10,000 |
@@ -4215,5 +4261,9 @@ cross-origin request are all refused.
 | Reply, open a conversation as the team, change a subject | No | Only with key replies on | Creator or Admin |
 | Send a proposed reply; merge | No | No | Creator or Admin |
 | Open a conversation, or add a message, on a person's behalf | No | Yes | Not supported |
+| Rate a solution (the client route) | Yes, with a participant secret or a user token | Yes, with the same | Not applicable |
+| Read a support report | No | Yes | Viewer or above |
+| Read, pause, test, delete an outbound webhook of a support database; send a delivery again | No | Yes | Database or project Admin |
+| Create, change, resume a support webhook; rotate its secret | No | No | Database or project Admin |
 | Delete a support conversation; read a support database's deletion impact, delete it | No | Yes | Database or project Admin |
 | Connect an MCP client to `/v1/mcp` | No | Yes | No |

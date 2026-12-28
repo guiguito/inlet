@@ -86,6 +86,11 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | An answer to the question is not shown in the application while its conversation is in Filtered | It is there again once the conversation is brought back |
 | A webhook may give one text twice | When a key adds a message of the person to a conversation that the team opened, within its first ten seconds. The `entryId` is the same |
 | A conversation that the team opened, marked as spam before its first reply left and brought back, is never told as opened | Its later messages are |
+| A conversation opened and deleted by the version before, after going back to it, is in no report | It was never measured |
+| A Late announcement that would leave during the ten seconds of a reply that is then taken back is not sent, and not queued again | It stays marked Late |
+| A No starts no wait of the reply target, and announces nothing | The team sees an open conversation |
+| A comment of a rating is in no webhook | A program that needs it reads the conversation |
+| A program that presses the button of the rating page and hides what it is records an answer | It can be changed, and at worst a conversation is open for the team |
 
 ## Email
 
