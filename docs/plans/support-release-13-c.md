@@ -245,8 +245,8 @@ it('an erasure finds who wrote in what waits');                                 
 
 **Files:** create `components/email/receiving.tsx`, `e2e/ui/email-receiving.spec.ts`; modify the pages of domains and connections, `apps/mcp/src/email-tools.ts`, the lists of `mcp.test.ts` and `email-acceptance.test.ts`.
 
-- [ ] **Step 1:** Failing specs: add a domain, copy its MX record, warned that `example.com` has mail, take the subdomain offered, see it found; set up by button and by template; the counts of unknown mail; the region that cannot; 390 pixels, both themes, keyboard.
-- [ ] **Step 2:** Implement; tools `list_email_receiving_domains`, `check_email_receiving_domain`, taken out of `LATER_TOOLS`. Look at the screenshots. Commit.
+- [x] **Step 1:** Failing specs: add a domain, copy its MX record, warned that `example.com` has mail, take the subdomain offered, see it found; set up by button and by template; the counts of unknown mail; the region that cannot; 390 pixels, both themes, keyboard.
+- [x] **Step 2:** Implement; tools `list_email_receiving_domains`, `check_email_receiving_domain`, taken out of `LATER_TOOLS`. Look at the screenshots. Commit.
 
 ## Part 2: Email becomes conversations
 
