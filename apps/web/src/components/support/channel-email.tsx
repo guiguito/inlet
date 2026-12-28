@@ -491,7 +491,14 @@ function DomainCard({ linked, works, domain, role, userId, failed }: { linked: L
   // Found by the press of a button that goes with its card: the next thing to do is an address.
   const card = useCallback((drawn: HTMLDivElement | null) => {
     if (!drawn) return;
-    return () => void (drawn.contains(document.activeElement) && focusNext(onceDrawn('[data-testid="support-addresses"] button')));
+    // A button that waits for its answer is disabled, and the browser lets go of it without a word: it was the last that had the focus all the same.
+    let wasIn = false;
+    drawn.addEventListener('focusin', () => (wasIn = true));
+    drawn.addEventListener('focusout', ({ relatedTarget }) => (wasIn &&= relatedTarget === null));
+    return () => {
+      const at = document.activeElement;
+      if (drawn.contains(at) || (wasIn && at === document.body)) focusNext(onceDrawn('[data-testid="support-addresses"] button'));
+    };
   }, []);
   if (failed) return failed;
   if (!domain || !email.data || works || arrives(domain) || domain.testConnection) return null;
