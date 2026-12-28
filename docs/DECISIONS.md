@@ -9319,9 +9319,9 @@ On December 28, 2026: the workload of 38.52, with a reply target, ratings, a web
 | Message from the application stored | 19 ms or less | 30 ms or less | 150 ms |
 | Client request with nothing new, on the server | 0.5 ms | 0.5 ms | 10 ms |
 | The slowest part of the context panel, usage | 90 ms | 88 ms | 1 s |
-| A report on 28 days of 200,000 conversations, the slowest split | 300 ms | 265 ms | 300 ms, ours |
+| A report on 30 days among 200,000 conversations, the slowest split | 300 ms | 265 ms | 300 ms, ours |
 | A webhook, from its event to its arrival | 0.7 s | 0.9 s | none |
-| Peak memory of Inlet | 542 MB | 542 MB | |
+| Peak memory of Inlet, over all the runs | 542 MB | 542 MB | |
 
 All 2,231 and 2,129 webhooks arrived, at the first try. A report is at its limit with 200,000 conversations: more of them, or a longer range, takes longer.
 
