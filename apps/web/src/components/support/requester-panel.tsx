@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { blockIn } from './conversation-dialogs';
 import { Caution, Crashes, EmailOf, LinkedCrashes, Named, OtherConversations, Received, Section, Slot, Submissions, UsageOf, claimedOf, emailShown, identityOf, useFocusKept, usageShown, usePart, type Read } from './context-panel';
 import { STAY_MS, askAgain, linksKey, useCrashLinks } from './link-dialog';
-import { People, hasPeople, isGiven, useLinkedEmail } from './participants';
+import { People, hasPeople, isAddressGiven, useLinkedEmail } from './participants';
 import { CLAIMED, personName } from './parts';
 
 const Line = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -256,7 +256,7 @@ function PersonPanel({ databaseId, conversation, editable, userId, nameOf, onMer
               {requester.userId === null ? 'Not signed in' : <span className="break-all font-mono">{requester.userId}</span>}
             </Known>
             {requester.email !== null ? (
-              <Known label="Address" hidden sure={isGiven(conversation) ? 'given' : (requester.emailCertainty ?? 'claimed')}>
+              <Known label="Address" hidden sure={isAddressGiven(conversation) ? 'given' : (requester.emailCertainty ?? 'claimed')}>
                 <span className="break-all">{requester.email}</span>
               </Known>
             ) : null}

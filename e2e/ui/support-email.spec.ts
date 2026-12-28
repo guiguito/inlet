@@ -501,6 +501,125 @@ test('while no email can leave, a reply that only email would bring is refused b
   await ben.close();
 });
 
+test('a reply leaves to nobody whom the box did not name: changed by a colleague, it is refused, and sent at the next press; one’s own change is read at once', async ({ page, request }) => {
+  const { s, mail } = await start(page, request, 'whom');
+  const { conversationId: id } = await mail.arrive();
+  await open(page, s, id);
+  await expect(box(page)).toContainText('To ana@example.org, by email.');
+  await field(page).fill('For Ana alone');
+  await expect(send(page)).toBeEnabled();
+  // The page is a turn behind.
+  let behind = true;
+  await page.route(new RegExp(`/conversations/${id}(/reach)?(\\?.*)?$`), async (route) => {
+    while (behind) await new Promise((resolve) => setTimeout(resolve, 100));
+    return route.continue().catch(() => {});
+  });
+  await mail.api(`${s.base}/conversations/${id}/participants`, { email: 'lea@example.org' });
+  const answer = page.waitForResponse((one) => one.url().endsWith('/replies') && one.request().method() === 'POST');
+  await send(page).click();
+  expect((await answer).status()).toBe(409);
+  behind = false;
+  await expect(box(page).getByRole('alert')).toContainText('Not sent: who receives the reply was changed', { timeout: SLOW });
+  await expect(field(page)).toHaveValue('For Ana alone');
+  await expect(box(page)).toContainText('Also to lea@example.org');
+  await expect(replies(page)).toHaveCount(0);
+  await send(page).click();
+  await expect(replies(page)).toContainText('For Ana alone');
+  await expect(box(page).getByRole('alert')).toHaveCount(0);
+
+  await people(page).getByRole('button', { name: 'Remove lea@example.org' }).click();
+  await dialog(page).getByRole('button', { name: 'Remove them' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await field(page).fill('And this');
+  await send(page).click();
+  await expect(replies(page)).toHaveCount(2);
+  await expect(replies(page).nth(1).getByRole('listitem')).toHaveCount(1, { timeout: SLOW });
+
+  // A proposal is used from the timeline: who receives it stands there when the box is for a note.
+  const { entries } = await held(page, s, id);
+  expect((await request.put(`${s.base}/conversations/${id}/proposal`, { headers: { authorization: `Bearer ${s.secret}` }, data: { markdown: 'Proposed', lastSeen: entries.at(-1).position } })).ok()).toBe(true);
+  const proposal = page.getByRole('region', { name: 'Proposed reply' });
+  await expect(proposal).toBeVisible({ timeout: SLOW });
+  await expect(proposal).not.toContainText('To ana@example.org');
+  await box(page).getByRole('button', { name: 'Write a note' }).click();
+  await expect(proposal).toContainText('To ana@example.org, by email.');
+});
+
+test('a message that cannot be shown, or that leaves its frame, harms nothing around it', async ({ page, request }) => {
+  const { s, mail } = await start(page, request, 'escape');
+  const { conversationId } = await mail.arrive({ html: '<p>Hello there</p>' });
+  await open(page, s, conversationId);
+  const shown = messages(page).getByRole('button', { name: 'Show as it was sent' });
+  await shown.click();
+  await expect(dialog(page).frameLocator('iframe').getByText('Hello there')).toBeVisible();
+  await dialog(page).locator('iframe').evaluate((frame: HTMLIFrameElement) => (frame.srcdoc = '<p>Their page</p>'));
+  await expect(dialog(page).getByRole('alert')).toContainText('tried to open another page');
+  await expect(dialog(page).locator('iframe')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (DOMParser.prototype.parseFromString = () => { throw new Error('Not this one.'); }));
+  await page.getByRole('button', { name: 'Write a note' }).click();
+  await mail.arrive({ to: await mail.replyTo(conversationId), html: '<p>Another</p>', text: 'Another' });
+  await expect(messages(page)).toHaveCount(2, { timeout: SLOW });
+  await shown.nth(1).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('This message cannot be shown as it was sent.');
+  await page.keyboard.press('Escape');
+  await expect(messages(page).nth(1)).toContainText('Another');
+});
+
+test('somebody whom a merge brought twice is sent a reply again; what holds it is said; and nobody is added once nothing is linked', async ({ page, request, browser }) => {
+  test.setTimeout(120_000);
+  const { s, mail } = await start(page, request, 'twice');
+  const first = (await mail.arrive()).conversationId;
+  const second = (await mail.arrive({ subject: 'Again', headers: ['Cc: bob@example.net'] })).conversationId;
+  for (const id of [first, second]) await mail.api(`${s.base}/conversations/${id}/participants`, { email: 'unknown@test.inlet' });
+  const entryId = await mail.answer(first, 'We are looking.');
+  await expect.poll(async () => (await mail.deliveries(first, entryId)).every(({ state }) => ['delivered', 'unknown', 'sent'].includes(state)), { timeout: SLOW }).toBe(true);
+  await sql(`update support_deliveries set state = 'unknown', reason = null from support_participants p where p.id = participant_id and p.email = 'unknown@test.inlet' and entry_id = $1`, [entryId]);
+  await mail.api(`${s.base}/conversations/${first}/merge`, { into: second, personMayReadAll: true });
+  let isHeld = true;
+  await page.route('**/reach', async (route) => {
+    const answer = await route.fetch();
+    return route.fulfill({ response: answer, json: { ...(await answer.json()), ...(isHeld ? { held: true } : {}) } });
+  });
+  await open(page, s, second);
+  await expect(box(page)).toContainText('No email leaves now. The email database was restored from a backup');
+  await replies(page).getByRole('button', { name: /Send again to unknown/ }).click();
+  await expect(dialog(page)).toContainText('No email leaves now: a backup was restored.');
+  await expect(dialog(page)).toContainText('Email goes through the test connection, which delivers nothing');
+  await expect(dialog(page)).toContainText('It goes to unknown@test.inlet');
+  isHeld = false;
+  await dialog(page).getByRole('button', { name: 'Send it, they may receive it twice' }).click();
+  await expect(dialog(page)).toHaveCount(0, { timeout: SLOW });
+  await expect(timeline(page)).toContainText('sent a reply again by email');
+
+  // Writing first says what keeps it from leaving before a word is written.
+  const { connections } = await mail.api(`${mail.letters}/connections`);
+  await mail.api(`${mail.letters}/connections/${connections[0].id}/pause`, {});
+  await page.reload();
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  await dialog(page).getByRole('radio', { name: 'By email' }).check();
+  await expect(dialog(page)).toContainText('No email can be sent now. The connection that replies leave through cannot send');
+  for (const [label, words] of [['Address', 'zoe@example.org'], ['Subject', 'Hi'], ['Message', 'Hi']] as const) await dialog(page).getByLabel(label, { exact: true }).fill(words);
+  await expect(dialog(page).getByRole('button', { name: 'Send' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+
+  // An address that a member gave is the team's word, whatever name the person typed.
+  const zed = await person(browser, s, { name: 'Zed' });
+  const { id } = await zed.open('Hello');
+  const [them] = (await held(page, s, id)).participants;
+  await mail.api(`${s.base}/conversations/${id}/participants/${them.id}`, { email: 'zed@example.org' }, 'PATCH');
+  await open(page, s, id);
+  await expect(panel(page)).toContainText(/zed@example\.org given by your team/);
+  await zed.close();
+
+  await open(page, s, second);
+  await expect(messages(page).getByRole('button', { name: 'Add bob@example.net' })).toHaveCount(1);
+  await mail.api(`${s.base}/channel?acceptLosingReplies=true`, undefined, 'DELETE');
+  await page.reload();
+  await expect(timeline(page)).toContainText('Copy to bob@example.net');
+  await expect(messages(page).getByRole('button', { name: /^Add / })).toHaveCount(0);
+});
+
 test('the message in the email log leads to the conversation, and shows neither its words nor a way to send it again', async ({ page, request }) => {
   const { s, mail } = await start(page, request, 'log');
   const { conversationId } = await mail.arrive();

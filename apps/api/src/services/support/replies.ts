@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { ApiErrorBody } from '@inlet/shared';
 import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCause } from '@inlet/shared/support-core';
@@ -20,7 +20,7 @@ import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { outsideAddress, refuseBlockedPerson } from './participants.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor, type ConversationActivityKind } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -211,13 +211,18 @@ export class ConversationChanged extends ApiError {
   }
 }
 
-/** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
+/** SU-058, SU-065, SU-032. A merge moves every position, and is met by that. */
+const CHANGES_WHOM: ConversationActivityKind[] = ['participant_added', 'participant_removed', 'address_changed', 'attached'];
+
+/** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not, since nobody answers them, except those that change whom a reply reaches: it must not leave to an address that its author was not shown. Of a conversation merged since, the position is of another numbering, and says nothing. */
 async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, lastSeen: number): Promise<void> {
   const merged = conversation.id !== asked;
-  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity')), CHANGES_SHOWN + 1);
+  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), or(ne(e.kind, 'activity'), inArray(e.activityKind, CHANGES_WHOM))), CHANGES_SHOWN + 1);
   const shown = entries.slice(-CHANGES_SHOWN);
   const before = entries.length > shown.length ? shown[0]!.position : null;
-  if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown });
+  if (!merged && entries.length === 0) return;
+  const words = !merged && entries.every(({ kind }) => kind === 'activity') ? ['Whom a reply reaches was changed in this conversation since you last looked. Look at who receives it now, then send it again.'] : [];
+  throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown }, ...words);
 }
 
 /** Before anything is locked: a reply says something, and has no value left to fill in (SU-086). */

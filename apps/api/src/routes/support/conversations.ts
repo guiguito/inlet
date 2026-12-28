@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -6,7 +7,7 @@ import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inle
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
 import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
-import { supportDeliveryStateEnum, supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
+import { supportConversations, supportDeliveryStateEnum, supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
@@ -298,7 +299,7 @@ const conversationChangedSchema = z
       details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), before: z.int().nullable().describe('Not null: more was written than the entries here. Read it with `before` in the conversation, before sending.'), entries: z.array(entryViewSchema).describe('What was written after `lastSeen`, by anybody, their own entries included: the latest 50. All of the latest when it was merged since.') }),
     }),
   })
-  .describe('SU-082: something was written since, or the conversation was merged.');
+  .describe('SU-082: something was written since, whom a reply reaches was changed, or the conversation was merged.');
 
 const markdown = z.string().overwrite(sanitizeText).max(SUPPORT_LIMITS.replyMax).describe('Paragraphs, bold, italic, lists, quotes, links and code (SU-081).');
 const attachmentIds = z.array(z.string().max(64)).max(SUPPORT_LIMITS.imagesPerReply).default([]).describe('SU-081: files uploaded within the hour by the same member or key, 10 MB in all. A reply that reaches the person in the application alone takes images alone.');
@@ -734,6 +735,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           params: conversationParams,
           response: {
             200: z.object({
+              position: z.int().describe('The last entry that this takes into account: it is newer than any change of who takes part up to there.'),
               problem: z.object({ code: z.enum(['connection_not_ready', 'domain_not_verified']), message: z.string() }).nullable().describe('SU-050: what keeps emails from leaving now. They wait, for 24 hours.'),
               held: z.boolean().describe('Section 11: this support database or its email database was restored from a backup, and is not released. Emails wait until both are.'),
               participants: z.array(
@@ -758,8 +760,11 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const { channel, participants } = await reach(ctx.db, { id: await findConversation(ctx.db, database.id, request.params.conversationId), supportDatabaseId: database.id });
-        return { problem: channel?.problem ?? null, held: channel !== null && (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)), participants };
+        const id = await findConversation(ctx.db, database.id, request.params.conversationId);
+        // Before the rest is read: what changes meanwhile is then said to be missing, and not to be there.
+        const [at] = await ctx.db.select({ position: supportConversations.lastPosition }).from(supportConversations).where(eq(supportConversations.id, id));
+        const { channel, participants } = await reach(ctx.db, { id, supportDatabaseId: database.id });
+        return { position: at?.position ?? 0, problem: channel?.problem ?? null, held: channel !== null && (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)), participants };
       },
     );
 
@@ -1048,7 +1053,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Reply to the person',
           description:
-            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
+            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything was written after `lastSeen`, or whom a reply reaches was changed (no other activity counts), by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
           params: conversationParams,
           headers: idempotencyHeaders,
           body: replyBodySchema,

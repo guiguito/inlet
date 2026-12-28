@@ -3771,7 +3771,7 @@ first three facts. Show the HTML only in a sandboxed frame without scripts that 
 **What became of a reply by email** is in its `deliveries`, one for each participant: `state`, `reason`, `stateAt`, `readAt`, and `address`, where it went, null while it is in no message or once the email log no longer has it. `resend` is for those that are `bounced`, `failed` or `unknown`. For an `unknown` one it
 answers `confirmation_mismatch` until the body has `mayReceiveTwice: true`.
 
-**Whom a reply would reach**: `GET …/reach` answers `participants`, the person first. `app` says that their application shows it. `email` is null or has `address`, `certainty`, `suppressed` and `when`: `now`, or `if_unread` after the delay. `problem` says what keeps emails from leaving now, and `held` that a restore does.
+**Whom a reply would reach**: `GET …/reach` answers `participants`, the person first, and `position`, the last entry it takes into account. `app` says that their application shows it. `email` is null or has `address`, `certainty`, `suppressed` and `when`: `now`, or `if_unread` after the delay. `problem` says what keeps emails from leaving now, and `held` that a restore does.
 
 **Who takes part** is in `participants` of a conversation. A member adds somebody by address, ten at most. `attach`, and a merge after which the person reads more in the application than before, answer `confirmation_mismatch` until `personMayReadAll` is true. The message says what they will read.
 
@@ -3789,7 +3789,7 @@ Members, invitations and Slack settings are those of the other databases, under 
 **The list** takes `view`: `to_answer` when left out, `unassigned`, `waiting`, `snoozed`, `solved`, `filtered`, `all`, and for a member `mine` and `mentions`. It can be narrowed by `tag`, `assigneeId`, `channel` (`app` or `email`), `priority`, `state`,
 `language`, `appVersion`, `from` and `to`, and by `crashGroupId`, for the conversations linked to a crash group, with `waits=true` for those that wait for it. The export takes the same. `counts` are of the whole views.
 
-**A reply** is Markdown: paragraphs, bold, italic, lists, quotes, links and code. `lastSeen` is the `position` of the last entry its author saw. When something was written since, the answer is
+**A reply** is Markdown: paragraphs, bold, italic, lists, quotes, links and code. `lastSeen` is the `position` of the last entry its author saw. When something was written since, or whom a reply reaches was changed (somebody added or removed, another address, a user ID attached), the answer is
 `409 conversation_changed` and nothing was sent: `details` is an object with the `entries` since, at most 50, and `before`, which is not null when there are more to read. `then` says what the conversation becomes: `wait`, `solve` or `open`. The
 reply leaves ten seconds later. Until then `undo` takes it back, and the conversation is as it was; afterwards it answers `409 reply_already_sent`. A person who has neither a device nor a verified user ID,
 nor an address that can be written to, cannot receive one: `409 recipient_unreachable`. `attachmentIds` names files uploaded within the hour, 10 MB in all, and images alone for a person whom only the application reaches.
@@ -3859,7 +3859,7 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `support_blocked` | 403 | The person is blocked. They still read what they have. Also to a member or a key that would write to them: lift the block first. |
 | `message_id_reused` | 409 | The `messageId` was used for another message. |
 | `unknown_field` | 400 | A client route got a field it does not take. `details` names it. |
-| `conversation_changed` | 409 | Something was written after `lastSeen`, the conversation was merged, or the proposal was replaced. |
+| `conversation_changed` | 409 | Something was written after `lastSeen`, whom a reply reaches was changed after it, the conversation was merged, or the proposal was replaced. |
 | `reply_already_sent` | 409 | Taking back a reply that has left. |
 | `recipient_unreachable` | 409 | Nobody would receive the reply. |
 | `recipient_suppressed` | 409 | The reply would reach nobody but addresses on the suppression list of the email database. `details` gives the reason. |

@@ -176535,6 +176535,12 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "position": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991,
+                      "description": "The last entry that this takes into account: it is newer than any change of who takes part up to there."
+                    },
                     "problem": {
                       "anyOf": [
                         {
@@ -176634,6 +176640,7 @@
                     }
                   },
                   "required": [
+                    "position",
                     "problem",
                     "held",
                     "participants"
@@ -178167,7 +178174,7 @@
                         "error"
                       ],
                       "additionalProperties": false,
-                      "description": "SU-082: something was written since, or the conversation was merged."
+                      "description": "SU-082: something was written since, whom a reply reaches was changed, or the conversation was merged."
                     }
                   ]
                 }
@@ -179376,7 +179383,7 @@
         "tags": [
           "Support conversations"
         ],
-        "description": "SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).",
+        "description": "SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything was written after `lastSeen`, or whom a reply reaches was changed (no other activity counts), by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).",
         "requestBody": {
           "required": true,
           "content": {
@@ -180436,7 +180443,7 @@
                         "error"
                       ],
                       "additionalProperties": false,
-                      "description": "SU-082: something was written since, or the conversation was merged."
+                      "description": "SU-082: something was written since, whom a reply reaches was changed, or the conversation was merged."
                     }
                   ]
                 }

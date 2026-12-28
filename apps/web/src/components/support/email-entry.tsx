@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
 import { formatDateTime, pluralize } from '@/lib/format';
-import { suppressionWords, takesPart, UNANSWERED, useReach, useSettle } from './participants';
+import { HELD, ON_TEST, suppressionWords, takesPart, UNANSWERED, useLinkedEmail, useReach, useSettle } from './participants';
 import { brief, withoutDirection } from './parts';
 
 /**
@@ -174,7 +174,7 @@ function SentDialog({ databaseId, conversationId, entryId, sender, onClose }: Pa
   const [remote, setRemote] = useState(false);
   const read = useQuery({ queryKey: ['support-html', databaseId, entryId], queryFn: ({ signal }) => inboxApi.html(databaseId, conversationId, entryId, signal), staleTime: Infinity, gcTime: 0, retry: false });
   const html = read.data?.html;
-  const links = html === undefined ? [] : linksOf(html);
+  const links = html === undefined ? [] : linksOf(html, sender);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-3xl grid-cols-[minmax(0,1fr)]">
@@ -315,8 +315,10 @@ export const Received = memo(function Received({ databaseId, conversation, entry
         // Of the person, a merge may leave a row that is not named any more.
         const added = participants.find((one) => one.id === delivery.participantId && !one.isRequester);
         const who = delivery.address ?? (added ? (added.email ?? 'Somebody who was added') : movedSince ? 'The person' : (person?.email ?? 'The person'));
-        const again = editable && !conversation.filteredReason && ['bounced', 'failed', 'unknown'].includes(delivery.state) && (added ? added.removedAt === null && !added.merged : !read);
-        return <Delivery key={delivery.participantId} databaseId={databaseId} conversationId={conversation.id} entryId={entry.id} delivery={delivery} who={who} words={deliveryWords(delivery, inApp && !added)} personId={added?.id ?? person?.id ?? delivery.participantId} again={again} />;
+        // Brought twice by a merge, they go on by their other row (SU-017).
+        const live = added && (added.removedAt === null ? added : added.merged ? participants.find((one) => !one.isRequester && one.removedAt === null && one.email?.toLowerCase() === added.email?.toLowerCase()) : undefined);
+        const again = editable && !conversation.filteredReason && ['bounced', 'failed', 'unknown'].includes(delivery.state) && (added ? live !== undefined : !read);
+        return <Delivery key={delivery.participantId} databaseId={databaseId} conversationId={conversation.id} entryId={entry.id} delivery={delivery} who={who} words={deliveryWords(delivery, inApp && !added)} personId={live?.id ?? added?.id ?? person?.id ?? delivery.participantId} again={again} />;
       })}
     </ul>
   );
@@ -352,9 +354,10 @@ function SendAgain({ databaseId, conversationId, entryId, delivery, personId, on
     if (['bounced', 'failed', 'unknown'].includes(delivery.state)) setDoubt(delivery.state === 'unknown');
   }, [delivery.state]);
   const reach = useReach(databaseId, conversationId);
+  const linked = useLinkedEmail(databaseId);
   const to = reach.data?.participants.find(({ participantId }) => participantId === personId)?.email;
   const act = useAct({
-    mutationFn: () => inboxApi.sendAgain(databaseId, conversationId, entryId, { participantIds: [delivery.participantId], mayReceiveTwice: doubt }),
+    mutationFn: () => inboxApi.sendAgain(databaseId, conversationId, entryId, { participantIds: [personId], mayReceiveTwice: doubt }),
     onSuccess: () => settle(onClose, onDone),
     onError: () => void settle(),
   });
@@ -382,6 +385,8 @@ function SendAgain({ databaseId, conversationId, entryId, delivery, personId, on
           ) : null}
           {to?.suppressed ? <p>{`Nothing is sent to that address: ${suppressionWords(to.suppressed)}. Lift the suppression, or change the address, first.`}</p> : null}
           {reach.data?.problem ? <p className="font-medium text-foreground">It cannot be sent now. {reach.data.problem.message}</p> : null}
+          {reach.data?.held ? <p className="font-medium text-foreground">{HELD}</p> : null}
+          {linked.data?.testConnection ? <p className="font-medium text-foreground">{ON_TEST}</p> : null}
         </>
       }
     >

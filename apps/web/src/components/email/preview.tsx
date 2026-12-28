@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError } from '@/lib/api';
 import { emailApi } from '@/lib/email';
@@ -30,6 +30,19 @@ export function Switcher<T extends string>({ label, options, value, onChange }: 
 }
 
 const WIDTHS = { phone: 390, desktop: 720 } as const;
+/** Once for what was written in it. A second time, it went somewhere, whatever way was found: it is gone at once, with the page it had opened. `key`: what is written in it. */
+function SealedFrame({ source, title, style }: { source: string; title: string; style: CSSProperties }) {
+  const loads = useRef(0);
+  const [left, setLeft] = useState(false);
+  if (left) return <CannotShow>The message tried to open another page, so it was taken away.</CannotShow>;
+  return <iframe title={title} sandbox="" referrerPolicy="no-referrer" srcDoc={source} onLoad={() => (loads.current += 1) > 1 && setLeft(true)} className="mx-auto block border-0" style={style} />;
+}
+const CannotShow = ({ children }: { children: ReactNode }) => (
+  <p role="alert" className="h-full bg-card p-4 text-sm text-foreground">
+    {children}
+  </p>
+);
+
 /** The HTML of a message in a frame that runs nothing (EM-092). Wider than its place, it is drawn smaller, and stays as wide for the message. */
 export function MessageFrame({ html, width, dark, remote, stranger = false, title, className }: { html: string; width: keyof typeof WIDTHS; dark: boolean; remote: boolean; stranger?: boolean; title: string; className?: string }) {
   const [box, room] = useWidth<HTMLDivElement>(WIDTHS[width]);
@@ -39,14 +52,11 @@ export function MessageFrame({ html, width, dark, remote, stranger = false, titl
   const tall = `min(${640 * scale}px, var(--frame-room, 640px))`;
   return (
     <div ref={box} className={cn('mx-auto overflow-hidden rounded-md border', dark ? 'bg-[#111]' : 'bg-white', className)} style={{ height: tall, maxWidth: WIDTHS[width] + 2 }}>
-      <iframe
-        title={title}
-        sandbox=""
-        referrerPolicy="no-referrer"
-        srcDoc={source}
-        className="mx-auto block border-0"
-        style={{ width: WIDTHS[width], height: `calc(${tall} / ${scale})`, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }}
-      />
+      {source === null ? (
+        <CannotShow>This message cannot be shown as it was sent.</CannotShow>
+      ) : (
+        <SealedFrame key={source} source={source} title={title} style={{ width: WIDTHS[width], height: `calc(${tall} / ${scale})`, transform: scale < 1 ? `scale(${scale})` : undefined, transformOrigin: 'top left' }} />
+      )}
     </div>
   );
 }

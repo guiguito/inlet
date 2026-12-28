@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { boxOf, holds, turnTo, useBox, write, type DraftKind, type Place } from './drafts';
 import { mentioned, useNaming } from './mentions';
-import { Recipients, isReached, takesFiles } from './participants';
+import { Recipients, isReached, seenThrough, takesFiles } from './participants';
 import { personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { AttachedFiles, IMAGE_TYPES, useUploads } from './reply-images';
@@ -23,9 +23,6 @@ import { forgetOutcome, isKindOf, isTakenBack, startSending, stopAsking, useSend
 import { MOD, useShortcuts } from './shortcuts';
 import { Unanswered } from './start-dialog';
 import { catchUp } from './use-conversation';
-
-/** SU-065: they read a reply in the application, by a proven user ID or the device it was written from. */
-const isReachable = ({ userIdVerified, deviceId }: SupportConversation['requester']) => userIdVerified || deviceId !== null;
 
 /**
  * Where a reply and a note are written (SU-081 to SU-086, SU-152). Which of the two it is, and who will read it, is said
@@ -98,7 +95,7 @@ export function ReplyBox({
   const proposal = conversation.proposal;
   /** The proposal this text began from, while it is still the one that waits. */
   const basis = box.reply.proposal !== null && box.reply.proposal === proposal?.createdAt ? proposal : null;
-  const canReach = (isReached(reach) ?? (isReachable(requester) || reachFailed !== null)) && !conversation.filteredReason;
+  const canReach = (isReached(reach) ?? reachFailed !== null) && !conversation.filteredReason;
   /** Known, and not only not known yet: what is typed meanwhile is not taken away. */
   const nobody = isReached(reach) === false || conversation.filteredReason !== null;
 
@@ -142,7 +139,7 @@ export function ReplyBox({
     setProblem(null);
     const { reply } = boxOf(place);
     const from = whole ?? basis?.createdAt;
-    const common = { then, lastSeen: lastSeen.current, assign: takes };
+    const common = { then, lastSeen: seenThrough(conversation.entries, lastSeen.current), assign: takes };
     startSending(queryClient, {
       place,
       name,
@@ -167,6 +164,7 @@ export function ReplyBox({
     const held = await catchUp(queryClient, database.id, asked, from).catch(() => undefined);
     const since = held?.id === conversation.id ? held.entries.filter((entry) => entry.position > from && entry.kind !== 'activity') : [];
     if (since.length > 0) setProblem(`Not sent: ${since.length === 1 ? 'something was' : `${since.length} entries were`} written since you last looked. Your text is kept. Read ${since.length === 1 ? 'it' : 'them'} to the end, then send again or change your reply.`);
+    else if (held?.id === conversation.id) setProblem('Not sent: who receives the reply was changed since you last looked. Your text is kept. Read who receives it now, then send it.');
     // Not back over what they have read while the answer was on its way.
     onShow(since.find((entry) => entry.position > lastSeen.current)?.id ?? null, false);
   };
@@ -271,10 +269,12 @@ export function ReplyBox({
     select.current = [all.length, all.length];
     wanted.current = conversation.id;
   };
+  const recipients = <Recipients database={database} conversation={conversation} reach={reach} failed={reachFailed} onAddress={onAddress} />;
   const proposed = proposal ? (
     <Proposal
       proposal={proposal}
       name={name}
+      recipients={kind === 'reply' ? null : recipients}
       acts={{ busy: busy || away || discard.isPending, canUse: canReach, onUse: () => send('wait', proposal.createdAt), onEdit: () => edit(proposal), onDiscard: () => discard.mutate() }}
     />
   ) : null;
@@ -319,7 +319,7 @@ export function ReplyBox({
           ) : conversation.filteredReason ? (
             'This conversation is in Filtered. Bring it back to the inbox to reply.'
           ) : (
-            <Recipients database={database} conversation={conversation} reach={reach} failed={reachFailed} onAddress={onAddress} />
+            recipients
           )}
         </div>
       </div>

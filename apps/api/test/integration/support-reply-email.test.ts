@@ -92,7 +92,7 @@ describe('replies by email', () => {
   describe('who, and when (SU-065)', () => {
     it('leaves at once to who has no application, on the transactional stream', async () => {
       const { id, person: them } = await m.begun();
-      expect(await reach(id)).toEqual({ problem: null, held: false, participants: [{ participantId: them.id, app: false, email: { address: 'ana@example.org', certainty: 'verified', suppressed: null, when: 'now' } }] });
+      expect(await reach(id)).toEqual({ position: await lastSeen(id), problem: null, held: false, participants: [{ participantId: them.id, app: false, email: { address: 'ana@example.org', certainty: 'verified', suppressed: null, when: 'now' } }] });
       const entry = await sent(id);
       // Written with the reply, so that unlinking in its ten seconds knows of it.
       expect(await deliveries()).toMatchObject([{ entryId: entry, participantId: them.id, channel: 'email', state: 'waiting', messageId: null }]);
@@ -247,6 +247,33 @@ describe('replies by email', () => {
       await deliver(h.ctx);
       expect((await states()).toSorted()).toEqual(['skipped', 'skipped']);
       expect(accepted()).toEqual([]);
+    });
+
+    it('is refused when whom it reaches was changed since its author looked, by themselves too, and by nothing else that is an activity (SU-082)', async () => {
+      const { id } = await m.begun();
+      const [them] = (await ana.call('GET', `/conversations/${id}`)).json().participants;
+      const refused = async (seen: number) => {
+        for (const answer of [await reply(id, 'Hi', { lastSeen: seen }), await ana.call('POST', `/conversations/${id}/proposal/send`, { then: 'wait', lastSeen: seen, assign: false, createdAt: (await ana.call('GET', `/conversations/${id}/proposal`)).json().createdAt })]) {
+          expect(answer.statusCode, answer.body).toBe(409);
+          expect(answer.json().error).toMatchObject({ code: 'conversation_changed', message: expect.stringContaining('Whom a reply reaches was changed'), details: { conversationId: id, before: null, entries: [{ kind: 'activity' }] } });
+        }
+        expect(await deliveries()).toEqual([]);
+      };
+      expect((await withKey(h.app, s.secretKey, 'PUT', `${s.base}/conversations/${id}/proposal`, { markdown: 'Proposed', lastSeen: await lastSeen(id) })).statusCode).toBeLessThan(300);
+      let seen = await lastSeen(id);
+      const other = (await ana.call('POST', `/conversations/${id}/participants`, { email: 'lea@example.org' })).json().id;
+      await refused(seen);
+      expect((await reach(id)).position).toBe(seen + 1);
+      seen = await lastSeen(id);
+      await ana.call('DELETE', `/conversations/${id}/participants/${other}`);
+      await refused(seen);
+      seen = await lastSeen(id);
+      await ana.call('PATCH', `/conversations/${id}/participants/${them.id}`, { email: 'new@example.org' });
+      await refused(seen);
+      seen = await lastSeen(id);
+      await ana.call('PATCH', `/conversations/${id}`, { priority: 'urgent' });
+      expect(await lastSeen(id)).toBeGreaterThan(seen);
+      expect((await reply(id, 'Hi', { lastSeen: seen })).statusCode).toBe(201);
     });
 
     it('says where each reply went, whatever address they have since', async () => {

@@ -73,6 +73,8 @@ export type SupportParticipant = {
 };
 /** SU-065, SU-068: whom a reply would reach now, the person first. */
 export type SupportReach = {
+  /** Of the last entry it takes into account. */
+  position: number;
   problem: { code: string; message: string } | null;
   /** Restored from a backup, here or in the email database, and not released. */
   held: boolean;
@@ -263,7 +265,7 @@ export const inboxApi = {
   html: (databaseId: string, id: string, entryId: string, signal: AbortSignal) => request<{ html: string }>(`${at(databaseId, id)}/entries/${entryId}/html`, { signal }),
   original: (databaseId: string, id: string, entryId: string) => request<Blob>(`${at(databaseId, id)}/entries/${entryId}/original`, { blob: true }),
   /** Of the email channel (SU-050), what a conversation needs. `linked` null: there is none. */
-  channel: (databaseId: string) => fetchApi<{ linked: { emailDatabaseId: string; /** Null for who cannot open it. */ name: string | null; /** It delivers nothing (EM-202). */ testConnection: boolean } | null }>(`${base(databaseId)}/channel`),
+  channel: (databaseId: string) => fetchApi<{ linked: { emailDatabaseId: string; /** Null for who cannot open it. */ name: string | null; /** It delivers nothing (EM-202). */ testConnection: boolean; problems: { code: string; message: string }[] } | null }>(`${base(databaseId)}/channel`),
   remove: (databaseId: string, id: string, confirm: string) => request<void>(at(databaseId, id), { method: 'DELETE', body: { confirm } }),
   spam: (databaseId: string, id: string) => request<unknown>(`${at(databaseId, id)}/spam`, { method: 'POST' }),
   restore: (databaseId: string, id: string) => request<unknown>(`${at(databaseId, id)}/restore`, { method: 'POST' }),

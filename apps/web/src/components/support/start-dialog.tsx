@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SUPPORT_LIMITS } from '@inlet/shared/support-core';
 import { Field } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
@@ -8,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { dropOpening, sendOpening, stopOpening, toOf, useOpening, writeOpening, type Opening } from './openings';
-import { useLinkedEmail } from './participants';
+import { channelApi } from '@/lib/support-channel';
+import { HELD, ON_TEST, useLinkedEmail } from './participants';
 
 /** SU-073: the team writes first, to one person it knows by their user ID or their address. Closed, it keeps what was written and what is being sent. */
 export function StartDialog({ databaseId, userId, onClose }: { databaseId: string; userId: string; onClose: () => void }) {
@@ -18,6 +19,8 @@ export function StartDialog({ databaseId, userId, onClose }: { databaseId: strin
   const draft = all[0]!;
   const set = (name: keyof Opening) => (event: { target: { value: string } }) => writeOpening(whose, { [name]: event.target.value });
   const linked = useLinkedEmail(databaseId);
+  const stops = linked.data?.problems.find(({ code }) => code === 'connection_not_ready' || code === 'domain_not_verified');
+  const hold = useQuery({ queryKey: ['support-hold', databaseId], queryFn: () => channelApi.hold(databaseId), refetchInterval: 20_000 });
   const ids = useId();
   const byEmail = draft.to === 'email';
   const empty = [draft.userId, draft.email, draft.subject, draft.markdown].every((value) => value.trim() === '');
@@ -49,7 +52,9 @@ export function StartDialog({ databaseId, userId, onClose }: { databaseId: strin
               </label>
             ))}
             {linked.data === null ? <p className="basis-full text-[13px] text-muted-foreground">By email, once an email database is linked in Channels.</p> : null}
-            {byEmail && linked.data?.testConnection ? <p className="basis-full text-[13px]">Email goes through the test connection, which delivers nothing: nobody receives it.</p> : null}
+            {byEmail && stops ? <p className="basis-full text-[13px] font-medium">No email can be sent now. {stops.message}</p> : null}
+            {byEmail && linked.data && (hold.data?.held || hold.data?.emailDatabaseHeld) ? <p className="basis-full text-[13px] font-medium">{HELD}</p> : null}
+            {byEmail && linked.data?.testConnection ? <p className="basis-full text-[13px]">{ON_TEST}</p> : null}
           </fieldset>
           {byEmail ? (
           <Field label="Address" hint="Make sure that it is theirs: whoever reads that mailbox reads this.">
@@ -73,7 +78,7 @@ export function StartDialog({ databaseId, userId, onClose }: { databaseId: strin
             <Button type="button" variant="outline" onClick={onClose}>
               Close
             </Button>
-            <Button type="submit" disabled={sending || [toOf(draft), draft.subject, draft.markdown].some((value) => value.trim() === '')}>
+            <Button type="submit" disabled={sending || (byEmail && stops !== undefined) || [toOf(draft), draft.subject, draft.markdown].some((value) => value.trim() === '')}>
               {sending ? 'Sending' : 'Send'}
             </Button>
           </DialogFooter>

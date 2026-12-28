@@ -47,6 +47,10 @@ export const takesPart = (participants: SupportParticipant[], address: string | 
 const SUPPRESSED: Record<string, string> = { hard_bounce: 'a message to it bounced for good', complaint: 'its holder reported a message as spam', manual: 'your team suppressed it', unsubscribed_all: 'its holder asked for no more' };
 export const suppressionWords = (reason: string) => SUPPRESSED[reason] ?? whyWords(reason);
 
+/** Beside a message that is about to be sent on its own. */
+export const HELD = 'No email leaves now: a backup was restored. It waits until an Admin releases it.';
+export const ON_TEST = 'Email goes through the test connection, which delivers nothing: nobody receives it.';
+
 /** No answer came to an act that does nothing more when it is asked again. */
 export const UNANSWERED = 'Inlet did not answer, so it may have been done. Press again: it is not done twice.';
 
@@ -62,6 +66,18 @@ export function useSettle(databaseId: string) {
     // The dialog gives the focus back first, a moment after it is gone.
     if (to) window.setTimeout(() => (document.activeElement === document.body || document.activeElement === null) && to()?.focus({ preventScroll: true }), 60);
   };
+}
+
+/** The changes after which a reply reaches somebody else (SU-082): those that `requireSeen` of the server counts. */
+const WHOM = ['participant_added', 'participant_removed', 'address_changed', 'attached'];
+const changesWhom = ({ activity }: SupportEntry) => activity !== null && WHOM.includes(activity.kind);
+/** Where the last of them stands. What was asked before it is not shown as what is. */
+export const whomChanged = (entries: SupportEntry[]): number => entries.findLast(changesWhom)?.position ?? 0;
+/** Up to where a member has read: nobody scrolls to an activity, and what these changes come to stands in the box. */
+export function seenThrough(entries: SupportEntry[], lastSeen: number): number {
+  if (entries[0] === undefined || entries[0].position > lastSeen + 1) return lastSeen;
+  const next = entries.find(({ position, kind }) => position > lastSeen && kind !== 'activity');
+  return next ? Math.max(lastSeen, next.position - 1) : Math.max(lastSeen, entries.at(-1)!.position);
 }
 
 // --- In the reply box --------------------------------------------------------------------------------------
@@ -203,8 +219,10 @@ export function Recipients({ database, conversation, reach, failed, onAddress }:
   );
 }
 
-/** Of the person: a member gave their address, who claims nothing by it. */
-export const isGiven = ({ participants, requester }: Pick<SupportConversation, 'participants' | 'requester'>): boolean => requester.name === null && requester.userId === null && participants.some(({ isRequester, givenByMember }) => isRequester && givenByMember);
+/** A member gave the address of the person, who claims nothing by it. */
+export const isAddressGiven = ({ participants }: Pick<SupportConversation, 'participants'>): boolean => participants.some(({ isRequester, givenByMember }) => isRequester && givenByMember);
+/** It is also what stands for them: they typed no name. */
+export const isGiven = (conversation: Pick<SupportConversation, 'participants' | 'requester'>): boolean => conversation.requester.name === null && isAddressGiven(conversation);
 
 // --- In the panel --------------------------------------------------------------------------------------------
 
