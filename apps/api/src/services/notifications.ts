@@ -46,7 +46,7 @@ import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-
 import { buildSupportSlackMessage, type ChannelProblem, type SupportDatabaseNews } from './support-slack-message.js';
 import type { Principal } from './access.js';
 import { recordSupportActivity } from './support/activity.js';
-import { lateSql } from './support/inbox.js';
+import { isLateSql, lateSql } from './support/inbox.js';
 import { endOf, shareDatabase } from './support/timeline.js';
 
 /**
@@ -827,7 +827,7 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
       return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
     case 'support_late': {
       const [target] = await ctx.db.select({ hours: supportDatabases.replyTargetHours }).from(supportDatabases).where(eq(supportDatabases.id, databaseId));
-      return target?.hours ? send('&view=to_answer', { kind, targetHours: target.hours, count: await ctx.db.$count(c, and(mine, lateSql(ctx.now()), sql`${c.awaitingSince} between ${String(details.since)}::timestamptz and ${String(details.until)}::timestamptz`)) }) : 'nothing';
+      return target?.hours ? send('&view=to_answer', { kind, targetHours: target.hours, count: await ctx.db.$count(c, and(mine, isLateSql(ctx.now()), sql`${c.awaitingSince} between ${String(details.since)}::timestamptz and ${String(details.until)}::timestamptz`)) }) : 'nothing';
     }
     case 'support_webhook_disabled': {
       // One that was resumed or deleted since is no news.

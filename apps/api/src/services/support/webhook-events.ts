@@ -81,7 +81,7 @@ export async function tellChanges(tx: Db, databaseId: string, before: Standings)
     const is = now.get(was.id);
     if (!is) return [];
     const conversationId = is.id;
-    const changed = (): SupportEvent[] => (is.state === was.state ? [] : [{ event: 'conversation.state_changed', conversationId, previousState: was.state, mergedInto: is.mergedInto }]);
+    const changed = (): SupportEvent[] => (is.state === was.state && is.mergedInto === was.mergedInto ? [] : [{ event: 'conversation.state_changed', conversationId, previousState: was.state, mergedInto: is.mergedInto }]);
     // Whose it was is said of the one that is left.
     if (is.mergedInto !== null) return was.isKnown ? changed() : [];
     if (!is.isKnown) return [];

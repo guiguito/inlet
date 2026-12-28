@@ -64,12 +64,14 @@ const filtered = sql`${c.filteredReason} is not null and ${c.mergedInto} is null
 /** SU-015: a snoozed one leaves the team's views. */
 const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply} and ${c.snoozedGroup} is null`;
 /**
- * SU-124: somebody waits for the team for longer than the reply target. False without a target, and of one that is snoozed or in Filtered. One that
+ * SU-124: somebody waits for the team for longer than the reply target. False, or null, without a target, and of one that is snoozed or in Filtered. One that
  * a member set to `waiting` without a reply is not Late either: they said that it is the person's turn. The longest wait is the first
  * of To answer, so those that are Late come before the others there.
  */
-export const lateSql = (now: number): SQL<boolean> =>
-  sql<boolean>`coalesce(${held} and ${awake} and ${c.state} in ('new', 'open') and ${c.awaitingSince} < ${new Date(now).toISOString()}::timestamptz - (select d.reply_target_hours * interval '1 hour' from support_databases d where d.id = ${c.supportDatabaseId}), false)`;
+export const isLateSql = (now: number): SQL =>
+  sql`${held} and ${awake} and ${c.state} in ('new', 'open') and ${c.awaitingSince} < ${new Date(now).toISOString()}::timestamptz - (select d.reply_target_hours * interval '1 hour' from support_databases d where d.id = ${c.supportDatabaseId})`;
+/** The same as a column. Not for a `where`: no index is found through `coalesce`. */
+export const lateSql = (now: number): SQL<boolean> => sql<boolean>`coalesce(${isLateSql(now)}, false)`;
 const unsolved = sql`${c.state} in ('new', 'open', 'waiting')`;
 
 type View = { where: (reader: string | null) => SQL; at: PgColumn; longest?: true };

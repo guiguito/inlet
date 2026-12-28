@@ -742,7 +742,9 @@ async function registerSpa(app: FastifyInstance, ctx: AppContext): Promise<void>
       request.url.startsWith('/openapi') ||
       request.url.startsWith('/docs') ||
       // Email EM-246: these answer on link domains, where the interface is never shown.
-      LINK_PATHS.some((prefix) => request.url.startsWith(prefix));
+      LINK_PATHS.some((prefix) => request.url.startsWith(prefix)) ||
+      // The links of ratings, whatever follows: a customer is never shown the sign-in of the team.
+      request.url.startsWith('/s/');
 
     // Only a navigation falls through to the single-page app. A missing script or
     // stylesheet must be a real 404: answering it with index.html turns a stale asset

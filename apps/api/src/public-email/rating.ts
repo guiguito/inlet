@@ -41,7 +41,8 @@ const question = (look: views.Look): Page => {
 <p class="end"><button type="submit" name="answer" value="yes">${yes}</button> <button type="submit" name="answer" value="no">${no}</button></p>
 </form>`, { css: TEXTAREA });
 };
-const saved = (look: views.Look): Page => views.page(look, look.words.subscribePage.thanksTitle, html`<p class="status" role="status">${look.words.ratingPage.saved}</p>`);
+/** The seven days run from the first answer, so it alone is told of them. */
+const saved = (look: views.Look, isFirst: boolean): Page => views.page(look, look.words.subscribePage.thanksTitle, isFirst ? html`<p class="status" role="status">${look.words.ratingPage.saved}</p>` : html``);
 const closed = (look: views.Look): Page => views.page(look, look.words.ratingPage.closedTitle, html`<p>${look.words.ratingPage.closedBody}</p>`);
 
 /** What the email had, whatever the browser asks for. */
@@ -121,7 +122,8 @@ export function ratingRoutes(ctx: AppContext): FastifyPluginAsync {
       const wait = limited() ? overPresses(open) : null;
       if (wait !== null) return tooMany(reply, lookOf(open), wait);
       const comment = commentOf(form.get('comment') ?? '');
-      return send(reply, (await press(ctx, open, answer, comment && commentOf(comment.slice(0, SUPPORT_LIMITS.ratingCommentMax)))) ? saved(lookOf(open)) : closed(lookOf(open)));
+      const isFirst = !(await askedAbout(ctx.db, open.conversation, open.solution, ctx.now(), true))?.given;
+      return send(reply, (await press(ctx, open, answer, comment && commentOf(comment.slice(0, SUPPORT_LIMITS.ratingCommentMax)))) ? saved(lookOf(open), isFirst) : closed(lookOf(open)));
     });
   };
 }

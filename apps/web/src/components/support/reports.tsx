@@ -164,7 +164,7 @@ function Body({ data }: { data: Report }) {
           id="waiting"
           title="Waiting for the team now"
           value={count(waiting.count)}
-          of={waiting.oldestSince ? `The oldest for ${ageWords(waiting.oldestSince)}` : 'Nobody waits'}
+          of={waiting.oldestSince ? `The oldest for ${ageWords(waiting.oldestSince)}` : waiting.count === 0 ? 'Nobody waits' : 'None has a message without a reply'}
           definition="Conversations that wait for your team at this moment, whatever the days chosen: those of the view To answer."
         />
       </Strip>

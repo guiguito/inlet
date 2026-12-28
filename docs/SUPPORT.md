@@ -416,9 +416,10 @@ The wait runs from the first message of the person that your team has not answer
 3. A **No** opens the conversation again, and it waits for your team. A Yes changes nothing.
 4. The answer and the comment appear in the conversation, in the exports, and in **Reports**.
 
-- A first answer is taken for 30 days after the solution, and can be changed for seven days after the first. Each new solution asks anew. Nothing is asked in Filtered, or of a person you blocked.
+- A first answer is taken for 30 days after the solution, and can be changed for seven days after the first. Each new solution asks anew. Nothing is asked in Filtered, or in the application of a person you blocked.
 - **The link in an email answers for whoever has it**, such as somebody the email was forwarded to. The page shows your public name and nothing of the conversation. Opening the link records nothing, because mail scanners open links: only pressing a button does, and a program that says it is one records nothing. One link takes ten answers an hour.
 - The link leads to your server's own address (`INLET_PUBLIC_URL`). If that address is private and only a [link domain](DEPLOYMENT.md#link-domains-for-email) is public, the link leads nowhere: leave ratings off.
+- **Switching ratings on asks about the past 30 days too**: a person who opens your application is asked about a conversation that your team solved before, and a No opens it again. After you switch them off, an email that was waiting may still leave with the question, whose page then says that it is closed.
 - The words of the page come in 18 languages, chosen from the conversation's language.
 
 ## Webhooks
@@ -432,7 +433,7 @@ A webhook tells a program of yours what happens in a support database, within se
 | `conversation.opened` | A conversation begins, with the message it began with. One the team opens is told once its first reply leaves; one brought back from Filtered is told when it comes back |
 | `conversation.state_changed` | It is `new`, `open`, `waiting` or `solved`, or was merged into another |
 | `conversation.assigned` | Its assignee changed |
-| `conversation.tagged` | Tags were added or removed |
+| `conversation.tagged` | Tags were added or removed. Not when a tag is deleted from the database |
 | `conversation.rated` | The person answered the question |
 | `message.received` | Another message came from the person |
 | `reply.sent`, `reply.failed` | A reply left; an email of one could not be delivered |
@@ -573,7 +574,7 @@ nothing but a marked quote of the person is empty afterwards, and disappears fro
 
 The preview names the conversations that stay and lose part of
 what stands beside them, because it came from what you erase. It does not reach your backups, the files you exported,
-what Slack received, the copies of your mail provider, the mailboxes that mail came from or went to, or what the provider of your agent's model kept of what the agent read.
+what Slack received, what your webhooks already sent to your own programs, which are not told of an erasure, the copies of your mail provider, the mailboxes that mail came from or went to, or what the provider of your agent's model kept of what the agent read.
 
 **A message can come back once.** An application keeps a message until the server confirms it. If the answer was lost, the application still holds it. When it is sent after its
 conversation was deleted or erased, it can be stored again, as a new conversation: the server keeps nothing by which it could know it. So after an erasure, look again later, or

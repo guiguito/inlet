@@ -182,7 +182,11 @@ export async function takeOut(tx: Db, databaseId: string, key: string, { convers
   const ids = texts(entryIds);
   const { rows: files } = await tx.execute<{ storage_key: string }>(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where entry_id = any(${ids}) returning storage_key`);
   await purgeMail(tx, sql`select unnest(${texts([...entryIds, ...quoting.map(({ id }) => id)])})`, databaseId, sql`id = any(${texts(participantIds)})`);
-  let shown = false;
+  // What they said by the link of an email that went to this address (SU-125). The Yes or No stays, in the figures too, and names nobody.
+  const { rowCount: comments } = await tx.execute(sql`
+    update support_ratings set comment = null where conversation_id = ${conversationId} and by = 'email' and comment is not null
+       and solution in (select (asks ->> 'solution')::timestamptz from support_emails where message_id = any(${texts(emailIds)}) and asks is not null)`);
+  let shown = (comments ?? 0) > 0;
   // What was nothing but a quote is an empty message now: the team reads why (`left_out`), and the application of its person shows none (`isShown` of inbound.ts).
   for (const { id, text, foldedText } of quoting) {
     const { rows } = await tx.execute<{ shown: boolean }>(sql`

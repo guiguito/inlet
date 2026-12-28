@@ -59,6 +59,8 @@ type Asked = { told: Told; given: SupportRatingRow | undefined };
 
 /** What an answer about `solution` would meet. Null: none is taken. `isProven`: the solution was read from a link of ours, and not told by an application. */
 export async function askedAbout(tx: Db, conversation: SupportConversationRow, solution: Date, now: number, isProven: boolean): Promise<Asked | null> {
+  // Also a date that the database does not know, such as one of the year 0.
+  if (now - solution.getTime() > FIRST_MS + CHANGE_MS) return null;
   const facts = await factsOf(tx, conversation.id);
   if (!facts) return null;
   const told = await toldState(tx, conversation);

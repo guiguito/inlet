@@ -3824,7 +3824,7 @@ A signed-in Admin creates them, at most 10 in a database, with `{ "name", "url",
 
 #### What each support event carries
 
-Every body is `{id, event, occurredAt, databaseId, data}`. Every `data` has `conversationId`, `number`, `state` (at the end of what happened), `address`, `addressVerified`, `userId` and `userIdVerified`, the last four of the requester. **Never a note.**
+Every body is `{id, event, occurredAt, databaseId, data}`. Every `data` has `conversationId`, `number`, `state` (at the end of what happened), `address`, `addressVerified`, `userId` and `userIdVerified`, the last four of the requester. **Never a note.** The event `test`, which an Admin sends from the page of the webhook, has `{ "message": "…" }` as its `data` and nothing else: answer it with a 2xx.
 
 | Event | Also in `data` |
 | --- | --- |

@@ -244,6 +244,10 @@ describe('ratings', () => {
       expect(await asked(one)).toMatchObject({ canRate: false, answer: 'yes', comment: 'Well done' });
       expect(errorCode(await rate(one, 'no'))).toBe('rating_closed');
 
+      // A date that the database does not know.
+      const never = await inApp();
+      expect(errorCode(await s.client('POST', `/conversations/${never.id}/rating`, { solution: '0000-01-01T00:00:00Z', answer: 'no' }, never.proof))).toBe('rating_closed');
+
       // A first answer is taken for as long as the conversation can be opened again (SU-013).
       const old = await inApp();
       await patch(old.id, { state: 'solved' });
@@ -387,6 +391,9 @@ describe('ratings', () => {
       const pressed = await press(h.app, link, { answer: 'no', comment: 'It still\r\ncrashes <b>' });
       expect(pressed.body).toContain(wordsFor('en').words.ratingPage.saved);
       expect(await ratings()).toMatchObject([{ conversationId: id, answer: 'no', comment: 'It still\ncrashes <b>', by: 'email' }]);
+      // The seven days are from the first answer, and are not promised again.
+      const again = await press(h.app, link, { answer: 'no', comment: 'It still\r\ncrashes <b>' });
+      expect([again.statusCode, again.body.includes(wordsFor('en').words.ratingPage.saved)]).toEqual([200, false]);
       expect((await row(id)).state).toBe('open');
       // Whoever has the link is told nothing of what was said.
       expect((await visit(h.app, link)).body).not.toContain('crashes');
@@ -464,6 +471,14 @@ describe('ratings', () => {
       expect(await ratings()).toMatchObject([{ conversationId: two.id, answer: 'no' }]);
       await h.ctx.db.delete(supportDatabases).where(eq(supportDatabases.id, s.databaseId));
       expect((await press(h.app, two.link, { answer: 'yes' })).body).toBe(unknown.body);
+    });
+
+    it('takes the comment of whoever had an address out of the conversation that stays, and keeps the answer', async () => {
+      const { id, person, link } = await solvedByEmail();
+      await press(h.app, link, { answer: 'no', comment: 'My own words' });
+      await patch(id + `/participants/${person!.id}`, { email: 'ana@new.example' });
+      await ok(asAdmin(h, 'POST', `/v1/projects/${s.projectId}/erasures`, { kind: 'address', id: 'ana@example.org', confirm: 'ana@example.org', databases: [s.databaseId] }));
+      expect(await ratings()).toMatchObject([{ conversationId: id, answer: 'no', comment: null }]);
     });
 
     it('takes the comment out with an erasure, and has it in the export of the person', async () => {

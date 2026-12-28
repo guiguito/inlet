@@ -1065,6 +1065,8 @@ It applies those it does not have yet. The upgrade keeps every row and changes n
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
 
+**The version you start has the figures, ratings and webhooks of support too**: read [their section](#to-the-release-with-figures-ratings-and-webhooks-of-support) as well, above all for `/s/` on your proxy.
+
 Nothing is sent or received by email for support until an Admin [sets it up](SUPPORT.md#answering-by-email). To receive through Amazon SES, an access key made before needs [two more parts of the policy](EMAIL.md#receiving-domains).
 
 #### Going back from it
@@ -1134,7 +1136,7 @@ commit;
 
 ### To the release with figures, ratings and webhooks of support
 
-For a deployment that runs Customer Support already. It upgrades itself when the new version starts, by one added migration: it adds tables for the figures, the ratings and the webhooks of support, two settings of a support database, both off, a column or two, and two kinds of Slack announcement. It changes no row. Nothing is sent until an Admin adds a webhook or switches ratings on.
+For a deployment that runs Customer Support already, or gets it by the same upgrade. It upgrades itself when the new version starts, by one added migration: it adds tables for the figures, the ratings and the webhooks of support, two settings of a support database, both off, a column or two, and two kinds of Slack announcement. It changes no row. Nothing is sent until an Admin adds a webhook or switches ratings on.
 
 The figures of what was there before are made after the start, by the worker: a few seconds for 200,000 conversations, and nothing waits for it.
 
@@ -1145,7 +1147,7 @@ To let people rate from an email, pass `/s/` through your proxy ([Behind a rever
 The previous version runs on the upgraded database, and everything it knows works. It ignores the new tables. While it runs:
 
 - No webhook of support is sent. Those that waited leave when the new version is back. What happens meanwhile is never told.
-- Nobody is told that a conversation is Late, and nobody is asked for a rating. A rating link already sent answers as a page that does not exist, and an application that rates gets the same.
+- Nobody is told that a conversation is Late, and nobody is asked for a rating. A rating link already sent leads to the sign-in page of Inlet, and an application that rates is told that the address does not exist.
 - Ratings that were given stay. Whatever the previous version deletes takes its ratings and keeps its figures. A conversation that it opens **and** deletes is in no report.
 - Its erasures and deletions do not know the log of the webhooks: what that log holds of the person stays until the new version removes it, 30 days at most after it was queued. So **erase again, when the new version is back, whoever was erased meanwhile.**
 - A Slack announcement of Late, or of a webhook that stopped, that was waiting when you went back may not be sent.
@@ -1358,7 +1360,7 @@ database, and no reply by email and no webhook leaves a support database, until 
    ```
 
 7. **Release each support database too**, as an Admin of it who is signed in, from the panel over its pages. The order of steps 6 and 7 does not matter: a reply leaves by email once its support database and the email database it is linked to
-   are both released. One that is not linked to email is held as well, and loses nothing by it; release it so that the number of `/v1/health` goes to 0. With the API, the routes are the same under `/v1/support-databases/sup_…/hold`.
+   are both released. One that is not linked to email is held as well: until you release it, none of its webhooks is sent, and nobody is told in Slack that a conversation is Late. A webhook that waits for more than 30 days is deleted unsent. With the API, the routes are the same under `/v1/support-databases/sup_…/hold`.
 
 What the release does:
 

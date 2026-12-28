@@ -2,7 +2,7 @@ import { and, asc, inArray, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import { supportConversations } from '../../db/schema.js';
 import { emailMayLeave } from './hold.js';
-import { lateSql } from './inbox.js';
+import { isLateSql } from './inbox.js';
 import { announceLateConversations, isOn } from './notices.js';
 
 /** SU-124: that somebody waits for longer than the reply target, announced once for each wait. */
@@ -22,7 +22,7 @@ const BATCH = 1_000;
  * Answers how many are Late that were not before.
  */
 export async function announceLate(ctx: AppContext, now: number = ctx.now()): Promise<number> {
-  const due = and(lateSql(now), sql`${c.lateToldFor} is distinct from ${c.awaitingSince}`);
+  const due = and(isLateSql(now), sql`${c.lateToldFor} is distinct from ${c.awaitingSince}`);
   const { rows: databases } = await ctx.db.execute<{ id: string }>(sql`
     select d.id from support_databases d where d.reply_target_hours is not null and ${isOn(sql`d.id`, 'support_late')}
        and ${emailMayLeave(ctx, sql`d.id`)} and exists (select 1 from ${c} where ${c.supportDatabaseId} = d.id and ${due}) order by d.id`);

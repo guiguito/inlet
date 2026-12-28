@@ -263,6 +263,15 @@ describe('the webhooks of a support database', () => {
       expect(told.filter(({ event }) => event !== 'conversation.state_changed')).toMatchObject([{ event: 'conversation.tagged', conversationId: into, added: [{ name: 'x' }] }]);
     });
 
+    it('tells the merge of a conversation that was solved already', async () => {
+      const from = await open('One');
+      const into = (await s.openAs(from.proof, message('Two'))).conversation.id;
+      await change(from.id, { state: 'solved' });
+      await webhook();
+      await ok(lea.call('POST', `/conversations/${from.id}/merge`, { into }));
+      expect((await news()).filter(({ conversationId }) => conversationId === from.id)).toMatchObject([{ event: 'conversation.state_changed', previousState: 'solved', state: 'solved', mergedInto: into }]);
+    });
+
     it('costs a database without an endpoint two looks for a message', async () => {
       const { id, proof } = await open();
       const all: string[] = [];
