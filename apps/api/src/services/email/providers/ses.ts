@@ -110,6 +110,8 @@ const formOf = (ambientAllowed: boolean): ProviderForm => ({
 
 export const createSesAdapter = (options: SesOptions = {}): ProviderAdapter => ({
   assumed,
+  // The credential may not look at the domain, or a rule of somebody else may stop its mail.
+  receivingDoubts: ['receiving_permission', 'receipt_rule_stopped'],
   form: (env) => formOf(env.INLET_EMAIL_AWS_AMBIENT),
   connect: (account, env) => {
     const clients = openClients(account, env?.INLET_EMAIL_AWS_AMBIENT === true, options);

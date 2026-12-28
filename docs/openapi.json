@@ -74766,7 +74766,7 @@
                                 },
                                 "stopsMail": {
                                   "type": "boolean",
-                                  "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it."
+                                  "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it."
                                 }
                               },
                               "required": [
@@ -75110,7 +75110,7 @@
                           },
                           "stopsMail": {
                             "type": "boolean",
-                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it."
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it."
                           }
                         },
                         "required": [
@@ -75453,7 +75453,7 @@
                           },
                           "stopsMail": {
                             "type": "boolean",
-                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it."
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it."
                           }
                         },
                         "required": [
@@ -75948,7 +75948,7 @@
                           },
                           "stopsMail": {
                             "type": "boolean",
-                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it."
+                            "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it."
                           }
                         },
                         "required": [
@@ -76362,7 +76362,7 @@
                               },
                               "stopsMail": {
                                 "type": "boolean",
-                                "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it."
+                                "description": "False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it."
                               }
                             },
                             "required": [

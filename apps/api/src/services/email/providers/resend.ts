@@ -180,6 +180,8 @@ const named = (names: string[]) => names.slice(0, 3).join(', ') + (names.length 
 /** For tests, which have a server of their own; no setting reaches them (EM-207). `lookup` and `agent` are of the download of an original. */
 export const createResendAdapter = ({ origin = RESEND_ORIGIN, ...download }: { origin?: string; lookup?: LookupFunction; agent?: Agent } = {}): ProviderAdapter => ({
   assumed,
+  // Not `receiving_permission`: a key that may only send cannot fetch what was received.
+  receivingDoubts: ['webhook_events_missing'],
   form: () => form,
   connect: (account) => {
     const { settings, signingSecret } = account;

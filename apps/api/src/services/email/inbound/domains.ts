@@ -14,6 +14,7 @@ import { readDomainName, relativeName } from '../domains.js';
 import { forgetIncidents, receivingDomainProblem, receivingDomainRecovered } from '../notices.js';
 import { callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from '../provider-clients.js';
 import { ProviderRefusal, type Reason, type ReceivingOperations } from '../providers/contract.js';
+import { adapterOf } from '../providers/registry.js';
 import { grouped } from '../suppressions.js';
 
 /**
@@ -73,14 +74,11 @@ function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost'
 const isTold = ({ problemsReadAt, setUpAt }: Pick<EmailReceivingDomainRow, 'problemsReadAt' | 'setUpAt'>): boolean => problemsReadAt !== null && (setUpAt === null || problemsReadAt >= setUpAt);
 
 /**
- * What `check` of each adapter may answer that only says that Inlet cannot tell, or is of something else: mail may arrive every day all the
- * same. Every other code keeps the mail away, one that is added later included, until it is written here. `receiving_permission` is here
- * for Amazon SES, whose credential may not look at the domain, and not for Resend, whose key then cannot fetch what was received.
- * `receiving_not_verified` is what Resend says until it has found the MX record: while there is none, that is no word on whether it takes the mail,
- * and whoever waited for it before creating the record would never create it.
+ * Whether what the provider has against its mail keeps it away (`receivingDoubts`). `receiving_not_verified` may stand until the provider has found the MX record: while
+ * there is none, that is no word on whether it takes the mail, and whoever waited for it before creating the record would never create it.
  */
-const DOUBTS: Record<string, readonly string[]> = { ses: ['receiving_permission', 'receipt_rule_stopped'], resend: ['webhook_events_missing'] };
-export const stopsMail = (provider: string, { code }: Pick<Reason, 'code'>, state: EmailReceivingDomainRow['state']): boolean => !DOUBTS[provider]?.includes(code) && !(code === 'receiving_not_verified' && state !== 'found');
+export const stopsMail = (provider: string, { code }: Pick<Reason, 'code'>, state: EmailReceivingDomainRow['state']): boolean =>
+  !adapterOf(provider).receivingDoubts?.includes(code) && !(code === 'receiving_not_verified' && state !== 'found');
 
 /** Whether the provider takes its mail, as it said last. Null: not known, or it has nothing against it but doubts. Its reasons are for who may open the email database. */
 export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'state' | 'problems' | 'problemsReadAt' | 'setUpAt'>, { provider }: Pick<EmailConnectionRow, 'provider'>): boolean | null =>

@@ -26,7 +26,7 @@ const receivingDomainSchema = z.object({
   found: z.array(mailHost).nullable().describe('The MX records public DNS has, the first to be asked first. Null: it did not answer yet.'),
   replaces: z.array(mailHost).describe('Mail of this domain goes there now, and would not any more. When it is not empty, use a subdomain that has no mail.'),
   suggestedName: z.string().nullable().describe('That subdomain.'),
-  problems: z.array(reasonSchema.extend({ stopsMail: z.boolean().describe('False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` of Resend while the MX record is not found: it goes once the record is there, so create it.') })).describe('What the provider has against its mail. Empty: nothing that is known.'),
+  problems: z.array(reasonSchema.extend({ stopsMail: z.boolean().describe('False: it only says that Inlet cannot tell, or is of something else, and mail may arrive all the same. So is `receiving_not_verified` while the MX record is not found: it goes once the record is there, so create it.') })).describe('What the provider has against its mail. Empty: nothing that is known.'),
   providerTakes: z.boolean().nullable().describe('Whether the provider takes its mail, as it said last: false with a problem that stops mail, null when that is not known.'),
   testConnection: z.boolean().describe('It is on the test connection, which receives nothing from people.'),
   problemsReadAt: z.date().nullable().describe('When the provider last said so. Null: it has not answered since the last set-up, or at all, and an empty `problems` means nothing.'),

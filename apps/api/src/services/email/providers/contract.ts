@@ -380,6 +380,8 @@ export interface ProviderAdapter {
   readonly eventsInMemory?: true;
   /** What is assumed until a first check has answered. */
   readonly assumed: Capabilities;
+  /** The codes of `ReceivingOperations.check` that only say that Inlet cannot tell, or are of something else: mail may arrive every day all the same. Every other one keeps it away. */
+  readonly receivingDoubts?: readonly string[];
   form: (env: Env) => ProviderForm;
   /** One client for one connection, kept while its settings do not change. Opens nothing by itself. */
   connect: (account: ProviderAccount, env?: Env) => ProviderClient;
