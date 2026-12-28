@@ -316,8 +316,8 @@ export const SESSIONS_KEPT = 10;
  * SU-013: what is known of the person, for the conversation that continues theirs. Of the sessions, the last one alone: the
  * earlier may be, after a merge, of an installation that this conversation will not carry, and its erasure would miss them.
  */
-export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId }: SupportParticipantRow) =>
-  ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] }) satisfies Requester;
+export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, addedBy, name, installationId, sessionId }: SupportParticipantRow) =>
+  ({ deviceId, userId, userIdVerified, email, emailCertainty, addedBy, name, installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] }) satisfies Requester;
 
 /**
  * SU-101: the new session before those the conversation has had, since an application that crashed is opened again in another one.
@@ -351,9 +351,9 @@ function said({ user }: SupportProof, body: ClientMessageBody, known: Pick<Suppo
   };
 }
 
-/** SU-065: the conversation began by email, or this very address has proven itself since. */
-const keepsAddress = ({ user }: SupportProof, { source }: SupportConversationRow, { email, emailCertainty }: SupportParticipantRow): boolean =>
-  email !== null && (source === 'email' || (emailCertainty === 'verified' && user?.email?.toLowerCase() === email.toLowerCase()));
+/** SU-065: the conversation began by email, a member gave this address, or it has proven itself since. */
+const keepsAddress = ({ user }: SupportProof, { source }: SupportConversationRow, { email, emailCertainty, addedBy }: SupportParticipantRow): boolean =>
+  email !== null && (source === 'email' || addedBy !== null || (emailCertainty === 'verified' && user?.email?.toLowerCase() === email.toLowerCase()));
 
 /** Who opens, and from where: the address is null unless the deployment names its trusted proxy, and is never stored (SU-042). */
 type Opener = { owner: Owner; proven: boolean; secretKeyId: string | null; address: string | null; counted: Undo[] };

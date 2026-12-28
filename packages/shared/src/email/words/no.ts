@@ -65,6 +65,7 @@ export const no: Words = {
   supportMessage: {
     subject: 'Meldingen din til {sender}',
     introduction: 'Dette er et svar på meldingen din til {sender}. Det du svarer, vises i den samtalen. Hvis du ikke har skrevet til {sender}, må du ikke svare: Noen andre har oppgitt denne adressen.',
+    opening: 'Dette er en melding fra {sender}. Det du svarer, vises i den samtalen. Hvis den ikke er til deg, må du ikke svare.',
   },
   preferencesPage: {
     title: 'E-postinnstillingene dine',

@@ -8,6 +8,7 @@ import { invalidField } from '../email/databases.js';
 import { SESSIONS_KEPT } from './client.js';
 import { followAddresses, moveEmails } from './deliveries.js';
 import { personSees } from './live.js';
+import { requireWarned } from './participants.js';
 import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
@@ -30,6 +31,9 @@ const readsAs = (gone: SupportParticipantRow, kept: SupportParticipantRow) => ({
   ...(gone.userIdVerified && !kept.userIdVerified && { userId: gone.userId, userIdVerified: true }),
   ...(gone.deviceId !== null && kept.deviceId === null && { deviceId: gone.deviceId }),
 });
+
+/** SU-032: whether somebody reads `a` in the application who does not read `b` there, and would. */
+const readsMore = (a: SupportParticipantRow, b: SupportParticipantRow): boolean => (a.userIdVerified && !(b.userIdVerified && b.userId === a.userId)) || (a.deviceId !== null && a.deviceId !== b.deviceId);
 
 async function requesterOf(tx: Db, conversationId: string): Promise<SupportParticipantRow | undefined> {
   const p = supportParticipants;
@@ -91,7 +95,7 @@ async function continuesOf(tx: Db, into: SupportConversationRow): Promise<string
  * The requester of the first stays a participant of the second, no longer its requester: their messages
  * keep their author, and an installation or an address that only they gave is still found.
  */
-export async function mergeConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, fromId: string, intoId: string): Promise<void> {
+export async function mergeConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, fromId: string, intoId: string, personMayReadAll = false): Promise<void> {
   if (principal.kind !== 'user') throw apiError('insufficient_scope', 'Only a signed-in member can merge conversations. An API key cannot.');
   const actor = conversationActor(principal);
   let ids: string[] = [];
@@ -103,6 +107,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const [gone, kept] = [await requesterOf(tx, from.id), await requesterOf(tx, into.id)];
       if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, the same device, or an address that is verified on both.');
       if (from.filteredReason || into.filteredReason) throw invalidField('into', 'One of the two is in Filtered. Bring it back to the inbox, then merge.');
+      if (readsMore(gone, kept) || readsMore(kept, gone)) requireWarned(personMayReadAll);
 
       // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
       const waits = waitsForTeam(stateToTell(from, await leavingOf(tx, from.id))) || waitsForTeam(into);

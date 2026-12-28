@@ -65,6 +65,7 @@ export const ja: Words = {
   supportMessage: {
     subject: '{sender}へのお問い合わせ',
     introduction: 'このメールは、{sender}へのお問い合わせに対する回答です。ご返信いただいた内容は、その会話に表示されます。{sender}にお問い合わせをされていない場合は、別の方がこのアドレスを入力した可能性がありますので、返信しないでください。',
+    opening: 'このメールは、{sender}からのメッセージです。ご返信いただいた内容は、その会話に表示されます。お心当たりのない場合は、返信しないでください。',
   },
   preferencesPage: {
     title: 'メール配信の設定',

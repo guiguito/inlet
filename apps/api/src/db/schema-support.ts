@@ -285,7 +285,10 @@ export const supportParticipants = pgTable(
     readClientPosition: integer('read_client_position').notNull().default(0),
     /** SU-067: of the local part of their reply address alone, so that an answer still finds them when the receiving domain of the link has changed. The address is stored in clear nowhere but in the ledger of what arrived, for its 30 days. Null: nobody wrote to them by email yet. */
     replyHash: text('reply_hash'),
-    /** SU-058: the member who added them, and when. Both null: the requester of this conversation, or of one that was merged. */
+    /**
+     * SU-058: the member who added them, and when. Without `added_at` it is the requester of this conversation, or of one that was merged, and
+     * `added_by` is the member who gave their address, which goes before any other of theirs (SU-065): null when none did.
+     */
     addedBy: text('added_by'),
     addedAt: timestamp('added_at', { withTimezone: true }),
     /** They receive nothing more since. The row stays, for their entries and their reply address. */

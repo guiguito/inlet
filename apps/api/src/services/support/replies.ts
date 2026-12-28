@@ -18,6 +18,7 @@ import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
+import { outsideAddress } from './participants.js';
 import { userOwner } from './proof.js';
 import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
@@ -35,8 +36,6 @@ import { memberKey } from './uploads.js';
 const e = supportEntries;
 const preparer = alias(projectCredentials, 'prepared_by');
 const UNDO_MS = SUPPORT_LIMITS.undoSeconds * 1_000;
-/** SU-081: what an email may carry, since a reply may leave by one. */
-const IMAGES_BYTES_MAX = ATTACHMENTS_BYTES_MAX;
 
 // --- What the team is shown -------------------------------------------------------------------------
 
@@ -72,6 +71,7 @@ const viewColumns = {
   // SU-087: a tag is named as it is now, and one that was deleted as it was then. What a message by email did says whose it was.
   details: sql<Record<string, unknown> | null>`case when ${e.activityKind} in ('tag_added', 'tag_removed')
     then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}')
+    when ${e.activityKind} in ('participant_added', 'participant_removed') then ${e.details} || jsonb_build_object('address', (select w.email from support_participants w where w.id = ${e.details} ->> 'participantId'))
     when ${e.details} ? 'entryId' then ${e.details} - 'at' - 'since' || coalesce((select jsonb_build_object('sender', w.sender_address, 'verified', w.verdict = 'verified', 'partOfConversation', w.participant_id is not null) from support_entries w where w.id = ${e.details} ->> 'entryId'), '{}')
     else ${e.details} end`,
   readBeforeMerge: e.readBeforeMerge,
@@ -160,17 +160,21 @@ type TeamText = { markdown: string; attachmentIds: string[] };
 /** Before anything is locked: what is written must say something, whatever its marks. */
 export function plainText({ markdown, attachmentIds }: TeamText): string {
   if (markdown.length > SUPPORT_LIMITS.replyMax) throw invalidField('markdown', `Write at most ${SUPPORT_LIMITS.replyMax.toLocaleString('en-US')} characters.`);
-  if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} images.`);
+  if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} files.`);
   const text = replyText(markdown);
   if (text.trim() === '') throw invalidField('markdown', 'Write something.');
   return text;
 }
 
-/** SU-081: by what is stored, once the entry holds them. */
-async function requireImagesFit(tx: Db, entryId: string): Promise<void> {
+/**
+ * SU-081: by what is stored, once the entry holds them, and as much as an email may carry, since a reply may leave by one. `imagesAlone`: it reaches
+ * the person in the application and no other way, which shows images.
+ */
+async function requireFilesFit(tx: Db, entryId: string, imagesAlone: boolean): Promise<void> {
   const a = supportAttachments;
-  const [row] = await tx.select({ bytes: sql<number>`coalesce(sum(${a.bytes}), 0)::float8` }).from(a).where(eq(a.entryId, entryId));
-  if (row!.bytes > IMAGES_BYTES_MAX) throw invalidField('attachmentIds', 'The images weigh more than 10 MB together. Attach fewer.');
+  const [row] = await tx.select({ bytes: sql<number>`coalesce(sum(${a.bytes}), 0)::float8`, others: sql<number>`(count(*) filter (where ${a.width} = 0))::int` }).from(a).where(eq(a.entryId, entryId));
+  if (row!.bytes > ATTACHMENTS_BYTES_MAX) throw invalidField('attachmentIds', 'The files weigh more than 10 MB together. Attach fewer.');
+  if (imagesAlone && row!.others > 0) throw invalidField('attachmentIds', 'This reply reaches the person in the application alone, which shows images: PNG, JPEG or WebP. Other files go by email.');
 }
 
 /** Whose uploads they are (`memberKey`): this member's or this key's. */
@@ -248,7 +252,8 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
     limit: ctx.env.limits.supportEntriesMax,
   });
   if (principal.kind === 'credential') await countKeyReply(ctx, tx, database.id, entry.id);
-  await requireImagesFit(tx, entry.id);
+  const { email } = reached.participants.find(({ participantId }) => participantId === reached.requester.id)!;
+  await requireFilesFit(tx, entry.id, email === null || email.suppressed !== null);
   await expectDeliveries(ctx, tx, reached, entry, principal);
   await updateConversation(tx, conversation, { awaitingSince: null });
   await applyCause(tx, conversation, CAUSES[input.then], actor);
@@ -314,23 +319,28 @@ export async function replyView(db: Db, entryId: string): Promise<EntryView> {
 
 /**
  * SU-073: to a verified user ID, who finds it in the application once its first entry, a reply, has left. Until
- * then no client is told that it exists (`isOwn`).
+ * then no client is told that it exists (`isOwn`). Or to an address, by email: a member gives it, and that a key does vouches for it.
  */
 export async function startConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, input: { userId?: string | undefined; email?: string | undefined; subject: string; markdown: string; assign: boolean }, idempotencyKey: string | null = null): Promise<Opened> {
   refuseKey(database, principal, 'write to people');
-  const { userId, subject, markdown, assign } = input;
+  const { userId, email, subject, markdown, assign } = input;
   const reply = { markdown, assign, attachmentIds: [], then: 'wait' as const, text: readyText({ markdown, attachmentIds: [] }) };
-  if (userId === undefined) throw apiError('recipient_unreachable', 'This support database cannot write to an address. Give the user ID of the person, who then finds the conversation in the application.');
   let id = '';
   try {
     return await once(ctx, database, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
-      const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
+      const requester = {
+        ...(userId !== undefined && { userId, userIdVerified: true }),
+        ...(email !== undefined && { email: (await outsideAddress(tx, database.id, email)).address, ...(principal.kind === 'user' ? { emailCertainty: 'claimed' as const, addedBy: principal.userId } : { emailCertainty: 'vouched' as const }) }),
+      };
+      const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester, limit: ctx.env.limits.supportConversationsMax });
       id = conversation.id;
-      const entry = await writeReply(ctx, tx, database, principal, conversation, reply, await reach(tx, conversation));
+      const reached = await reach(tx, conversation);
+      assertReached(reached);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, reply, reached);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     }, (tx) => requireReplier(tx, database, principal));
   } finally {
-    personSees([userOwner(database.id, userId)], id);
+    if (userId !== undefined) personSees([userOwner(database.id, userId)], id);
   }
 }
 
@@ -538,7 +548,7 @@ export async function writeNote(ctx: AppContext, { database }: SupportDatabaseAc
       attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
       limit: ctx.env.limits.supportEntriesMax,
     });
-    await requireImagesFit(tx, entry.id);
+    await requireFilesFit(tx, entry.id, false);
     if (readers.length > 0) await tx.insert(supportMentions).values(readers.map((userId) => ({ entryId: entry.id, userId })));
     await clearDraft(tx, principal, conversation.id, 'note');
     return viewOf(tx, entry);

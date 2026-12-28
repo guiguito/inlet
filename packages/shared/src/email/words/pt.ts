@@ -65,6 +65,7 @@ export const pt: Words = {
   supportMessage: {
     subject: 'Sua mensagem para {sender}',
     introduction: 'Esta é uma resposta à sua mensagem para {sender}. O que você responder aparecerá nessa conversa. Se você não escreveu para {sender}, não responda: outra pessoa informou este endereço.',
+    opening: 'Esta é uma mensagem de {sender}. O que você responder aparecerá nessa conversa. Se ela não for para você, não responda.',
   },
   preferencesPage: {
     title: 'Suas preferências de e-mail',

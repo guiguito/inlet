@@ -9066,6 +9066,24 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **It asks before an `unknown` one** (`confirmation_mismatch`, `mayReceiveTwice`, as the log of Email does), after reading what the provider has said that no pass had carried. A second press finds nobody who needs it. If the first email turns out delivered while the second still waits, the second is withdrawn (`arrived_already`), so that a message called failed by mistake doubles nothing either.
 - **What is guessed: the `Message-ID` of what we send.** `support_emails.provider_message_id` is the provider's ID, and an answer is matched when a header names it whole or before the `@`. That fits Amazon SES. Resend's documentation (read December 28, 2026) shows a `message_id` in its events, apart from `email_id`, and does not say that one is made of the other: until the live check, an answer through Resend that names our message in `References` alone may not be found. Those to the reply address are.
 
+### 38.44 Stage C: who takes part (SU-017, SU-032, SU-058, SU-064, SU-065, SU-073, SU-074, SU-081)
+
+- **An address that a member gave goes before every other**, a verified one included, and no message of the application replaces it (SU-065). It is known by `added_by` on the row of the person, whose `added_at` is empty. *Rejected*: a fourth certainty, which would say of an address what is said of who gave it: it stays `claimed` until its holder writes from it.
+- **Only the address of the person can be changed.** One who was added is an address and no more: another one put in its place would be sent the replies that wait, written before they came. They are removed, and the other is added.
+- **Who was removed and is added again has a new row**, and so a new reply address, and nothing of what waited. The row that stays keeps what they wrote, and their old reply address, whose mail is a stranger's.
+- **A reply names whom it goes to when it is sent.** So whoever is added while one is in its ten seconds does not receive it. One mailbox receives a reply once, also when a merge brings the same person twice.
+- **An email that waits is withdrawn also while no channel can be read** (`followAddresses`), as when the stream has lost its connection: it would leave to the old address once that is back. What is withdrawn needlessly is queued again.
+- **An address of the support database itself, or a reply address, is refused**: a `Cc` often holds the first, and each reply would open another conversation.
+- **A user ID can be attached to once a user token or a secret key has given it to the support of the project**: by a conversation, or by a device that signed in. One that a member typed to open a conversation proves nothing until its person has written there. The dialog of a wrong ID is then a refusal, and not a stranger who reads everything.
+- **To attach asks for `personMayReadAll`, and so does a merge that lets somebody read more in the application**, whichever of the two they read: PRD 6.2 asks it of a conversation by email merged into one of the application, and the other way round shows as much. The refusal is `confirmation_mismatch`, as for a reply that may arrive twice, so that a program cannot do it without having said so.
+- **A conversation with a verified user ID is not attached to another**: its owner would lose what they wrote. A wrong attachment can therefore not be undone; the warning is what stands before it.
+- **The messages of the device become the user's** (`rekeyEntries`), as with a claim, for this conversation alone. The device keeps its others and its images not sent yet.
+- **Who has not written is not told "your message"**: whom the team wrote to first, and whom a member added, have a line of their own, `supportMessage.opening`, in the 18 languages.
+- **Files that are not images go where the person can be written to by email**, whether or not their application shows the reply too, as SU-081 says. The plan had them for who has email alone. The application is given such a file as a download, as it is one the person sent by email. Whether somebody else is written to changes nothing: it is the person who must be able to open it. A note takes any file.
+- **A PNG, JPEG or WebP is an image or is refused**, never a file: one that is damaged or animated says so when it is uploaded.
+- **An address or a domain that is blocked is refused to a backend too** (SU-064), when the address is one it vouched for or that is proven, and not one that somebody typed.
+- **A participant whom a member added is not "the person" for the context panel and the other pages**: a search still finds the conversation by their address.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

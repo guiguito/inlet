@@ -65,6 +65,7 @@ export const en: Words = {
   supportMessage: {
     subject: 'Your message to {sender}',
     introduction: 'This is an answer to your message to {sender}. What you write back is shown in that conversation. If you did not write to {sender}, please do not answer: somebody else gave this address.',
+    opening: 'This is a message from {sender}. What you write back is shown in that conversation. If it is not meant for you, please do not answer.',
   },
   preferencesPage: {
     title: 'Your email preferences',

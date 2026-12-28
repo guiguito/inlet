@@ -65,6 +65,7 @@ export const nl: Words = {
   supportMessage: {
     subject: 'Uw bericht aan {sender}',
     introduction: 'Dit is een antwoord op uw bericht aan {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Hebt u niet aan {sender} geschreven, antwoord dan niet: iemand anders heeft dit adres opgegeven.',
+    opening: 'Dit is een bericht van {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Is het niet voor u bestemd, antwoord dan niet.',
   },
   preferencesPage: {
     title: 'Uw e-mailvoorkeuren',

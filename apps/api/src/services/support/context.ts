@@ -181,13 +181,13 @@ async function othersOf(ctx: AppContext, database: SupportDatabaseRow, conversat
   // Nothing to look for is nobody, and never everybody.
   if (ways.length === 0) return { part: 'conversations', claimed: [], items: [] };
 
-  // Whichever participant has it: a merge leaves those of the other conversation, who are the same person.
+  // Whichever participant has it: a merge leaves those of the other conversation, who are the same person. Not whom a member added.
   const any = (way: SQL | null) => (way ? sql<boolean>`coalesce(bool_or(${way}), false)` : sql<boolean>`false`);
   const rows = await ctx.db
     .select({ id: c.id, number: c.number, subject: c.subject, state: c.state, lastEntryAt: c.lastEntryAt, user: any(user), device: any(device), address: any(address), vouched: any(address && sql`(${address} and ${p.emailCertainty} <> 'claimed')`), proven: any(address && sql`(${address} and ${p.emailCertainty} = 'verified')`) })
     .from(p)
     .innerJoin(c, eq(c.id, p.conversationId))
-    .where(and(eq(p.supportDatabaseId, database.id), or(...ways), ne(c.id, own), isNull(c.mergedInto), isNull(c.filteredReason)))
+    .where(and(eq(p.supportDatabaseId, database.id), or(...ways), ne(c.id, own), isNull(p.addedAt), isNull(c.mergedInto), isNull(c.filteredReason)))
     .groupBy(c.id)
     .orderBy(desc(c.lastEntryAt), desc(c.id))
     .limit(SHOWN);

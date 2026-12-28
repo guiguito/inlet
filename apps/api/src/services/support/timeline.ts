@@ -53,6 +53,8 @@ export type ConversationActivityKind =
   | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
   | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
   | 'crash_linked' | 'crash_unlinked' | 'group_regressed'
+  /** SU-032, SU-058, SU-065: `participants.ts`. */
+  | 'participant_added' | 'participant_removed' | 'address_changed' | 'attached'
   /** SU-050: an answer came by email, and none can leave that way any more. */
   | 'channel_closed'
   /** SU-068, SU-069: `delivery-news.ts`. */
@@ -65,7 +67,7 @@ export type NewConversation = Pick<ConversationInsert, 'source' | 'subject'> &
   Partial<Pick<ConversationInsert, 'state' | 'assigneeId' | 'priority' | 'language' | 'sourceLabel' | 'filteredReason' | 'continues' | 'appVersion' | 'attributes'>> & {
     /** Section 9.2: the first context, and the latest until another comes. */
     context?: Record<string, unknown> | null;
-    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'name' | 'installationId' | 'sessionId' | 'sessionIds'>>;
+    requester: Partial<Pick<ParticipantInsert, 'deviceId' | 'userId' | 'userIdVerified' | 'email' | 'emailCertainty' | 'addedBy' | 'name' | 'installationId' | 'sessionId' | 'sessionIds'>>;
     /** `limits.supportConversationsMax`. */
     limit: number;
   };
@@ -551,6 +553,11 @@ export async function unseenWithout(tx: Db, conversationId: string, { before, af
  */
 export async function rekeyMessages(tx: Db, databaseId: string, conversationIds: string[], fromKey: string, toKey: string): Promise<void> {
   await tx.update(supportAttachments).set({ ownerKey: toKey }).where(and(eq(supportAttachments.supportDatabaseId, databaseId), eq(supportAttachments.ownerKey, fromKey)));
+  await rekeyEntries(tx, databaseId, conversationIds, fromKey, toKey);
+}
+
+/** The messages of these conversations alone: of a claim, or of the one a member attaches to a user ID (SU-032), under its lock. */
+export async function rekeyEntries(tx: Db, databaseId: string, conversationIds: string[], fromKey: string, toKey: string): Promise<void> {
   if (conversationIds.length === 0) return;
   await tx
     .update(supportEntries)

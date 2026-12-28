@@ -11,6 +11,7 @@ import { invalidField } from '../email/databases.js';
 import { readCursor, writeCursor } from '../email/suppressions.js';
 import { tagKey } from './library.js';
 import { COUNTED_LIVE, rememberCount } from './live.js';
+import { participantsOf, type ParticipantView } from './participants.js';
 import { presenceOf } from './presence.js';
 import { proposalOf, staleSql, type ProposalView } from './proposals.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
@@ -325,6 +326,8 @@ export type ConversationView = Omit<ConversationRowView, 'requester' | 'proposal
     mergedFrom: { id: string; number: number } | null;
     /** SU-100. `deviceId` is what a block takes. */
     requester: Requester & Pick<SupportParticipantRow, 'deviceId' | 'installationId' | 'sessionId'>;
+    /** SU-058. */
+    participants: ParticipantView[];
     entries: EntryView[];
     /** Pass it to read the entries before these. Null at the first one. */
     before: number | null;
@@ -364,6 +367,7 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         entries: entries.slice(-limit),
         before,
         readTo: more!.readTo,
+        participants: await participantsOf(tx, row.id),
         proposal: await proposalOf(tx, row.id),
         draft: draft ?? null,
       };

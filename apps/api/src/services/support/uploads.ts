@@ -8,14 +8,16 @@ import { ApiError } from '../../lib/errors.js';
 import { processScreenshot } from '../../lib/images.js';
 import { Storage } from '../../lib/storage.js';
 import { requireSupportDatabase, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { cleanName, isExecutable } from '../email/attachments.js';
+import { invalidField } from '../email/databases.js';
 import { cleanFilename } from '../email/media.js';
 import { enqueuePurge } from '../purge.js';
 import { countImage, imageWait, spend, tooMany } from './client-limits.js';
 import { isOwn } from './client.js';
-import { purgeMail } from './files.js';
+import { purgeMail, typeOf } from './files.js';
 import { listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, holdDevice, newDevice, type SupportProof } from './proof.js';
-import { attachmentNotFound, attachmentView, databaseNotFound, inDatabase, lockSoon, shareDatabase, UPLOAD_USABLE_MS } from './timeline.js';
+import { attachmentNotFound, attachmentView, databaseNotFound, inDatabase, lockSoon, shareDatabase, UNKNOWN_TYPE, UPLOAD_USABLE_MS } from './timeline.js';
 import { refuseBlocked } from './triage.js';
 
 /**
@@ -39,15 +41,32 @@ const DELETION_WAIT_MS = 15_000;
 /** `support_attachments.owner_key` of what a member uploaded. A person's is their `authorKey`. */
 export const memberKey = (userId: string): string => `m:${userId}`;
 
-/** Checked, scanned and encoded as a feedback screenshot is, then stored; `own` says whose it is, in the transaction that writes the row. */
-async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId: string, file: Buffer, name: string, declaredType: string, own: (tx: Db) => Promise<T>): Promise<T & { attachment: ClientAttachment }> {
+type Made = { name: string; data: Buffer; storedType: string; width: number; height: number; storageKey: string };
+
+/** Encoded again as a feedback screenshot is, and refused as one. */
+async function asImage(id: string, file: Buffer, name: string): Promise<Made> {
+  const { data, storedMediaType: storedType, width, height } = await processScreenshot(file);
+  return { name: cleanFilename(name), data, storedType, width, height, storageKey: Storage.keyFor(id) };
+}
+
+const IMAGES: ReadonlySet<string | null> = new Set(['image/png', 'image/jpeg', 'image/webp']);
+/** SU-081: what a member sends may be any file but a program, which mail providers refuse (EM-076), by the type that its bytes have. */
+async function asAnyFile(id: string, file: Buffer, name: string, declaredType: string): Promise<Made> {
+  const type = typeOf(file);
+  if (IMAGES.has(type)) return asImage(id, file, name);
+  if (file.length === 0) throw invalidField('file', 'The file is empty.');
+  if (isExecutable({ filename: name, contentType: declaredType, content: file })) throw invalidField('file', 'This is a program or a script, which mail providers refuse. Send a link to it.');
+  return { name: cleanName(name) || 'file', data: file, storedType: type ?? UNKNOWN_TYPE, width: 0, height: 0, storageKey: `attachments/${id}` };
+}
+
+/** Scanned, checked and made what is kept of it (`make`), then stored; `own` says whose it is, in the transaction that writes the row. */
+async function store<T extends { ownerKey: string }>(ctx: AppContext, databaseId: string, file: Buffer, name: string, declaredType: string, make: typeof asAnyFile, own: (tx: Db) => Promise<T>): Promise<T & { attachment: ClientAttachment }> {
   // Before anything decodes it, as for a screenshot (services/attachments.ts).
   await ctx.scanner.scan(file, ctx.log);
-  const image = await processScreenshot(file);
   const id = newId('supportAttachment');
-  const storageKey = Storage.keyFor(id);
-  await ctx.storage.putPending(storageKey, image.data, image.storedMediaType);
-  const attachment = { id, name: cleanFilename(name), storedType: image.storedMediaType, bytes: image.storedBytes, width: image.width, height: image.height };
+  const { data, storageKey, ...made } = await make(id, file, name, declaredType);
+  await ctx.storage.putPending(storageKey, data, made.width > 0 ? made.storedType : UNKNOWN_TYPE);
+  const attachment = { id, ...made, bytes: data.length };
   const owned = await ctx.db.transaction(async (tx) => {
     const result = await own(tx);
     await tx.insert(supportAttachments).values({
@@ -101,7 +120,7 @@ export async function admitUpload(ctx: AppContext, { database, owner, user }: Su
 /** With the key alone it makes the device whose secret the first message is then sent with (SU-031). */
 export async function uploadForPerson(ctx: AppContext, proof: SupportProof, file: Buffer, name: string, declaredType: string): Promise<{ attachment: ClientAttachment; participantSecret: string | null }> {
   const databaseId = proof.database.id;
-  const { attachment, participantSecret } = await store(ctx, databaseId, file, name, declaredType, async (tx) => {
+  const { attachment, participantSecret } = await store(ctx, databaseId, file, name, declaredType, asImage, async (tx) => {
     const { owner } = proof;
     // A claim waits for this, or the image would stay with a device that is no more.
     if (owner?.kind === 'device') await holdDevice(tx, owner);
@@ -118,7 +137,7 @@ export async function uploadForPerson(ctx: AppContext, proof: SupportProof, file
 
 /** For a reply or a note. The caller has checked that the member may write one. */
 export async function uploadForTeam(ctx: AppContext, { database }: Pick<SupportDatabaseAccess, 'database'>, userId: string, file: Buffer, name: string, declaredType = ''): Promise<ClientAttachment> {
-  const { attachment } = await store(ctx, database.id, file, name, declaredType, async (tx) => {
+  const { attachment } = await store(ctx, database.id, file, name, declaredType, asAnyFile, async (tx) => {
     await shareDatabase(tx, database.id);
     return { ownerKey: memberKey(userId) };
   });

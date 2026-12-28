@@ -295,7 +295,7 @@ describe('what arrives by email', () => {
       expect((await m.requester(conversation.id)).emailCertainty).toBe('verified');
       const mailed = await m.begun();
       await m.arrive({ to: mailed.reply, from: LEA, text: 'SECRET of Léa' });
-      await m.admin('POST', `${s.base}/conversations/${conversation.id}/merge`, { into: mailed.id });
+      await m.admin('POST', `${s.base}/conversations/${conversation.id}/merge`, { into: mailed.id, personMayReadAll: true });
       const read = await s.client('GET', `/conversations/${conversation.id}`, undefined, { token });
       expect(read.json().entries).toHaveLength(4);
       expect(read.body).not.toContain('SECRET');

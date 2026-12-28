@@ -65,6 +65,7 @@ export const sv: Words = {
   supportMessage: {
     subject: 'Ditt meddelande till {sender}',
     introduction: 'Det här är ett svar på ditt meddelande till {sender}. Det du svarar visas i den konversationen. Om du inte har skrivit till {sender} ska du inte svara: någon annan har angett den här adressen.',
+    opening: 'Det här är ett meddelande från {sender}. Det du svarar visas i den konversationen. Om det inte är avsett för dig ska du inte svara.',
   },
   preferencesPage: {
     title: 'Dina e-postinställningar',

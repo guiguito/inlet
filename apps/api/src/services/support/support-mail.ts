@@ -30,7 +30,8 @@ export function subjectOf({ publicName, answered, ...conversation }: Pick<Suppor
   return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
 }
 
-export const introduction = (language: string | null, publicName: string): string => fillWords(wordsFor(language).words.supportMessage.introduction, { sender: publicName });
+/** `wrote`: they had written to the team, or somebody had under their address. */
+export const introduction = (language: string | null, publicName: string, wrote: boolean): string => fillWords(wordsFor(language).words.supportMessage[wrote ? 'introduction' : 'opening'], { sender: publicName });
 
 /** One word of ASCII between brackets: it was written by whoever sent it, and goes in a header. */
 const MESSAGE_ID = /^<[!-;=?-~]+>$/;

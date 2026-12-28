@@ -65,6 +65,7 @@ export const pl: Words = {
   supportMessage: {
     subject: 'Państwa wiadomość do {sender}',
     introduction: 'To jest odpowiedź na Państwa wiadomość do {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli to nie Państwo pisali do {sender}, prosimy nie odpowiadać: ten adres podał ktoś inny.',
+    opening: 'To jest wiadomość od {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli nie jest przeznaczona dla Państwa, prosimy nie odpowiadać.',
   },
   preferencesPage: {
     title: 'Ustawienia e-maili',

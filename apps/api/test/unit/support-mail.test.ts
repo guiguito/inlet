@@ -47,13 +47,14 @@ describe('an email of a conversation (SU-066)', () => {
   });
 
   it('says the subject and the line in every language', () => {
-    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', continues: null, subject: 'x', publicName: 'Harbour', language, answered: false }), introduction(language, 'Harbour')]);
+    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', continues: null, subject: 'x', publicName: 'Harbour', language, answered: false }), introduction(language, 'Harbour', true), introduction(language, 'Harbour', false)]);
     expect(new Set(said.map(([subject]) => subject)).size).toBe(WORDS_LANGUAGES.length);
     expect(new Set(said.map(([, line]) => line)).size).toBe(WORDS_LANGUAGES.length);
+    expect(new Set(said.map(([, , line]) => line)).size).toBe(WORDS_LANGUAGES.length);
     for (const one of said) for (const words of one) expect(words).toContain('Harbour');
-    expect(Object.keys(wordsFor('fr').words.supportMessage)).toEqual(['subject', 'introduction']);
-    expect(introduction('fr-CA', 'Harbour')).toBe(introduction('fr', 'Harbour'));
-    expect(introduction('xx', 'Harbour')).toBe(introduction('en', 'Harbour'));
+    expect(Object.keys(wordsFor('fr').words.supportMessage)).toEqual(['subject', 'introduction', 'opening']);
+    expect(introduction('fr-CA', 'Harbour', true)).toBe(introduction('fr', 'Harbour', true));
+    expect(introduction('xx', 'Harbour', true)).toBe(introduction('en', 'Harbour', true));
   });
 
   it('names the messages it follows, the last one twice, in what a provider takes for a header', () => {

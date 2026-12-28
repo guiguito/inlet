@@ -64,6 +64,7 @@ export type Reached = {
 };
 
 const CERTAINTY = ['verified', 'vouched', 'claimed'];
+const rankOf = ({ addedBy, emailCertainty }: SupportParticipantRow): number => (addedBy !== null ? -1 : CERTAINTY.indexOf(emailCertainty!));
 const suppressionOf = (refusal: Refusal): string => (refusal.reason === 'suppressed' ? refusal.suppression : refusal.reason);
 
 /**
@@ -91,9 +92,9 @@ export async function reach(tx: Db, conversation: Pick<SupportConversationRow, '
     : [];
   const byEmail = last?.channel === 'email' && last.verdict === 'verified';
 
-  // The surest of one person's; the requester's own where another is no surer, then the latest.
+  // That which a member gave, else the surest of one person's; the requester's own where another is no better, then the latest.
   const latest = merged.toSorted((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  const theirs = [requester.row, ...latest].filter(({ email }) => email !== null).sort((a, b) => CERTAINTY.indexOf(a.emailCertainty!) - CERTAINTY.indexOf(b.emailCertainty!))[0] ?? requester.row;
+  const theirs = [requester.row, ...latest].filter(({ email }) => email !== null).sort((a, b) => rankOf(a) - rankOf(b))[0] ?? requester.row;
   const wanted = [{ id: requester.row.id, app, from: theirs, when: app && !byEmail ? ('if_unread' as const) : ('now' as const) }, ...added.map((row) => ({ id: row.id, app: false, from: row, when: 'now' as const }))].map((one) => ({
     ...one, to: channel && one.from.email !== null ? normalizeAddress(one.from.email) : null,
   }));
@@ -124,7 +125,14 @@ export function assertReached({ channel, participants }: Pick<Reached, 'channel'
  * order; one whose reply is then read in the application, or taken back, has used up its place all the same.
  */
 export async function expectDeliveries(ctx: AppContext, tx: Db, { channel, participants, delayMs }: Reached, entry: Pick<SupportEntryRow, 'id' | 'supportDatabaseId' | 'leavesAt'>, principal: Principal): Promise<void> {
-  const byEmail = participants.flatMap(({ participantId, email }) => (email ? [{ participantId, ...email }] : []));
+  // Somebody added to each of two conversations that were merged has one mailbox, and is written to once.
+  const seen = new Set<string>();
+  const byEmail = participants.flatMap(({ participantId, email }) => {
+    const key = email && normalizeAddress(email.address)!.key;
+    if (!key || seen.has(key)) return [];
+    seen.add(key);
+    return [{ participantId, ...email }];
+  });
   if (!channel || byEmail.length === 0) return;
   if (principal.kind === 'credential') {
     await lockEmailDatabase(tx, channel.emailDatabase.id);
@@ -239,7 +247,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
 
   const { sender, domain } = channel;
   const messageId = newId('emailMessage');
-  const frozen = await frozenFor(tx, conversation, address.key);
+  const frozen = await frozenFor(tx, conversation, address.key, isPerson && conversation.source !== 'team');
   const first = earliest(due);
   let refusal: Refusal | null;
   try {
@@ -272,8 +280,9 @@ const earliest = (due: readonly { at: Date }[]): Date => new Date(Math.min(...du
 /**
  * SU-066: all that its bytes depend on beside the replies, as it is now. By the address (`key`) and not by the person: whoever has another one of theirs, given by a backend or a member, may
  * be somebody else, who has neither written nor been told what this is. A message that nobody vouches for is no answer: whoever knows the reply address could release the subject by it.
+ * `wrote`: they began it. Not somebody the team wrote to first (SU-073), nor whom a member added.
  */
-async function frozenFor(tx: Db, conversation: SupportConversationRow, key: string) {
+async function frozenFor(tx: Db, conversation: SupportConversationRow, key: string, wrote: boolean) {
   const [database] = await tx.select({ publicName: supportDatabases.publicName, defaultLanguage: supportDatabases.defaultLanguage }).from(supportDatabases).where(eq(supportDatabases.id, conversation.supportDatabaseId));
   const { publicName, defaultLanguage } = database!;
   const language = conversation.language ?? defaultLanguage;
@@ -289,7 +298,7 @@ async function frozenFor(tx: Db, conversation: SupportConversationRow, key: stri
     language,
     subject: subjectOf({ ...conversation, language, publicName, answered }),
     headers: threadHeaders(written.flatMap(({ messageId }) => messageId ?? [])),
-    line: known ? null : introduction(language, publicName),
+    line: known ? null : introduction(language, publicName, wrote),
   };
 }
 
@@ -379,9 +388,8 @@ export async function followAddresses(tx: Db, conversation: Pick<SupportConversa
     .from(d).innerJoin(e, eq(e.id, d.entryId))
     .where(and(eq(e.conversationId, conversation.id), eq(d.channel, 'email'), eq(d.state, 'waiting'), isNotNull(d.messageId)));
   if (waiting.length === 0) return;
-  const { channel, participants, own, requester } = await reach(tx, conversation);
-  // Unlinking ends them itself.
-  if (!channel) return;
+  // Without a channel no address is known, and all of them wait in no message until there is one: what is in the queue would leave to the old one. Unlinking has ended them itself.
+  const { participants, own, requester } = await reach(tx, conversation);
   const keyOf = (id: string): string | null => {
     const address = participants.find(({ participantId }) => participantId === (own.includes(id) ? requester.id : id))?.email?.address;
     return address === undefined ? null : normalizeAddress(address)!.key;

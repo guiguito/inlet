@@ -40,7 +40,7 @@ export async function participantsWith(db: Db, databaseIds: string[], sessionIds
 
 /**
  * The latest 20. Any participant answers and not the requester alone, as in an erasure (SU-142): a merge leaves those of the other
- * conversation, who are the same person (SU-017). A merged conversation has none, and is found where it went.
+ * conversation, who are the same person (SU-017). Not one that a member added (SU-058): the conversation is somebody else's. A merged conversation has none, and is found where it went.
  *
  * Nothing to read is an empty list, whatever the reason, that the project does not exist included: a page of another capability
  * cannot know beforehand whether its reader has a support database there. That is looked at first, and waits for no conversation.
@@ -82,7 +82,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       wrote: any(and(address, eq(p.emailCertainty, 'verified'))).as('wrote'),
     })
     .from(p)
-    .where(and(inArray(p.supportDatabaseId, databaseIds), or(user, installation, session, address)))
+    .where(and(inArray(p.supportDatabaseId, databaseIds), isNull(p.addedAt), or(user, installation, session, address)))
     .groupBy(p.conversationId)
     .as('found');
   // Theirs are found first, and each is then read by its ID, which the limit of 1 holds PostgreSQL to. It would otherwise read every

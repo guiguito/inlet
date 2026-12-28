@@ -121,6 +121,8 @@ export interface Words {
     subject: string;
     /** `{sender}`. In the first one alone, on one line: where it comes from, where an answer goes, and that whoever did not write should not answer. */
     introduction: string;
+    /** `{sender}`. The same to whom the team wrote first, or whom a member added: they have written nothing. */
+    opening: string;
   };
   preferencesPage: {
     title: string;

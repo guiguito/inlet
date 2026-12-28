@@ -79,6 +79,14 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return `${who} merged conversation ${String(details.number)} into this one`;
     case 'channel_closed':
       return 'Email is no longer linked: nobody can answer this message by email';
+    case 'participant_added':
+      return `${who} added ${typeof details.address === 'string' ? details.address : 'somebody'}, who receives the replies from here on`;
+    case 'participant_removed':
+      return `${who} removed ${typeof details.address === 'string' ? details.address : 'somebody'}, who receives nothing more`;
+    case 'address_changed':
+      return `${who} changed the address that replies to the person go to`;
+    case 'attached':
+      return `${who} attached it to a verified user ID: that person reads it in the app`;
     case 'email_outcome':
       return `${details.outcome === 'delivered' ? 'A reply arrived by email at' : 'A reply did not arrive by email at'} ${details.oldAddress === true ? 'an address that is no longer theirs' : 'the address of somebody who was added'}`;
     case 'sent_again':
