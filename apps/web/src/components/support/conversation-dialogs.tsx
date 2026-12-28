@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { SUPPORT_LIMITS } from '@inlet/shared/support-core';
@@ -12,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { formatDateTime, toLocalInput } from '@/lib/format';
 import { moveBox, settle, type Place } from './drafts';
-import { UNANSWERED, useSettle } from './participants';
+import { UNANSWERED, useLinkedEmail, useSettle } from './participants';
 import { isSeen, personName, quoted, useRefreshInbox } from './parts';
 import type { Snooze } from './snooze-menu';
 
@@ -237,6 +238,8 @@ function BlockDialog({ databaseId, conversation, onClose }: Props) {
   const ids = useId();
   const domain = target.kind === 'address' ? domainOf(target.value) : null;
   const name = personName(conversation.requester);
+  const { email, emailCertainty } = conversation.requester;
+  const isLinked = useLinkedEmail(databaseId).data != null;
   const block = useAct({
     mutationFn: () => inboxApi.block(databaseId, { ...(wide && domain ? { kind: 'domain' as const, value: domain } : target), note: note.trim() || null }),
     onSuccess: async () => {
@@ -256,6 +259,9 @@ function BlockDialog({ databaseId, conversation, onClose }: Props) {
       onConfirm={() => block.mutate()}
       description={
         <>
+          {domain && emailCertainty === 'claimed' ? (
+            <p className="font-medium text-foreground">Nothing proves that whoever wrote this has that address. A block would silence the person who does have it, who may be somebody else. If this message is unwanted, Mark as spam is enough.</p>
+          ) : null}
           {domain ? (
             <p>What they send by email goes to Filtered, and is folded where it answers a conversation that is there. They are not told.</p>
           ) : (
@@ -270,6 +276,15 @@ function BlockDialog({ databaseId, conversation, onClose }: Props) {
             They are told so when they try, and still read what they have.
           </p>
           )}
+          {!domain && email !== null && isLinked ? (
+            <p>
+              Only that is blocked, and not their mailbox: <bdi className="break-all text-foreground">{email}</bdi> can still begin conversations by email. Block the address as well in{' '}
+              <Link className="font-medium text-foreground underline underline-offset-4" to="?tab=settings&panel=blocked" onClick={() => !block.isBusy() && onClose()}>
+                Settings, Blocked
+              </Link>
+              .
+            </p>
+          ) : null}
           <p>This conversation stays where it is. You can lift the block here, or in Settings, Blocked.</p>
         </>
       }

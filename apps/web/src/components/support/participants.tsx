@@ -199,7 +199,7 @@ export function Recipients({ database, conversation, reach, failed, onAddress }:
       ) : null}
       {linked.data?.testConnection && reach.participants.some((one) => one.email !== null) ? (
         <p>
-          <strong className="font-semibold text-foreground">Email goes through the test connection,</strong> which delivers nothing: nobody receives it, whatever the timeline says.
+          <strong className="font-semibold text-foreground">Email goes through the test connection,</strong> which delivers nothing: nobody receives it.
         </p>
       ) : null}
       {strangers.length > 0 || unproven.length > 0 ? (

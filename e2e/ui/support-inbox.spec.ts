@@ -283,6 +283,27 @@ test('however much was written since, all of it is there before one can send', a
   await ana.close();
 });
 
+test('a scroll is not undone by what is drawn before the browser tells of it', async ({ page, request, browser }) => {
+  const s = await seed(request, 'scroll');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  for (let i = 1; i <= 40; i++) await ana.say(id, `Entry ${i}`);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(41);
+  await timeline(page).evaluate((region) => (region.scrollTop = 0));
+  await expect(timeline(page).getByText('Entry 0', { exact: true })).toBeInViewport();
+  // To the end, and in the same breath a key that draws the conversation again.
+  await timeline(page).evaluate((region) => {
+    region.scrollTop = region.scrollHeight;
+    region.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }));
+  });
+  await expect(page.getByRole('menuitem', { name: 'Until they write' })).toBeVisible();
+  // Behind an open menu nothing has a role.
+  await expect(page.locator('[aria-label="Timeline"]').getByText('Entry 40', { exact: true })).toBeInViewport();
+  await ana.close();
+});
+
 test('more than a page came since the last look: none of it is taken for read before it was shown', async ({ page, request, browser }) => {
   test.setTimeout(120_000);
   const s = await seed(request, 'gap');

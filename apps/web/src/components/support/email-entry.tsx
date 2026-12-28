@@ -263,7 +263,8 @@ function Original({ databaseId, conversationId, entryId }: { databaseId: string;
 // --- What became of a reply (SU-068, SU-069) ---------------------------------------------------------------------
 
 /** What Inlet knows, and no more: that a server took it is not that somebody read it. */
-function deliveryWords({ state, reason }: SupportDelivery, inApp: boolean): string {
+function deliveryWords({ state, reason, test }: SupportDelivery, inApp: boolean): string {
+  if (test && (state === 'sent' || state === 'delivered')) return 'accepted by the test connection, nobody receives it';
   const why = reason === null ? '' : `: ${REASONS[reason] ?? whyWords(reason)}`;
   switch (state) {
     case 'waiting':

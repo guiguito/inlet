@@ -12,10 +12,10 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { SupportHoldBanner } from '@/components/support/hold';
 import type { SupportPanelProps } from '@/components/support/parts';
 
 // Each is loaded when it is shown, as the groups of an email database are.
+const HoldBanner = lazy(() => import('@/components/support/hold').then(({ SupportHoldBanner }) => ({ default: SupportHoldBanner })));
 const InboxPanel = lazy(() => import('@/components/support/inbox'));
 const CHANNELS: Record<string, ComponentType<SupportPanelProps>> = {
   app: lazy(() => import('@/components/support/channels')),
@@ -125,7 +125,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
           ) : (
             <PageHeader module="support" title={database.data.name} className="mb-3" meta={<span className="font-mono text-xs">{database.data.id}</span>} />
           )}
-          {members.isLoading ? null : <SupportHoldBanner database={database.data} role={role} className={alone ? 'max-md:hidden' : undefined} />}
+          {members.isLoading ? null : <LazyPanel fallback={null}><HoldBanner database={database.data} role={role} className={alone ? 'max-md:hidden' : undefined} /></LazyPanel>}
           <Tabs value={tab} onValueChange={(next) => show(next)}>
             <TabsList look="line" className={cn(BLEED, inInbox && '-mt-4', alone && 'max-md:hidden')}>
               {TABS.map(({ value, label }) => (

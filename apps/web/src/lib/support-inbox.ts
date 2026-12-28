@@ -56,7 +56,7 @@ export type MailEntry = MailSender & {
   hasHtml: boolean;
   hasOriginal: boolean;
 };
-export type SupportDelivery = { participantId: string; state: 'waiting' | 'sent' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled'; reason: string | null; /** Where it went. Null: in no message, or no longer known. */ address: string | null; stateAt: string; readAt: string | null };
+export type SupportDelivery = { participantId: string; state: 'waiting' | 'sent' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled'; reason: string | null; /** Where it went. Null: in no message, or no longer known. */ address: string | null; /** It went through the test connection. */ test: boolean; stateAt: string; readAt: string | null };
 /** SU-058: the person first, then whom a member added, those who were removed included. */
 export type SupportParticipant = {
   id: string;

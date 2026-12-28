@@ -16,7 +16,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AddressesCard, AddressPage } from './channel-addresses';
-import { addressesKey, channelKey, EmailLink, forTests, names, onceDrawn, onDomain, receives, useAddresses, useChannel, useEmailRole, useReceivingDomain, wasSeen } from './channel-parts';
+import { addressesKey, channelKey, EmailLink, forTests, hasFailed, names, onceDrawn, onDomain, receives, useAddresses, useChannel, useEmailRole, useReceivingDomain, wasSeen } from './channel-parts';
 import type { SupportPanelProps } from './parts';
 import { useHold } from './hold';
 
@@ -312,7 +312,7 @@ function Linked({ database, role, userId, linked, repliesWaiting, heading }: Sup
       done: arrived !== undefined,
       body: testConnection
         ? said('Replies leave through the test connection, which delivers nothing, so no test can come back.')
-        : said(role === 'viewer' ? 'A Creator or an Admin sends a test to the address, from its page.' : 'Send a test to the address. Its page says when it came back, and how to forward a mailbox to it.', first ? <Link className="text-sm font-medium underline underline-offset-4" to={to({ open: first.id })}>{`Open ${first.address}`}</Link> : null),
+        : said(addresses.data?.some(hasFailed) ? 'The last test did not arrive. The page of the address says why, and sends another.' : role === 'viewer' ? 'A Creator or an Admin sends a test to the address, from its page.' : 'Send a test to the address. Its page says when it came back, and how to forward a mailbox to it.', first ? <Link className="text-sm font-medium underline underline-offset-4" to={to({ open: first.id })}>{`Open ${first.address}`}</Link> : null),
     },
   ];
   return (

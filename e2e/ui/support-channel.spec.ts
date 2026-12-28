@@ -310,6 +310,49 @@ test('what somebody wrote and what a test brought are told apart, in whichever o
   await expect(page.getByTestId('address-test')).toContainText('The one before came back on');
 });
 
+test('a test that bounced says why and what to do, and a new one closes it', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request, 'bounced');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const address = `support@${help.name}`;
+  const { id } = await mail.support('/addresses', { address, name: 'Help desk' });
+  await mail.support(`/addresses/${id}/test`, {});
+  let bounced = true;
+  await page.route(`**${s.base}/addresses`, async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    if (bounced) for (const one of body.addresses) one.test = { ...one.test, bouncedAt: new Date().toISOString(), reason: '550 5.1.1 No such user' };
+    return route.fulfill({ response: answer, json: body });
+  });
+  await signIn(page);
+  await page.goto(at(s));
+  await expect(page.getByTestId('address-row')).toContainText('The last test did not arrive');
+  await expect(now(page)).toContainText('See a message arrive');
+  await expect(now(page)).toContainText('The last test did not arrive.');
+  await page.getByRole('link', { name: address, exact: true }).click();
+  const card = page.getByTestId('address-test');
+  await expect(card.getByRole('status')).toHaveText('The test did not arrive.');
+  await expect(card).toContainText('Why: 550 5.1.1 No such user');
+  await expect(card).toContainText('then send another test');
+  await expect(card).not.toContainText('This page looks for it by itself');
+  await expect(card.getByRole('link', { name: 'its page' })).toHaveAttribute('href', new RegExp(`open=${help.id}`));
+  await expect(page.getByTestId('forwarding-waits')).toContainText('Wait: mail to it does not arrive now.');
+  await expect(page.getByTestId('forwarding-waits')).toContainText('The last test was refused');
+  await expect(page.getByTestId('confirmation-window')).toHaveCount(0);
+  bounced = false;
+  const before = ses.sent.length;
+  await card.getByRole('button', { name: 'Send another test' }).click();
+  await expect(card.getByRole('status')).toHaveText('Sent, and not back yet.');
+  await expect.poll(() => ses.sent.length).toBeGreaterThan(before);
+  mail.arrive({ to: address, subject: ses.sent.at(-1)!.Content.Simple.Subject.Data, from: `Harbour help <${mail.sender}>` });
+  await expect(card.getByRole('status')).toHaveText('The test came back.', { timeout: 40_000 });
+  await page.goto(at(s));
+  await expect(page.getByTestId('address-row')).toContainText('The last test came back');
+  await expect(page.getByTestId('channel-steps')).toHaveCount(0);
+});
+
 test('that a provider takes the mail is not claimed before it is known, to who cannot look either', async ({ request, browser }) => {
   const s = await seed(request, 'known');
   const mail = await harbourMail(request, s, ses, dns);
@@ -672,7 +715,8 @@ test('mail that cannot be read on one connection says nothing of an address on a
   await mail.api('/receiving-domains', { connectionId: trial, domain: mail.name('trial') });
   const { id } = await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' });
   await mail.support('/addresses', { address: `support@${mail.name('trial')}`, name: 'Trial' });
-  await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving', $3, now(), '{"code": "mail_unreadable"}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${trial} reading`]);
+  // Not `reading`: the server closes that one as soon as the connection answers it.
+  await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving', $3, now(), '{"code": "mail_unreadable"}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${trial} lost`]);
   await signIn(page);
   await page.goto(`${at(s)}&open=${id}`);
   await expect(page.getByTestId('channel-problems')).toContainText('cannot be read at the mail provider');

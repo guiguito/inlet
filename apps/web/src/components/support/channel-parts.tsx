@@ -16,7 +16,11 @@ export const addressesKey = (databaseId: string) => ['support-addresses', databa
 export const useChannel = (databaseId: string, enabled = true) => useQuery({ queryKey: channelKey(databaseId), queryFn: () => channelApi.read(databaseId), refetchInterval: 20_000, enabled });
 
 const TEST_AWAITED_MS = 10 * 60_000;
-const isAwaited = ({ test }: SupportAddress) => test !== null && test.receivedAt === null && Date.now() - Date.parse(test.sentAt) < TEST_AWAITED_MS;
+/** Refused on its way, or never left. One that comes back after all has arrived, whatever was told of it before. */
+export const hasFailed = ({ test }: SupportAddress) => test !== null && test.receivedAt === null && (test.bouncedAt !== null || test.reason !== null);
+/** A mail server refused the last test, and nothing arrived since. */
+export const isRefusing = (one: SupportAddress) => hasFailed(one) && one.test!.bouncedAt !== null && (one.lastMailAt === null || one.lastMailAt < one.test!.bouncedAt);
+const isAwaited = (one: SupportAddress) => one.test !== null && one.test.receivedAt === null && !hasFailed(one) && Date.now() - Date.parse(one.test.sentAt) < TEST_AWAITED_MS;
 export const useAddresses = (databaseId: string) =>
   useQuery({ queryKey: addressesKey(databaseId), queryFn: () => channelApi.addresses(databaseId), refetchInterval: (query) => (query.state.data?.some(isAwaited) ? 3_000 : 20_000) });
 

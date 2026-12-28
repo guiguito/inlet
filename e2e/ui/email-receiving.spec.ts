@@ -202,20 +202,55 @@ test('a region that cannot receive is said before anything is tried, on the form
   await signIn(page);
   await page.goto(s.at(`connections&open=${connectionId}`));
   const own = page.getByTestId('receiving-of');
-  await expect(own).toContainText('does not receive mail in its region, eu-central-2');
-  await expect(own.getByRole('link', { name: 'Add a receiving domain' })).toHaveCount(0);
+  await expect(own).toContainText('At its last check, the provider of SES Zurich did not receive mail in its region, eu-central-2');
+  await expect(own.getByRole('link', { name: 'Add a receiving domain' })).toBeVisible();
   await page.goto(s.at(`domains&open=new-receiving-domain`));
-  await expect(page.getByLabel('Connection').locator('option:checked')).toHaveText('SES Zurich, which cannot receive');
+  await expect(page.getByLabel('Connection').locator('option:checked')).toHaveText('SES Zurich, which may not receive');
   await expect(page.getByRole('note')).toContainText('such as eu-west-1 or us-east-1');
+  // What was found may be from before an update: the API looks again, and decides.
   await page.getByLabel('Domain', { exact: true }).fill('help.example.com');
-  await expect(page.getByRole('button', { name: 'Add the domain' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Add the domain' }).click();
+  await expect(page.getByRole('alert')).toContainText('SES Zurich cannot receive mail');
 
   // The test connection can, for a name that nobody owns.
   await page.getByLabel('Connection').selectOption({ label: 'Test connection' });
   await expect(page.getByRole('note')).toContainText('receives nothing from outside');
   await page.getByLabel('Domain', { exact: true }).fill(s.name('try'));
   await page.getByRole('button', { name: 'Add the domain' }).click();
-  await expect(page.getByTestId('receiving-page').getByText('Receives mail', { exact: true })).toBeVisible();
+  const one = page.getByTestId('receiving-page');
+  await expect(one).toContainText('For tests: it receives nothing from people');
+  await expect(page.getByText('Receives mail', { exact: true })).toHaveCount(0);
+  await one.getByRole('button', { name: 'Domains and senders' }).click();
+  await expect(page.getByTestId('receiving-row')).toContainText('For tests: it receives nothing from people');
+});
+
+test('a check from before an update, which said that the region receives nothing, stops nobody', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  await query(`update email_connections set capabilities = jsonb_set(capabilities, '{receives}', 'false'), next_check_at = now() + interval '1 hour' where id = $1`, [connectionId]);
+  await signIn(page);
+  await page.goto(s.at('domains&open=new-receiving-domain'));
+  await page.getByLabel('Connection').selectOption({ label: 'Amazon SES, which may not receive' });
+  await expect(page.getByRole('note')).toContainText('At its last check');
+  await page.getByLabel('Domain', { exact: true }).fill(s.name('help'));
+  await page.getByRole('button', { name: 'Add the domain' }).click();
+  await expect(page.getByTestId('receiving-page').getByRole('button', { name: 'Set up receiving' })).toBeVisible({ timeout: 20_000 });
+});
+
+test('back in the list, the keyboard goes on from the domain that was just added', async ({ page, request }) => {
+  const s = await seed(request);
+  await s.connect();
+  await signIn(page);
+  for (const [add, name] of [['Add a receiving domain', s.name('back')], ['Add a sending domain', 'mail.example.com']] as const) {
+    await page.goto(s.at('domains'));
+    await page.getByRole('link', { name: add === 'Add a sending domain' ? /^(Add a sending domain|Add a domain)$/ : add }).first().click();
+    await page.getByLabel('Domain', { exact: true }).fill(name);
+    // The list as it was before, until the new one is let through.
+    await page.getByRole('button', { name: 'Add the domain' }).click();
+    await expect(page.getByRole('heading', { name, level: 2 })).toBeFocused();
+    await page.getByRole('button', { name: 'Domains and senders' }).click();
+    await expect(page.getByRole('link', { name, exact: true })).toBeFocused();
+  }
 });
 
 test('Resend: the domain it needs, no record before the set-up, what it still waits for, and what is left once it is deleted', async ({ page, request }) => {

@@ -25,7 +25,8 @@ export type SupportAddress = {
   /** A test apart. */
   lastMailAt: string | null;
   lastTestBackAt: string | null;
-  test: { sentAt: string; receivedAt: string | null } | null;
+  /** `bouncedAt`: a mail server refused it. `reason`: why, or that it did not leave, which has no date. */
+  test: { sentAt: string; receivedAt: string | null; bouncedAt: string | null; reason: string | null } | null;
   createdAt: string;
 };
 export type SupportRule = {

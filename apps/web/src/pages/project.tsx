@@ -17,8 +17,7 @@ import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
-import { ActProblem } from '@/components/email/delivery-parts';
-import { isGone, LOST_DELETION, useAct } from '@/components/email/parts';
+import { errorText, isGone, LOST_DELETION, useAct } from '@/components/email/parts';
 import { ErasePanel } from '@/components/erase-panel';
 import { useLosingReplies } from '@/components/losing-replies';
 import { Problem } from '@/components/page-parts';
@@ -1077,7 +1076,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         }
       >
         {losing.ask}
-        <ActProblem error={losing.error} lost={LOST_DELETION} />
+        <Problem>{losing.error ? errorText(losing.error, LOST_DELETION) : null}</Problem>
       </ConfirmDialog>
     </div>
   );

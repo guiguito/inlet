@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { addressesKey, EmailLink, forTests, onceDrawn, onDomain, receives, useAddresses, useClock, wasSeen } from './channel-parts';
+import { addressesKey, EmailLink, forTests, hasFailed, isRefusing, onceDrawn, onDomain, receives, useAddresses, useClock, wasSeen } from './channel-parts';
 import { useHold } from './hold';
 import { canEdit, type SupportPanelProps } from './parts';
 import { sameTags, TagChoice } from './tag-choice';
@@ -105,6 +105,7 @@ function Standing({ one, linked }: { one: SupportAddress; linked: LinkedChannel 
     return <State tone={receives(domain, true) !== 'yes' || isUnreadable(one) ? 'waiting' : 'good'}>The last test came back {formatRelative(test.receivedAt)}</State>;
   }
   if (linked.testConnection) return <State tone="waiting">Cannot be tested through the test connection</State>;
+  if (hasFailed(one)) return <State tone="bad">The last test did not arrive</State>;
   if (test) return <State tone={Date.now() - Date.parse(test.sentAt) > LATE_MS ? 'warn' : 'waiting'}>A test is not back yet</State>;
   return <State tone="waiting">Not tested yet</State>;
 }
@@ -221,7 +222,8 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
     onSuccess: keep,
     onError: (error) => (error instanceof ApiError && error.status !== 404 ? undefined : look()),
   });
-  const waits = test !== null && test.receivedAt === null;
+  const failed = hasFailed(one);
+  const waits = test !== null && test.receivedAt === null && !failed;
   const late = waits && now - Date.parse(test.sentAt) > LATE_MS;
   const arrives = receives(domain, true) !== 'no';
   // Refused while a restore is held, here or in the email database.
@@ -235,13 +237,21 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {/* Without its ages, which change with the clock. */}
-        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone={receives(domain, true) === 'yes' && !isUnreadable(one) ? 'good' : 'waiting'}>The test came back.</State>}</div>
+        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : failed ? <State tone="bad">The test did not arrive.</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone={receives(domain, true) === 'yes' && !isUnreadable(one) ? 'good' : 'waiting'}>The test came back.</State>}</div>
         {test ? (
           <p className="text-[13px] text-muted-foreground">
-            {waits ? `Sent ${formatRelative(test.sentAt)}. This page looks for it by itself.` : `Sent on ${formatDateTime(test.sentAt)}, and back ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.round(seconds / 60)} minutes`} later. It says how it was then, and not how it is now.`}
+            {failed ? `Asked for on ${formatDateTime(test.sentAt)}${test.bouncedAt ? `, and refused on ${formatDateTime(test.bouncedAt)}` : ''}.` : waits ? `Sent ${formatRelative(test.sentAt)}. This page looks for it by itself.` : `Sent on ${formatDateTime(test.sentAt)}, and back ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.round(seconds / 60)} minutes`} later. It says how it was then, and not how it is now.`}
           </p>
         ) : null}
-        {waits && one.lastTestBackAt ? <p className="text-[13px] text-muted-foreground">The one before came back on {formatDateTime(one.lastTestBackAt)}.</p> : null}
+        {test && failed ? (
+          <div className="space-y-1.5">
+            {test.reason ? <p className="break-words">Why: <bdi>{test.reason}</bdi></p> : null}
+            {test.bouncedAt ? <p>
+              What people write to {address} may be refused in the same way. Look at whether {domain.name} receives{linked.name ? <>, on <EmailLink to={linked.emailDatabaseId} search={onDomain(domain.id)}>its page</EmailLink></> : ', on its page in the email database'}. Put right what it says, then send another test.
+            </p> : <p>{linked.name ? <>Look for it in <EmailLink to={linked.emailDatabaseId} search="tab=messages">the log of {linked.name}</EmailLink></> : 'Ask somebody who can open the email database to look in its log'}, then send another test.</p>}
+          </div>
+        ) : null}
+        {(waits || failed) && one.lastTestBackAt ? <p className="text-[13px] text-muted-foreground">The one before came back on {formatDateTime(one.lastTestBackAt)}.</p> : null}
         {late ? (
           <div className="space-y-1.5">
             <p>It may still come. Meanwhile, look at these:</p>
@@ -280,6 +290,7 @@ function whyWaits(one: SupportAddress, linked: LinkedChannel): string {
   if (state === 'lost') return `The MX record of ${name} is not as it was any more.`;
   if (state === 'pending') return `The MX record of ${name} is not found yet.${providerTakes === false ? ' The mail provider does not take its mail either, and that comes first.' : ''}`;
   if (providerTakes === false) return `The mail provider does not take the mail of ${name}.`;
+  if (isRefusing(one) && !isUnreadable(one)) return 'The last test was refused, and what a mailbox forwards would be too. The test on this page says why.';
   if (receives(one.receivingDomain, wasSeen(one)) === 'yes') return 'What people write by email cannot be read at the mail provider.';
   return `${problems.includes('receiving_domain') ? `A problem is open for ${name}, and its page says which.` : `The MX record of ${name} is found, and Inlet does not know whether the mail provider takes its mail.`}${linked.testConnection ? '' : ' A test of the address tells.'}`;
 }
@@ -292,7 +303,7 @@ function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatab
   const unreadable = isUnreadable(one);
   const stands = receives(domain, wasSeen(one));
   // What is forwarded to an address that does not receive is lost: until it does, nothing here says how.
-  const waits = unreadable || stands !== 'yes';
+  const waits = unreadable || stands !== 'yes' || isRefusing(one);
   const isOpen = Date.parse(one.automaticMailUntil) > now;
   const open = useAct({
     mutationFn: () => channelApi.changeAddress(database.id, one.id, { forwarding: true }),

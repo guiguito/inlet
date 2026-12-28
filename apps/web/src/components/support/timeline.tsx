@@ -83,7 +83,11 @@ export function Timeline({
   children?: ReactNode;
 }) {
   const { entries, before } = conversation;
-  const note = useStill(region);
+  /** As of the last drawing, for what outlives it. */
+  const looks = useRef(() => {});
+  const note = useStill(region, { onMoved: () => looks.current() });
+  /** Up to where the end of an entry was on screen. */
+  const readUpTo = useRef(0);
   const atEnd = useRef(true);
   const strip = useRef<HTMLDivElement>(null);
   /** The first of what is still to be read is on screen, but not its end. */
@@ -102,13 +106,14 @@ export function Timeline({
     const all = [...box.querySelectorAll<HTMLElement>('[data-position]')];
     const read = all.findLast((row) => row.getBoundingClientRect().bottom <= foot);
     // What came between is still to be read, and to be shown: nothing after it counts as seen (SU-112).
-    if (read && !gap) onSeen(Number(read.dataset.position));
+    if (read && !gap) {
+      readUpTo.current = Math.max(readUpTo.current, Number(read.dataset.position));
+      onSeen(Number(read.dataset.position));
+    }
     const upTo = Math.max(seen, Number(read?.dataset.position ?? 0));
     const next = all.find((row) => Number(row.dataset.position) > upTo);
     setCut(next !== undefined && next.getBoundingClientRect().top < foot - 24);
   };
-  /** As of the last drawing, for the observer that outlives it. */
-  const looks = useRef(look);
   looks.current = look;
   const place = (top: number, looking = true) => {
     region.current!.scrollTop = top;
@@ -140,7 +145,11 @@ export function Timeline({
       }
       // Not on the way there: the end of a long message was never on screen.
       if (ready) look();
-    } else if (reveal.current && show(reveal.current)) reveal.current = null;
+      return;
+    }
+    // What was to be shown because it was not read, and was read since: the reader is not taken back to it.
+    if ((entries.find(({ id }) => id === reveal.current)?.position ?? Infinity) <= readUpTo.current) reveal.current = null;
+    if (reveal.current && show(reveal.current)) reveal.current = null;
     else look();
   });
   useEffect(look, [pageSeen]);

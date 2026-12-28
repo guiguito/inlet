@@ -46,6 +46,7 @@ export const faultsOf = ({ problems }: ReceivingDomain) => problems.filter(({ co
 export const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
 
 function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'waiting'; words: string } {
+  if (domain.testConnection) return { tone: 'waiting', words: 'For tests: it receives nothing from people' };
   if (domain.state === 'lost') return { tone: 'bad', words: 'Its mail no longer arrives' };
   if (arrives(domain)) return { tone: 'good', words: 'Receives mail' };
   if (domain.state === 'found') return domain.problems.length > 0 ? { tone: 'warn', words: 'Its mail may not arrive' } : { tone: 'waiting', words: 'Waiting for the provider to answer' };
@@ -56,14 +57,21 @@ export function StateWords({ domain }: { domain: ReceivingDomain }) {
   return <State tone={tone}>{words}</State>;
 }
 
+/**
+ * What was found of its region may be older than the regions Inlet knows: a check from before an update stands until the next one. The API checks again before
+ * it refuses, so this is said, and stops nobody.
+ */
+const isOfItsRegion = ({ state, capabilities, reasons, settings }: Connection): boolean => capabilities.receives === false && state !== 'failing' && state !== 'paused' && typeof settings.region === 'string' && !reasons.some(({ code }) => code === 'sending_only');
+const isRefused = (connection: Connection): boolean => whyNot(connection) !== null && !isOfItsRegion(connection);
 /** Why no mail can arrive through a connection, with the next step. Null: it can, as far as its last check knows. */
-function whyNot({ name, state, capabilities, reasons, settings }: Connection): string | null {
+function whyNot(connection: Connection): string | null {
+  const { name, state, capabilities, reasons, settings } = connection;
   if (capabilities.receives !== false) return null;
   // The region is known to be the cause only after a check that succeeded: before one, the API answers what is assumed.
   if (state === 'failing') return `${name} is failing, so it receives nothing either. Open it to see why.`;
   if (state === 'paused') return `${name} is paused, and whether it can receive is known once it works again and was checked. Open it to see why.`;
   if (reasons.some(({ code }) => code === 'sending_only')) return `The API key of ${name} may only send, and receiving mail needs one with full access. An Admin replaces it on the page of the connection.`;
-  if (typeof settings.region === 'string') return `The provider of ${name} does not receive mail in its region, ${settings.region}. Sending is not affected. To receive, connect the same account a second time, in a region that receives, such as eu-west-1 or us-east-1.`;
+  if (isOfItsRegion(connection)) return `At its last check, the provider of ${name} did not receive mail in its region, ${settings.region as string}. It is asked again when you go on. Sending is not affected. To receive, connect the same account a second time, in a region that receives, such as eu-west-1 or us-east-1.`;
   return `The provider of ${name} receives no mail for Inlet. Use another connection.`;
 }
 
@@ -145,7 +153,7 @@ export function ReceivingOf({ connection }: { connection: Connection }) {
           </CardTitle>
           <CardDescription>{obstacle ? 'Where mail that people write to you arrives.' : 'Mail that people write to you can arrive through this connection too.'}</CardDescription>
         </div>
-        {isAdmin && !obstacle && (domains.data?.length ?? MAX) < MAX ? (
+        {isAdmin && !isRefused(connection) && (domains.data?.length ?? MAX) < MAX ? (
           <Button variant="outline" size="sm" asChild>
             <DeliveryLink panel="domains" open="new-receiving-domain" on={connection.id} className="">
               <PlusIcon />
@@ -238,7 +246,7 @@ export function NewReceivingDomain({ on }: { on: string | null }) {
                     {all.map((one) => (
                       <option key={one.id} value={one.id}>
                         {one.name}
-                        {whyNot(one) ? ', which cannot receive' : ''}
+                        {isRefused(one) ? ', which cannot receive' : whyNot(one) ? ', which may not receive' : ''}
                       </option>
                     ))}
                   </select>
@@ -265,7 +273,7 @@ export function NewReceivingDomain({ on }: { on: string | null }) {
                 {(id, hint) => <Input id={id} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="help.example.com" aria-describedby={hint} value={name} onChange={(event) => setName(event.target.value)} />}
               </Field>
               <ActProblem error={add.error} />
-              <Button type="submit" disabled={add.isPending || obstacle !== null || name.trim() === ''}>
+              <Button type="submit" disabled={add.isPending || isRefused(connection) || name.trim() === ''}>
                 {add.isPending ? 'Adding and looking at its DNS' : 'Add the domain'}
               </Button>
             </form>
@@ -346,7 +354,7 @@ export function CheckButton({ domain }: { domain: ReceivingDomain }) {
     mutationFn: () => deliveryApi.checkReceivingDomain(database.id, domain.id),
     onSuccess: async (answer) => {
       await written('receiving-domain', answer);
-      if (answer.looked) toast.success(arrives(answer) ? 'Everything is in place.' : 'Not everything is there yet. The page shows what was found.');
+      if (answer.looked) toast.success(answer.testConnection ? 'Nothing is missing, for a domain that serves tests.' : arrives(answer) ? 'Everything is in place.' : 'Not everything is there yet. The page shows what was found.');
       else toast.info('Inlet looked a moment ago, so it asked nothing again. Press again in a few seconds.');
     },
     onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The check did not complete. Try again.'),
@@ -477,7 +485,7 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
   // Before the first time, that it is not there is no fault, and "again" would be wrong.
   const told = setUpAt === null ? problems.filter(({ code }) => !REPAIRED.has(code) || code === 'receiving_domain_missing') : problems;
   const obstacle = connection ? whyNot(connection) : null;
-  const showing = isAdmin && !obstacle && (!right || again || (untold && setUpAt === null));
+  const showing = isAdmin && !(connection && isRefused(connection)) && (!right || again || (untold && setUpAt === null));
   const preview = useQuery({ queryKey: peopleKey(database.id, 'set-up-receiving', domain.id), queryFn: () => deliveryApi.setUpReceiving(database.id, domain.id, false), enabled: showing, refetchOnWindowFocus: false });
   const create = useAct({
     mutationFn: () => deliveryApi.setUpReceiving(database.id, domain.id, true),

@@ -40,9 +40,10 @@ export default function ChannelForms({ database, role, userId }: SupportPanelPro
     mutationFn: (rule: SupportRule) => channelApi.deleteRule(database.id, rule.id),
     onSuccess: async () => {
       setRemoving(null);
-      focusNext(add);
       toast.success('The rule is removed.');
+      // As it closes, the dialog gives the focus back to the button of this rule: the list is read first, and that button is gone.
       await look();
+      focusNext(add);
     },
     // Removed elsewhere, or without an answer: the list says what is there.
     onError: look,

@@ -99,6 +99,14 @@ async function losing(page: Page, method: string, url: RegExp) {
   });
 }
 
+/** What the server does by the day in UTC is begun and looked at on one day. */
+async function onOneDay(minutes = 3): Promise<void> {
+  const left = 86_400_000 - (Date.now() % 86_400_000);
+  if (left > minutes * 60_000) return;
+  test.setTimeout(test.info().timeout + left);
+  await new Promise((resolve) => setTimeout(resolve, left + 1_000));
+}
+
 // --- The cap and the night ------------------------------------------------------------------------
 
 test('sets a cap and a night, and the campaign says how many it will skip', async ({ page, request, browser }) => {
@@ -173,18 +181,20 @@ test('sets a cap and a night, and the campaign says how many it will skip', asyn
 
 test('a campaign says who sleeps and until when, also while its next wave is on hold', async ({ page, request }) => {
   test.setTimeout(60_000);
+  await onOneDay();
   const s = await seed(request, 'Asleep');
   await s.people(named('p', 10));
   const { id } = await s.write({ plan: { steps: [{ people: 6, release: 'by_itself' }, { rest: true }], release: 'by_hand', everyMinutes: 240 } });
-  // The night is all day but for a minute, twelve hours from now.
-  const minute = (from: number) => new Date(Date.now() + from * 60_000).toISOString().slice(11, 16);
-  await s.api('/limits', { quietHours: { from: minute(-660), to: minute(720) } }, 'PATCH');
+  // The night is all day but for an hour, twelve hours from now. Read once: the test may go on in the next minute.
+  const from = Date.now();
+  const at = (minutes: number) => new Date(from + minutes * 60_000).toISOString().slice(11, 16);
+  await s.api('/limits', { quietHours: { from: at(-660), to: at(720) } }, 'PATCH');
   await s.sendNow(id);
   await expect.poll(async () => (await s.read(id)).waits.map((one: Json) => [one.for, one.people]), { timeout: 30_000 }).toEqual([['quiet_hours', 6]]);
   await signIn(page);
   await page.goto(s.at('messages', `&panel=campaigns&open=${id}`));
   await expect(page.getByTestId('waits')).toContainText('6 messages wait for the end of the quiet hours of whoever they are for');
-  await expect(page.getByTestId('waits')).toContainText(minute(720));
+  await expect(page.getByTestId('waits')).toContainText(at(720));
   await page.getByRole('button', { name: 'Hold the next wave' }).click();
   await expect(page.getByTestId('why')).toContainText('Its next wave is on hold');
   await expect(page.getByTestId('waits')).toContainText('6 messages wait');
@@ -197,6 +207,7 @@ test('a campaign says who sleeps and until when, also while its next wave is on 
 
 test('a campaign that waits for a warm-up says when it should finish', async ({ page, request }) => {
   test.setTimeout(60_000);
+  await onOneDay();
   const s = await seed(request, 'Warming up');
   await s.people(named('p', 25));
   // The test connection has no domains of its own: one is put there, as if a provider had verified it.

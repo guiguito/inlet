@@ -184,7 +184,14 @@ export function useWayBack() {
   const { open } = usePlace();
   const left = useRef(open);
   useEffect(() => {
-    if (left.current && !open && document.activeElement === document.body) document.querySelector<HTMLElement>(`main a[href*="open=${CSS.escape(left.current)}"]`)?.focus();
+    const line = left.current && `main a[href*="open=${CSS.escape(left.current)}"]`;
+    // What was just added is not in the list that was read before it: its line comes with the next answer.
+    if (line && !open && document.activeElement === document.body)
+      focusNext({
+        get current() {
+          return document.querySelector<HTMLElement>(line);
+        },
+      });
     left.current = open;
   }, [open]);
 }

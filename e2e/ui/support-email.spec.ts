@@ -68,7 +68,7 @@ test('somebody who writes by email is answered by email: said before a word is w
   // Never "Sent" of what nobody knows yet.
   const line = replies(page).getByRole('list', { name: 'Who received it' }).getByRole('listitem');
   await expect(line).toContainText('ana@example.org, by email:');
-  await expect(line).toContainText('delivered to their mail server', { timeout: SLOW });
+  await expect(line).toContainText('accepted by the test connection, nobody receives it', { timeout: SLOW });
   await expect(replies(page)).not.toContainText('Read');
   await expect(line.getByRole('button')).toHaveCount(0);
   await look(page, 'ordinary');
@@ -229,7 +229,7 @@ test('each who takes part has a state of their own; what did not arrive is sent 
   const line = (who: string) => lines.filter({ hasText: who });
   await expect(lines).toHaveCount(3, { timeout: SLOW });
   await expect(line('bounced@test.inlet')).toContainText('not received', { timeout: SLOW });
-  await expect(line('lea@example.org')).toContainText('delivered to their mail server', { timeout: SLOW });
+  await expect(line('lea@example.org')).toContainText('accepted by the test connection, nobody receives it', { timeout: SLOW });
   await expect(line('lea@example.org').getByRole('button')).toHaveCount(0);
   // Bounced for good, the address is suppressed: said before the next word is written, with the way out.
   await expect(box(page)).toContainText('bounced@test.inlet receives nothing by email', { timeout: SLOW });
@@ -266,7 +266,7 @@ test('each who takes part has a state of their own; what did not arrive is sent 
   await expect(dialog(page)).toHaveCount(0, { timeout: SLOW });
   expect(calls).toBe(2);
   await expect(lines.filter({ hasText: 'not received' })).toHaveCount(0);
-  await expect(lines.filter({ hasText: 'delivered to their mail server' })).toHaveCount(2, { timeout: SLOW });
+  await expect(lines.filter({ hasText: 'accepted by the test connection, nobody receives it' })).toHaveCount(2, { timeout: SLOW });
   // The keyboard goes on from the line, whose button is gone.
   expect(await page.evaluate(() => document.activeElement?.closest('[data-kind="reply"]') !== null)).toBe(true);
 
@@ -620,6 +620,36 @@ test('somebody whom a merge brought twice is sent a reply again; what holds it i
   await page.reload();
   await expect(timeline(page)).toContainText('Copy to bob@example.net');
   await expect(messages(page).getByRole('button', { name: /^Add / })).toHaveCount(0);
+});
+
+test('a block says whom it would silence: the holder of an address that nobody proved, or an account alone', async ({ page, request, browser }) => {
+  const { s, mail } = await start(page, request, 'whom to block');
+  const path = await submission(request, s, mail, 'ana@example.org');
+  const [, , feedbackDatabaseId, , submissionId] = path.split('/');
+  const { conversationId } = await mail.api(`${s.base}/conversations`, { from: 'submission', feedbackDatabaseId, submissionId });
+  await open(page, s, conversationId);
+  await more(page, 'Block the person…');
+  await expect(dialog(page)).toContainText('Nothing proves that whoever wrote this has that address. A block would silence the person who does have it');
+  await expect(dialog(page)).toContainText('Mark as spam is enough');
+  await page.keyboard.press('Escape');
+  // One who is proven is blocked without it.
+  await open(page, s, (await mail.arrive({ from: 'lea@example.org' })).conversationId);
+  await more(page, 'Block the person…');
+  await expect(dialog(page)).toContainText('goes to Filtered');
+  await expect(dialog(page)).not.toContainText('Nothing proves');
+  await page.keyboard.press('Escape');
+  // An account with a mailbox: the one is blocked, and the other is not.
+  const zed = await person(browser, s, { userId: 'user_zed', name: 'Zed' });
+  const { id } = await zed.open('Hello');
+  const [them] = (await held(page, s, id)).participants;
+  await mail.api(`${s.base}/conversations/${id}/participants/${them.id}`, { email: 'zed@example.org' }, 'PATCH');
+  await open(page, s, id);
+  await more(page, 'Block the person…');
+  await expect(dialog(page)).toContainText('zed@example.org can still begin conversations by email');
+  await dialog(page).getByRole('link', { name: 'Settings, Blocked' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page).toHaveURL(/tab=settings&panel=blocked/);
+  await zed.close();
 });
 
 test('while it is looked up whether an email goes too, nothing is sent; where no email is linked, the application is the answer at once', async ({ page, request, browser }) => {
