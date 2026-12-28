@@ -1,6 +1,7 @@
 import http, { type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { timeLimit } from '../../../lib/time-limit.js';
 
 /** Resend's HTTP API, one call at a time: a fixed host, no redirect, no retry (EM-207, EM-225). */
 
@@ -120,7 +121,7 @@ export class ResendApi {
       for (let wait = BETWEEN_CALLS_MS; ; wait *= 2) {
         await sleep(wait, undefined, { signal: stopping });
         try {
-          return await this.call('GET', path, { signal: AbortSignal.any([stopping, AbortSignal.timeout(CALL_LIMIT_MS)]) });
+          return await this.call('GET', path, { signal: timeLimit(CALL_LIMIT_MS, stopping) });
         } catch (error) {
           const passes = (error instanceof NoAnswer && !error.tooLarge) || (error instanceof ResendError && (error.status === 429 || error.status >= 500));
           if (!passes || wait > 60_000) throw error;

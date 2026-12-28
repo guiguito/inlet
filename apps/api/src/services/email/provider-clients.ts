@@ -1,6 +1,7 @@
 import type { AppContext } from '../../context.js';
 import type { EmailConnectionRow } from '../../db/schema.js';
 import { sha256 } from '../../lib/crypto.js';
+import { timeLimit } from '../../lib/time-limit.js';
 import { openSecret } from '../secrets.js';
 import type { Capabilities, ProviderAccount, ProviderClient, Reason } from './providers/contract.js';
 import { adapterOf } from './providers/registry.js';
@@ -72,7 +73,7 @@ export function bulkObstacles(record: Capabilities): Reason[] {
 
 /** EM-207: ten seconds, and no longer than the worker lives. */
 const CALL_LIMIT_MS = 10_000;
-export const callSignal = (stopping?: AbortSignal): AbortSignal => (stopping ? AbortSignal.any([AbortSignal.timeout(CALL_LIMIT_MS), stopping]) : AbortSignal.timeout(CALL_LIMIT_MS));
+export const callSignal = (stopping?: AbortSignal): AbortSignal => timeLimit(CALL_LIMIT_MS, stopping);
 
 /** What a log line may hold of an adapter's error: its message may quote an address, a body or a credential. */
 export const errorName = (error: unknown): string => {

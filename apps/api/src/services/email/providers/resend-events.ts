@@ -3,6 +3,7 @@ import { domainToASCII } from 'node:url';
 import { sanitizeText } from '@inlet/shared';
 import { ProviderRefusal, type EventRequest, type EventSetUp, type ProviderAccount, type ProviderEvent, type Reason, type ReceivedEvent, type ReceivedNotice } from './contract.js';
 import { dateOf, fieldsOf, NoAnswer, ResendError, textOf, type ResendApi } from './resend-api.js';
+import { timeLimit } from '../../../lib/time-limit.js';
 
 /** What Resend reports (EM-230, EM-231, EM-235, EM-293): posts it signs, and what it still knows of those Inlet missed. */
 
@@ -250,7 +251,7 @@ export async function* missedResendEvents(api: ResendApi, account: ProviderAccou
   const read = api.patiently(stopping);
   let webhook: Webhook | null;
   try {
-    webhook = await findWebhook(api, account, AbortSignal.any([stopping, AbortSignal.timeout(10_000)]));
+    webhook = await findWebhook(api, account, timeLimit(10_000, stopping));
   } catch (error) {
     if (error instanceof ResendError && error.code === 'restricted_api_key') return;
     throw error;
