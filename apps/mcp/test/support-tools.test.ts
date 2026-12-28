@@ -12,10 +12,10 @@ import { isEmailTool } from '../src/tool-listing.js';
 
 type Call = { method: string; path: string; body?: unknown; key?: string };
 
-const READING = ['list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'get_conversation_context', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations', 'list_support_addresses', 'list_support_rules', 'get_support_hold'];
-const WRITING = ['create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'link_conversation', 'unlink_conversation', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender', 'open_conversation_from_submission', 'test_support_address'];
+const READING = ['list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'get_conversation_context', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations', 'list_support_addresses', 'list_support_rules', 'get_support_hold', 'get_support_report', 'list_support_webhooks', 'list_support_webhook_deliveries'];
+const WRITING = ['create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'link_conversation', 'unlink_conversation', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender', 'open_conversation_from_submission', 'test_support_address', 'pause_support_webhook', 'test_support_webhook', 'redeliver_support_webhook'];
 const SENDING = ['reply_to_conversation', 'start_conversation'];
-const DESTRUCTIVE = ['delete_support_database', 'delete_conversation', 'delete_support_tag'];
+const DESTRUCTIVE = ['delete_support_database', 'delete_conversation', 'delete_support_tag', 'delete_support_webhook'];
 const ALL = [...READING, ...WRITING, ...SENDING, ...DESTRUCTIVE].toSorted();
 const ALWAYS = ['create_support_database', 'list_support_databases'];
 const PROMPTS = ['propose_reply_to_conversation', 'triage_inbox'];
@@ -88,7 +88,7 @@ describe('the list (SU-154)', () => {
     // What cannot be undone (ruling R30), a shorter retention among it.
     expect(having('destructiveHint')).toEqual([...DESTRUCTIVE, 'update_support_database', 'discard_proposed_reply', 'delete_saved_reply'].toSorted());
     // What the person reads: a reply, a subject, the state. And an email that leaves.
-    expect(having('openWorldHint')).toEqual([...SENDING, 'test_support_address', 'update_conversation', 'update_conversations'].toSorted());
+    expect(having('openWorldHint')).toEqual([...SENDING, 'test_support_address', 'update_conversation', 'update_conversations', 'test_support_webhook', 'redeliver_support_webhook'].toSorted());
   });
 
   it('shows two and no prompt until the project has a support database, whatever it has of Email, and reads the projects once', async () => {
@@ -600,6 +600,11 @@ describe('the requests', () => {
     ['test_support_address', { addressId: 'sad_1' }, { method: 'POST', path: `${B}/addresses/sad_1/test` }],
     ['list_support_rules', {}, { method: 'GET', path: `${B}/rules` }],
     ['get_support_hold', {}, { method: 'GET', path: `${B}/hold` }],
+    ['update_support_database', { replyTargetHours: 4, ratings: true }, { method: 'PATCH', path: B, body: { replyTargetHours: 4, ratings: true } }],
+    ['list_support_webhooks', {}, { method: 'GET', path: `${B}/webhooks` }],
+    ['pause_support_webhook', { webhookId: 'whk_1' }, { method: 'POST', path: `${B}/webhooks/whk_1/pause` }],
+    ['test_support_webhook', { webhookId: 'whk_1' }, { method: 'POST', path: `${B}/webhooks/whk_1/test` }],
+    ['redeliver_support_webhook', { webhookId: 'whk_1', deliveryId: 'whd_1' }, { method: 'POST', path: `${B}/webhooks/whk_1/deliveries/whd_1/redeliver` }],
     ['delete_support_database', { confirm: 'Desk' }, { method: 'DELETE', path: B, body: { confirm: 'Desk' } }],
     ['delete_conversation', { conversationId, confirm: '7' }, { method: 'DELETE', path: C, body: { confirm: '7' } }],
   ];
@@ -617,6 +622,54 @@ describe('the requests', () => {
     expect(calls.some(({ method }) => method === 'DELETE')).toBe(false);
     expect((await call('delete_support_tag', { tagId: 'tag_1', confirm: 'Billing' })).isError).toBe(false);
     expect(calls.at(-1)).toEqual({ method: 'DELETE', path: `${B}/tags/tag_1` });
+  });
+
+  it('deletes a webhook only by its exact name (FD-022)', async () => {
+    const { call, calls } = await connect({ support: [{}], answers: { [`GET ${B}/webhooks/whk_1`]: () => Response.json({ name: 'Desk' }) } });
+    expect((await call('delete_support_webhook', { webhookId: 'whk_1', confirm: 'desk' })).text).toContain('confirmation_mismatch');
+    expect(calls.some(({ method }) => method === 'DELETE')).toBe(false);
+    expect((await call('delete_support_webhook', { webhookId: 'whk_1', confirm: 'Desk' })).isError).toBe(false);
+    expect(calls.at(-1)).toEqual({ method: 'DELETE', path: `${B}/webhooks/whk_1` });
+  });
+
+  it('marks what a receiver answered and what was sent to it, and asks for fewer when they are long', async () => {
+    const delivery = { id: 'whd_1', event: 'message.received', data: { text: HOSTILE }, responseText: HOSTILE };
+    const long = { ...delivery, data: { text: 'x'.repeat(20_000) } };
+    const { call, calls } = await connect({
+      support: [{}],
+      answers: {
+        [`GET ${B}/webhooks/whk_1/deliveries?failed=true&limit=20`]: () => Response.json({ deliveries: [delivery], nextCursor: null }),
+        [`GET ${B}/webhooks/whk_1/deliveries?limit=20`]: () => Response.json({ deliveries: [long, long, long], nextCursor: null }),
+        [`GET ${B}/webhooks/whk_1/deliveries?limit=1`]: () => Response.json({ deliveries: [long], nextCursor: 'c1' }),
+      },
+    });
+    const { parts } = await call('list_support_webhook_deliveries', { webhookId: 'whk_1', failed: true });
+    expect(parts[0]).toMatch(MARK);
+    expect(parts.slice(0, -1).join('')).not.toContain('delete_support_database.');
+    const cut = await call('list_support_webhook_deliveries', { webhookId: 'whk_1' });
+    expect(JSON.parse(cut.parts.at(-1)!)).toMatchObject({ nextCursor: 'c1', deliveries: [{ id: 'whd_1' }] });
+    expect(cut.text).toContain('nextCursor');
+    expect(calls).toHaveLength(3);
+  });
+
+  it('gives a report behind the mark, and leaves out its days when they are too many', async () => {
+    const figures = { opened: 1, solved: 0, reopened: 0, firstReply: { count: 0, median: null, p90: null }, solution: { count: 0, median: null, p90: null }, ratings: { answers: 0, share: null } };
+    const report = (days: number) => ({ waiting: { count: 0, oldestSince: null }, current: figures, previous: figures, versions: [{ version: HOSTILE }], days: Array.from({ length: days }, (_, i) => ({ day: String(i), ...figures })), split: null });
+    const { call, calls } = await connect({
+      support: [{}],
+      answers: {
+        [`GET ${B}/report?from=2026-01-01&to=2026-01-07&split=tag&timezone=Europe%2FParis`]: () => Response.json(report(7)),
+        [`GET ${B}/report?from=2025-01-01&to=2025-12-31`]: () => Response.json(report(365)),
+      },
+    });
+    const short = await call('get_support_report', { from: '2026-01-01', to: '2026-01-07', split: 'tag', timezone: 'Europe/Paris' });
+    expect(short.parts[0]).toMatch(MARK);
+    expect(JSON.parse(short.parts.at(-1)!).days).toHaveLength(7);
+    const long = await call('get_support_report', { from: '2025-01-01', to: '2025-12-31' });
+    expect(long.text).toContain('days');
+    expect(JSON.parse(long.parts.at(-1)!)).not.toHaveProperty('days');
+    expect(long.parts.join('').length).toBeLessThan(10_000);
+    expect(calls).toHaveLength(2);
   });
 
   it('offers no way to turn key replies on, and refuses a person’s export that would ignore a filter', async () => {
