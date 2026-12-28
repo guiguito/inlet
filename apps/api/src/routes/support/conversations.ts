@@ -687,7 +687,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           params: databaseIdParam,
           headers: idempotencyHeaders,
           body: openBodySchema,
-          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
         },
       },
       async (request, reply) => {

@@ -351,6 +351,8 @@ describe('the library of a support database', () => {
         address_deleted: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was deleted.'],
         channel_problem: [{ code: 'receiving_domain' }, 'The email channel stopped working. Mail to a receiving domain that is used here does not arrive.'],
         channel_recovered: [{}, 'The email channel works again.'],
+        rule_added: [{ options: 2 }, 'A rule was added: the new submissions with one of 2 answers of a feedback database open a conversation.'],
+        rule_deleted: [{}, 'A rule was removed: submissions open no conversation by it any more.'],
         restore_released: [{ unknown: 1 }, 'It was released after a restore. 1 reply may have left or not, and is sent again only by a person.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
