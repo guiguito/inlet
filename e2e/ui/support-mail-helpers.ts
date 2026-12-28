@@ -16,6 +16,8 @@ export async function sql<Row extends object = Json>(text: string, values: unkno
   return db.query(text, values).then(({ rows }) => rows as Row[]).finally(() => db.end());
 }
 
+export type Letter = { to: string; subject: string; from?: string; text?: string; headers?: string[]; verdicts?: Partial<Record<'spam' | 'virus' | 'spf' | 'dkim' | 'dmarc', string>>; returnPath?: string; original?: Buffer };
+
 export const MX = `inbound-smtp.${REGION}.amazonaws.com`;
 
 /** An email database of the project of `s`, connected to the fake, with a verified domain and a sender that its transactional messages leave by. */
@@ -33,8 +35,8 @@ export async function harbourMail(request: APIRequestContext, s: Seeded, ses: Fa
   await api(`/connections/${connectionId}/setup-events`, { create: true });
   ses.identities.set(domain, structuredClone(ses.identities.get('mail.example.com')!));
   const { id: domainId } = await api('/domains', { connectionId, domain });
-  // Its records are another page's to show.
-  await sql(`update email_domains set state = 'verified', next_check_at = now() + interval '1 day' where id = $1`, [domainId]);
+  // The provider says that it is verified: whoever adds a domain asks until it does.
+  expect(await api(`/domains/${domainId}/check`, {})).toMatchObject({ state: 'verified' });
   const { id: senderId } = await api('/senders', { label: 'Harbour help', fromName: 'Harbour help', fromAddress: `hello@${domain}` });
   await api('/streams/transactional', { connectionId, defaultSenderId: senderId }, 'PUT');
   /** One that receives: its record is there, and it was set up. */
@@ -50,15 +52,21 @@ export async function harbourMail(request: APIRequestContext, s: Seeded, ses: Fa
     return response.status() === 204 ? {} : response.json();
   };
   const link = async (receivingDomainId: string) => support('/channel', { emailDatabaseId: emailId, senderId, receivingDomainId }, 'PUT');
-  /** As the provider does with a message to one of its addresses: the original in the bucket, and a notice in the queue. */
-  const arrive = ({ to, subject, from = 'Ada <ada@example.org>', text = 'Hello.' }: { to: string; subject: string; from?: string; text?: string }) => {
+  /**
+   * As the provider does with a message to one of its addresses: the original in the bucket, and a notice in the queue. `verdicts` are the provider's, `PASS` where none is given;
+   * `original` stands in place of all that is written from the others. `tellAgain` puts the same notice in the queue once more.
+   */
+  const arrive = ({ to, subject, from = 'Ada <ada@example.org>', text = 'Hello.', headers = [], verdicts = {}, returnPath, original }: Letter) => {
     const bucket = [...ses.buckets.keys()].find((one) => one.startsWith(`inlet-${connectionId.replaceAll('_', '-')}-`));
     const queue = `inlet-${connectionId}-mail`;
     const id = randomUUID().replaceAll('-', '');
-    ses.buckets.get(bucket!)!.objects.set(id, Buffer.from([`From: ${from}`, `To: ${to}`, `Subject: ${subject}`, `Message-ID: <${id}@example.org>`, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n')));
-    const notice = ses.receipt(queue, bucket!, { id, recipients: [to] });
+    ses.buckets.get(bucket!)!.objects.set(id, original ?? Buffer.from([`From: ${from}`, `To: ${to}`, `Subject: ${subject}`, `Message-ID: <${id}@example.org>`, ...headers, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n')));
+    const notice = ses.receipt(queue, bucket!, { id, recipients: [to], source: returnPath ?? from.replace(/^.*<|>$/g, ''), verdicts });
     notice.receipt.timestamp = notice.mail.timestamp = new Date().toISOString();
-    ses.put(queue, notice);
+    Object.assign(notice.mail.commonHeaders, { from: [from], subject });
+    const tellAgain = () => ses.put(queue, notice);
+    tellAgain();
+    return { id, messageId: `<${id}@example.org>`, tellAgain, isWaiting: () => ses.queues.get(queue)!.messages.length > 0, isAtProvider: () => ses.buckets.get(bucket!)!.objects.has(id) };
   };
   return { emailId, connectionId, domainId, senderId, sender: `hello@${domain}`, api, support, name, receiving, link, arrive };
 }

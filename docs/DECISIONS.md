@@ -9182,6 +9182,13 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **What turns the direction of a text is taken out of names, subjects and names of files** wherever they stand beside Inlet's words: isolation alone lets a program read as a PDF.
 - **A block of somebody known by an address alone** is of the address or of its domain, chosen in the dialog.
 
+### 38.51 Stage C: the acceptance and the versions (sections 11 and 12)
+
+- **The criteria of email are played through the protocols of Amazon SES and the DNS**, on the server under test, its workers and its public routes: what a person receives is what SES was given, what they write is an original in the bucket and a notice in the queue. How Gmail, Outlook and Apple Mail thread is a person's to see; the test holds the headers they thread by, and that the answer comes back.
+- **The hold is played with a real copy of a database.** Its original goes on and sends what waited, so that a second email would show. The webhooks of support, of which the criterion speaks too, are stage D's.
+- **An image without this stage (tried: main at 7513155, and Release 10) runs on the migrated database, and loses no mail that arrives meanwhile**: SES keeps it in a queue the older one does not read; the older one takes a post of Resend for an event it does not know, and this one asks Resend for what it missed within the hour after its return.
+- **What the older one does wrong.** One conversation begun by email or from a submission makes every view of the inbox that holds it, its page and the search answer 500 in stage B. One message of support in the log of email makes the log, its page and the activity answer 500 in both. A reply or an acknowledgement in the email queue ends as `failed`, `content_invalid`: nothing is sent, the conversation of the reply is open again when this version is back, and a person sends it again. A submission stored meanwhile opens no conversation, then or later. *Rejected*: teaching an older image the new values, since neither support nor its email was ever released.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

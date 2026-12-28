@@ -22,6 +22,9 @@
  * LOAD_PROBE_MATCH='^GET .*\/client\/conversations', for the server's own time; empty for none),
  * LOAD_CLICKHOUSE (for `context`: the event store Inlet writes to, with its writer's name and password, such as
  * http://inlet:inletanalytics@127.0.0.1:58123; empty for no usage), LOAD_EVENTS (10000000 events of others, over ten days),
+ * LOAD_SES (for `run`: the port where this script stands for Amazon SES, such as 9480; empty for no mail. Inlet loads scripts/support-load-ses.mjs
+ * with LOAD_SES_AT, that port as Inlet reaches it), LOAD_MAILS (1000 received an hour, half of them answers to a reply), LOAD_LARGE_MB (40: one
+ * message of that size, at half the time; 0 for none),
  * LOAD_SLACK (for `crash`: an address of this script that the server can reach, such as http://host.docker.internal:9470, listed in
  * its INLET_SLACK_WEBHOOK_ORIGINS; empty for no announcements).
  *
@@ -51,6 +54,9 @@ const RATE = number('LOAD_RATE', 400);
 const WRITES = number('LOAD_WRITES', 2);
 const OFFICE = process.env.LOAD_OFFICE !== '0';
 const PROBE = (process.env.LOAD_PROBE ?? 'http://127.0.0.1:9464').replace(/\/$/, '');
+const SES_PORT = number('LOAD_SES', 0);
+const MAILS = number('LOAD_MAILS', 1_000);
+const LARGE_MB = number('LOAD_LARGE_MB', 40);
 const MEMBERS = 20;
 /** What the interface waits between two answers (`EVERY_MS` of apps/web/src/components/support/use-conversation.ts). */
 const EVERY_MS = 4_000;
@@ -272,7 +278,7 @@ async function context() {
 // --- run -----------------------------------------------------------------------------------------------
 
 /** What section 9.4 allows, at the 95th percentile, in milliseconds. */
-const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000, panel: 1_000 };
+const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000, panel: 1_000, 'an email, from its event to an open inbox': 10_000 };
 const VIEWS = ['mine', 'mentions', 'unassigned', 'to_answer', 'waiting', 'snoozed', 'solved', 'filtered'];
 
 const probe = async (method, route) => {
@@ -306,10 +312,61 @@ const canCount = async () => {
   }
 };
 
+// --- Mail ----------------------------------------------------------------------------------------------
+
+/** The fake of the tests, in this process, and the support database linked to an email database that sends and receives through it. */
+async function openMail(s) {
+  const { tsImport } = await import('tsx/esm/api');
+  const { FakeSes, REGION } = await tsImport('../apps/api/test/setup/fake-ses.ts', import.meta.url);
+  const ses = await new FakeSes().open(SES_PORT);
+  const cookie = await signInAdmin();
+  const as = (method, url, body) => ok(method, url, body, { cookie, 'x-forwarded-for': address(15_990_000) });
+  // That of an earlier run knows queues that went with its process.
+  if (s.mail) await call('DELETE', `/v1/email-databases/${s.mail}?acceptLosingReplies=true`, undefined, { cookie });
+  const name = `load-${randomBytes(4).toString('hex')}.example.com`;
+  for (const one of ['example.com', name]) ses.identities.set(one, structuredClone(ses.identities.get('mail.example.com')));
+  const { id: emailId } = await as('POST', `/v1/projects/${s.project}/email-databases`, { name: `Load mail ${name}` });
+  writeFileSync(STATE, JSON.stringify({ ...s, mail: emailId }), { mode: 0o600 });
+  const at = `/v1/email-databases/${emailId}`;
+  const { id: connectionId } = await as('POST', `${at}/connections`, { name: 'Amazon SES', provider: 'ses', settings: { region: REGION, accessKeyId: 'AKIALOADTEST00000001', secretAccessKey: 'loadSecretOfNobody0123456789abcdefghijkl' } });
+  await as('POST', `${at}/connections/${connectionId}/setup-events`, { create: true });
+  const { id: domainId } = await as('POST', `${at}/domains`, { connectionId, domain: name });
+  await as('POST', `${at}/domains/${domainId}/check`, {});
+  const { id: senderId } = await as('POST', `${at}/senders`, { label: 'Harbour', fromName: 'Harbour', fromAddress: `hello@${name}` });
+  await as('PUT', `${at}/streams/transactional`, { connectionId, defaultSenderId: senderId });
+  const { id: receivingDomainId } = await as('POST', `${at}/receiving-domains`, { connectionId, domain: `help.${name}` });
+  await as('POST', `${at}/receiving-domains/${receivingDomainId}/setup`, { create: true });
+  await db.query(`update email_receiving_domains set state = 'found', next_check_at = now() + interval '1 day' where id = $1`, [receivingDomainId]);
+  const base = `/v1/support-databases/${s.id}`;
+  await as('PUT', `${base}/channel`, { emailDatabaseId: emailId, senderId, receivingDomainId });
+  const support = `support@help.${name}`;
+  await as('POST', `${base}/addresses`, { address: support, name: 'Help desk' });
+
+  const bucket = [...ses.buckets.keys()][0];
+  /** What the provider does with a message: the original in the bucket, and its event. */
+  const arrive = (to, from, original) => {
+    const id = randomUUID().replaceAll('-', '');
+    ses.buckets.get(bucket).objects.set(id, original(id));
+    const notice = ses.receipt(`inlet-${connectionId}-mail`, bucket, { id, recipients: [to], source: from });
+    notice.receipt.timestamp = notice.mail.timestamp = new Date().toISOString();
+    ses.put(`inlet-${connectionId}-mail`, notice);
+  };
+  return { ses, support, connectionId, arrive };
+}
+const wrapped = (bytes) => bytes.toString('base64').replace(/.{76}/g, '$&\r\n');
+/** As a mail program writes it: a text, the same in HTML, and files. */
+function original({ id, from, to, subject, text, files = [] }) {
+  const part = (type, bytes, name) => ['--b', `Content-Type: ${type}`, ...(name ? [`Content-Disposition: attachment; filename="${name}"`] : []), 'Content-Transfer-Encoding: base64', '', wrapped(bytes)];
+  return Buffer.from([`From: Ada Load <${from}>`, `To: ${to}`, `Subject: ${subject}`, `Message-ID: <${id}@example.org>`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=b', '',
+    ...part('text/plain; charset=utf-8', Buffer.from(text)), ...part('text/html; charset=utf-8', Buffer.from(`<div>${text.replaceAll('\r\n', '<br>')}</div>`)), ...files.flatMap(({ type, bytes, name }) => part(type, bytes, name)), '--b--', ''].join('\r\n'));
+}
+const pdf = (bytes) => Buffer.concat([Buffer.from('%PDF-1.7\n'), randomBytes(bytes), Buffer.from('\n%%EOF\n')]);
+
 async function run() {
   const s = readState();
   const base = `/v1/support-databases/${s.id}`;
   const apps = s.apps.slice(0, APPS).map((one, i) => ({ ...one, cursor: null, headers: { authorization: `Bearer ${s.key}`, 'x-forwarded-for': address(i), ...(one.secret ? { 'inlet-participant': one.secret } : { 'inlet-user-token': tokenOf(s, one.user) }) } }));
+  const mail = SES_PORT ? await openMail(s) : null;
   const members = [];
   for (let i = 1; i <= MEMBERS; i += 1) members.push({ i, headers: { cookie: await signIn(memberEmail(i), 15_000_000 + Math.floor(Math.random() * 900_000)), 'x-forwarded-for': address(OFFICE ? 14_000_000 : 14_000_000 + i) }, conversation: s.apps[i - 1].id, view: i <= MEMBERS / 2 ? 'all' : VIEWS[i % VIEWS.length] });
 
@@ -434,7 +491,8 @@ async function run() {
           if (!message || message.by.has(one.i)) continue;
           message.by.add(one.i);
           seen += 1;
-          note('visible in an open inbox', now - message.at);
+          note(message.mail ?? 'visible in an open inbox', now - message.at);
+          if (message.mail && message.by.size === 1) message.shown?.();
         }
       };
       const read = async () => {
@@ -541,14 +599,60 @@ async function run() {
       );
     }
 
-    await Promise.all([drive(SECONDS, RATE, poll), ...members.map(member), drive(SECONDS - 6, WRITES, message), drive(SECONDS, 0.2, reply), drive(SECONDS, 0.5, search)]);
+    // --- Those who write by email: half of them for the first time, the others in answer to a reply they were sent -------------------------
+    const HOW = 'an email, from its event to an open inbox';
+    /** Whom the team answered, with the address their answer goes to. */
+    const answered = [];
+    /** By the address of who is to be sent one: when its ten seconds are over. */
+    const leaves = new Map();
+    if (mail)
+      mail.ses.onSend = ({ Destination, ReplyToAddresses }) => {
+        const to = Destination.ToAddresses[0].replace(/^.*<|>$/g, '');
+        const due = leaves.get(to);
+        if (due !== undefined) note('a reply leaves by email, after its ten seconds', performance.now() - due);
+        if (leaves.delete(to)) answered.push({ from: to, to: ReplyToAddresses[0].replace(/^.*<|>$/g, '') });
+        return undefined;
+      };
+    async function answerByEmail(line, from) {
+      // Once every member had the time to see it: the reply takes its line in the list.
+      await sleep(2 * EVERY_MS);
+      const one = pick(members);
+      const found = await call('POST', `${base}/conversations/search`, { query: line.split(' ')[1], in: 'inbox', limit: 1 }, one.headers);
+      const id = found.status === 200 && found.json().conversations[0]?.id;
+      if (!id) return refuse('the conversation of an email', found.status);
+      const answer = await call('POST', `${base}/conversations/${id}/replies`, { markdown: `Thank you. Try **again** with ${word()}.`, attachmentIds: [], then: 'wait', lastSeen: 1, assign: true }, { ...one.headers, 'idempotency-key': randomUUID() });
+      if (answer.status >= 300) return refuse('a reply by email', answer.status);
+      leaves.set(from, performance.now() + 10_000);
+    }
+    function letter(k, due, large = false) {
+      const text = `load ${randomUUID()} ${Array.from({ length: 25 }, word).join(' ')}`;
+      const line = text.slice(0, 200);
+      const again = !large && k % 2 === 1 ? answered.shift() : undefined;
+      const from = again?.from ?? `load-${randomUUID()}@example.org`;
+      // Every fifth has a picture's worth of files; that of 40 MB, as much as the provider takes: more than Inlet keeps.
+      const files = large ? [1, 2].map((n) => ({ type: 'application/pdf', name: `scan-${n}.pdf`, bytes: pdf(Math.floor((LARGE_MB * 1_000_000 * 0.725) / 2)) })) : k % 5 === 0 ? [{ type: 'application/pdf', name: 'invoice.pdf', bytes: pdf(1_000_000) }] : [];
+      written.set(line, { at: due, by: new Set(), stored: true, mail: large ? `an email of ${LARGE_MB} MB, from its event to an open inbox` : HOW, shown: () => !again && !large && k % 4 !== 3 && answerByEmail(line, from).catch(() => refuse('a reply by email', 'no answer')) });
+      mail.arrive(again?.to ?? mail.support, from, (id) => original({ id, from, to: mail.support, subject: `Load ${k}`, text: again ? `${text}\r\n\r\nOn Monday, Harbour wrote:\r\n> Thank you. Try again.` : text, files }));
+      note(again ? 'emails that answer a reply' : 'emails that open a conversation', 0);
+    }
+    const letters = mail ? [drive(SECONDS - 20, MAILS / 3600, letter), ...(LARGE_MB > 0 ? [sleep((SECONDS * 1000) / 2).then(() => letter(0, performance.now(), true))] : [])] : [];
+
+    await Promise.all([...letters, drive(SECONDS, RATE, poll), ...members.map(member), drive(SECONDS - 6, WRITES, message), drive(SECONDS, 0.2, reply), drive(SECONDS, 0.5, search)]);
     const stored = [...written.values()].filter((one) => one.stored).length;
-    const missed = [...written].filter(([, one]) => one.stored && one.by.size < MEMBERS / 2).map(([line, { at, by, conversation }]) => ({ 'sent at s': Math.round((at - from) / 1000), 'seen by': by.size, conversation, 'and others to it': [...written.values()].filter((other) => other.conversation === conversation).length - 1, message: line.slice(5, 41) }));
+    const missed = [...written].filter(([, one]) => one.stored && one.by.size < MEMBERS / 2).map(([line, { at, by, conversation, mail: how }]) => ({ 'sent at s': Math.round((at - from) / 1000), 'seen by': by.size, conversation: conversation ?? how, 'and others to it': conversation ? [...written.values()].filter((other) => other.conversation === conversation).length - 1 : null, message: line.slice(5, 41) }));
     report.seen = { missedMessages: missed, messages: stored, members: MEMBERS / 2, seen, missed: stored * (MEMBERS / 2) - seen };
   });
   console.log(`${report.seen.messages} messages, ${report.seen.members} members on All: ${report.seen.seen} seen, ${report.seen.missed} not.`);
   // One that another message to the same conversation followed at once loses its line in the list.
   if (report.seen.missedMessages.length > 0) console.table(report.seen.missedMessages);
+  if (mail) {
+    // By the clock of PostgreSQL: of what a member saw, how much was the queue and how much the reading.
+    report.mail = await rows(`select count(*)::int as taken, count(e.id)::int as entries, max(m.attempts) as attempts, max(m.bytes)::int as largest, round(1000 * percentile_cont(0.95) within group (order by extract(epoch from m.created_at - m.received_at))) as "event to ledger, p95 ms",
+      round(1000 * percentile_cont(0.95) within group (order by extract(epoch from e.created_at - m.created_at))) as "ledger to entry, p95 ms", round(1000 * max(extract(epoch from e.created_at - m.created_at))) as "max ms"
+      from email_inbound_mail m left join support_entries e on e.inbound_id = m.id where m.connection_id = $1`, [mail.connectionId]);
+    console.table(report.mail);
+    await mail.ses.close();
+  }
   write('run', report);
 }
 
