@@ -28,7 +28,7 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A message whose answer was lost comes back as a new conversation | When the application sends it again after its conversation was deleted or erased |
 | A note can be added twice after a lost answer | It has no idempotency key. The team alone sees it |
 | `GET /blocks` has no pages | At most 1,000 by default |
-| A reopening may be counted twice | After send and solve, a message, send and solve, and an undo within ten seconds. Settle it before the figures of stage D |
+| A reopening may be missing from the figures | After a reply that opens a solved conversation, a message, and the reply taken back, all within ten seconds, once it is solved again |
 | The inbox was not tried with a real screen reader, phone or Safari | Firefox passes; WebKit does not give the focus back after a click of the mouse |
 
 ## Customer Support, stage B

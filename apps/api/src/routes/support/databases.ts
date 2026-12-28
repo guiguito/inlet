@@ -52,6 +52,8 @@ const supportDatabaseSchema = z.object({
   commonSignature: z.string().nullable().describe('SU-083: under every reply by email, in place of the members’ own. Markdown.'),
   acknowledges: z.boolean().describe('SU-061: whether who opens a conversation by email is sent an acknowledgement.'),
   acknowledgements: z.record(z.string(), z.string()).describe('Its text by BCP 47 language. Markdown.'),
+  replyTargetHours: z.int().nullable().describe('SU-124: how many hours somebody may wait for an answer before their conversation is Late; null when off.'),
+  ratings: z.boolean().describe('SU-125: whether people are asked if they were helped when the team solves their conversation.'),
   hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: it was restored from a backup, and no reply leaves by email, nor any webhook, until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -80,6 +82,8 @@ const updateBodySchema = z
       .refine((texts) => Object.keys(texts).length <= 20, 'At most 20 languages.')
       .optional()
       .describe('A signed-in Admin only. All of them, by BCP 47 language: Markdown, at most 2,000 characters each. Whoever writes in another language is sent the one of the default language.'),
+    replyTargetHours: z.int().nullable().optional().describe('1 to 168; null switches it off. Those that wait for longer already are announced together, in one message.'),
+    ratings: z.boolean().optional(),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one setting.');
 
@@ -191,6 +195,8 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       commonSignature: row.commonSignature,
       acknowledges: row.acknowledges,
       acknowledgements: row.acknowledgements,
+      replyTargetHours: row.replyTargetHours,
+      ratings: row.ratings,
       hold: isHeld(ctx, row) ? { label: ctx.env.INLET_EMAIL_HOLD, since: row.holdSince } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

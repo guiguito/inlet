@@ -87,6 +87,7 @@ import { supportContextRoutes } from './routes/support/context.js';
 import { supportConversationRoutes } from './routes/support/conversations.js';
 import { supportDatabaseRoutes } from './routes/support/databases.js';
 import { supportLibraryRoutes } from './routes/support/library.js';
+import { supportReportRoutes } from './routes/support/reports.js';
 import { supportWebhookRoutes } from './routes/support/webhooks.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
@@ -294,6 +295,7 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(supportConversationRoutes(ctx));
       await v1.register(supportContextRoutes(ctx));
       await v1.register(supportLibraryRoutes(ctx));
+      await v1.register(supportReportRoutes(ctx));
       await v1.register(supportWebhookRoutes(ctx));
       // What an application calls, with its public key and the proof of a person (SU-030 to SU-042).
       await v1.register(supportClientRoutes(ctx));

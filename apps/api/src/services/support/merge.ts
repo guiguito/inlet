@@ -160,7 +160,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 
-      const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
+      const { awaitingSince, lateToldFor, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
       // Neither the team's nor anybody's any more: no view, count or reminder may find it.
       await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
@@ -177,7 +177,11 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
       if (waits) await openForTeam(tx, into, actor, told);
       // SU-124: the first message no reply answered, of the two. A solved conversation has none.
-      if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
+      if (into.state !== 'solved') {
+        const wait = earliest(awaitingSince, into.awaitingSince);
+        // Announced as Late where it began, it is not again here.
+        await updateConversation(tx, into, { awaitingSince: wait, ...(wait === awaitingSince && { lateToldFor }) });
+      }
       // Either may have had the surer address (SU-065).
       await followAddresses(tx, into);
       // What left the queue there, or was not in it yet. What is with a provider keeps the row it was sent to.

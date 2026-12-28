@@ -159,6 +159,7 @@ const conversationRowSchema = z.object({
   lastPersonAt: z.date().nullable(),
   lastRepliedAt: z.date().nullable(),
   solvedAt: z.date().nullable().describe('The last time it was solved, kept when it is opened again.'),
+  isLate: z.boolean().describe('SU-124: it is `new` or `open`, not snoozed, and the person has waited for longer than the reply target of the settings.'),
   assignee: z.object({ id: z.string(), name: z.string() }).nullable(),
   requester: requesterSchema,
   tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),

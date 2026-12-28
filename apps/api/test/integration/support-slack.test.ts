@@ -417,7 +417,7 @@ describe('support Slack notifications', () => {
     expect((await byAdmin('GET', '/slack-notifications')).json().supportKinds).toEqual(all);
     expect((await byKey('PATCH', '/slack-notifications', { supportKinds: { support_assigned: false } })).json().supportKinds).toEqual({ ...all, support_assigned: false });
     expect((await settings({ supportKinds: { support_held: false }, messageTitle: 'Desk' })).json().supportKinds).toEqual({ ...all, support_assigned: false, support_held: false });
-    expect((await settings({ supportKinds: { support_late: true } })).statusCode).toBe(400);
+    expect((await settings({ supportKinds: { support_nothing: true } })).statusCode).toBe(400);
 
     const { id } = await opened();
     expect(received[0]!.blocks[0]!.text.text).toMatch(/^\*Desk\*\n/);

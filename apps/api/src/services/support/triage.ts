@@ -16,6 +16,7 @@ import { emailsOf, forgetEmails, holdEmailDatabases } from './forgotten-mail.js'
 import { forgetConversations } from './idempotency.js';
 import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
+import { leaveMeasures } from './measures.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, inDatabase, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
 import { forgetDeliveries, standingsOf, tellChanges } from './webhook-events.js';
@@ -245,10 +246,11 @@ async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string,
   return deleted;
 }
 
-/** Of conversations that are held, with those merged into them: their files, HTML and originals. The messages sent for them come after, whose locks are the last, and then the rows (`dropWhole`). */
+/** Of conversations that are held, with those merged into them: what the reports keep of them, which leads to nobody (SU-123), and their files, HTML and originals. The messages sent for them come after, whose locks are the last, and then the rows (`dropWhole`). */
 export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Promise<Deleted> {
   const isIn = sql`conversation_id = any(${sql.param(ids)}::text[])`;
   const owners = await readersOf(tx, databaseId, ids);
+  await leaveMeasures(tx, ids);
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
     select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where e.${isIn} returning storage_key`);

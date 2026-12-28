@@ -14,17 +14,18 @@ import { recordSupportActivity, type SupportActivityKind } from './activity.js';
  * for an announcement.
  */
 
-type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned'>;
+type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned' | 'support_late'>;
 type ActivityKind = Exclude<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied'>;
 
-const isOn = (databaseId: string, kind: SupportNotificationKind): SQL =>
+export const isOn = (databaseId: string | SQL, kind: SupportNotificationKind): SQL =>
   sql`exists (select 1 from slack_notifications where feedback_database_id = ${databaseId} and enabled and webhook_url is not null and not ${kind} = any(muted_kinds))`;
 
 /**
  * Under the conversation's lock, so that of two messages at once the second finds what the first queued. Nothing is
- * announced of one in Filtered (SU-063). Messages within two minutes of an announced one make no other; an assignment is no message.
+ * announced of one in Filtered (SU-063). Messages within two minutes of an announced one make no other; neither an assignment nor a long wait is a message.
  */
 export async function announceConversation(tx: Db, databaseId: string, kind: ConversationKind, conversationId: string): Promise<void> {
+  const isMessage = kind === 'support_conversation_opened' || kind === 'support_person_replied';
   const announced = sql`exists (
     select 1 from notification_deliveries d where d.support_conversation_id = ${conversationId}
        and d.kind in ('support_conversation_opened', 'support_person_replied') and d.created_at > now() - interval '2 minutes')`;
@@ -32,7 +33,7 @@ export async function announceConversation(tx: Db, databaseId: string, kind: Con
     insert into notification_deliveries (kind, support_conversation_id, support_assignee_id, feedback_database_id)
     select ${kind}::inlet_delivery_kind, id, ${kind === 'support_assigned' ? sql`assignee_id` : sql`null`}, support_database_id from support_conversations
      where id = ${conversationId} and support_database_id = ${databaseId} and filtered_reason is null and ${isOn(databaseId, kind)}
-       ${kind === 'support_assigned' ? sql`` : sql`and not ${announced}`}`);
+       ${isMessage ? sql`and not ${announced}` : sql``}`);
 }
 
 /** A person's message, before it changes the state: to a conversation that waits for the team already, it is no news. */
@@ -83,6 +84,12 @@ export async function announceSelection(tx: Db, databaseId: string, principal: P
     }
   }
   return recordAndAnnounce(tx, databaseId, 'support_assigned', { kind: 'conversations_assigned', principal, subjectId: assigneeId, details: { count: 1 } }, SELECTION_GAP);
+}
+
+/** SU-124, SU-130: one by itself, several by their number. */
+export async function announceLateConversations(tx: Db, databaseId: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 1) return announceConversation(tx, databaseId, 'support_late', ids[0]!);
+  await recordAndAnnounce(tx, databaseId, 'support_late', { kind: 'conversations_late', principal: null, details: { count: ids.length } });
 }
 
 /**

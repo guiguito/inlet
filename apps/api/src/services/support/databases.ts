@@ -30,6 +30,8 @@ const notFound = () => apiError('support_database_not_found', 'That support data
 const AUTO_SOLVE_DAYS = { min: 1, max: 90 };
 /** SU-065. */
 const EMAIL_DELAY_MINUTES_MAX = 1_440;
+/** SU-124. */
+const REPLY_TARGET_HOURS = { min: 1, max: 168 };
 
 export const supportRetentionBounds = (limits: OperatorLimits) => ({ min: limits.supportRetentionMonthsMin, max: limits.supportRetentionMonthsMax });
 
@@ -71,7 +73,7 @@ export async function createSupportDatabase(
 }
 
 export type SupportDatabasePatch = {
-  [K in 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements']?: SupportDatabaseRow[K] | undefined;
+  [K in 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements' | 'replyTargetHours' | 'ratings']?: SupportDatabaseRow[K] | undefined;
 };
 
 /** What needs an Admin of the database or the project (SU-003); a name alone takes a Creator (Foundations 9.6). */
@@ -81,7 +83,7 @@ export function changesSupportSettings(patch: SupportDatabasePatch): boolean {
 
 /** Recorded by name alone: the activity holds no text (SU-134). */
 const TEXTS = ['publicName', 'keyReplyName', 'commonSignature', 'acknowledgements'] as const;
-const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'retentionMonths', 'acknowledges', 'emailDelayMinutes'] as const;
+const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'retentionMonths', 'acknowledges', 'emailDelayMinutes', 'replyTargetHours', 'ratings'] as const;
 
 /** SU-061, by canonical language. No text at all is for one that is off. */
 function readAcknowledgements(given: Record<string, string>): Record<string, string> {
@@ -134,6 +136,9 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
     }
     if (typeof set.autoSolveDays === 'number' && (set.autoSolveDays < AUTO_SOLVE_DAYS.min || set.autoSolveDays > AUTO_SOLVE_DAYS.max)) {
       throw invalidField('autoSolveDays', `A waiting conversation is solved by itself after ${AUTO_SOLVE_DAYS.min} to ${AUTO_SOLVE_DAYS.max} days.`);
+    }
+    if (typeof set.replyTargetHours === 'number' && (set.replyTargetHours < REPLY_TARGET_HOURS.min || set.replyTargetHours > REPLY_TARGET_HOURS.max)) {
+      throw invalidField('replyTargetHours', `The reply target is from ${REPLY_TARGET_HOURS.min} to ${REPLY_TARGET_HOURS.max} hours.`);
     }
 
     const values = VALUES.filter((field) => set[field] !== undefined);

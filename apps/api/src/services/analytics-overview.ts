@@ -646,3 +646,24 @@ export function overviewNotices(catalog: readonly { name: string; events24h: num
   const started = catalog.find((row) => row.name === 'app_started')?.events24h ?? 0;
   return refreshed && recent > 0 && started === 0 ? [{ code: 'no_app_started', message: NOTICES.no_app_started }] : [];
 }
+
+/**
+ * Customer Support SU-122: crash-free sessions (AN-152) of these app versions over days in the zone of the database, as the Overview counts them.
+ * Those that no session with a crash module names are left out. `run` holds the slot, as `runAnalyticsQuery` does.
+ */
+export async function crashFreeOfVersions(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, versions: readonly string[], range: { from: string; to: string }, run: typeof runAnalyticsQuery, signal?: AbortSignal): Promise<Map<string, CrashFree>> {
+  const names = await resolveEventNames(ctx.db, database.key, ['app_started', 'session_crashed']);
+  const idOf = (name: string) => {
+    const status = names.get(name);
+    return status?.status === 'current' ? status.id : null;
+  };
+  const startedId = idOf('app_started');
+  if (startedId === null || versions.length === 0) return new Map();
+  const scope: FilterScope = { databaseKey: database.key, skip: await readSkip(ctx, database.key) };
+  const p = new SqlParams();
+  const text = `SELECT app_version AS v, count() AS n, countIf(session_id IN ${crashedSessions(scope, p, idOf('session_crashed'), range.from)}) AS crashed
+    FROM (${sessionsSource(scope, [], p, startedId, range.from, range.to)})
+    WHERE crash_reporting AND app_version IN ${p.add([...versions], 'Array(String)')} GROUP BY v`;
+  const rows = await run(ctx, principal, 'query', (store, settings) => store.query<{ v: string; n: string; crashed: string }>(text, p.values, settings), signal);
+  return new Map(rows.map(({ v, n, crashed }) => [v, crashFreeOf(Number(n), Number(crashed))]));
+}

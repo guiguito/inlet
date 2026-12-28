@@ -571,7 +571,7 @@ describe('reading the inbox', () => {
       // And a page of rows reads the proposals of its own conversations alone.
       await h.ctx.db.execute(sql`insert into support_proposals (conversation_id, markdown, credential_id, last_seen) select 'cnv_p' || i, 'x', 'cred_1', 0 from generate_series(1, 20000) i`);
       await h.ctx.db.execute(sql`vacuum analyze support_proposals`);
-      const rows = await plan(rowsQuery(h.ctx.db, ana.id, Array.from({ length: 50 }, (_, i) => `cnv_p${i + 1}`)).getSQL());
+      const rows = await plan(rowsQuery(h.ctx.db, ana.id, Array.from({ length: 50 }, (_, i) => `cnv_p${i + 1}`), Date.now()).getSQL());
       expect(rows).toMatch(/support_proposals_pkey/);
       expect(rows).toMatch(/support_entries_position_idx/);
       expect(rows).not.toMatch(/"Node Type":"Seq Scan"[^{}]*"Relation Name":"support_(proposals|entries|conversations)"/);
