@@ -9017,6 +9017,19 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **`References` finds a conversation by our own message first**, whose ID the provider makes; by another's only when its sender was verified; and never one in Filtered. Whoever writes the ID of a message to come under somebody's address would otherwise lead it astray.
 - **What somebody wrote in another's conversation is not in that one's export**, and what came under the person's own address without a proof is apart, in `unproven`.
 
+### 38.41 Stage C: a reply becomes an email (SU-050, SU-065 to SU-069, SU-081, SU-082, SU-151, EM-095)
+
+- **Whom a reply reaches is one function**, `reach` of `services/support/deliveries.ts`, for the reply box, the send and the queue. It is asked again when the email is queued: an address may have been suppressed, or the person merged, in the ten seconds.
+- **"Wrote last by email" is read from the entries**, by who takes part, neither automatic nor folded, and verified. One whose provider vouches for nothing waits for the delay, as anybody with the application: anybody may have written it. The state says nothing of it, since a stranger's message opens a conversation too.
+- **The email is queued in a transaction of its own, right after the release**, and not in it. A fault of the email side then keeps no reply from the application. And two messages in one transaction would hold the counters of the first while asking for those of the second, which a receipt may hold: a deadlock, whose victim might be the receipt. A row of `support_deliveries` without a message is what is left to do, so a crash between the two loses nothing. *Rejected*: a savepoint in the transaction of the release, as planned, which keeps the locks.
+- **A second reply joins a message that is `queued` and was never attempted, asked again under its lock.** It leaves when the first was to; the day after which it is given up is counted from the last to join, or that one would be lost with the first. Not where the images of both pass 10 MB, nor to another address.
+- **Read in the application, a reply is taken out of its email**, one by one: each has its own `due_at`, and what is left leaves at the time of its own. An email that was claimed is canceled only as a whole, and one whose attempt is recorded leaves as it is. This holds for who wrote last by email too: they have it.
+- **The subject is fixed until this very person has answered by email**, for a conversation from the application, a submission or a backend. SU-066 says "the conversation": but one person's answer would then mail the words of another. An automatic answer is none. The name somebody typed is not written beside their address either, for the same reason.
+- **The first line is said again until an email that has it was accepted**, and is frozen with its words in `support_emails.text`: a public name that changes would otherwise change the bytes of a batch in doubt.
+- **Images go as files**, under their name with the extension of what they are now (`.webp`).
+- **`ContentSource` has `clean`**, beside `read` and `link`: a provider may repeat the reply address in a refusal, whose words are kept and shown.
+- **A key's ceiling counts an address when the reply is written**, and what is then taken back or read in the application has used its place. It sends less, and never more.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

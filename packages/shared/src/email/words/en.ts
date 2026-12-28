@@ -62,6 +62,10 @@ export const en: Words = {
     subject: 'You are now subscribed to {list}',
     body: 'Your subscription to {list} is confirmed. From now on, its messages come to this address.',
   },
+  supportMessage: {
+    subject: 'Your message to {sender}',
+    introduction: 'This is an answer to your message to {sender}. What you write back is shown in that conversation. If you did not write to {sender}, please do not answer: somebody else gave this address.',
+  },
   preferencesPage: {
     title: 'Your email preferences',
     intro: 'These choices apply to {email}.',

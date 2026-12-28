@@ -14,8 +14,10 @@ import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js'
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
 import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
+import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { resetSupportState } from '../../src/services/support/live.js';
 import { resetSupportProofs } from '../../src/services/support/proof.js';
+import { supportSource } from '../../src/services/support/support-mail.js';
 import { forgetUserTokenSecret } from '../../src/services/user-tokens.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
@@ -199,6 +201,8 @@ export async function createHarness(
   await storage.ensureBucket(true);
   await storage.ensureLifecycleRule();
 
+  // As the server does before its workers.
+  registerContentSource('support', supportSource);
   const app = await buildApp(ctx);
   await app.ready();
 

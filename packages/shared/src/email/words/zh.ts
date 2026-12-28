@@ -62,6 +62,10 @@ export const zh: Words = {
     subject: '您已成功订阅{list}',
     body: '您对{list}的订阅已登记。今后的邮件将发送到此地址。',
   },
+  supportMessage: {
+    subject: '您发给{sender}的消息',
+    introduction: '这是对您发给{sender}的消息的回复。您回复的内容会显示在该对话中。如果您没有联系过{sender}，请不要回复：是其他人填写了此地址。',
+  },
   preferencesPage: {
     title: '您的邮件偏好设置',
     intro: '以下设置适用于 {email}。',

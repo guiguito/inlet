@@ -6,7 +6,7 @@ import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inle
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
 import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
-import { supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
+import { supportDeliveryStateEnum, supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
@@ -16,6 +16,7 @@ import { recordSupportActivity } from '../../services/support/activity.js';
 import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { reach } from '../../services/support/deliveries.js';
 import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
 import { ENTRIES_MAX, listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
@@ -80,6 +81,9 @@ export const entryViewSchema = z.object({
   status: z.enum(['leaving', 'sent', 'read']).nullable().describe('Of a reply. `leaving`: its author can still take it back.'),
   leavesAt: z.date().nullable(),
   releasedAt: z.date().nullable(),
+  deliveries: z
+    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.') }))
+    .describe('SU-068. Of a reply: how it stands by email with each it is sent to, `canceled` when it did not have to leave. Empty when the application alone shows it.'),
   activity: z.object({ kind: z.string(), details: z.record(z.string(), z.unknown()) }).nullable(),
   mentions: z.array(z.string()),
   attachments: z.array(attachmentSchema),
@@ -635,6 +639,45 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         return reply.code(201).send(await addOnBehalf(ctx, access, backendKey(principal), request.params.conversationId, request.body.text, idempotencyKey(request.headers)));
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/reach',
+      {
+        schema: {
+          tags,
+          summary: 'Read whom a reply would reach',
+          description:
+            'SU-065, SU-068. Viewer or above. Each who takes part, the person first. `app`: their application shows it. `email`: null where no address is known or no email database is linked. A reply is refused with `recipient_unreachable`, `recipient_suppressed`, `connection_not_ready` or `domain_not_verified` when it would reach nobody.',
+          params: conversationParams,
+          response: {
+            200: z.object({
+              problem: z.object({ code: z.enum(['connection_not_ready', 'domain_not_verified']), message: z.string() }).nullable().describe('SU-050: what keeps emails from leaving now. They wait, for 24 hours.'),
+              participants: z.array(
+                z.object({
+                  participantId: z.string(),
+                  app: z.boolean(),
+                  email: z
+                    .object({
+                      address: z.string(),
+                      certainty: z.enum(supportEmailCertaintyEnum.enumValues),
+                      suppressed: z.string().nullable().describe('Why nothing is sent to it, such as `hard_bounce`, `complaint` or `manual`.'),
+                      when: z.enum(['now', 'if_unread']).describe('`if_unread`: after the delay of the support database, unless they have read it in the application.'),
+                    })
+                    .nullable(),
+                }),
+              ),
+            }),
+            ...errorsFor(401, 403, 404),
+          },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const { channel, participants } = await reach(ctx.db, { id: await findConversation(ctx.db, database.id, request.params.conversationId), supportDatabaseId: database.id });
+        return { problem: channel?.problem ?? null, participants };
       },
     );
 

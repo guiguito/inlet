@@ -62,6 +62,10 @@ export const de: Words = {
     subject: 'Ihr Abonnement von {list} ist aktiv',
     body: 'Ihr Abonnement von {list} ist eingerichtet. Ab jetzt erhalten Sie die Nachrichten an diese Adresse.',
   },
+  supportMessage: {
+    subject: 'Ihre Nachricht an {sender}',
+    introduction: 'Dies ist eine Antwort auf Ihre Nachricht an {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls Sie nicht an {sender} geschrieben haben, antworten Sie bitte nicht: Jemand anderes hat diese Adresse angegeben.',
+  },
   preferencesPage: {
     title: 'Ihre E-Mail-Einstellungen',
     intro: 'Diese Einstellungen gelten für {email}.',

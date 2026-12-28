@@ -115,6 +115,13 @@ export interface Words {
     /** `{list}`. */
     body: string;
   };
+  /** Customer Support SU-066: an email about a conversation that did not begin by email. Nothing that the person typed is in either. */
+  supportMessage: {
+    /** `{sender}`: the public name of the support database. */
+    subject: string;
+    /** `{sender}`. In the first one alone, on one line: where it comes from, where an answer goes, and that whoever did not write should not answer. */
+    introduction: string;
+  };
   preferencesPage: {
     title: string;
     /** `{email}`. */

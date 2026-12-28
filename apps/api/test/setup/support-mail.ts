@@ -87,6 +87,6 @@ export async function setupMail(h: Harness, s: SupportSetup) {
   };
   const set = (conversationId: string, state: 'open' | 'waiting' | 'solved') => admin('PATCH', `${s.base}/conversations/${conversationId}`, { state });
   const read = (conversationId: string) => admin('GET', `${s.base}/conversations/${conversationId}`);
-  return { room, admin, emailId, connectionId, addressId, link, address, arrive, conversations, entries, messages, requester, replyTo, begun, set, read };
+  return { room, fake, admin, emailId, connectionId, addressId, link, address, arrive, conversations, entries, messages, requester, replyTo, begun, set, read };
 }
 export type MailSetup = Awaited<ReturnType<typeof setupMail>>;

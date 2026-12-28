@@ -660,7 +660,7 @@ export const supportEmails = pgTable(
     signature: text('signature'),
     /** SU-066: the first about a conversation that did not begin by email: it says in one line where it comes from. */
     introduces: boolean('introduces').notNull().default(false),
-    /** Of an acknowledgement or a test, whose words are in no entry. */
+    /** Words that are in no entry: of an acknowledgement or a test, all of them; of a reply that `introduces`, its first line. */
     text: text('text'),
     /** SU-056: the provider's ID, which its `Message-ID` is made of, copied by the pass since the log forgets its own. */
     providerMessageId: text('provider_message_id'),

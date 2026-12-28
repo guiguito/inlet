@@ -42,8 +42,8 @@ export type NewMessage = {
   language: string | null;
   templateId?: string | null;
   templateVersion?: number | null;
-  /** One of the two: a frozen version, or content of this message alone. */
-  content: { versionId: string } | { inline: NonNullable<EmailMessageRow['inlineContent']> };
+  /** One of them: a frozen version, content of this message alone, or none here: whoever registered for its kind has it (`ContentSource`). */
+  content: 'elsewhere' | { versionId: string } | { inline: NonNullable<EmailMessageRow['inlineContent']> };
   /** What the content reads and no more (EM-222), without `email` and the links, which are added when it leaves. */
   values: TemplateValues;
   /** The subject as rendered, for the log. Not kept when the content is not. */
@@ -144,8 +144,8 @@ export async function queueMessage(ctx: AppContext, tx: Db, database: EmailDatab
     language: message.language,
     templateId: message.templateId ?? null,
     templateVersion: message.templateVersion ?? null,
-    contentVersionId: 'versionId' in message.content ? message.content.versionId : null,
-    inlineContent: 'inline' in message.content ? message.content.inline : null,
+    contentVersionId: message.content !== 'elsewhere' && 'versionId' in message.content ? message.content.versionId : null,
+    inlineContent: message.content !== 'elsewhere' && 'inline' in message.content ? message.content.inline : null,
     values: { ...message.values, ...(list && !('list_name' in message.values) ? { list_name: list.name } : {}) },
     subject: storeContent ? (message.subject ?? null) : null,
     storeContent,

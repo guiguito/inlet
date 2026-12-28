@@ -227,3 +227,28 @@ export function replyText(markdown: string): string {
     })
     .join('\n\n');
 }
+
+const ENTITIES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const escaped = (text: string): string => text.replace(/[&<>"']/g, (c) => ENTITIES[c]!);
+const TAGS = { bold: 'strong', italic: 'em' } as const;
+
+function markup(nodes: ReplyInline[]): string {
+  return nodes
+    .map((node) => {
+      if ('text' in node) return node.type === 'code' ? `<code>${escaped(node.text)}</code>` : escaped(node.text).replaceAll('\n', '<br>');
+      if (node.type === 'link') return `<a href="${escaped(node.href)}">${markup(node.children)}</a>`;
+      return `<${TAGS[node.type]}>${markup(node.children)}</${TAGS[node.type]}>`;
+    })
+    .join('');
+}
+
+/** SU-081: the HTML of an email, from the nodes that `replyText` reads. A page shows the nodes themselves. */
+export function replyHtml(markdown: string): string {
+  return parseReply(markdown)
+    .map((block) => {
+      if (block.type === 'code') return `<pre>${escaped(block.text)}</pre>`;
+      if (block.type === 'list') return `<${block.ordered ? 'ol' : 'ul'}>${block.items.map((item) => `<li>${markup(item)}</li>`).join('')}</${block.ordered ? 'ol' : 'ul'}>`;
+      return block.type === 'quote' ? `<blockquote>${markup(block.children)}</blockquote>` : `<p>${markup(block.children)}</p>`;
+    })
+    .join('');
+}

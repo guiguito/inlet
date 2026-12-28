@@ -319,6 +319,7 @@ describe('the support tools', () => {
     'GET /attachments/{attachmentId}': 'get_conversation gives its address, and no tool the content of a file (SU-153).',
     'GET /export': 'The same export as a file: export_conversations reads it a page at a time.',
     'GET /conversations/{conversationId}/proposal': 'get_conversation answers with it.',
+    'GET /conversations/{conversationId}/reach': 'Not yet: Task 17 of stage C.',
     'GET /channel': 'Not yet: Task 17 of stage C.',
     'GET /addresses': 'Not yet: list_support_addresses, Task 17 of stage C.',
     'POST /addresses/{addressId}/test': 'Not yet: test_support_address, Task 17 of stage C.',

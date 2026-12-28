@@ -62,6 +62,10 @@ export const sv: Words = {
     subject: 'Din prenumeration på {list} är aktiv',
     body: 'Din prenumeration på {list} är registrerad. Från och med nu kommer meddelandena till den här adressen.',
   },
+  supportMessage: {
+    subject: 'Ditt meddelande till {sender}',
+    introduction: 'Det här är ett svar på ditt meddelande till {sender}. Det du svarar visas i den konversationen. Om du inte har skrivit till {sender} ska du inte svara: någon annan har angett den här adressen.',
+  },
   preferencesPage: {
     title: 'Dina e-postinställningar',
     intro: 'Valen gäller för {email}.',

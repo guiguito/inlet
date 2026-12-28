@@ -17,7 +17,9 @@ import { startConfigWorker } from './services/config-worker.js';
 import { beginHold } from './services/email/hold.js';
 import { registerConsumer } from './services/email/inbound/mail.js';
 import { startEmailWorker } from './services/email/worker.js';
+import { registerContentSource } from './services/email/outgoing.js';
 import { supportConsumer } from './services/support/inbound.js';
+import { supportSource } from './services/support/support-mail.js';
 import { startSupportWorker } from './services/support/worker.js';
 import { rotateStoredSecrets } from './services/secrets.js';
 
@@ -95,6 +97,8 @@ const stopAnalyticsWorker = startAnalyticsWorker(ctx);
 const stopConfigWorker = startConfigWorker(ctx);
 // Before the email worker, which deletes at the provider what nobody claims (SU-051).
 registerConsumer(supportConsumer);
+// And before its queue, which reads there what a reply says (EM-095).
+registerContentSource('support', supportSource);
 // Email: month partitions, and the rows of deleted databases (services/email/worker.ts).
 const stopEmailWorker = startEmailWorker(ctx);
 // Customer Support: images nobody sent (section 7.1), and filtered conversations of 30 days (SU-063).

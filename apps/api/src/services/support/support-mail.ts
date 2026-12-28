@@ -1,0 +1,96 @@
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { escapeHtml, fillWords, wordsFor } from '@inlet/shared/email';
+import { replyHtml, replyText } from '@inlet/shared/support-markdown';
+import type { Db } from '../../db/index.js';
+import { supportAttachments, supportDatabases, supportEmails, supportEntries, type SupportConversationRow } from '../../db/schema.js';
+import type { ContentSource } from '../email/outgoing.js';
+import { replyAddress, withoutReplyAddresses } from './reply-address.js';
+
+/**
+ * What an email of a conversation says (SU-066, SU-081): the replies it names, read from the timeline when it leaves, under what was frozen
+ * in `support_emails` when it was queued. Nothing of the earlier exchange, no tracking, no link of Inlet's. The email side asks through `supportSource`.
+ */
+
+type Header = { name: string; value: string };
+
+// --- What is frozen when it is queued --------------------------------------------------------------------
+
+/** Of sources whose subject is what somebody typed into something else than a message of theirs: it could be mailed to a stranger whose address they typed too. */
+const TYPED_ELSEWHERE: ReadonlySet<SupportConversationRow['source']> = new Set(['app', 'submission', 'backend']);
+
+/** `answered`: whoever it is for has written in it by email, and is no stranger. */
+export function subjectOf({ source, subject, publicName, language, answered }: Pick<SupportConversationRow, 'source' | 'subject' | 'language'> & { publicName: string; answered: boolean }): string {
+  if (!answered && TYPED_ELSEWHERE.has(source)) return fillWords(wordsFor(language).words.supportMessage.subject, { sender: publicName });
+  if (!answered && source === 'team') return subject;
+  return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
+}
+
+export const introduction = (language: string | null, publicName: string): string => fillWords(wordsFor(language).words.supportMessage.introduction, { sender: publicName });
+
+/** One word of ASCII between brackets: it was written by whoever sent it, and goes in a header. */
+const MESSAGE_ID = /^<[!-;=?-~]+>$/;
+/** Amazon SES takes 996 characters with the name of the header. */
+const HEADER_MAX = 980;
+
+/** RFC 5322, 3.6.4: the first message and as many of the last as there is room for. */
+export function threadHeaders(messageIds: readonly string[]): Header[] {
+  const ids = [...new Set(messageIds)].filter((id) => id.length <= HEADER_MAX && MESSAGE_ID.test(id));
+  const last = ids.at(-1);
+  if (last === undefined) return [];
+  const named = [last];
+  let room = HEADER_MAX - last.length;
+  const add = (id: string, at: number): boolean => {
+    if (id.length + 1 > room) return false;
+    named.splice(at, 0, id);
+    room -= id.length + 1;
+    return true;
+  };
+  const first = ids.length > 1 && add(ids[0]!, 0) ? 1 : 0;
+  for (const id of ids.slice(1, -1).reverse()) if (!add(id, first)) break;
+  return [{ name: 'In-Reply-To', value: last }, { name: 'References', value: named.join(' ') }];
+}
+
+// --- What is written when it leaves -----------------------------------------------------------------------
+
+/** HTML and text of the same nodes. `dir="auto"`: each reply may be in a language of its own. */
+export function bodyOf(line: string | null, replies: readonly string[]): { html: string; text: string } {
+  const said = [...(line === null ? [] : [`<p dir="auto">${escapeHtml(line)}</p>`]), ...replies.map((markdown) => `<div dir="auto">${replyHtml(markdown)}</div>`)];
+  return {
+    html: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="font-family:sans-serif;font-size:15px;line-height:1.5">${said.join('')}</body></html>`,
+    text: [...(line === null ? [] : [line]), ...replies.map(replyText)].join('\n\n'),
+  };
+}
+
+const EXTENSIONS: Record<string, string> = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
+/** An image is stored in another format than it was uploaded in, under the name it had. */
+const nameOf = ({ name, storedType }: { name: string; storedType: string }): string => (EXTENSIONS[storedType] ? `${name.replace(/\.\w{1,5}$/, '')}.${EXTENSIONS[storedType]}` : name);
+
+/** Registered by the server before the email worker starts. */
+export const supportSource: ContentSource = {
+  async read(db, messageId) {
+    const m = supportEmails;
+    const [email] = await db.select({ email: m, secret: supportDatabases.secret }).from(m).innerJoin(supportDatabases, eq(supportDatabases.id, m.supportDatabaseId)).where(eq(m.messageId, messageId));
+    if (!email) return null;
+    const { entryIds, participantId, replyDomain, sender, subject, headers, text: line } = email.email;
+    if (participantId === null || replyDomain === null) return null;
+    const e = supportEntries;
+    const a = supportAttachments;
+    const entries = new Map((await db.select({ id: e.id, markdown: e.markdown }).from(e).where(and(inArray(e.id, entryIds), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown }) => [id, markdown!]));
+    // Replies that have left their ten seconds, and never a note. Whole or not at all: with a reply missing it would be another email than the one that was attempted.
+    if (entryIds.length === 0 || entryIds.some((id) => !entries.has(id))) return null;
+    const files = await db.select({ entryId: a.entryId, storageKey: a.storageKey, name: a.name, storedType: a.storedType, bytes: a.bytes }).from(a).where(inArray(a.entryId, entryIds)).orderBy(asc(a.position), asc(a.id));
+    return {
+      from: sender,
+      replyTo: replyAddress(email, participantId, replyDomain),
+      subject, headers,
+      ...bodyOf(line, entryIds.map((id) => entries.get(id)!)),
+      files: entryIds.flatMap((id) => files.filter(({ entryId }) => entryId === id)).map(({ storageKey, bytes, ...file }) => ({ storageKey, bytes, filename: nameOf(file), contentType: file.storedType })),
+    };
+  },
+  async link(db: Db, messageIds) {
+    const m = supportEmails;
+    const rows = await db.select({ messageId: m.messageId, supportDatabaseId: m.supportDatabaseId, conversationId: m.conversationId }).from(m).where(and(inArray(m.messageId, messageIds), isNotNull(m.conversationId)));
+    return new Map(rows.map(({ messageId, supportDatabaseId, conversationId }) => [messageId, { supportDatabaseId, conversationId: conversationId! }]));
+  },
+  clean: withoutReplyAddresses,
+};

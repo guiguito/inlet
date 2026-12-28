@@ -12,7 +12,7 @@ import { dayStart, today } from './days.js';
 import { quotaLeft, quotaRenewal } from './delivery.js';
 import { messageNotFound } from './messages.js';
 import { isHeld } from './hold.js';
-import { inertLinks, messageContent } from './outgoing.js';
+import { inertLinks, linksOfSources, messageContent } from './outgoing.js';
 import { bulkObstacles, capabilitiesOf } from './provider-clients.js';
 import { heldSendings } from './sending-states.js';
 import { readCursor, writeCursor } from './suppressions.js';
@@ -91,7 +91,7 @@ async function sendingNames(db: Db, rows: readonly LogRow[]): Promise<Map<string
   return new Map(ids.length === 0 ? [] : (await db.select({ id: emailSendings.id, name: emailSendings.name }).from(emailSendings).where(inArray(emailSendings.id, ids))).map(({ id, name }) => [id, name]));
 }
 
-const view = (row: LogRow, waitingFor: WaitingFor | null, names: Map<string, string>) => {
+const view = (row: LogRow, waitingFor: WaitingFor | null, names: Map<string, string>, links: Awaited<ReturnType<typeof linksOfSources>>) => {
   const { waitReason, notBefore, address, addressRemoved, causedByUserId, causedByCredentialId, onTestConnection, stateReason, ...rest } = row;
   return {
     ...rest,
@@ -101,6 +101,7 @@ const view = (row: LogRow, waitingFor: WaitingFor | null, names: Map<string, str
     test: onTestConnection || row.sendingKind === 'test' || row.sendingKind === 'diagnostic',
     waitingFor,
     sendingName: names.get(row.sendingId ?? '') ?? null,
+    conversation: links.get(row.id) ?? null,
     causedBy: causedByUserId ? { kind: 'user' as const, id: causedByUserId } : causedByCredentialId ? { kind: 'key' as const, id: causedByCredentialId } : null,
   };
 };
@@ -131,7 +132,8 @@ export async function searchMessages(ctx: AppContext, database: EmailDatabaseRow
   const last = shown.at(-1);
   const waiting = await waits(ctx, database, shown.map(({ row }) => row));
   const names = await sendingNames(ctx.db, shown.map(({ row }) => row));
-  return { messages: shown.map(({ row }) => view(row, waiting(row), names)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
+  const links = await linksOfSources(ctx.db, shown.map(({ row }) => row));
+  return { messages: shown.map(({ row }) => view(row, waiting(row), names, links)), nextCursor: rows.length > page.limit && last ? writeCursor(last.at, last.row.id) : null };
 }
 
 async function find(db: Db, databaseId: string, messageId: string): Promise<LogRow> {
@@ -144,7 +146,7 @@ async function find(db: Db, databaseId: string, messageId: string): Promise<LogR
 export async function readMessage(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {
   const row = await find(ctx.db, database.id, messageId);
   const [waiting, events, attachments] = await Promise.all([waits(ctx, database, [row]), messageEvents(ctx.db, database.id, messageId), listAttachments(ctx.db, messageId)]);
-  return { ...view(row, waiting(row), await sendingNames(ctx.db, [row])), attachments, events };
+  return { ...view(row, waiting(row), await sendingNames(ctx.db, [row]), await linksOfSources(ctx.db, [row])), attachments, events };
 }
 
 export async function readMessageEvents(ctx: AppContext, database: EmailDatabaseRow, messageId: string) {

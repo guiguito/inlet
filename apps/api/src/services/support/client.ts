@@ -9,6 +9,7 @@ import { supportConversations, supportDevices, supportEntries, supportParticipan
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
+import { cancelRead } from './deliveries.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
@@ -60,7 +61,7 @@ export const openingBodySchema = z.strictObject({
   messageId: identityUuidSchema.describe('SU-037: made by the client. The same ID with the same content returns the first result.'),
   text: z.string().overwrite(sanitizeText).min(1).max(SUPPORT_LIMITS.textMax).refine((value) => value.trim() !== '', 'Write something.'),
   subject: line(SUPPORT_LIMITS.subjectMax).describe('The first line of the text when left out.'),
-  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and shown to the team as such. This release sends nothing to it.'),
+  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and shown to the team as such. Replies are emailed to it where no better one is known, and it gives access to nothing.'),
   name: line(100),
   context: contextSchema.nullish(),
   attributes: attributesSchema.nullish(),
@@ -546,7 +547,9 @@ export async function markRead(ctx: AppContext, proof: SupportProof, conversatio
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       if (conversation.id !== conversationId) return;
       const read = Math.min(position, conversation.lastClientPosition);
-      if (read > requester.readClientPosition) await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
+      if (read <= requester.readClientPosition) return;
+      await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
+      await cancelRead(tx, conversation, read);
     });
   } finally {
     personSees([owner], conversationId);

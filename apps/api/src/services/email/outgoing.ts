@@ -75,6 +75,65 @@ export async function messageContent(db: Db, message: ContentOf): Promise<Messag
   return { template, sender: { ...version.sender, name: version.senderNames?.[variant] ?? version.sender.name }, ...(version.links.size > 0 ? { counted: { clicks: version.trackClicks, opens: version.trackOpens, linkAt: (position) => version.links.get(placeOf(variant, template.language, position)) } } : {}) };
 }
 
+// --- Content that another capability holds -------------------------------------
+
+/** All that a message says, but for whom it is to: nothing is filled in, counted or added to it. */
+export type SourcedContent = {
+  from: Sender; replyTo: string; subject: string; headers: { name: string; value: string }[]; html: string; text: string;
+  files: { storageKey: string; filename: string; contentType: string; bytes: number }[];
+};
+/**
+ * Who holds what the messages of a kind say, which are here without a word of it (EM-095). Registered when the process starts, so
+ * that nothing here imports it. `read` gives the same for the same message once it was attempted, or a batch in doubt could not go again (EM-224).
+ */
+export type ContentSource = {
+  /** Null: it is gone, and the message never leaves. */
+  read(db: Db, messageId: string): Promise<SourcedContent | null>;
+  /** What the log shows in place of the content, by message. */
+  link(db: Db, messageIds: string[]): Promise<Map<string, { supportDatabaseId: string; conversationId: string }>>;
+  /** Of what a provider says: without what only the message itself may hold. */
+  clean(words: string): string;
+};
+const sources = new Map<EmailMessageRow['sendingKind'], ContentSource>();
+export const registerContentSource = (kind: EmailMessageRow['sendingKind'], source: ContentSource): void => void sources.set(kind, source);
+/** Known without its source: one that nobody registered for waits, and does not fail. */
+const isSourced = ({ sendingKind }: Pick<EmailMessageRow, 'sendingKind'>): boolean => sendingKind === 'support';
+
+export const cleanedOfSources = (words: string): string => [...sources.values()].reduce((said, source) => source.clean(said), words);
+
+export async function linksOfSources(db: Db, messages: readonly Pick<EmailMessageRow, 'id' | 'sendingKind'>[]): ReturnType<ContentSource['link']> {
+  const own = messages.filter(isSourced);
+  return (own.length > 0 && (await sources.get('support')?.link(db, own.map(({ id }) => id)))) || new Map();
+}
+
+export type Sourced = {
+  said: Map<string, SourcedContent | null>;
+  /** Could not be read now. */
+  unread: string[];
+};
+/** Before their files are loaded. One that fails is no matter of the others. */
+export async function readSources(ctx: AppContext, messages: readonly Pick<EmailMessageRow, 'id' | 'sendingKind'>[]): Promise<Sourced> {
+  const sourced: Sourced = { said: new Map(), unread: [] };
+  for (const { id, sendingKind } of messages.filter(isSourced)) {
+    try {
+      const source = sources.get(sendingKind);
+      if (!source) throw new Error(`Nothing is registered for the content of the messages of the kind ${sendingKind}.`);
+      sourced.said.set(id, await source.read(ctx.db, id));
+    } catch (error) {
+      ctx.log.error({ err: error, messageId: id }, 'what a message says could not be read, it waits');
+      sourced.unread.push(id);
+    }
+  }
+  return sourced;
+}
+
+/** The counterpart of `renderOutgoing`. */
+export function sourcedOutgoing(message: EmailMessageRow, { from, replyTo, subject, headers, html, text }: SourcedContent, attachments: LoadedAttachment[]): ReturnType<typeof renderOutgoing> {
+  if (message.address === null) return { ok: false, diagnostic: 'The address was deleted.' };
+  const outgoing: OutgoingMessage = { reference: message.id, from: { name: from.name, address: from.address }, to: { name: message.recipientName, address: message.address }, replyTo, subject, html, text, headers, attachments };
+  return { ok: true, outgoing: { message: outgoing, shownSubject: '', request: { headers: headers.map(({ name }) => name), clicks: 'off', opens: 'off' }, language: message.language ?? 'en', bytes: wireBytes(outgoing) } };
+}
+
 // --- Links -------------------------------------------------------------------
 
 /** EM-092: where the links that act for a reader lead when a person reads the message. `.invalid` never exists (RFC 2606). */
@@ -210,10 +269,11 @@ async function inTime<T>(work: Promise<T>): Promise<T> {
 }
 
 /** The files of messages, from object storage, for as many as `room` takes, in their order. One message without its files is no matter of the others. */
-export async function loadAttachments(ctx: AppContext, messageIds: readonly string[], room: (bytes: number) => boolean = () => true): Promise<LoadedFiles> {
+export async function loadAttachments(ctx: AppContext, messageIds: readonly string[], room: (bytes: number) => boolean = () => true, said: Sourced['said'] = new Map()): Promise<LoadedFiles> {
   const loaded: LoadedFiles = { files: new Map(), missing: new Map(), unread: [], crowded: [] };
   if (messageIds.length === 0) return loaded;
-  const rows = grouped(await ctx.db.select().from(emailAttachments).where(inArray(emailAttachments.messageId, [...messageIds])).orderBy(asc(emailAttachments.messageId), asc(emailAttachments.position)), (row) => row.messageId);
+  const rows: Map<string, Pick<typeof emailAttachments.$inferSelect, 'storageKey' | 'filename' | 'contentType' | 'bytes'>[]> = grouped(await ctx.db.select().from(emailAttachments).where(inArray(emailAttachments.messageId, [...messageIds])).orderBy(asc(emailAttachments.messageId), asc(emailAttachments.position)), (row) => row.messageId);
+  for (const [id, content] of said) if (content && content.files.length > 0) rows.set(id, content.files);
   const taken = messageIds.filter((id) => {
     const own = rows.get(id);
     if (!own) return false;

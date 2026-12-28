@@ -13,6 +13,7 @@ import { forRegistered, storeNotices } from './inbound/mail.js';
 import { eventsBack } from './notices.js';
 import { capabilitiesOf, clientOf, errorName } from './provider-clients.js';
 import { PROVIDER_EVENTS, type EventRequest, type ProviderEvent, type ReceivedEvent } from './providers/contract.js';
+import { cleanedOfSources } from './outgoing.js';
 import { withoutLinkTokens } from './public-tokens.js';
 import { addsOutcome, afterEvent, eventTime, holdRecipients, lockMessages, recordMessageEvents, writeMessages, type Evidence, type MessageEvent, type MessageFacts, type MessagePatch } from './states.js';
 import { leaveByLink } from './subscriptions.js';
@@ -211,7 +212,7 @@ async function match(ctx: AppContext, rows: readonly EmailProviderEventRow[]): P
     if (message) {
       const refusal = (event.type === 'bounced' || event.type === 'failed') && isAuthenticationRefusal(event.diagnostic);
       const evidence: Evidence = {
-        type: refusal ? 'failed' : event.type, at: event.occurredAt, diagnostic: event.diagnostic === null ? null : withoutLinkTokens(event.diagnostic).slice(0, 2_000), providerMessageId: event.providerMessageId,
+        type: refusal ? 'failed' : event.type, at: event.occurredAt, diagnostic: event.diagnostic === null ? null : cleanedOfSources(withoutLinkTokens(event.diagnostic)).slice(0, 2_000), providerMessageId: event.providerMessageId,
         ...(refusal ? { reason: 'authentication' } : {}), ...(event.type === 'bounced' ? { bounceClass: bounceClassOf(event) } : {}), ...(event.countsAsBounce ? { countsAsBounce: true } : {}),
       };
       // News repeated of a message it is known of says nothing new. One that was delivered was not refused: whoever got it knows where its bounces go, and could send one.

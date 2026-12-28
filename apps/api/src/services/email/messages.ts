@@ -293,11 +293,15 @@ function readSchedule(at: Date | undefined): Date | null {
 
 export const messageNotFound = () => apiError('not_found', 'That message does not exist.');
 
+/** EM-095. */
+const ofConversation = (what: string) => apiError('sending_state_conflict', `This is a reply of Customer Support, and cannot be ${what} from the log. Its conversation says how it stands.`);
+
 /** EM-075: until it is handed to the provider. Asking again about one that was canceled answers the same. */
 export async function cancelMessage(ctx: AppContext, database: EmailDatabaseRow, messageId: string): Promise<void> {
   await ctx.db.transaction(async (tx) => {
     const [message] = await lockMessages(tx, [messageId]);
     if (!message || message.emailDatabaseId !== database.id) throw messageNotFound();
+    if (message.sendingKind === 'support') throw ofConversation('canceled');
     if (!['transactional', 'test', 'diagnostic'].includes(message.sendingKind)) throw apiError('sending_state_conflict', `This message belongs to a sending of the kind ${message.sendingKind}. Stop that instead.`);
     if (message.state === 'canceled') return;
     const patch = cancelation(message, 'canceled');
@@ -315,6 +319,7 @@ export async function resendMessage(ctx: AppContext, database: EmailDatabaseRow,
   }
   const [first] = await ctx.db.select().from(emailMessages).where(and(eq(emailMessages.id, messageId), eq(emailMessages.emailDatabaseId, database.id)));
   if (!first) throw messageNotFound();
+  if (first.sendingKind === 'support') throw ofConversation('sent again');
   if (first.sendingKind !== 'transactional') throw apiError('sending_state_conflict', `Only a transactional message is sent again by itself. This one belongs to a sending of the kind ${first.sendingKind}.`);
   if (first.state === 'pending' || first.state === 'queued' || first.state === 'sending') throw apiError('sending_state_conflict', `This message is ${first.state}: it has not had its outcome yet.`, [{ path: 'state', code: first.state, message: first.state }]);
   const gone = ({ address }: Pick<EmailMessageRow, 'address'>) => apiError('sending_state_conflict', address === null ? 'The contact of this message was deleted, and its content with it. It cannot be sent again.' : 'The content of this message is no longer kept, so it cannot be sent again.', [{ path: 'content', code: 'content_removed', message: 'Send a new message.' }]);

@@ -9,6 +9,7 @@ import { projectCredentials, supportAttachments, supportConversations, supportDr
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, type DeliveryView, type Reached } from './deliveries.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName } from './library.js';
@@ -74,6 +75,7 @@ const viewColumns = {
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
   attachments: sql<ClientAttachment[]>`(select coalesce(json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position), '[]') from support_attachments a where a.entry_id = support_entries.id)`,
+  deliveries: deliveriesSql(),
 };
 
 /** An entry as the team sees it: never for a client, who has `ClientEntry`. */
@@ -109,6 +111,8 @@ export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'crea
   shownName: string | null;
   /** Of a reply. */
   status: 'leaving' | 'sent' | 'read' | null;
+  /** Of a reply: how it stands by email with each it is sent to. Empty: the application alone shows it. */
+  deliveries: DeliveryView[];
   activity: { kind: string; details: Record<string, unknown> } | null;
   mentions: string[];
   attachments: ClientAttachment[];
@@ -204,14 +208,6 @@ async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: 
   if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown });
 }
 
-/** SU-065: they read it in the application, by a proven user ID or a device whose secret still works. */
-async function requireReachable(tx: Db, conversationId: string): Promise<void> {
-  const { rows } = await tx.execute(sql`
-    select 1 from support_participants p left join support_devices d on d.id = p.device_id and d.claimed_at is null
-     where p.conversation_id = ${conversationId} and p.is_requester and ((p.user_id is not null and p.user_id_verified) or d.id is not null) limit 1`);
-  if (rows.length === 0) throw apiError('recipient_unreachable', 'Nobody would receive this reply: the person has neither a verified user ID nor a device that can still read this conversation.');
-}
-
 /** Before anything is locked: a reply says something, and has no value left to fill in (SU-086). */
 function readyText(input: TeamText): string {
   const text = plainText(input);
@@ -225,8 +221,8 @@ async function requireReplier(tx: Db, database: SupportDatabaseRow, principal: P
   if (principal.kind === 'user' && !(await mayBeAssigned(tx, database, principal.userId))) throw errors.forbidden('You can no longer reply in this support database.');
 }
 
-/** Appendix B, step 1: the entry, and all that a reply does to its conversation, under its lock. A key takes no conversation (SU-014). */
-async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow, principal: Principal, conversation: SupportConversationRow, input: Omit<ReplyInput, 'lastSeen'> & { text: string }, preparedBy?: string): Promise<SupportEntryRow> {
+/** Appendix B, steps 1 and 2: the entry, whom it is to be emailed to, and all that a reply does to its conversation, under its lock. A key takes no conversation (SU-014). */
+async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow, principal: Principal, conversation: SupportConversationRow, input: Omit<ReplyInput, 'lastSeen'> & { text: string }, reached: Reached, preparedBy?: string): Promise<SupportEntryRow> {
   if (principal.kind === 'credential') await assertKeyMayReply(ctx, tx, { database }, conversation);
   const assign = input.assign && principal.kind === 'user';
   const actor = conversationActor(principal);
@@ -245,6 +241,7 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
   });
   if (principal.kind === 'credential') await countKeyReply(ctx, tx, database.id, entry.id);
   await requireImagesFit(tx, entry.id);
+  await expectDeliveries(ctx, tx, reached, entry, principal);
   await updateConversation(tx, conversation, { awaitingSince: null });
   await applyCause(tx, conversation, CAUSES[input.then], actor);
   if (assign && conversation.assigneeId === null) {
@@ -284,9 +281,10 @@ export async function sendReply(
       id = conversation.id;
       await requireSeen(tx, conversation, conversationId, input.lastSeen);
       if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
-      await requireReachable(tx, conversation.id);
+      const reached = await reach(tx, conversation);
+      assertReached(reached);
       await take?.(tx, conversation);
-      const entry = await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, preparedBy);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, reached, preparedBy);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     }, (tx) => requireReplier(tx, database, principal));
     return await replyView(ctx.db, entryId);
@@ -320,7 +318,7 @@ export async function startConversation(ctx: AppContext, { database }: SupportDa
     return await once(ctx, database, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
       const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
       id = conversation.id;
-      const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, reply, await reach(tx, conversation));
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     }, (tx) => requireReplier(tx, database, principal));
   } finally {
@@ -482,7 +480,7 @@ const RELEASE_BATCH = 500;
  * Appendix B, step 3: every reply whose ten seconds are over, a conversation at a time and in the order
  * they were sent. Whatever happened to the conversation meanwhile, short of its deletion, what was sent and
  * not taken back leaves: a block lets people read, and to be filtered is never told to them. Only what a key
- * sent asks again whether keys may (`holdBack`). Returns how many left.
+ * sent asks again whether keys may (`holdBack`). Then each is put in the email queue for whom it is to be emailed to. Returns how many left.
  */
 export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()): Promise<number> {
   const at = new Date(now);
@@ -511,6 +509,7 @@ export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()
       ctx.log.error({ err: error, conversationId }, 'the replies of a conversation could not be released');
     }
   }
+  await queueReplies(ctx, at);
   return released;
 }
 

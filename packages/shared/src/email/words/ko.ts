@@ -62,6 +62,10 @@ export const ko: Words = {
     subject: '{list} 구독이 시작되었습니다',
     body: '{list} 구독이 등록되었습니다. 앞으로 메시지가 이 주소로 발송됩니다.',
   },
+  supportMessage: {
+    subject: '{sender}에 보내신 메시지',
+    introduction: '{sender}에 보내신 메시지에 대한 답변입니다. 회신하신 내용은 해당 대화에 표시됩니다. {sender}에 메시지를 보내신 적이 없다면 다른 사람이 이 주소를 입력한 것이니 회신하지 마세요.',
+  },
   preferencesPage: {
     title: '이메일 설정',
     intro: '이 설정은 {email} 주소에 적용됩니다.',
