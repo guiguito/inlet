@@ -9299,6 +9299,13 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **The webhooks are the panel of Email** with what differs in a `WebhookKind` (the routes, the events, the words, no filters), inside the provider of People with the support database's ID. *Rejected*: a second panel.
 - **A rating stands in the timeline where it was first given**, and is no entry: it has no position and counts for nothing that is read. A long comment is folded to four lines. One given by the link of an email says who else may have pressed.
 
+### 38.58 Stage D: the tools, the acceptance and the load (SU-150 to SU-153, section 12, 9.4)
+
+- **The tools of webhooks of support are their own, not those of Email with another path**: what was delivered is what strangers wrote, so they stand behind the mark of SU-153, and a page of long deliveries is asked for again with fewer.
+- **`get_support_report` leaves out `days` when the answer would be too long**, and says so: a year by day is many times what a client takes. The figures of the whole range stay.
+- **The acceptance moves times in PostgreSQL** (a wait of five hours, a silence of two days), as it already did for the 31 days of SU-013, and makes a webhook of a backup due again. Everything else goes through public routes.
+- **A webhook over plain HTTP may name the loopback alone**, so for the load in a container `support-load-ses.mjs` carries a port of the loopback to the script's receiver. Nothing of the product changes.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

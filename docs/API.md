@@ -3787,7 +3787,7 @@ answers `confirmation_mismatch` until the body has `mayReceiveTwice: true`.
 
 **Blocks** are of the kind `device`, `user`, `address` or `domain`. The last two are of mail. **`filteredReason`** is `held`, `spam` or `blocked`, and of mail also `automatic`, `too_many` from one address, `too_much_mail`, `lost`, `conversation_full` or `database_full`.
 
-**After a restore**, `hold` of a support database is `{label, since}` until a signed-in Admin releases it, apart from its email database. `GET …/hold` answers `held`, `waiting` (`fromBackup` and `acceptedSince`), `mailMissing`, `emailDatabaseHeld`, and `toDecide`: the conversations with replies of which nobody knows
+**After a restore**, `hold` of a support database is `{label, since}` until a signed-in Admin releases it, apart from its email database. `GET …/hold` answers `held`, `waiting` (`fromBackup`, `acceptedSince` and `webhooks`), `mailMissing`, `emailDatabaseHeld`, and `toDecide`: the conversations with replies of which nobody knows
 whether they left. After the release those are `unknown`. `GET /v1/health` counts what is not released in `heldSupportDatabases`.
 
 **The export of a person** has `conversations`, those that only `claimed` to be theirs, and the team's `notes`. By an address, `inOthers` has what came from it in the conversations of somebody else. Each message by email has `email` (`verified`, `subject`, `leftOut`), and `unproven` holds what came
