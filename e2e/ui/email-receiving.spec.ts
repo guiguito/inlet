@@ -68,6 +68,11 @@ async function receiving(s: Seeded, connectionId: string, name: string): Promise
   return id;
 }
 
+async function remove(page: Page) {
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+}
+
 const copied = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
 test('an Admin is warned that the domain has mail, takes the subdomain, sets it up, copies its MX record and sees it found', async ({ page, request }) => {
@@ -183,6 +188,12 @@ test('without the permission: the refusal, the template, its two outputs in the 
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(setUp).toContainText('Nothing is missing there. It was set up by hand.');
   await expect(page.getByTestId('receiving-page').getByText('Waiting for its MX record', { exact: true })).toBeVisible();
+
+  // Its record was never found, and the whole stack is there all the same.
+  await remove(page);
+  const gone = page.getByTestId('receiving-deleted');
+  await expect(gone).toContainText('Inlet did not make it, so all of it is still there');
+  for (const what of ['SES receipt rule inlet-', `SQS queue ${queue}`, `SNS topic ${queue}`, `S3 bucket ${actual}`]) await expect(gone).toContainText(what);
 });
 
 test('a region that cannot receive is said before anything is tried, on the form and on the connection', async ({ page, request }) => {
@@ -286,7 +297,7 @@ test('a Creator checks, a Viewer reads, and neither sees a button that would be 
   const connectionId = await s.connect();
   const [busy, half] = [s.name('shop'), s.name('help')];
   dns.set(busy, { MX: ['mx1.mailboxes.example'] });
-  const { id } = await s.api('/receiving-domains', { connectionId, domain: busy });
+  await s.api('/receiving-domains', { connectionId, domain: busy });
   await s.api('/receiving-domains', { connectionId, domain: half });
   for (const role of ['creator', 'viewer'] as const) {
     const page = await as(browser, request, s, role);
@@ -308,7 +319,6 @@ test('a Creator checks, a Viewer reads, and neither sees a button that would be 
     expect(refused, role).toEqual([]);
     await page.context().close();
   }
-  expect(id).toMatch(/^rcd_/);
 });
 
 test('with the keyboard alone: added, set up, its record copied, deleted', async ({ page, request }) => {
@@ -345,6 +355,232 @@ test('with the keyboard alone: added, set up, its record copied, deleted', async
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: `${name} is deleted` })).toBeFocused();
   expect(ses.brings(name)).toBe(false);
+  // The rule is gone, and what mail may wait in is not: said by name, since nothing uses it any more.
+  const gone = page.getByTestId('receiving-deleted');
+  await expect(gone).toContainText('Inlet ended what it had set up for it');
+  await expect(gone).toContainText(/S3 bucket inlet-ecn-/);
+  await expect(gone).toContainText('SES receipt rule set inlet-receiving');
+  await expect(gone).not.toContainText('Nothing');
+});
+
+test('two domains of one connection: setting up one sets up the other, whose page never says to do it again; a silent provider is not a fault', async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const [a, b] = [await s.api('/receiving-domains', { connectionId, domain: s.name('a') }), await s.api('/receiving-domains', { connectionId, domain: s.name('b') })];
+  await signIn(page);
+  await page.goto(s.at(`domains&open=${a.id}`));
+  await page.getByRole('button', { name: 'Set up receiving' }).dblclick();
+  await expect(page.getByRole('heading', { name: 'Amazon SES takes its mail' })).toBeVisible({ timeout: 20_000 });
+  expect(ses.calls.filter((call) => call === 's3:CreateBucket')).toHaveLength(1);
+
+  const silent = async () => {
+    ses.onAny = () => ({ status: 400, name: 'SomethingElse', message: 'Not now.' });
+    await query(`update email_receiving_domains set problems = '[{"code":"receipt_rule_missing","message":"Set up receiving again."}]', problems_read_at = set_up_at - interval '1 minute', last_check_at = now() - interval '1 minute', next_check_at = now() + interval '1 hour' where id = $1`, [b.id]);
+  };
+  await silent();
+  await page.goto(s.at(`domains&open=${b.id}`));
+  const setUp = page.getByTestId('receiving-set-up');
+  await expect(setUp).toContainText('did not say yet');
+  await expect(setUp.getByRole('heading', { name: 'Waiting for Amazon SES to answer' })).toBeVisible();
+  await expect(setUp).not.toContainText('Set up receiving again');
+  await expect(page.getByRole('button', { name: 'Set up receiving' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByText('Not everything is there yet')).toBeVisible();
+  await expect(setUp).toContainText('did not say yet');
+
+  // By itself, a minute later at most.
+  ses.onAny = () => undefined;
+  await query('update email_receiving_domains set next_check_at = now() where id = $1', [b.id]);
+  await expect(setUp).toContainText('nothing is missing', { timeout: 40_000 });
+  // The age changes with the clock, so it is not in what is read aloud.
+  await expect(setUp.getByRole('status')).not.toContainText('ago');
+
+  // Asked twice at once, it says that nothing was asked again, and nothing of what is missing.
+  await page.reload();
+  for (let press = 0; press < 2; press += 1) await page.getByRole('button', { name: 'Check now' }).click();
+  await expect(page.getByText('Inlet looked a moment ago')).toBeVisible();
+
+  // What they share is not to be deleted while the other uses it.
+  await remove(page);
+  await expect(page.getByTestId('receiving-deleted')).toContainText(`${s.name('a')} needs it. Leave it there:`);
+  await expect(page.getByTestId('receiving-deleted')).not.toContainText('Delete it');
+});
+
+test('a set-up refused half-way leaves things there, which the subdomain taken instead does not hide', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const [busy, help] = [s.name('shop'), `help.${s.name('shop')}`];
+  dns.set(busy, { MX: ['mx1.mailboxes.example'] });
+  const { id } = await s.api('/receiving-domains', { connectionId, domain: busy });
+  await signIn(page);
+  await page.goto(s.at(`domains&open=${id}`));
+  ses.denied.add('s3:CreateBucket');
+  await page.getByRole('button', { name: 'Set up receiving' }).click();
+  await expect(page.getByRole('alert')).toContainText('The provider refused');
+  await page.getByRole('button', { name: `Use ${help} instead` }).click();
+  const gone = page.getByTestId('receiving-deleted');
+  await expect(gone).toContainText(`SQS queue inlet-${connectionId}-mail`);
+  await expect(gone).toContainText(`${help} needs it. Leave it there:`);
+  await gone.getByRole('link', { name: `Go on with ${help}` }).click();
+  await expect(page.getByTestId('receiving-page').getByRole('heading', { name: help, level: 2 })).toBeFocused();
+});
+
+test('with five domains, the subdomain has no place, and the page says which one to give up', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const busy = s.name('shop');
+  dns.set(busy, { MX: ['mx1.mailboxes.example'] });
+  const { id } = await s.api('/receiving-domains', { connectionId, domain: busy });
+  for (const n of [1, 2, 3, 4]) await s.api('/receiving-domains', { connectionId, domain: s.name(`h${n}`) });
+  await signIn(page);
+  await page.goto(s.at(`domains&open=${id}`));
+  await page.getByRole('button', { name: `Use help.${busy} instead` }).click();
+  await expect(page.getByRole('alert')).toContainText(`Delete ${busy} below, then add help.${busy}`);
+});
+
+test('a slow deletion keeps its dialog, and one that is refused can be tried again', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const { id } = await s.api('/receiving-domains', { connectionId, domain: s.name('slow') });
+  const { id: sendingId } = await s.api('/domains', { connectionId, domain: s.name('sends') });
+  await signIn(page);
+  // The page of a sending domain had the same fault.
+  for (const [open, path] of [[id, 'receiving-domains'], [sendingId, 'domains']]) {
+    await page.goto(s.at(`domains&open=${open}`));
+    let answer = () => undefined as void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let asked = 0;
+    await page.route(`**/${path}/${open}`, async (route) => {
+      if (route.request().method() !== 'DELETE') return route.continue();
+      asked += 1;
+      if (asked > 1) return route.continue();
+      await held;
+      await route.fulfill({ status: 409, json: { error: { code: 'sending_state_conflict', message: 'Something uses it.' } } });
+    });
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await expect(dialog.getByRole('button', { name: 'Deleting' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toBeVisible();
+    answer();
+    await expect(dialog.getByRole('alert')).toContainText('Something uses it.');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await remove(page);
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(asked).toBe(2);
+  }
+});
+
+test('an answer that is lost, and a domain deleted in another tab: the page says what is, and not what it had', async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const [one, two] = [await s.api('/receiving-domains', { connectionId, domain: s.name('one') }), await s.api('/receiving-domains', { connectionId, domain: s.name('two') })];
+  await signIn(page);
+  await page.goto(s.at(`domains&open=${one.id}`));
+  const lose = async (url: string, method: string, which: (body: string | null) => boolean = () => true) =>
+    page.route(url, async (route) => {
+      if (route.request().method() !== method || !which(route.request().postData())) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+  // It was done, and the page shows that by itself.
+  await lose(`**/receiving-domains/${one.id}/setup`, 'POST', (body) => body?.includes('true') === true);
+  await page.getByRole('button', { name: 'Set up receiving' }).click();
+  await expect(page.getByRole('heading', { name: 'Amazon SES takes its mail' })).toBeVisible({ timeout: 20_000 });
+  await lose(`**/receiving-domains/${one.id}`, 'DELETE');
+  await remove(page);
+  await expect(page.getByText('That receiving domain does not exist.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+
+  await page.goto(s.at(`domains&open=${two.id}`));
+  await expect(page.getByTestId('receiving-page')).toBeVisible();
+  await s.api(`/receiving-domains/${two.id}`, undefined, 'DELETE');
+  await expect(page.getByText('That receiving domain does not exist.')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('receiving-page')).toHaveCount(0);
+});
+
+test('mail that is not read, that is late and that could not be taken in are three incidents, each with its title', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  for (const [about, message] of [['reading', 'The provider has not told Inlet of received mail for ten minutes.'], ['hanging', 'It answers for its queue alone.'], ['lost', 'A message was given up.']])
+    await query(`insert into email_incidents (id, email_database_id, kind, subject, figures) values ($1, $2, 'receiving', $3, $4)`, [`inc_${randomUUID().slice(0, 8)}`, s.databaseId, `${connectionId} ${about}`, { connection: 'Amazon SES', about, message }]);
+  await signIn(page);
+  await page.goto(s.at('health'));
+  const open = page.getByTestId('incidents-open').getByRole('listitem');
+  await expect(open.filter({ hasText: 'for ten minutes' })).toContainText('Mail received through Amazon SES is not read');
+  await expect(open.filter({ hasText: 'was given up' })).toContainText('Some mail received through Amazon SES could not be taken in');
+  await expect(open.filter({ hasText: 'its queue alone' })).toContainText('Mail received through Amazon SES is late');
+});
+
+test('of a connection that the provider paused, nothing is said of its region', async ({ page, request }) => {
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  await query(`update email_connections set state = 'paused', paused_by = 'provider', paused_until = null, capabilities = '{}', state_reasons = '[{"code":"account_paused","message":"AWS paused it."}]', next_check_at = now() + interval '1 hour' where id = $1`, [connectionId]);
+  await signIn(page);
+  await page.goto(s.at(`connections&open=${connectionId}`));
+  await expect(page.getByTestId('receiving-of')).toContainText('is paused');
+  await expect(page.getByTestId('receiving-of')).not.toContainText('region');
+});
+
+test('pictures of what comes by an act, in both themes, wide and on a phone', async ({ page, request, browser }) => {
+  test.setTimeout(180_000);
+  const s = await seed(request);
+  const connectionId = await s.connect();
+  const { id: resendId } = await s.api('/connections', { name: 'Resend', provider: 'resend', settings: { apiKey: FULL_KEY } });
+  resend.domains = [domainOf(s.name('in'))];
+  const inResend = (await s.api('/receiving-domains', { connectionId: resendId, domain: s.name('in') })).id;
+  await signIn(page);
+  const problems: string[] = [];
+  const picture = async (name: string, of: Page = page) => {
+    for (const colorScheme of ['light', 'dark'] as const)
+      for (const width of [1440, 390]) {
+        await of.setViewportSize({ width, height: 900 });
+        await of.emulateMedia({ colorScheme });
+        await expect(of.locator('main .animate-pulse')).toHaveCount(0);
+        await of.evaluate(() => window.scrollTo(0, 0));
+        await of.waitForTimeout(300);
+        problems.push(...(await of.evaluate(unreadable)).map((one) => `${name}, ${colorScheme}, ${width}: ${one}`));
+        await of.screenshot({ path: test.info().outputPath(`${width}-${colorScheme}-act-${name}.png`), fullPage: true, animations: 'disabled' });
+      }
+  };
+  await page.goto(s.at(`domains&open=${inResend}`));
+  await picture('resend-before');
+  await page.getByRole('button', { name: 'Set up receiving' }).click();
+  await expect(page.getByTestId('dns-record')).toBeVisible({ timeout: 20_000 });
+  await picture('resend-after');
+  const { id } = await s.api('/receiving-domains', { connectionId, domain: s.name('acts') });
+  await page.goto(s.at(`domains&open=${id}`));
+  ses.denied.add('s3:CreateBucket');
+  await page.getByRole('button', { name: 'Set up receiving' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await picture('refused');
+  ses.denied.clear();
+  await page.getByRole('button', { name: 'Set up receiving' }).click();
+  await expect(page.getByRole('heading', { name: 'Amazon SES takes its mail' })).toBeVisible({ timeout: 20_000 });
+  await picture('waits-for-the-record');
+  const viewer = await as(browser, request, s, 'viewer');
+  await viewer.goto(s.at(`domains&open=${id}`));
+  await expect(viewer.getByTestId('receiving-page')).toBeVisible();
+  await picture('viewer', viewer);
+  await viewer.context().close();
+  dns.set(s.name('acts'), { MX: [MX] });
+  await query(`update email_receiving_domains set last_check_at = now() - interval '1 minute' where id = $1`, [id]);
+  await s.api(`/receiving-domains/${id}/check`, {});
+  dns.set(s.name('acts'), { MX: ['mx.elsewhere.example'] });
+  await query(`update email_receiving_domains set last_check_at = now() - interval '1 minute' where id = $1`, [id]);
+  expect((await s.api(`/receiving-domains/${id}/check`, {})).state).toBe('lost');
+  await page.reload();
+  await expect(page.getByText('Its mail no longer arrives', { exact: true })).toBeVisible();
+  await picture('lost');
+  await remove(page);
+  await expect(page.getByTestId('receiving-deleted')).toBeVisible();
+  await picture('deleted');
+  expect(problems).toEqual([]);
 });
 
 test('every screen, in both themes, wide and on a phone', async ({ page, request }) => {

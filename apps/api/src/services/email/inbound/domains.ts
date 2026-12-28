@@ -28,6 +28,8 @@ const MINUTE_S = 60;
 /** While the provider finds a fault, or something did not answer: it takes few questions a second. */
 const HOURLY_S = 3_600;
 const DAILY_S = 24 * 3_600;
+/** How old what the provider holds against a domain may be, while its record is not there: a person may be putting it right. */
+const PROBLEMS_OLD_MS = 10 * 60_000;
 /** A check asked for sooner than this answers what the last one found. */
 const ASKED_AGAIN_MS = 5_000;
 /** Up to twenty calls, at one a second for some. */
@@ -67,6 +69,9 @@ function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost'
   return state === 'lost' ? `${name} no longer has an MX record, so its mail does not arrive. Create it again.` : `${name} has no MX record yet. Create it, and wait until it is known everywhere.`;
 }
 
+/** Whether what the provider said is of now: before the last set-up, which may have been another domain's, it was of something else. */
+const isTold = ({ problemsReadAt, setUpAt }: Pick<EmailReceivingDomainRow, 'problemsReadAt' | 'setUpAt'>): boolean => problemsReadAt !== null && (setUpAt === null || problemsReadAt >= setUpAt);
+
 export function receivingDomainView(row: EmailReceivingDomainRow) {
   const { name, zone, state, mxHost, mxPriority } = row;
   // Once ours is the one that is asked, another behind it is a choice of the team's.
@@ -81,8 +86,7 @@ export function receivingDomainView(row: EmailReceivingDomainRow) {
     found: row.mxFound,
     replaces,
     suggestedName: replaces.length > 0 && !name.startsWith('help.') ? `help.${name}` : null,
-    problems: row.problems,
-    problemsReadAt: row.problemsReadAt,
+    ...(isTold(row) ? { problems: row.problems, problemsReadAt: row.problemsReadAt } : { problems: [], problemsReadAt: null }),
     setUpAt: row.setUpAt,
     lastMailAt: row.lastMailAt,
     unknownMail: row.unknownMail,
@@ -239,32 +243,60 @@ export async function deleteReceivingDomain(ctx: AppContext, database: EmailData
   return { deleted: true as const, ...(await endAtProvider(ctx, row)) };
 }
 
-async function endAtProvider(ctx: AppContext, { id, emailDatabaseId, connectionId, name, setUpBeganAt, foundAt }: EmailReceivingDomainRow): Promise<{ remainsAtProvider: { kind: string; name: string }[]; problem: string | null }> {
+type Resource = { kind: string; name: string };
+type End = {
+  /** Its own, for a person to delete. */
+  remainsAtProvider: Resource[];
+  /** What the domains of a connection share, which is not deleted: mail may wait in it. */
+  keptAtProvider: Resource[];
+  /** The domains that go on using that. */
+  keptFor: string[];
+  /** `hand`: also by the template. Null: Inlet did not, and does not know whether somebody did. */
+  setUpBy: 'inlet' | 'hand' | null;
+  problem: string | null;
+};
+async function endAtProvider(ctx: AppContext, row: EmailReceivingDomainRow): Promise<End> {
+  const { id, emailDatabaseId, connectionId, name, setUpBeganAt, foundAt } = row;
+  // Seen to be right at the provider, it was made, whether or not its record was ever found.
+  const setUpBy = setUpBeganAt !== null ? 'inlet' : foundAt !== null || (isTold(row) && row.problems.length === 0) ? 'hand' : null;
   return inTurn(connectionId, async () => {
-    let remains: { kind: string; name: string }[] = [];
+    const end: End = { remainsAtProvider: [], keptAtProvider: [], keptFor: [], setUpBy, problem: null };
+    // By hand, or never: what is there may serve another application, and is a person's to delete.
+    if (setUpBy === null) return end;
     try {
-      const end = clientOf(ctx, await findConnection(ctx.db, emailDatabaseId, connectionId)).receive?.tearDown(name);
-      if (!end) return { remainsAtProvider: [], problem: null };
-      // By hand, or never: what is there may serve another application, and is a person's to delete.
-      if (setUpBeganAt === null) return { remainsAtProvider: foundAt === null ? [] : (await end.preview(callSignal())).resources, problem: null };
-      remains = (await end.preview(callSignal())).resources;
-      const { resources, left, settings } = await end.run(AbortSignal.timeout(SET_UP_LIMIT_MS));
+      end.keptFor = (await ctx.db.select({ name: emailReceivingDomains.name }).from(emailReceivingDomains).where(eq(emailReceivingDomains.connectionId, connectionId)).orderBy(asc(emailReceivingDomains.name))).map((one) => one.name);
+      const connection = await findConnection(ctx.db, emailDatabaseId, connectionId);
+      const receive = clientOf(ctx, connection).receive;
+      if (!receive) return end;
+      const down = receive.tearDown(name);
+      const own = (await down.preview(callSignal())).resources;
+      end.remainsAtProvider = own;
+      // What it cannot name, as in a region that no longer receives, does not keep the rest from ending.
+      const all = await (async () => (await receive.setUp(name, []).preview(callSignal())).resources)().catch(() => []);
+      const shared = all.filter((one) => !own.some((mine) => mine.kind === one.kind && mine.name === one.name));
+      // A preview says after a comma when it makes something, and then nobody knows whether it did; what Inlet made is in the connection.
+      end.keptAtProvider = setUpBy === 'hand' ? shared.filter(({ kind }) => !kind.includes(',')) : connection.providerResources.filter((made) => shared.some((one) => one.name === made.name && one.kind.split(',')[0] === made.kind));
+      if (setUpBy === 'hand') return end;
+      const { resources, left, settings } = await down.run(AbortSignal.timeout(SET_UP_LIMIT_MS));
       await ctx.db.transaction((tx) => storeSetUp(ctx, tx, emailDatabaseId, connectionId, { settings, gone: resources }));
-      return { remainsAtProvider: left, problem: null };
+      return { ...end, remainsAtProvider: left };
     } catch (error) {
       ctx.log.warn({ error: errorName(error), domainId: id }, 'receiving could not be ended at a mail provider');
-      return { remainsAtProvider: remains, problem: error instanceof ProviderRefusal ? `The provider refused: ${error.message}` : 'The provider did not say that it stopped receiving for this domain. Look there, and delete what is left.' };
+      return { ...end, problem: error instanceof ProviderRefusal ? `The provider refused: ${error.message}` : 'The provider did not say that it stopped receiving for this domain. Look there, and delete what is left.' };
     }
   });
 }
 
 // --- Checking ------------------------------------------------------------------------------------------
 
-/** On demand. */
+/** On demand. `looked`: whether anything was asked, or the last look is so recent that it stands. */
 export async function checkReceivingDomain(ctx: AppContext, database: EmailDatabaseRow, domainId: string) {
   const row = await findReceivingDomain(ctx.db, database.id, domainId);
-  if (row.lastCheckAt === null || Date.now() - row.lastCheckAt.getTime() > ASKED_AGAIN_MS) await lookAt(ctx, domainId, { asked: true });
-  return readReceivingDomain(ctx, database.id, domainId);
+  const recent = (at: Date | null) => at !== null && Date.now() - at.getTime() <= ASKED_AGAIN_MS;
+  // The worker may just have asked DNS alone, which is no answer to a person who has put something right at the provider.
+  const looked = !recent(row.lastCheckAt) || !recent(row.problemsReadAt);
+  if (looked) await lookAt(ctx, domainId, { asked: true });
+  return { ...(await readReceivingDomain(ctx, database.id, domainId)), looked };
 }
 
 /** What the provider said. Null: nothing was learnt, or it was not asked. */
@@ -279,8 +311,10 @@ async function lookAt(ctx: AppContext, domainId: string, { asked, silent = false
   const simulated = isSimulated(connection);
   // First: some providers look at the record only when they are asked, and are asked for nothing before it is there (`check`).
   const dns = simulated ? { records: null, zone: null } : await mailRecordsOf(row.name);
-  // While the record is not there, each minute asks DNS alone.
-  const worth = asked || row.state === 'found' || inPlace({ mxHost: row.mxHost, mxFound: dns.records }) === true || (row.mxHost === null && row.setUpAt !== null);
+  // While the record is not there, each minute asks DNS alone, but for a provider that has not answered since the set-up or since the settings of the
+  // connection changed, or had something against the domain a while ago.
+  const old = isTold(row) ? row.problemsReadAt! < connection.updatedAt || (row.problems.length > 0 && since.getTime() - row.problemsReadAt!.getTime() > PROBLEMS_OLD_MS) : row.setUpAt !== null;
+  const worth = asked || row.state === 'found' || inPlace({ mxHost: row.mxHost, mxFound: dns.records }) === true || (row.mxHost === null && row.setUpAt !== null) || old;
   const told: Told = worth && !silent ? await askProvider(ctx, connection, row) : { mx: null, problems: null };
   // The test connection takes any domain (EM-202).
   const records = simulated && told.mx ? [told.mx] : dns.records;
@@ -324,7 +358,8 @@ async function write(tx: Db, { id, emailDatabaseId }: EmailReceivingDomainRow, s
     const wasRight = row.foundAt !== null && row.problemsReadAt !== null && row.problems.length === 0;
     if (problems.length === 0) await receivingDomainRecovered(tx, row, 'provider');
     else if (wasRight) await receivingDomainProblem(tx, row, 'provider', problems[0]!);
-    Object.assign(next, { problems, problemsReadAt: now });
+    // As of when it was asked: a set-up may have ended meanwhile.
+    Object.assign(next, { problems, problemsReadAt: since });
   }
 
   /** A minute at first, longer as time goes by, and hourly at last. */

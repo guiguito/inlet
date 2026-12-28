@@ -8975,6 +8975,9 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **A region that cannot receive disables the form,** with its sentence, on the word of the last check, which is 15 minutes old at most.
 - **The check of a Resend account opens the pages of at most five domains before it says that none is verified,** those of Inlet first: the list has one word for a domain, which a lost receiving record changes, and no records.
 - **Two tools, to list and to check.** Adding, setting up and deleting are a signed-in Admin's (Email 7.2).
+- **What the provider said counts from when it was asked, and only since the last set-up,** which may have been another domain's. Before that the API answers no `problems` and `problemsReadAt` null, and the provider is asked each minute until it answers. It is also asked when the settings of the connection changed, and every ten minutes while it holds something against a domain whose record is not there.
+- **A deletion answers what stays, and who made it.** `keptAtProvider` is what the domains of a connection share, `keptFor` those that still need it, `setUpBy` whether Inlet or a person made it: a set-up by hand that was seen to be right counts, whether or not its record was ever found. Null means that Inlet does not know, and the page then says so.
+- **An act under way cannot be let go of.** `useAct` ends with the mutation and not with the press, its `reset` waits, and `ConfirmDialog` stays open until the answer.
 
 ### 38.39 Stage C: the link and the addresses (SU-003, SU-050, SU-052, SU-053, SU-067, SU-130, EM-004, EM-005, EM-245)
 

@@ -410,7 +410,7 @@ function told({ kind, subject, figures }: Incident, { canEdit, isAdmin, domainId
     case 'receiving_domain':
       return { title: `Mail for ${text(figures.domain)} ${figures.about === 'provider' ? 'may not arrive' : 'no longer arrives'}`, words: text(figures.message), way: <DeliveryLink panel="domains" open={id}>Open the receiving domain</DeliveryLink> };
     case 'receiving':
-      return { title: `Mail received through ${text(figures.connection)} is not read`, words: text(figures.message), way: connection };
+      return { title: figures.about === 'lost' ? `Some mail received through ${text(figures.connection)} could not be taken in` : `Mail received through ${text(figures.connection)} is ${figures.about === 'hanging' ? 'late' : 'not read'}`, words: text(figures.message), way: connection };
     case 'sending_paused':
       return {
         title: `${text(figures.sending)} was paused by the guard`,

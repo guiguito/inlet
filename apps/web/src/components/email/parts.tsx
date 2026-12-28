@@ -77,15 +77,18 @@ export function focusNext(control: RefObject<HTMLElement | null>): void {
  * When the answer is quicker than the second click, another button may be under it: Resume where Pause was.
  */
 export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer, Error, Given>) {
-  const act = useMutation(options);
   const busy = useRef(false);
+  // Of the mutation, and not of one press: that one is not told once the page has let go of it, and `busy` would stay.
+  const act = useMutation({ ...options, onSettled: (...given) => ((busy.current = false), options.onSettled?.(...given)) });
   return {
     ...act,
     mutate: (given: Given) => {
       if (busy.current || (window.event instanceof UIEvent && window.event.detail > 1)) return;
       busy.current = true;
-      act.mutate(given, { onSettled: () => (busy.current = false) });
+      act.mutate(given);
     },
+    /** Of what is over. An act under way still has its answer to give, a refusal above all. */
+    reset: () => void (busy.current || act.reset()),
   };
 }
 

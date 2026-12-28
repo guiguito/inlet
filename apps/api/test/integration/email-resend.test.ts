@@ -111,7 +111,7 @@ describe('a Resend connection', () => {
       expect(done.json(), done.body).toMatchObject({ created: true, warnings: [], domain: { name: domain, record: { type: 'MX', value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10 } } });
     }
     expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.com', 'in.example.net'] });
-    expect((await call('DELETE', `/receiving-domains/${added[0]}`)).json()).toEqual({ deleted: true, remainsAtProvider: [], problem: null });
+    expect((await call('DELETE', `/receiving-domains/${added[0]}`)).json()).toEqual({ deleted: true, remainsAtProvider: [], keptAtProvider: [], keptFor: ['in.example.net'], setUpBy: 'inlet', problem: null });
     expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.net'] });
     expect(fake.domains.map(({ capabilities }) => capabilities)).toMatchObject([{ receiving: 'disabled' }, { receiving: 'disabled' }, { receiving: 'enabled' }]);
   });

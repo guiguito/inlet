@@ -41,6 +41,11 @@ describe('the email domain tools', () => {
     for (const name of ['list_email_domains', 'inspect_email_domain', 'list_email_receiving_domains']) expect([isEmailTool(name), tools.get(name)?.readOnlyHint], name).toEqual([true, true]);
     for (const name of ['add_email_domain', 'check_email_domain', 'set_email_return_path', 'check_email_receiving_domain']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(tools.get('remove_email_domain')).toMatchObject({ destructiveHint: true });
+    // The provider first, then the record, and no word of the provider before it answered.
+    const receiving = (await client.listTools()).tools.find(({ name }) => name === 'list_email_receiving_domains')!.description!;
+    expect(receiving.indexOf('the mail provider takes it')).toBeGreaterThan(0);
+    expect(receiving.indexOf('`record` is what')).toBeGreaterThan(receiving.indexOf('the mail provider takes it'));
+    expect(receiving).toMatch(/`problemsReadAt` is null/);
     expect([...tools.keys()].filter((name) => /link_domain|resume_email_domain|(add|remove|delete|set_up)_email_receiving/.test(name))).toEqual([]);
   });
 

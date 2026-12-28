@@ -29,6 +29,8 @@ class Mailroom {
   /** Whether it made something before it refused. */
   halfWay = true;
   left: { kind: string; name: string }[] = [];
+  /** What all the domains of the connection share there. */
+  shared: { kind: string; name: string }[] = [];
   /** How many run at once, at most. */
   most = 0;
   private running = 0;
@@ -52,13 +54,14 @@ class Mailroom {
       fetch: () => Promise.reject(new Error('not here')),
       forget: async () => undefined,
       setUp: (domain, others) => ({
-        preview: async () => ({ resources: [{ kind: 'switch', name: domain }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful', message: 'Mind this.' }] }),
+        preview: async () => ({ resources: [...this.shared, { kind: 'switch', name: domain }, ...others.map((one) => ({ kind: 'switch', name: one })), { kind: 'rule set, only if none is there', name: 'inlet-rules' }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful', message: 'Mind this.' }] }),
         run: (_, made = () => undefined) =>
           this.alone(`set up ${domain} beside ${others.join(' ') || 'none'}`, () => {
-            if (!this.refuses || this.halfWay) made({ kind: 'switch', name: domain });
+            if (!this.refuses || this.halfWay) for (const one of [...this.shared, ...(this.refuses ? [] : [{ kind: 'switch', name: domain }])]) made(one);
+            if (this.refuses && this.halfWay) made({ kind: 'switch', name: domain });
             if (this.refuses) throw new ProviderRefusal(this.refuses);
             for (const one of [domain, ...others]) this.on.add(one);
-            return { settings: { receivingDomains: [domain, ...others].sort() }, resources: [{ kind: 'switch', name: domain }], warnings: [] };
+            return { settings: { receivingDomains: [domain, ...others].sort() }, resources: [...this.shared, { kind: 'switch', name: domain }], warnings: [] };
           }),
       }),
       tearDown: (domain) => ({
@@ -244,7 +247,7 @@ describe('receiving domains', () => {
     it('shows first what it would make, then makes it, and keeps its settings and names', async () => {
       const connectionId = await connect();
       const { id: domainId } = await add(connectionId);
-      expect(await ok(call('POST', `/receiving-domains/${domainId}/setup`, {}))).toMatchObject({ created: false, resources: [{ kind: 'switch', name: 'help.example.com' }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful' }] });
+      expect(await ok(call('POST', `/receiving-domains/${domainId}/setup`, {}))).toMatchObject({ created: false, resources: [{ kind: 'switch', name: 'help.example.com' }, { kind: 'rule set, only if none is there', name: 'inlet-rules' }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful' }] });
       expect(room.calls.filter((one) => one.startsWith('set up'))).toEqual([]);
       const before = new Date();
       const done = await setUp(domainId);
@@ -329,7 +332,7 @@ describe('receiving domains', () => {
         const ended = call('DELETE', `/receiving-domains/${id}`);
         await expect.poll(() => row(name)).toBeUndefined();
         open();
-        expect((await ended).json()).toEqual({ deleted: true, remainsAtProvider: [], problem: null });
+        expect((await ended).json()).toMatchObject({ deleted: true, remainsAtProvider: [], problem: null, setUpBy: 'inlet' });
         return running;
       };
       return { connectionId, a, b, gone };
@@ -449,12 +452,67 @@ describe('receiving domains', () => {
       expect(await incidents()).toEqual(['receiving_domain provider over']);
     });
 
+    it('asks the provider again of every domain that was set up with another, and holds what it said before for unknown', async () => {
+      const connectionId = await connect();
+      room.problems = [{ code: 'receiving_not_set_up', message: 'Set up receiving again.' }];
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      room.problems = [];
+      await setUp(a.id);
+      expect(await read(a.id)).toMatchObject({ problems: [], problemsReadAt: expect.any(String) });
+      expect(await read(b.id)).toMatchObject({ problems: [], problemsReadAt: null, setUpAt: expect.any(String) });
+      // The record of neither is there, and the worker asks all the same. Silent, it is asked again.
+      const answers = async (yes: boolean) => {
+        room.answers = yes;
+        await h.ctx.db.execute(sql`update email_receiving_domains set next_check_at = now()`);
+        await checkDueReceivingDomains(h.ctx);
+      };
+      await answers(false);
+      expect(await read(b.id)).toMatchObject({ problemsReadAt: null });
+      await answers(true);
+      expect(await read(b.id)).toMatchObject({ state: 'pending', problems: [], problemsReadAt: expect.any(String) });
+      room.calls = [];
+      await answers(true);
+      expect(room.calls).toEqual([]);
+    });
+
+    it('an answer that began before a set-up is over says nothing of it', async () => {
+      const connectionId = await connect();
+      const { id: domainId } = await add(connectionId);
+      const operations = fake.receive!;
+      let open = () => undefined as void;
+      const gate = new Promise<void>((resolve) => (open = resolve));
+      let asked = false;
+      fake.receive = (account) => ({ ...operations(account), check: async () => ((asked = true), await gate, [{ code: 'receiving_not_set_up', message: 'Old.' }]) });
+      await h.ctx.db.execute(sql`update email_receiving_domains set last_check_at = now() - interval '1 minute'`);
+      await h.ctx.db.execute(sql`update email_connections set settings = settings || '{"region": "xx-fake-1"}'`);
+      const old = call('POST', `/receiving-domains/${domainId}/check`);
+      await expect.poll(() => asked).toBe(true);
+      await h.ctx.db.execute(sql`update email_receiving_domains set set_up_at = now(), set_up_began_at = now()`);
+      open();
+      await ok(old);
+      expect(await read(domainId)).toMatchObject({ problems: [], problemsReadAt: null });
+    });
+
+    it('while something is missing at the provider, it is asked now and then, though the record is not there', async () => {
+      const connectionId = await connect();
+      room.problems = [{ code: 'domain_not_verified', message: 'Verify it.' }];
+      const { id: domainId } = await add(connectionId);
+      await setUp(domainId);
+      await later();
+      expect(room.calls).toEqual([]);
+      await h.ctx.db.execute(sql`update email_receiving_domains set set_up_at = now() - interval '1 hour', problems_read_at = now() - interval '11 minutes'`);
+      room.problems = [];
+      await later();
+      expect(room.calls).toEqual(['check help.example.com']);
+      expect(await read(domainId)).toMatchObject({ state: 'pending', problems: [] });
+    });
+
     it('on demand asks the provider too, after DNS, and not twice within five seconds', async () => {
       const connectionId = await connect();
       const { id: domainId } = await add(connectionId);
       await setUp(domainId);
       room.calls = [];
-      await ok(call('POST', `/receiving-domains/${domainId}/check`));
+      expect(await ok(call('POST', `/receiving-domains/${domainId}/check`))).toMatchObject({ looked: false });
       expect(room.calls).toEqual([]);
       await h.ctx.db.execute(sql`update email_receiving_domains set last_check_at = now() - interval '1 minute'`);
       dns.asked = [];
@@ -462,8 +520,31 @@ describe('receiving domains', () => {
       const operations = fake.receive!;
       fake.receive = (account) => ({ ...operations(account), check: async () => ((before = [...dns.asked]), []) });
       await h.ctx.db.execute(sql`update email_connections set settings = settings || '{"region": "xx-fake-1"}'`);
-      expect(await ok(byKey('POST', `/receiving-domains/${domainId}/check`))).toMatchObject({ state: 'pending', problems: [] });
+      expect(await ok(byKey('POST', `/receiving-domains/${domainId}/check`))).toMatchObject({ state: 'pending', problems: [], looked: true });
       expect(before).toContain('MX help.example.com');
+    });
+
+    it('a look that asked DNS alone does not stand for the answer a person asks for', async () => {
+      const connectionId = await connect();
+      room.problems = [{ code: 'receiving_settings', message: 'Not set up.' }];
+      const { id: domainId } = await add(connectionId);
+      await h.ctx.db.execute(sql`update email_receiving_domains set next_check_at = now(), problems_read_at = now() - interval '1 minute'`);
+      await h.ctx.db.execute(sql`update email_connections set updated_at = now() - interval '1 hour'`);
+      room.calls = [];
+      await checkDueReceivingDomains(h.ctx);
+      expect(room.calls).toEqual([]);
+      room.problems = [];
+      expect(await ok(call('POST', `/receiving-domains/${domainId}/check`))).toMatchObject({ looked: true, problems: [] });
+    });
+
+    it('settings that a person changed have the provider asked by itself, though the record is not there', async () => {
+      const connectionId = await connect();
+      room.problems = [{ code: 'receiving_settings', message: 'Not set up.' }];
+      const { id: domainId } = await add(connectionId);
+      room.problems = [];
+      await ok(call('PATCH', `/connections/${connectionId}`, { settings: { region: 'eu-west-9' } }));
+      await checkDueReceivingDomains(h.ctx);
+      expect(await read(domainId)).toMatchObject({ state: 'pending', problems: [], problemsReadAt: expect.any(String) });
     });
 
     it('an answer that is older than the last one changes nothing', async () => {
@@ -514,7 +595,7 @@ describe('receiving domains', () => {
       const { connectionId, domainId } = await receiving();
       dns.set('help.example.com', { MX: [] });
       await later();
-      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toEqual({ deleted: true, remainsAtProvider: [], problem: null });
+      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toMatchObject({ deleted: true, remainsAtProvider: [], problem: null, setUpBy: 'inlet' });
       expect(room.on.size).toBe(0);
       expect(await connectionRow(connectionId)).toMatchObject({ settings: { receivingDomains: [] }, providerResources: [] });
       expect(await incidents()).toEqual(['receiving_domain record over']);
@@ -526,28 +607,58 @@ describe('receiving domains', () => {
     it('succeeds also when something is left there, or it does not answer, and says what a person must delete', async () => {
       const { connectionId, domainId } = await receiving();
       room.left = [{ kind: 'rule', name: 'inlet-help' }];
-      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toEqual({ deleted: true, remainsAtProvider: room.left, problem: null });
+      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toEqual({ deleted: true, remainsAtProvider: room.left, keptAtProvider: [], keptFor: [], setUpBy: 'inlet', problem: null });
       room.left = [];
       const again = await add(connectionId);
       await setUp(again.id);
       room.answers = false;
-      expect(await ok(call('DELETE', `/receiving-domains/${again.id}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], problem: expect.stringContaining('did not') });
+      expect(await ok(call('DELETE', `/receiving-domains/${again.id}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], keptAtProvider: [], keptFor: [], setUpBy: 'inlet', problem: expect.stringContaining('did not') });
       expect(await h.ctx.db.$count(emailReceivingDomains)).toBe(0);
     });
 
     it('touches nothing at the provider that Inlet did not set up', async () => {
       const connectionId = await connect();
       room.on.add('help.example.com');
+      room.problems = [{ code: 'receiving_settings', message: 'Not set up.' }];
       const { id: domainId } = await add(connectionId);
-      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toMatchObject({ remainsAtProvider: [] });
+      // The provider says that it is not right, so nothing is known of what is there.
+      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toMatchObject({ remainsAtProvider: [], keptAtProvider: [], setUpBy: null });
       expect(room.on.has('help.example.com')).toBe(true);
       // One whose mail arrived was set up there by a person, who is told what is left.
       dns.set('help.example.com', { MX: [HOST] });
       const again = await add(connectionId);
       expect(again).toMatchObject({ state: 'found', setUpAt: null });
-      expect(await ok(call('DELETE', `/receiving-domains/${again.id}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], problem: null });
+      expect(await ok(call('DELETE', `/receiving-domains/${again.id}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], keptAtProvider: [], keptFor: [], setUpBy: 'hand', problem: null });
       expect(room.on.has('help.example.com')).toBe(true);
       expect(room.calls).not.toContain('end help.example.com');
+    });
+
+    it('names what is kept there on purpose, and for which domains', async () => {
+      room.shared = [{ kind: 'queue', name: 'inlet-mail' }, { kind: 'bucket', name: 'inlet-bucket' }];
+      const connectionId = await connect();
+      // Made for the events: no matter of this.
+      await h.ctx.db.execute(sql`update email_connections set provider_resources = '[{"kind":"queue","name":"inlet-events"}]' where id = ${connectionId}`);
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      await setUp(a.id);
+      expect(await ok(call('DELETE', `/receiving-domains/${b.id}`))).toMatchObject({ remainsAtProvider: [], keptAtProvider: room.shared, keptFor: ['a.example.com'], setUpBy: 'inlet' });
+      expect(await ok(call('DELETE', `/receiving-domains/${a.id}`))).toMatchObject({ remainsAtProvider: [], keptAtProvider: room.shared, keptFor: [], setUpBy: 'inlet' });
+    });
+
+    it('names what a set-up that was refused half-way had made', async () => {
+      room.shared = [{ kind: 'queue', name: 'inlet-mail' }];
+      const { id: domainId } = await add(await connect());
+      room.refuses = 'You may not.';
+      await refused(call('POST', `/receiving-domains/${domainId}/setup`, { create: true }), 502, 'provider_refused');
+      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toMatchObject({ keptAtProvider: room.shared, setUpBy: 'inlet' });
+    });
+
+    it('a set-up by hand that was seen to be right is named whole, though its record was never found', async () => {
+      room.shared = [{ kind: 'queue', name: 'inlet-mail' }];
+      room.on.add('help.example.com');
+      const { id: domainId, state } = await add(await connect());
+      expect(state).toBe('pending');
+      expect(await ok(call('DELETE', `/receiving-domains/${domainId}`))).toEqual({ deleted: true, remainsAtProvider: [{ kind: 'switch', name: 'help.example.com' }], keptAtProvider: room.shared, keptFor: [], setUpBy: 'hand', problem: null });
+      expect(room.calls.filter((one) => one.startsWith('end'))).toEqual([]);
     });
 
     it('keeps its connection from being deleted, as a stream does', async () => {

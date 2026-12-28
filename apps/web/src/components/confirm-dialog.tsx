@@ -61,6 +61,8 @@ export function ConfirmDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        // The answer of what was confirmed is said here.
+        if (!next && pending) return;
         if (!next) setTyped('');
         onOpenChange(next);
       }}

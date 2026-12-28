@@ -27,7 +27,7 @@ const receivingDomainSchema = z.object({
   replaces: z.array(mailHost).describe('Mail of this domain goes there now, and would not any more. When it is not empty, use a subdomain that has no mail.'),
   suggestedName: z.string().nullable().describe('That subdomain.'),
   problems: z.array(reasonSchema).describe('What else keeps its mail from arriving, at the provider. Empty: nothing that is known.'),
-  problemsReadAt: z.date().nullable().describe('When the provider last said so. Null: it has not answered yet, and an empty `problems` means nothing.'),
+  problemsReadAt: z.date().nullable().describe('When the provider last said so. Null: it has not answered since the last set-up, or at all, and an empty `problems` means nothing.'),
   setUpAt: z.date().nullable().describe('When Inlet last set it up at the provider. Null: never, or a person did it there.'),
   lastMailAt: z.date().nullable(),
   unknownMail: z.int().describe('Messages to an address of this domain that nobody uses: deleted unread, and counted.'),
@@ -87,7 +87,14 @@ export function emailReceivingDomainRoutes(ctx: AppContext): FastifyPluginAsyncZ
           summary: 'Delete a receiving domain',
           description: 'EM-247. A signed-in Admin. `sending_state_conflict`, naming them, while support addresses or a linked support database use it. What Inlet set up for it at the provider is ended; `remainsAtProvider` names what a person has to delete there, and `problem` says why when the provider refused or did not answer. The MX record is yours to remove.',
           params: domainParam,
-          response: { 200: z.object({ deleted: z.literal(true), remainsAtProvider: z.array(resourceSchema), problem: z.string().nullable() }), ...errorsFor(401, 403, 404, 409) },
+          response: { 200: z.object({
+            deleted: z.literal(true),
+            remainsAtProvider: z.array(resourceSchema),
+            keptAtProvider: z.array(resourceSchema).describe('What the receiving domains of a connection share there, which is never deleted: mail may wait in it.'),
+            keptFor: z.array(z.string()).describe('The receiving domains of the connection that go on using that. Empty: none does.'),
+            setUpBy: z.enum(['inlet', 'hand']).nullable().describe('`hand`: by a person, with the template or without. Null: not by Inlet, which cannot tell whether somebody did.'),
+            problem: z.string().nullable(),
+          }), ...errorsFor(401, 403, 404, 409) },
         },
       },
       async (request) => {
@@ -98,7 +105,7 @@ export function emailReceivingDomainRoutes(ctx: AppContext): FastifyPluginAsyncZ
 
     app.post(
       `${base}/:receivingDomainId/check`,
-      { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { tags, summary: 'Check a receiving domain now', description: 'EM-247. Creator or Admin. Asks public DNS for its MX record, then the provider. Asked twice within five seconds, it answers what it found the first time.', params: domainParam, response: { 200: receivingDomainSchema, ...errorsFor(401, 403, 404, 429) } } },
+      { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { tags, summary: 'Check a receiving domain now', description: 'EM-247. Creator or Admin. Asks public DNS for its MX record, then the provider. Asked twice within five seconds, it answers what it found the first time.', params: domainParam, response: { 200: receivingDomainSchema.extend({ looked: z.boolean().describe('False: the last look was within five seconds, and nothing was asked again.') }), ...errorsFor(401, 403, 404, 429) } } },
       async (request) => checkReceivingDomain(ctx, (await access(request, 'creator')).database, request.params.receivingDomainId),
     );
 

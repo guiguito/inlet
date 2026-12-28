@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { InboxIcon, PlusIcon, RefreshCwIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
-import { deliveryApi, type Connection, type ReceivingDomain, type Resource } from '@/lib/email-delivery';
+import { deliveryApi, type Connection, type ReceivingDomain, type ReceivingEnd } from '@/lib/email-delivery';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
@@ -37,14 +37,16 @@ function useReceivingDomains() {
 /** What setting up again puts right. Anything else is done on another page, or waited for. */
 const REPAIRED = new Set(['receiving_settings', 'receiving_not_set_up', 'receiving_off', 'receiving_domain_missing', 'receipt_rule_missing', 'receipt_rule_changed', 'mail_queue_missing', 'mail_bucket_missing']);
 /** By hand or by the template, it is right too. */
-const toSetUp = ({ setUpAt, problems, problemsReadAt }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) || (setUpAt === null && problemsReadAt === null);
+const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) ;
+/** The provider has not answered since the last set-up, or at all. */
+const isUntold = ({ problemsReadAt }: ReceivingDomain) => problemsReadAt === null;
 const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
 
 function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'waiting'; words: string } {
   if (domain.state === 'lost') return { tone: 'bad', words: 'Its mail no longer arrives' };
   if (arrives(domain)) return { tone: 'good', words: 'Receives mail' };
   if (domain.state === 'found') return domain.problems.length > 0 ? { tone: 'warn', words: 'Its mail may not arrive' } : { tone: 'waiting', words: 'Waiting for the provider to answer' };
-  return { tone: 'waiting', words: toSetUp(domain) ? 'Not set up yet' : 'Waiting for its MX record' };
+  return { tone: 'waiting', words: toSetUp(domain) ? 'Not set up yet' : isUntold(domain) && domain.setUpAt === null ? 'Waiting for the provider to answer' : 'Waiting for its MX record' };
 }
 function StateWords({ domain }: { domain: ReceivingDomain }) {
   const { tone, words } = stateOf(domain);
@@ -54,7 +56,9 @@ function StateWords({ domain }: { domain: ReceivingDomain }) {
 /** Why no mail can arrive through a connection, with the next step. Null: it can, as far as its last check knows. */
 function whyNot({ name, state, capabilities, reasons, settings }: Connection): string | null {
   if (capabilities.receives !== false) return null;
+  // The region is known to be the cause only after a check that succeeded: before one, the API answers what is assumed.
   if (state === 'failing') return `${name} is failing, so it receives nothing either. Open it to see why.`;
+  if (state === 'paused') return `${name} is paused, and whether it can receive is known once it works again and was checked. Open it to see why.`;
   if (reasons.some(({ code }) => code === 'sending_only')) return `The API key of ${name} may only send, and receiving mail needs one with full access. An Admin replaces it on the page of the connection.`;
   if (typeof settings.region === 'string') return `The provider of ${name} does not receive mail in its region, ${settings.region}. Sending is not affected. To receive, connect the same account a second time, in a region that receives, such as eu-west-1 or us-east-1.`;
   return `The provider of ${name} receives no mail for Inlet. Use another connection.`;
@@ -271,7 +275,8 @@ export function NewReceivingDomain({ on }: { on: string | null }) {
 
 // --- One of them ---------------------------------------------------------------------------
 
-type Ended = { domain: ReceivingDomain; remains: Resource[]; problem: string | null };
+/** `test`: on the test connection. `next`: the domain that takes its place. */
+type Ended = { domain: ReceivingDomain; end: ReceivingEnd; test: boolean; next?: ReceivingDomain };
 
 export function ReceivingDomainPage({ domainId }: { domainId: string }) {
   const { database, canEdit, isAdmin } = usePeople();
@@ -286,7 +291,8 @@ export function ReceivingDomainPage({ domainId }: { domainId: string }) {
   const connections = useConnections();
   const forms = useProviders();
   if (ended) return <Deleted {...ended} />;
-  if (!domain.data && domain.error)
+  // Deleted elsewhere, what is still in memory is no more.
+  if (domain.error && (!domain.data || (domain.error instanceof ApiError && domain.error.status === 404)))
     return (
       <div className="space-y-4">
         <ViewHeader back="Domains and senders" title="Receiving domain" />
@@ -304,12 +310,12 @@ export function ReceivingDomainPage({ domainId }: { domainId: string }) {
     <div className="space-y-5" data-testid="receiving-page">
       <ViewHeader back="Domains and senders" title={<span className="break-all">{one.name}</span>} meta={<><StateWords domain={one} />{connection ? <span>on {connection.name}</span> : null}</>} actions={canEdit ? <CheckButton domain={one} /> : undefined} />
       <Announced domain={one} />
-      <HasMailAlready domain={one} />
+      <HasMailAlready domain={one} test={connection?.test === true} onDeleted={setEnded} />
       {works ? received : null}
       <SetUp domain={one} connection={connection} provider={provider} />
       <MxRecord domain={one} provider={provider} />
       {!works && (one.lastMailAt !== null || one.unknownMail > 0 || unread) ? received : null}
-      {isAdmin ? <DeleteReceiving domain={one} onDeleted={setEnded} /> : null}
+      {isAdmin ? <DeleteReceiving domain={one} test={connection?.test === true} onDeleted={setEnded} /> : null}
     </div>
   );
 }
@@ -337,7 +343,8 @@ function CheckButton({ domain }: { domain: ReceivingDomain }) {
     mutationFn: () => deliveryApi.checkReceivingDomain(database.id, domain.id),
     onSuccess: async (answer) => {
       await written('receiving-domain', answer);
-      toast.success(arrives(answer) ? 'Everything is in place.' : 'Not everything is there yet. The page shows what was found.');
+      if (answer.looked) toast.success(arrives(answer) ? 'Everything is in place.' : 'Not everything is there yet. The page shows what was found.');
+      else toast.info('Inlet looked a moment ago, so it asked nothing again. Press again in a few seconds.');
     },
     onError: (error) => toast.error(error instanceof ApiError ? error.message : 'The check did not complete. Try again.'),
   });
@@ -355,7 +362,7 @@ const isThere = ({ record, found }: ReceivingDomain) => record !== null && (foun
 const hasMailAlready = (domain: ReceivingDomain) => domain.state === 'pending' && domain.replaces.length > 0 && !isThere(domain);
 
 /** EM-247: said before the record is created, since it would take the mail of people who have mailboxes there. */
-function HasMailAlready({ domain }: { domain: ReceivingDomain }) {
+function HasMailAlready({ domain, test, onDeleted }: { domain: ReceivingDomain; test: boolean; onDeleted: (ended: Ended) => void }) {
   const { database, isAdmin } = usePeople();
   const { go } = usePlace();
   const written = useWritten();
@@ -363,17 +370,23 @@ function HasMailAlready({ domain }: { domain: ReceivingDomain }) {
   const instead = useAct({
     mutationFn: async () => {
       const added = await deliveryApi.addReceivingDomain(database.id, { connectionId, domain: suggestedName! });
-      // Nothing was made for it anywhere, so it leaves no trace. Whatever refuses that is on its own page.
-      const gone = setUpAt === null && (await deliveryApi.deleteReceivingDomain(database.id, domain.id).then(() => true, () => false));
-      return { added, gone };
+      // One that works, or did, is for a person to end.
+      const end = setUpAt === null ? await deliveryApi.deleteReceivingDomain(database.id, domain.id).catch((error: unknown) => (error instanceof ApiError ? error.message : 'No answer came, so look whether it is still in the list.')) : null;
+      return { added, end };
     },
-    onSuccess: async ({ added, gone }) => {
-      go({ open: added.id }, { replace: true, settled: true });
-      toast.success(gone ? `${added.name} takes the place of ${name}, whose mail stays as it is.` : `${added.name} is added. ${name} is still in the list: delete it if you do not need it.`);
+    onSuccess: async ({ added, end }) => {
+      if (end !== null && typeof end === 'object' && end.setUpBy !== null) onDeleted({ domain, end, test, next: added });
+      else {
+        go({ open: added.id }, { replace: true, settled: true });
+        if (end === null) toast.success(`${added.name} is added. ${name} is still in the list: delete it if you do not need it.`);
+        else if (typeof end === 'string') toast.warning(`${added.name} is added, and ${name} could not be deleted. ${end}`);
+        else toast.success(`${added.name} takes the place of ${name}, whose mail stays as it is.`, { description: `If somebody set up receiving for ${name} at the provider, that is still there.` });
+      }
       await written('receiving-domain', added);
     },
   });
   if (!hasMailAlready(domain)) return null;
+  const full = instead.error instanceof ApiError && instead.error.code === 'email_limit_reached';
   return (
     <Note
       action={
@@ -393,7 +406,13 @@ function HasMailAlready({ domain }: { domain: ReceivingDomain }) {
           ? `Receive on ${suggestedName}, a name of its own, and leave ${name} alone. An address people know, such as help@${name}, can forward to one there.`
           : 'Unless nobody uses that mail any more, delete this domain here and add a name that has none.'}
       </p>
-      <ActProblem error={instead.error} />
+      {full ? (
+        <p role="alert" className="text-destructive">
+          There are {MAX} receiving domains already, and no more can be. Delete {name} below, then add {suggestedName}.
+        </p>
+      ) : (
+        <ActProblem error={instead.error} />
+      )}
     </Note>
   );
 }
@@ -449,12 +468,13 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
   const [again, setAgain] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const { name, problems, problemsReadAt, setUpAt } = domain;
+  const untold = isUntold(domain);
   const right = !toSetUp(domain);
   const missing = problems.filter(({ code }) => code !== 'receiving_not_verified').length > 0;
   // Before the first time, that it is not there is no fault, and "again" would be wrong.
   const told = setUpAt === null ? problems.filter(({ code }) => !REPAIRED.has(code) || code === 'receiving_domain_missing') : problems;
   const obstacle = connection ? whyNot(connection) : null;
-  const showing = isAdmin && !obstacle && (!right || again);
+  const showing = isAdmin && !obstacle && (!right || again || (untold && setUpAt === null));
   const preview = useQuery({ queryKey: peopleKey(database.id, 'set-up-receiving', domain.id), queryFn: () => deliveryApi.setUpReceiving(database.id, domain.id, false), enabled: showing, refetchOnWindowFocus: false });
   const create = useAct({
     mutationFn: () => deliveryApi.setUpReceiving(database.id, domain.id, true),
@@ -463,6 +483,8 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
       heading.current?.focus({ preventScroll: true });
       await written('receiving-domain', answer.domain);
     },
+    // It may have been done: the page shows what is.
+    onError: (error) => (error instanceof ApiError ? undefined : written('receiving-domain')),
   });
   const said = new Set(problems.map(({ message }) => message));
   const news = (some: { code: string; message: string }[] | undefined) => (some ?? []).filter(({ message }) => !said.has(message));
@@ -471,7 +493,7 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
     <Card data-testid="receiving-set-up">
       <CardHeader>
         <CardTitle ref={heading} tabIndex={-1} className="scroll-mt-20">
-          {!right ? `${setUpAt ? 'Have' : 'First, have'} ${provider} take its mail${setUpAt ? ' again' : ''}` : missing ? `Something is missing at ${provider}` : `${sentence(provider)} takes its mail`}
+          {!right ? `${setUpAt ? 'Have' : 'First, have'} ${provider} take its mail${setUpAt ? ' again' : ''}` : untold ? `Waiting for ${provider} to answer` : missing ? `Something is missing at ${provider}` : `${sentence(provider)} takes its mail`}
         </CardTitle>
         <CardDescription>
           {sentence(provider)} receives the messages for {name} and hands them to Inlet. {right || setUpAt ? '' : 'Do this before you create the MX record: mail that comes in between is refused.'}
@@ -484,15 +506,21 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
           ) : problems.length > 0 ? (
             <State tone="waiting">Not done yet.</State>
           ) : right && problemsReadAt !== null ? (
-            <State tone="good">{setUpAt ? `Set up ${ago(setUpAt)}, and nothing is missing.` : 'Nothing is missing there. It was set up by hand.'}</State>
+            <State tone="good">{setUpAt ? 'It is set up, and nothing is missing.' : 'Nothing is missing there. It was set up by hand.'}</State>
           ) : (
-            <State tone="waiting">{sentence(provider)} did not say yet how it is there. Check again in a minute.</State>
+            <State tone="waiting">{sentence(provider)} did not say yet how it is there. Inlet asks again by itself.</State>
           )}
           {warnings.length > 0 ? <Reasons reasons={warnings} domain={domain} /> : null}
         </div>
+        {setUpAt || problemsReadAt ? (
+          <p className="text-[13px] text-muted-foreground">
+            {setUpAt ? `Last set up: ${ago(setUpAt)}. ` : ''}
+            {problemsReadAt ? `${sentence(provider)} last answered: ${ago(problemsReadAt)}.` : ''}
+          </p>
+        ) : null}
         {obstacle ? <Note>{obstacle}</Note> : null}
         {!isAdmin && !right ? <p className="text-[13px] text-muted-foreground">Only an Admin can set it up.</p> : null}
-        {right && isAdmin ? (
+        {right && isAdmin && !(untold && setUpAt === null) ? (
           <Button variant="outline" size="sm" aria-expanded={again} onClick={() => setAgain(!again)}>
             {again ? 'Leave it as it is' : 'Set up again'}
           </Button>
@@ -516,7 +544,9 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
                     </p>
                   ) : null}
                   <ActProblem error={create.error} lost={`No answer came. What was made at ${provider} stays, and pressing again goes on from there.`} />
-                  {create.error && preview.data.template ? <p className="text-sm">If the credential may not create them, use the template below.</p> : null}
+                  {create.error instanceof ApiError ? (
+                    <p className="max-w-[84ch] text-sm">What was made before that, if anything, stays there, and pressing again goes on from it.{preview.data.template ? ' If the credential may not create them, use the template below.' : ''}</p>
+                  ) : null}
                 </div>
                 {preview.data.template ? (
                   <SetUpTemplate
@@ -647,22 +677,24 @@ function Received({ domain, connection }: { domain: ReceivingDomain; connection:
 
 // --- Its end ------------------------------------------------------------------------------------------
 
-function DeleteReceiving({ domain, onDeleted }: { domain: ReceivingDomain; onDeleted: (ended: Ended) => void }) {
+function DeleteReceiving({ domain, test, onDeleted }: { domain: ReceivingDomain; test: boolean; onDeleted: (ended: Ended) => void }) {
   const { database } = usePeople();
   const written = useWritten();
   const [open, setOpen] = useState(false);
   const remove = useAct({
     mutationFn: () => deliveryApi.deleteReceivingDomain(database.id, domain.id),
-    onSuccess: async ({ remainsAtProvider, problem }) => {
-      onDeleted({ domain, remains: remainsAtProvider, problem });
+    onSuccess: async (end) => {
+      onDeleted({ domain, end, test });
       await written('receiving-domain-deleted');
     },
+    // It may have been deleted: the page then says that it is no more.
+    onError: (error) => (error instanceof ApiError ? undefined : written('receiving-domain')),
   });
   return (
     <Card className="border-destructive/40">
       <CardHeader>
         <CardTitle>Delete this receiving domain</CardTitle>
-        <CardDescription>Inlet stops taking its mail, and ends at the provider what it had set up for it. What arrived already stays.</CardDescription>
+        <CardDescription>Inlet stops taking its mail, and ends at the provider what it had set up for this domain alone. The next page names what stays there. What arrived already stays.</CardDescription>
       </CardHeader>
       <CardContent>
         <Button variant="destructive-outline" onClick={() => setOpen(true)}>
@@ -677,42 +709,70 @@ function DeleteReceiving({ domain, onDeleted }: { domain: ReceivingDomain; onDel
           onConfirm={() => remove.mutate()}
           description={<p>Mail to every address of {domain.name} no longer arrives here, answers to messages already sent included.</p>}
         >
-          <ActProblem error={remove.error} />
+          <ActProblem error={remove.error} lost="No answer came, so it may be deleted already. The page shows what is." />
         </ConfirmDialog>
       </CardContent>
     </Card>
   );
 }
 
-function Deleted({ domain, remains, problem }: Ended) {
+function Deleted({ domain, end, test, next }: Ended) {
   const { name, record } = domain;
+  const { remainsAtProvider: remains, keptAtProvider: kept, keptFor, setUpBy, problem } = end;
   const mx = isThere(domain) ? record : null;
   return (
     <div className="space-y-4" data-testid="receiving-deleted">
-      <ViewHeader back="Domains and senders" title={<span className="break-all">{name} is deleted</span>} takesFocus />
-      {problem || remains.length > 0 || mx ? (
-        <Card>
-          <CardContent className="space-y-3 pt-5 text-sm">
-            {problem ? <Note>{problem}</Note> : null}
-            {remains.length > 0 ? (
-              <div className="space-y-1">
-                <p>{problem ? 'These may still be at the provider.' : 'These are still at the provider.'} Remove them there if nothing else uses them:</p>
-                <Remains remains={remains} />
-              </div>
-            ) : null}
-            {mx ? (
-              <div className="space-y-1">
-                <p>Its MX record is still in your DNS, and goes on sending its mail to the provider. Remove it where you created it:</p>
-                <p className="break-all font-mono text-[12.5px]">
-                  {mx.name} MX {mx.priority} {mx.value}
-                </p>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      ) : (
-        <p className="text-sm text-muted-foreground">Nothing of it remains, here or at the provider.</p>
-      )}
+      <ViewHeader
+        back="Domains and senders"
+        title={<span className="break-all">{name} is deleted</span>}
+        actions={
+          next ? (
+            <Button size="sm" asChild>
+              <DeliveryLink panel="domains" open={next.id} className="">
+                Go on with {next.name}
+              </DeliveryLink>
+            </Button>
+          ) : undefined
+        }
+        takesFocus
+      />
+      <Card>
+        <CardContent className="space-y-3 pt-5 text-sm">
+          {test ? (
+            <p>It was on the test connection, which makes nothing anywhere.</p>
+          ) : setUpBy === null ? (
+            <p className="max-w-[84ch]">Inlet had set up nothing for it. If somebody did at the provider, by hand or with the template, that is still there: delete it there if nothing else uses it.</p>
+          ) : (
+            <>
+              {problem ? <Note>{problem}</Note> : <p>{setUpBy === 'hand' ? 'It was set up at the provider by hand. Inlet did not make it, so all of it is still there.' : remains.length > 0 ? 'Inlet could not end all of what it had set up for it at the provider.' : 'Inlet ended what it had set up for it at the provider.'}</p>}
+              {remains.length > 0 ? (
+                <div className="space-y-1">
+                  <p>{problem ? 'This may still be there' : 'This is still there'}. Delete it if nothing else uses it:</p>
+                  <Remains remains={remains} />
+                </div>
+              ) : null}
+              {kept.length > 0 ? (
+                <div className="space-y-1">
+                  <p className="max-w-[84ch]">
+                    {keptFor.length > 0
+                      ? `The receiving domains of this connection share what follows, and ${new Intl.ListFormat('en').format(keptFor)} ${keptFor.length === 1 ? 'needs' : 'need'} it. Leave it there:`
+                      : 'The receiving domains of the connection shared what follows, and none is left. Inlet does not delete it, since mail may wait in it. Delete it there if you will not receive through this connection again:'}
+                  </p>
+                  <Remains remains={kept} />
+                </div>
+              ) : null}
+            </>
+          )}
+          {mx ? (
+            <div className="space-y-1">
+              <p>When Inlet last looked, its MX record was in your DNS. It goes on sending its mail to the provider, so remove it where you created it:</p>
+              <p className="break-all font-mono text-[12.5px]">
+                {mx.name} MX {mx.priority} {mx.value}
+              </p>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
     </div>
   );
 }

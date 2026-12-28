@@ -97,7 +97,7 @@ export function registerEmailDomainTools(server: McpServer, client: InletClient)
     'list_email_receiving_domains',
     {
       title: 'List the receiving domains',
-      description: 'The domains on which mail to the team arrives. Mail needs two things. `state` is of the first, the MX record: `pending` until it is found, `found`, or `lost`; `reason` says what is wrong and `record` is what the user has to create at their DNS provider: give name, value and priority exactly, and relativeName for a registrar that adds the domain itself. When `replaces` is not empty the domain has mail already, which that record would take away from its mailboxes: warn the user first, and propose `suggestedName`. The second is at the mail provider: `problems` says what is missing there. `unknownMail` counts messages to addresses nobody uses, which are deleted unread. Only a signed-in Admin adds one, sets it up at the provider or deletes it, under Delivery, Domains and senders.',
+      description: 'The domains on which mail to the team arrives. Mail needs two things, in this order, or what comes in between is refused. First, the mail provider takes it: a signed-in Admin sets that up in the interface, and `problems` says what is missing there. While `problemsReadAt` is null the provider has not answered, and an empty `problems` says nothing: do not call it right. Then, once that is right, the MX record leads it there: `record` is what the user has to create at their DNS provider: give name, value and priority exactly, and relativeName for a registrar that adds the domain itself. `state` is of that record alone: `pending` until it is found, `found`, or `lost`, and `reason` says what is wrong with it. When `replaces` is not empty the domain has mail already, which the record would take away from its mailboxes: warn the user first, and propose `suggestedName`. `unknownMail` counts messages to addresses nobody uses, which are deleted unread. Only a signed-in Admin adds one, sets it up at the provider or deletes it, under Delivery, Domains and senders.',
       inputSchema: { emailDatabaseId },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -108,7 +108,7 @@ export function registerEmailDomainTools(server: McpServer, client: InletClient)
     'check_email_receiving_domain',
     {
       title: 'Check a receiving domain now',
-      description: 'Asks public DNS for its MX record, then the mail provider, and answers the domain as list_email_receiving_domains does. It happens by itself too: every minute until the record is found, then daily. Records can take from a minute to a day to be known everywhere.',
+      description: 'Asks public DNS for its MX record, then the mail provider, and answers the domain as list_email_receiving_domains does. `looked` false: the last look was within five seconds, and nothing was asked again. It happens by itself too: every minute until the record is found, then daily. Records can take from a minute to a day to be known everywhere.',
       inputSchema: { emailDatabaseId, receivingDomainId: z.string().describe('The receiving domain’s identifier, like rcd_3vq8n2mx7kcd.') },
       annotations: asks,
     },

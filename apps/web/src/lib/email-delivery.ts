@@ -116,7 +116,7 @@ export type ReceivingDomain = {
   /** Those the record would take the mail from. */
   replaces: { host: string; priority: number }[];
   suggestedName: string | null;
-  /** What the provider has against its mail; without a date below, it has not said. */
+  /** What the provider has against its mail; without a date below, it has not said since the last set-up. */
   problems: Reason[];
   problemsReadAt: string | null;
   setUpAt: string | null;
@@ -124,6 +124,15 @@ export type ReceivingDomain = {
   unknownMail: number;
   lastCheckAt: string | null;
   nextCheckAt: string;
+};
+export type ReceivingEnd = {
+  remainsAtProvider: Resource[];
+  /** What the domains of a connection share, never deleted, and those that go on using it. */
+  keptAtProvider: Resource[];
+  keptFor: string[];
+  /** Null: not by Inlet, which cannot tell whether somebody did. */
+  setUpBy: 'inlet' | 'hand' | null;
+  problem: string | null;
 };
 export type ReceivingSetUp = EventSetUp & { warnings: Reason[]; domain: ReceivingDomain };
 export type LinkDomain = {
@@ -284,9 +293,9 @@ export const deliveryApi = {
   receivingDomains: (id: string) => request<{ domains: ReceivingDomain[] }>(at(id, '/receiving-domains')).then((answer) => answer.domains),
   receivingDomain: (id: string, domainId: string) => request<ReceivingDomain>(at(id, `/receiving-domains/${domainId}`)),
   addReceivingDomain: (id: string, body: { connectionId: string; domain: string }) => send<ReceivingDomain>(id, 'POST', '/receiving-domains', body),
-  checkReceivingDomain: (id: string, domainId: string) => send<ReceivingDomain>(id, 'POST', `/receiving-domains/${domainId}/check`),
+  checkReceivingDomain: (id: string, domainId: string) => send<ReceivingDomain & { looked: boolean }>(id, 'POST', `/receiving-domains/${domainId}/check`),
   setUpReceiving: (id: string, domainId: string, create: boolean) => send<ReceivingSetUp>(id, 'POST', `/receiving-domains/${domainId}/setup`, { create }),
-  deleteReceivingDomain: (id: string, domainId: string) => send<{ deleted: true; remainsAtProvider: Resource[]; problem: string | null }>(id, 'DELETE', `/receiving-domains/${domainId}`),
+  deleteReceivingDomain: (id: string, domainId: string) => send<ReceivingEnd>(id, 'DELETE', `/receiving-domains/${domainId}`),
   linkDomain: (id: string) => request<LinkDomain>(at(id, '/link-domain')),
   chooseLinkDomain: (id: string, domain: string | null) => send<LinkDomain>(id, 'PUT', '/link-domain', { domain }),
   checkLinkDomain: (id: string) => send<LinkDomain>(id, 'POST', '/link-domain/check'),
