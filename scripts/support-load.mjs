@@ -5,10 +5,11 @@
  *
  *   node scripts/support-load.mjs setup       # a project, 20 members, a support database of 200,000 conversations and 1,500,000 entries
  *   node scripts/support-load.mjs context     # after setup: what the other databases of the project hold of the same people, for the panel
- *   node scripts/support-load.mjs run         # 400 polls a second alone, their queries counted, then with members, messages, replies and searches
+ *   node scripts/support-load.mjs run         # 400 polls a second alone, their queries counted, then with members, messages, replies, searches and reports
  *   node scripts/support-load.mjs crash [5]   # kills the server that many times while 20 clients write and 5 members reply
  *
- * With `context`, `run` asks for the parts of the panel (SU-100 to SU-103) with each conversation a member opens, all at once, as the page
+ * `run` switches on a reply target of 4 hours and the ratings, and has five members ask a report every ten seconds. The figures of
+ * what `setup` wrote are made by the worker when Inlet starts: restart it between the two. With `context`, `run` asks for the parts of the panel (SU-100 to SU-103) with each conversation a member opens, all at once, as the page
  * does. `setup` writes the conversations straight into PostgreSQL: give it a deployment you can throw away. `crash` makes a database of
  * its own and needs LOAD_CONTAINER, the container of Inlet, which it kills with SIGKILL and starts again. It exits with 1 when a
  * check fails, and `run` when a request was refused. A budget that is missed ends nothing: a loaded machine misses it by itself, so
@@ -25,6 +26,9 @@
  * LOAD_SES (for `run`: the port where this script stands for Amazon SES, such as 9480; empty for no mail. Inlet loads scripts/support-load-ses.mjs
  * with LOAD_SES_AT, that port as Inlet reaches it), LOAD_MAILS (1000 received an hour, half of them answers to a reply), LOAD_LARGE_MB (40: one
  * message of that size, at half the time; 0 for none),
+ * LOAD_WEBHOOK (for `run`: a port where this script receives the webhooks of the support database, such as 9470; empty for none. Inlet needs
+ * INLET_ENCRYPTION_KEY and INLET_WEBHOOK_ORIGINS=http://127.0.0.1:9470; in a container, scripts/support-load-ses.mjs carries that port out, with
+ * LOAD_WEBHOOK_AT=host.docker.internal:9470),
  * LOAD_SLACK (for `crash`: an address of this script that the server can reach, such as http://host.docker.internal:9470, listed in
  * its INLET_SLACK_WEBHOOK_ORIGINS; empty for no announcements).
  *
@@ -57,6 +61,8 @@ const PROBE = (process.env.LOAD_PROBE ?? 'http://127.0.0.1:9464').replace(/\/$/,
 const SES_PORT = number('LOAD_SES', 0);
 const MAILS = number('LOAD_MAILS', 1_000);
 const LARGE_MB = number('LOAD_LARGE_MB', 40);
+const WEBHOOK_PORT = number('LOAD_WEBHOOK', 0);
+const REPORTERS = 5;
 const MEMBERS = 20;
 /** What the interface waits between two answers (`EVERY_MS` of apps/web/src/components/support/use-conversation.ts). */
 const EVERY_MS = 4_000;
@@ -278,7 +284,7 @@ async function context() {
 // --- run -----------------------------------------------------------------------------------------------
 
 /** What section 9.4 allows, at the 95th percentile, in milliseconds. */
-const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000, panel: 1_000, 'an email, from its event to an open inbox': 10_000 };
+const BUDGETS = { 'nothing new': 10, 'message stored': 150, 'visible in an open inbox': 5_000, 'a view with its counts': 300, 'a conversation of 200 entries': 200, search: 1_000, report: 300, panel: 1_000, 'an email, from its event to an open inbox': 10_000 };
 const VIEWS = ['mine', 'mentions', 'unassigned', 'to_answer', 'waiting', 'snoozed', 'solved', 'filtered'];
 
 const probe = async (method, route) => {
@@ -311,6 +317,40 @@ const canCount = async () => {
     return false;
   }
 };
+
+// --- Figures, the reply target, ratings and webhooks ----------------------------------------------------
+
+/** What section 9.4 is measured again with. What it returns says what arrived of the webhooks, and stops receiving. */
+async function stageD(s) {
+  const [{ n }] = await rows('select count(*)::int as n from support_measures where support_database_id = $1', [s.id]);
+  if (n === 0) throw new Error('No figure is made yet: restart Inlet, whose worker makes them as it starts, and run again.');
+  const cookie = await signInAdmin();
+  const as = (method, url, body) => ok(method, url, body, { cookie, 'x-forwarded-for': address(15_980_000) });
+  const base = `/v1/support-databases/${s.id}`;
+  await as('PATCH', base, { replyTargetHours: 4, ratings: true });
+  // That of an earlier run.
+  for (const { id, name } of (await as('GET', `${base}/webhooks`)).webhooks) if (name === 'Load') await as('DELETE', `${base}/webhooks/${id}`);
+  if (!WEBHOOK_PORT) return async () => null;
+  const late = [];
+  const server = http.createServer((request, response) => {
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      late.push(Date.now() - Date.parse(JSON.parse(Buffer.concat(chunks).toString()).occurredAt));
+      response.writeHead(204).end();
+    });
+  });
+  await new Promise((resolve) => server.listen(WEBHOOK_PORT, resolve));
+  const { id } = await as('POST', `${base}/webhooks`, { name: 'Load', url: `http://127.0.0.1:${WEBHOOK_PORT}/hook`, events: ['*'] });
+  return async () => {
+    // What was queued at the end has a moment to leave.
+    await sleep(5_000);
+    const [{ waiting }] = await rows("select count(*)::int as waiting from support_webhook_deliveries where endpoint_id = $1 and status = 'pending'", [id]);
+    server.closeAllConnections();
+    server.close();
+    return { received: late.length, waiting, 'from the event to its arrival, ms': told(late) };
+  };
+}
 
 // --- Mail ----------------------------------------------------------------------------------------------
 
@@ -366,6 +406,7 @@ async function run() {
   const s = readState();
   const base = `/v1/support-databases/${s.id}`;
   const apps = s.apps.slice(0, APPS).map((one, i) => ({ ...one, cursor: null, headers: { authorization: `Bearer ${s.key}`, 'x-forwarded-for': address(i), ...(one.secret ? { 'inlet-participant': one.secret } : { 'inlet-user-token': tokenOf(s, one.user) }) } }));
+  const webhooks = await stageD(s);
   const mail = SES_PORT ? await openMail(s) : null;
   const members = [];
   for (let i = 1; i <= MEMBERS; i += 1) members.push({ i, headers: { cookie: await signIn(memberEmail(i), 15_000_000 + Math.floor(Math.random() * 900_000)), 'x-forwarded-for': address(OFFICE ? 14_000_000 : 14_000_000 + i) }, conversation: s.apps[i - 1].id, view: i <= MEMBERS / 2 ? 'all' : VIEWS[i % VIEWS.length] });
@@ -599,6 +640,17 @@ async function run() {
       );
     }
 
+    /** SU-120: five who look at the figures while the others work, over the last 30 days. */
+    async function reporter(one, k) {
+      const day = (ago) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+      const split = ['', '&split=tag', '&split=assignee', '&split=channel', '&split=version'][k];
+      await sleep(Math.random() * 10_000);
+      while (performance.now() < until) {
+        await call('GET', `${base}/report?from=${day(29)}&to=${day(0)}${split}`, undefined, one.headers).then((answer) => (answer.status === 200 ? note(`report / ${split.slice(7) || 'whole'}`, answer.ms) : refuse('report', answer.status)), () => refuse('report', 'no answer'));
+        await sleep(10_000);
+      }
+    }
+
     // --- Those who write by email: half of them for the first time, the others in answer to a reply they were sent -------------------------
     const HOW = 'an email, from its event to an open inbox';
     /** Whom the team answered, with the address their answer goes to. */
@@ -637,11 +689,13 @@ async function run() {
     }
     const letters = mail ? [drive(SECONDS - 20, MAILS / 3600, letter), ...(LARGE_MB > 0 ? [sleep((SECONDS * 1000) / 2).then(() => letter(0, performance.now(), true))] : [])] : [];
 
-    await Promise.all([...letters, drive(SECONDS, RATE, poll), ...members.map(member), drive(SECONDS - 6, WRITES, message), drive(SECONDS, 0.2, reply), drive(SECONDS, 0.5, search)]);
+    await Promise.all([...letters, drive(SECONDS, RATE, poll), ...members.map(member), ...members.slice(0, REPORTERS).map(reporter), drive(SECONDS - 6, WRITES, message), drive(SECONDS, 0.2, reply), drive(SECONDS, 0.5, search)]);
     const stored = [...written.values()].filter((one) => one.stored).length;
     const missed = [...written].filter(([, one]) => one.stored && one.by.size < MEMBERS / 2).map(([line, { at, by, conversation, mail: how }]) => ({ 'sent at s': Math.round((at - from) / 1000), 'seen by': by.size, conversation: conversation ?? how, 'and others to it': conversation ? [...written.values()].filter((other) => other.conversation === conversation).length - 1 : null, message: line.slice(5, 41) }));
     report.seen = { missedMessages: missed, messages: stored, members: MEMBERS / 2, seen, missed: stored * (MEMBERS / 2) - seen };
   });
+  report.webhooks = await webhooks();
+  if (report.webhooks) console.log('Webhooks:', report.webhooks);
   console.log(`${report.seen.messages} messages, ${report.seen.members} members on All: ${report.seen.seen} seen, ${report.seen.missed} not.`);
   // One that another message to the same conversation followed at once loses its line in the list.
   if (report.seen.missedMessages.length > 0) console.table(report.seen.missedMessages);

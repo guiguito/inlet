@@ -336,6 +336,11 @@ node scripts/support-load.mjs context # the crashes, submissions, contacts and u
 node scripts/support-load.mjs run     # three minutes: the polls alone with their queries counted, then everything at once
 ```
 
+`run` switches on a reply target and the ratings, and has five members ask reports all along. Restart Inlet after `setup`: its worker makes the figures of what was
+written as it starts. `LOAD_WEBHOOK=9470` adds an endpoint that the script receives. Give the service `inlet` also
+`INLET_ENCRYPTION_KEY`, `INLET_WEBHOOK_ORIGINS: http://127.0.0.1:9470`, `LOAD_WEBHOOK_AT: host.docker.internal:9470`, and
+`./scripts/support-load-ses.mjs` mounted and imported as for mail below.
+
 For the usage part of the panel, start the profile `analytics` too, on two other processors (`cpuset: '2,3'`) with its port 8123 published, and give Inlet `INLET_ANALYTICS_NEW_EVENT_NAMES_PER_HOUR=100` and higher ingest limits (`INLET_LIMIT_ANALYTICS_PER_KEY_5M`, `INLET_LIMIT_ANALYTICS_PER_KEY_HOUR`) for `context`.
 Before `run`, wait until `system.merges` of ClickHouse is empty. `LOAD_SECONDS=660` gives the runs of DECISIONS §38.32.
 
