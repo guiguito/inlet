@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { E2E } from '../env';
+import { sql } from './support-mail-helpers';
 import { memberPage, person, seed, signIn, unreadable } from './support-helpers';
 
 /** Whether it solved the problem (Customer Support SU-125): switched on by an Admin, and what was answered read in the conversation. */
@@ -79,4 +80,34 @@ test('ratings are switched on by an Admin, read by a Viewer, and an answer with 
   await viewer.goto(`/support-databases/${s.databaseId}?conversation=${id}`);
   await expect(viewer.getByTestId('rating')).toContainText('The last words.');
   await viewer.context().close();
+});
+
+test('an answer from a later day stands under the day it was given', async ({ page, request, browser }) => {
+  const s = await seed(request, 'late-answer');
+  expect((await request.patch(s.base, { data: { ratings: true } })).ok()).toBe(true);
+  const ana = await person(browser, s, { userId: 'ana' });
+  const { id } = await ana.open('The export stays empty.');
+  expect((await request.patch(`${s.base}/conversations/${id}`, { data: { state: 'solved' } })).ok()).toBe(true);
+  await ana.close();
+  const app = await browser.newContext({ baseURL: E2E.baseUrl });
+  const token = (await (await app.request.post(`/v1/projects/${s.projectId}/user-tokens`, { headers: { authorization: `Bearer ${s.secret}` }, data: { userId: 'ana' } })).json()).token as string;
+  const headers = { authorization: `Bearer ${s.publishable}`, 'inlet-user-token': token };
+  const solution = (await (await app.request.get(`${s.base}/client/conversations/${id}`, { headers })).json()).conversation.rating.solution as string;
+  expect((await app.request.post(`${s.base}/client/conversations/${id}/rating`, { headers, data: { solution, answer: 'no' } })).ok()).toBe(true);
+  await app.close();
+
+  await signIn(page);
+  const lines = page.locator('ol[data-entries] > li');
+  // The message and its solution were four days ago; the No and what it caused are of today.
+  const age = (which: string) => sql(`update support_entries set created_at = created_at - interval '4 days' where conversation_id = $1 and ${which}`, [id]);
+  await age(`created_at < (select created_at from support_ratings where conversation_id = $1) and coalesce(details->>'cause', '') <> 'rated_no'`);
+  await page.goto(`/support-databases/${s.databaseId}?conversation=${id}`);
+  await expect(page.getByTestId('rating')).toBeVisible();
+  await expect(lines).toHaveText([/^(?!Today)/, /The export stays empty/, /solved it/, 'Today', /No, it did not/, /Open again/]);
+
+  // With nothing after it: the No it caused was four days ago too, and the answer is of today.
+  await age(`details->>'cause' = 'rated_no'`);
+  await page.reload();
+  await expect(page.getByTestId('rating')).toBeVisible();
+  await expect(lines).toHaveText([/^(?!Today)/, /The export stays empty/, /solved it.*Open again/, 'Today', /No, it did not/]);
 });

@@ -189,7 +189,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </Field>
             ) : null}
             <Problem>{saveSolving.problem}</Problem>
-            <Button type="submit" aria-label="Save automatic solving" disabled={!isAdmin || saveSolving.isPending || !dirty.solving || solving.draft.text.trim() === ''}>
+            <Button type="submit" aria-label="Save automatic solving" disabled={!isAdmin || saveSolving.isPending || !dirty.solving || (solving.draft.on && solving.draft.text.trim() === '')}>
               Save
             </Button>
           </form>
@@ -223,7 +223,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
             ) : null}
             <Problem>{saveTarget.problem}</Problem>
             {isAdmin ? (
-              <Button type="submit" aria-label="Save the reply target" disabled={saveTarget.isPending || !dirty.target || target.draft.text.trim() === ''}>
+              <Button type="submit" aria-label="Save the reply target" disabled={saveTarget.isPending || !dirty.target || (target.draft.on && target.draft.text.trim() === '')}>
                 Save
               </Button>
             ) : null}
@@ -275,7 +275,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               <p className="text-[13px] text-muted-foreground">Conversations are kept without limit.</p>
             )}
             <Problem>{shortening ? null : saveKeeping.problem}</Problem>
-            <Button type="submit" aria-label="Save retention" disabled={!isAdmin || saveKeeping.isPending || !dirty.keeping || keeping.draft.text.trim() === ''}>
+            <Button type="submit" aria-label="Save retention" disabled={!isAdmin || saveKeeping.isPending || !dirty.keeping || (keeping.draft.on && keeping.draft.text.trim() === '')}>
               Save
             </Button>
           </form>

@@ -32,7 +32,7 @@ export type WebhookKind = {
   events: Record<string, string>;
   /** Email's limits by list, kind of message and label. */
   filtered: boolean;
-  words: { intro: string; leaving: string; notYours: string; where: string; which: string };
+  words: { intro: string; leaving: string; notYours: string; where: string; which: string; /** A name for an endpoint, and the document that says how to check a request. */ example: string; checking: ReactNode };
 };
 
 const EMAIL: WebhookKind = {
@@ -46,6 +46,12 @@ const EMAIL: WebhookKind = {
     leaving: 'Contacts’ addresses leave with each request',
     notYours: 'Their log holds the addresses of your contacts, and the address of a program is often a secret in itself. An Admin of this email database can see them.',
     where: 'Requests carry the address and the user ID of the person each is about, because your program needs them to act. Send them only to a program that may hold them.',
+    example: 'CRM',
+    checking: (
+      <>
+        <span className="font-medium">docs/EMAIL.md</span>, “Telling your own programs”
+      </>
+    ),
     which: 'Imports and changes to many contacts cause the same events, one for each person. Tests, erasures and the deletion of a list cause none.',
   },
 };
@@ -197,6 +203,7 @@ export function WebhookPage({ webhookId, secret, onSecret }: { webhookId: string
 }
 
 function Secret({ secret, onStored }: { secret: string; onStored: () => void }) {
+  const { words } = useContext(WebhookKindContext);
   return (
     <Note
       action={
@@ -209,7 +216,7 @@ function Secret({ secret, onStored }: { secret: string; onStored: () => void }) 
       <p>Your program uses it to check that a request comes from Inlet and was not changed. Keep it where your program reads its other secrets.</p>
       <CopyLine label="the secret" value={secret} />
       <p className="text-[13px]">
-        How to check a request, with a function to paste, is in <span className="font-medium">docs/EMAIL.md</span>, “Telling your own programs”.
+        How to check a request, with a function to paste, is in {words.checking}.
       </p>
     </Note>
   );
@@ -357,7 +364,7 @@ function WebhookForm({ webhook, allowedOrigins, onDirty, onCreated }: { webhook:
         </CardHeader>
         <CardContent className="space-y-4">
           <Field label="Name" hint="How your team calls it.">
-            {(id, hint) => <Input id={id} maxLength={120} placeholder="CRM" aria-describedby={hint} value={form.name} onChange={(event) => set({ name: event.target.value })} />}
+            {(id, hint) => <Input id={id} maxLength={120} placeholder={words.example} aria-describedby={hint} value={form.name} onChange={(event) => set({ name: event.target.value })} />}
           </Field>
           <Field label="Address" hint={wrong ? <span className="text-destructive">{wrong}</span> : `Allowed on this server: ${allowedOrigins.join(', ')}.${webhook ? ' What waits goes to the new address.' : ''}`}>
             {(id, hint) => <Input id={id} type="url" autoComplete="off" spellCheck={false} maxLength={WEBHOOK_LIMITS.urlLength} className="font-mono text-[12.5px]" placeholder={`${allowedOrigins[0] ?? 'https://hooks.example.com'}/inlet`} aria-invalid={wrong !== null} aria-describedby={hint} value={form.url} onChange={(event) => set({ url: event.target.value })} />}

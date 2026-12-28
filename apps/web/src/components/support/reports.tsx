@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { TagColor } from '@inlet/shared/support-core';
 import { query, request } from '@/lib/api';
 import { formatRelative, pluralize } from '@/lib/format';
@@ -61,7 +61,8 @@ function duration(seconds: number): string {
   if (hours < 48) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
   return hours % 24 ? `${Math.floor(hours / 24)} days ${hours % 24} h` : `${hours / 24} days`;
 }
-const percent = (share: number) => share.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 });
+/** A share below the whole is never said to be all of it, nor one above nothing to be none. */
+const percent = (share: number) => (share > 0 && share < 1 ? Math.min(0.999, Math.max(0.001, share)) : share).toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const count = (value: number) => value.toLocaleString();
 
 export default function Reports({ database }: SupportPanelProps) {
@@ -79,10 +80,14 @@ export default function Reports({ database }: SupportPanelProps) {
   const split = (Object.keys(SPLITS) as Split[]).find((one) => one === params.get('split'));
   const from = custom ? (params.get('from') ?? dayOf(29)) : dayOf(Number(days) - 1);
   const to = custom ? (params.get('to') ?? dayOf(0)) : dayOf(0);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const chosen = from !== '' && to !== '';
   const report = useQuery({
-    queryKey: ['support-report', database.id, from, to, split],
-    queryFn: ({ signal }) => request<Report>(`/v1/support-databases/${database.id}/report?${query({ from, to, split, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })}`, { signal }),
-    enabled: from !== '' && to !== '',
+    queryKey: ['support-report', database.id, from, to, split, timezone],
+    queryFn: ({ signal }) => request<Report>(`/v1/support-databases/${database.id}/report?${query({ from, to, split, timezone })}`, { signal }),
+    enabled: chosen,
+    // Dimmed meanwhile, so that nothing moves under the pointer.
+    placeholderData: keepPreviousData,
     // A report that was refused as too long would be refused again: the person asks.
     retry: false,
     refetchInterval: (state) => (state.state.error ? false : 60_000),
@@ -128,7 +133,15 @@ export default function Reports({ database }: SupportPanelProps) {
       </div>
       {/* A report that could not be read again says so, and keeps what it shows. */}
       {report.error ? <Failed error={report.error} retry={report.refetch} /> : null}
-      {!data ? report.error ? null : <Skeleton className="h-96" /> : <Body data={data} />}
+      {!chosen ? (
+        <p className="text-sm text-muted-foreground">Choose both days.</p>
+      ) : !data ? (
+        report.error ? null : <Skeleton className="h-96" />
+      ) : (
+        <div className={report.isPlaceholderData ? 'space-y-5 opacity-60' : 'space-y-5'} aria-busy={report.isPlaceholderData}>
+          <Body data={data} />
+        </div>
+      )}
     </div>
   );
 }
@@ -139,8 +152,8 @@ function Body({ data }: { data: Report }) {
   return (
     <>
       <p className="max-w-[84ch] text-[13px] text-muted-foreground">
-        {spanText(data.range)}, beside {spanText(data.previousRange)}. Times are clock time, nights and weekends included. Read {formatRelative(data.readAt)}: what changed in the last minute may be
-        missing.
+        {spanText(data.range)}, beside {spanText(data.previousRange)}. Times are clock time, nights and weekends included. {data.range.to === dayOf(0) ? 'Today is not over yet. ' : ''}Read {formatRelative(data.readAt)}: what changed in the last
+        minute may be missing.
       </p>
       {nothing ? <EmptyState title="Nothing was opened or solved in these days" description="Choose other days, or wait: a conversation shows here within a minute or so of what happens to it." /> : null}
       <Strip className="grid-cols-2 lg:grid-cols-4">
@@ -257,7 +270,7 @@ function TimeChart({ data, title, of }: { data: Report; title: string; of: 'firs
   const read = (at: 'median' | 'p90') => (day: Report['days'][number]) => (day[of][at] === null ? null : Math.round((day[of][at]! / (size as number)) * 10) / 10);
   return (
     <Panel title={`${title} by day, in ${unit}`} description="A day without one has no point.">
-      <TrendChart answer={chart(data, [['Median', read('median')], ['90th percentile', read('p90')]])} />
+      <TrendChart answer={chart(data, [['Median', read('median')], ['90th percentile', read('p90')]])} counts={{ label: 'Conversations', values: data.days.map((day) => day[of].count) }} />
     </Panel>
   );
 }
@@ -292,7 +305,7 @@ function Panel({ title, description, children }: { title: string; description?: 
 function groupName(by: Split, { key, name, others }: Group): string {
   if (others) return 'Other members';
   if (key === null) return { channel: 'No channel', tag: 'No tag', assignee: 'Unassigned', version: 'No version' }[by];
-  if (by === 'channel') return key === 'email' ? 'By email' : 'In the app';
+  if (by === 'channel') return key === 'email' ? 'By email' : 'Not by email';
   return name ?? 'A member who has left';
 }
 
@@ -310,6 +323,7 @@ function SplitTable({ split: { by, more, groups } }: { split: NonNullable<Report
   const timed = (now: Times, before: Times) => (
     <>
       {timesText(now)}
+      {now.p90 === null ? null : <span className="block text-xs text-muted-foreground">90th percentile {duration(now.p90)}</span>}
       <span className="block text-xs text-muted-foreground">Before: {timesText(before)}</span>
     </>
   );
@@ -326,7 +340,8 @@ function SplitTable({ split: { by, more, groups } }: { split: NonNullable<Report
         <p className="text-sm text-muted-foreground">Nothing to split.</p>
       ) : (
         <div className="rounded-md border">
-          <Table region={`${SPLITS[by]} table`} className="numeric whitespace-nowrap">
+          {/* Its own border: the first and last columns keep their padding, which a table in a panel loses (index.css). */}
+          <Table region={`${SPLITS[by]} table`} className="numeric whitespace-nowrap [&_tr>:first-child]:!pl-4 [&_tr>:last-child]:!pr-4 [&_td]:align-top">
             <TableHeader>
               <TableRow>
                 {[SPLITS[by], 'Opened', 'Solved', 'Reopened', 'Waiting now', 'First reply, median', 'Solution, median', 'Solved the problem'].map((head) => (
@@ -337,16 +352,19 @@ function SplitTable({ split: { by, more, groups } }: { split: NonNullable<Report
             <TableBody>
               {rows.map((group) => (
                 <TableRow key={group.others ? '*' : (group.key ?? '')}>
-                  <th scope="row" dir="auto" className="max-w-48 truncate py-2 pl-5 pr-3 text-left align-top font-medium">
+                  <th scope="row" dir="auto" className="max-w-48 truncate px-3 py-2 text-left align-top font-medium">
                     {groupName(by, group)}
                   </th>
                   <TableCell>{counted(group.current.opened, group.previous.opened)}</TableCell>
                   <TableCell>{counted(group.current.solved, group.previous.solved)}</TableCell>
                   <TableCell>{counted(group.current.reopened, group.previous.reopened)}</TableCell>
-                  <TableCell className="align-top">{count(group.waiting.count)}</TableCell>
+                  <TableCell>
+                    {count(group.waiting.count)}
+                    {group.waiting.oldestSince ? <span className="block text-xs text-muted-foreground">Oldest for {ageWords(group.waiting.oldestSince)}</span> : null}
+                  </TableCell>
                   <TableCell>{timed(group.current.firstReply, group.previous.firstReply)}</TableCell>
                   <TableCell>{timed(group.current.solution, group.previous.solution)}</TableCell>
-                  <TableCell className="align-top">{group.current.ratings.share === null ? `${pluralize(group.current.ratings.answers, 'answer')}, too few` : `${percent(group.current.ratings.share)} of ${count(group.current.ratings.answers)}`}</TableCell>
+                  <TableCell>{group.current.ratings.share === null ? `${pluralize(group.current.ratings.answers, 'answer')}, too few` : `${percent(group.current.ratings.share)} of ${count(group.current.ratings.answers)}`}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

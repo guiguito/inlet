@@ -29,6 +29,8 @@ const SUPPORT: WebhookKind = {
     leaving: 'Addresses, user IDs and what people write leave with each request',
     notYours: 'Their log holds what people wrote, their addresses and their user IDs, and the address of a program is often a secret in itself. An Admin of this support database can see them.',
     where: 'Requests carry what people and your team write to each other, and the address and the user ID of the person, with whether each is verified, because your program needs them to act. All of it leaves Inlet: send it only to a program that may hold it. Notes are never sent.',
+    example: 'Issue tracker',
+    checking: <span className="font-medium">docs/SUPPORT.md</span>,
     which: 'Nothing is sent of a conversation in Filtered, nor of an erasure. Events from before the webhook existed are not sent.',
   },
 };

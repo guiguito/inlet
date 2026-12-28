@@ -182,28 +182,31 @@ export function Timeline({
     if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} crashOf={crashOf} addressOf={addressOf} />);
     changes = [];
   };
+  const dayOf = (createdAt: string, key: string) => {
+    const at = dayWords(new Date(createdAt));
+    if (at === today) return;
+    flush();
+    items.push(
+      <li key={`day-${key}`} className="flex items-center gap-3 pt-1 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+        {at}
+      </li>,
+    );
+    today = at;
+  };
   // SU-125: each answer where it was given, among what was written then. One older than what is shown waits for its part.
   const oldest = before === null ? '' : (entries[0]?.createdAt ?? '');
   const ratings = conversation.ratings.filter(({ createdAt }) => createdAt >= oldest).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const answeredBefore = (at?: string) => {
-    while (ratings.length > 0 && (at === undefined || ratings[0]!.createdAt < at)) {
+    while (ratings.length > 0 && (at === undefined || ratings[0]!.createdAt <= at)) {
       const rating = ratings.shift()!;
+      dayOf(rating.createdAt, rating.solution);
       flush();
       items.push(<Rating key={rating.solution} rating={rating} />);
     }
   };
   for (const entry of entries) {
     answeredBefore(entry.createdAt);
-    const at = dayWords(new Date(entry.createdAt));
-    if (at !== today) {
-      flush();
-      items.push(
-        <li key={`day-${entry.id}`} className="flex items-center gap-3 pt-1 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-          {at}
-        </li>,
-      );
-      today = at;
-    }
+    dayOf(entry.createdAt, entry.id);
     if (entry.id === newId) {
       flush();
       items.push(

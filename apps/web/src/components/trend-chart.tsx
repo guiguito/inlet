@@ -57,7 +57,8 @@ function areaUnder(points: ([number, number] | null)[], base: number): string {
 
 export type ChartMarker = { day: string; label: string };
 
-export function TrendChart({ answer, markers = [], className }: { answer: ChartAnswer; markers?: ChartMarker[]; className?: string }) {
+/** `counts`: of how many each period's values are, one more column of the table. It is not drawn. */
+export function TrendChart({ answer, markers = [], className, counts }: { answer: ChartAnswer; markers?: ChartMarker[]; className?: string; counts?: { label: string; values: number[] } }) {
   const id = useId();
   const periods = answer.series[0]?.points ?? [];
   const [frame, width] = useWidth<HTMLDivElement>();
@@ -89,7 +90,7 @@ export function TrendChart({ answer, markers = [], className }: { answer: ChartA
   // Versions first seen on one day share a line and a label.
   const markersByDay = [...new Set(markers.map((marker) => marker.day))].map((day) => ({ day, label: markers.filter((marker) => marker.day === day).map((marker) => marker.label).join(', ') }));
   // The table sits beside the drawing where the page is wide and its columns are few.
-  const beside = answer.series.length <= 2;
+  const beside = answer.series.length <= 2 && !counts;
 
   return (
     <div className={cn('@container space-y-4', className)}>
@@ -233,6 +234,11 @@ export function TrendChart({ answer, markers = [], className }: { answer: ChartA
                   {series.label}
                 </th>
               ))}
+              {counts ? (
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  {counts.label}
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -247,6 +253,7 @@ export function TrendChart({ answer, markers = [], className }: { answer: ChartA
                     {series.points[row]?.value === null ? '—' : format(series.points[row]?.value ?? 0)}
                   </td>
                 ))}
+                {counts ? <td className="numeric px-3 py-1.5 text-right">{format(counts.values[row] ?? 0)}</td> : null}
               </tr>
             ))}
           </tbody>

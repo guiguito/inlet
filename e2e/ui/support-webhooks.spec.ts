@@ -20,6 +20,7 @@ test('an endpoint is added with what leaves said first, tested, paused and its d
   await expect(page.getByText(/what people write.*leaves? Inlet/i)).toBeVisible();
   await page.getByRole('link', { name: 'New webhook' }).click();
   await expect(page.getByText(/what people and your team write.*address and the user ID.*Notes are never sent/)).toBeVisible();
+  await expect(page.getByLabel('Name')).toHaveAttribute('placeholder', 'Issue tracker');
   await page.getByLabel('Name').fill('Tracker');
   await page.getByLabel('Address', { exact: true }).fill(`${E2E.webhookOrigin}/issues`);
   await expect(page.getByText('Only these lists')).toHaveCount(0);
@@ -29,6 +30,7 @@ test('an endpoint is added with what leaves said first, tested, paused and its d
   await expect(page.getByText('Copy the secret now. It is not shown again.')).toBeVisible();
   const secret = await page.getByRole('note').filter({ hasText: 'Copy the secret now' }).locator('code').innerText();
   expect(secret).toMatch(/^whsec_/);
+  await expect(page.getByRole('note').filter({ hasText: 'Copy the secret now' })).toContainText('docs/SUPPORT.md');
   await page.getByRole('button', { name: 'I have stored it' }).click();
   await expect(page.getByText(secret)).toHaveCount(0);
   expect((await (await request.get(`${s.base}/webhooks`)).json()).webhooks).toHaveLength(1);

@@ -120,7 +120,7 @@ test('Reports: an empty range is said, each figure has its definition and says w
   await expect(first).toContainText('Of 2 conversations');
   await page.getByLabel('Split by').selectOption('channel');
   const split = page.getByRole('region', { name: 'By channel' });
-  await expect(split).toContainText('In the app');
+  await expect(split).toContainText('Not by email');
   await page.getByLabel('Split by').selectOption('assignee');
   await expect(page.getByRole('region', { name: 'By assignee' })).toContainText('Unassigned');
   await expect(page.getByRole('region', { name: 'App versions' })).toContainText('2.1.0');
@@ -164,4 +164,73 @@ test('Reports: one that took too long, and crash-free sessions that are missing,
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByTestId('figure-opened')).toContainText('1');
   await expect(page.getByText('crash-free sessions may be missing')).toBeVisible();
+});
+
+test('Reports: an emptied date is asked for, and the small print of each figure is there', async ({ page, request, browser }) => {
+  const s = await seed(request, 'fixes');
+  await measure(s.databaseId, 1, { firstReply: 600, version: '1.0.0' });
+  await write(browser, s, 'Still waiting.');
+  await signIn(page);
+  await page.route('**/report?*', async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    body.current.ratings = { answers: 10_000, share: 0.99999 };
+    body.versions = [{ version: '1.0.0', conversations: 1, previous: 0, crashFree: [{ database: { id: 'adb_1', name: 'Usage' }, rate: 0.00001, sessions: 900, lowConfidence: false }] }];
+    await route.fulfill({ response: answer, json: body });
+  });
+  await page.goto(reports(s, '&split=channel'));
+  await expect(page.getByTestId('figure-ratings')).toContainText('99.9%');
+  await expect(page.getByRole('region', { name: 'App versions' })).toContainText('0.1% of 900 sessions');
+  await expect(page.getByText('Today is not over yet')).toBeVisible();
+  const split = page.getByRole('region', { name: 'By channel' });
+  await expect(split).toContainText('Not by email');
+  await expect(split).toContainText('90th percentile 10 min');
+  await expect(split).toContainText(/Oldest for \d+ min/);
+  for (const cell of [split.locator('thead th').first(), split.locator('tbody th').first()]) {
+    expect(await cell.evaluate((element) => parseFloat(getComputedStyle(element).paddingLeft))).toBeGreaterThanOrEqual(16);
+  }
+  await expect(page.getByRole('region', { name: /^Time to first reply by day/ }).getByRole('columnheader', { name: 'Conversations' })).toBeVisible();
+});
+
+test('Reports: an emptied date is asked for', async ({ page, request }) => {
+  const s = await seed(request, 'emptied');
+  await signIn(page);
+  await page.goto(reports(s, '&days=custom'));
+  await expect(page.getByTestId('figure-opened')).toBeVisible();
+  await page.getByLabel('From').fill('');
+  await expect(page.getByText('Choose both days')).toBeVisible();
+  await expect(page.getByTestId('figure-opened')).toHaveCount(0);
+});
+
+test('an emptied number does not keep a switch from being turned off, and a lost answer is read again', async ({ page, request }) => {
+  const s = await seed(request, 'switches');
+  const read = async () => (await request.get(s.base)).json();
+  expect((await request.patch(s.base, { data: { replyTargetHours: 4, autoSolveDays: 3, retentionMonths: 6 } })).ok()).toBe(true);
+  await signIn(page);
+  await page.goto(settings(s.databaseId));
+  for (const [toggle, field, save, key] of [
+    ['Mark conversations Late', 'Hours somebody may wait', 'Save the reply target', 'replyTargetHours'],
+    ['Solve them after some days', 'Days without an answer', 'Save automatic solving', 'autoSolveDays'],
+    ['Delete old conversations', 'Months without anything new', 'Save retention', 'retentionMonths'],
+  ] as const) {
+    await page.getByLabel(field).fill('');
+    await expect(page.getByRole('button', { name: save })).toBeDisabled();
+    await page.getByRole('switch', { name: toggle }).click();
+    await page.getByRole('button', { name: save }).click();
+    await expect.poll(async () => (await read())[key]).toBeNull();
+  }
+});
+
+test('after a lost answer the switch of ratings shows what holds', async ({ page, request }) => {
+  const s = await seed(request, 'lost');
+  await signIn(page);
+  await page.goto(settings(s.databaseId));
+  await page.route(`**${s.base}`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  const ratings = page.getByRole('switch', { name: 'Ask whether it solved their problem' });
+  await ratings.click();
+  await expect(ratings).toBeChecked();
 });
