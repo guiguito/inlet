@@ -18,7 +18,7 @@ These go out together once Customer Support is on `main`.
 | Release 13, stage A: conversations from the application, and the inbox | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage B: what Inlet knows of the person beside a conversation, links to crashes, a conversation that waits for a fix | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
-| Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support. On the branch `support-release-13-d`, not merged yet | [SUPPORT.md](SUPPORT.md) |
+| Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
 
 ## Being built
