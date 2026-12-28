@@ -77,7 +77,7 @@ Inlet's users already have a project, keys, an SDK and an agent connected to the
 ## 5. Primary User Journeys
 ### 5.1 Integrate the SDK
 1. A Creator creates a config database in a project and adds a boolean parameter `new_checkout`, default false, and publishes version 1.
-2. The Integrate tab shows a project Admin the database ID, the project's publishable keys, a snippet per runtime and the active version's defaults as a TypeScript object.
+2. The Integrate tab shows a project Admin the database ID, the project's publishable keys, a snippet per runtime and the active version's defaults as a TypeScript object, or as a JSON file for Godot (Godot SDK GD-061).
 3. The developer installs `inlet-sdk`, calls the config module's `init` with the base URL, the key, the database ID, the app version and the defaults object, awaits `ready()` with a short timeout, and reads `get('new_checkout')`.
 4. The first fetch appears in the History tab's reach within a minute.
 
