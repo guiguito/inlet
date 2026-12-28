@@ -318,9 +318,9 @@ it('two databases that write to each other stop');
 
 **Produces, in support:** `reach(tx, database, conversation): Promise<Reach[]>`, `Reach = { participantId; app: boolean; email: null | { address; certainty; suppressed: Reason | null; when: 'now' | 'if_unread' } }`, used by the reply box, the send and the tools; `GET …/conversations/{id}/reach`; error codes `recipient_suppressed`, and `recipient_unreachable` with email counted.
 
-- [ ] **Step 1:** Failing tests of who and when (SU-065): at once to who wrote last by email or has no application; after the delay to who has, unless read; fetched is not read; the address by its order, never that of a contact for a claimed user ID; another address never changes it; the three refusals; what waits is shown in the application at once.
-- [ ] **Step 2:** Failing tests of what it says (SU-066, 067): From, Reply-To, `Re:`, `In-Reply-To`, `References`; the fixed subject and the line of the first email in every language of EM-450, listed for a fluent reader as those of Release 11 are; nothing of the exchange; no tracking, no unsubscribe link, no web version; `{{name}}` and `{% if %}` in a reply arrive as typed; HTML and text from the same nodes; the reply address in no answer, log, export or webhook.
-- [ ] **Step 3:** Failing tests of the moments:
+- [x] **Step 1:** Failing tests of who and when (SU-065): at once to who wrote last by email or has no application; after the delay to who has, unless read; fetched is not read; the address by its order, never that of a contact for a claimed user ID; another address never changes it; the three refusals; what waits is shown in the application at once.
+- [x] **Step 2:** Failing tests of what it says (SU-066, 067): From, Reply-To, `Re:`, `In-Reply-To`, `References`; the fixed subject and the line of the first email in every language of EM-450, listed for a fluent reader as those of Release 11 are; nothing of the exchange; no tracking, no unsubscribe link, no web version; `{{name}}` and `{% if %}` in a reply arrive as typed; HTML and text from the same nodes; the reply address in no answer, log, export or webhook.
+- [x] **Step 3:** Failing tests of the moments:
 
 ```ts
 it('a second reply joins an email that still waits, and makes its own once it is claimed');   // Review Focus 3, both orders; also after an attempt that is to be tried again
@@ -332,8 +332,8 @@ it('nothing of it reaches the linked analytics database, and no counter names a 
 it('a doubtful batch is sent again with the same bytes');
 ```
 
-- [ ] **Step 4:** Implement. The message is queued by `releaseDueReplies` in its transaction, in the order database, conversation, email database, message, with `causedBy` the author, so that EM-079 counts a key. Joining locks the message row and asks that it is still `queued` and was never attempted.
-- [ ] **Step 5:** Run every `support-*` file and `email-{delivery,delivery-model,transactional,webhooks,event-store,retention}`. Commit.
+- [x] **Step 4:** Implement. The message is queued by `releaseDueReplies` in its transaction, in the order database, conversation, email database, message, with `causedBy` the author, so that EM-079 counts a key. Joining locks the message row and asks that it is still `queued` and was never attempted.
+- [x] **Step 5:** Run every `support-*` file and `email-{delivery,delivery-model,transactional,webhooks,event-store,retention}`. Commit.
 
 ### Task 11: What became of it
 
