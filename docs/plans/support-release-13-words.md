@@ -28,26 +28,26 @@ In English: “Your message to {sender}” and “This is an answer to your mess
 | Arabic | `ar` | رسالتك إلى {sender} | هذا رد على رسالتك إلى {sender}. سيظهر ما تكتبه ردًا على هذه الرسالة في تلك المحادثة. إذا لم تراسل {sender}، فيُرجى عدم الرد، لأن شخصًا آخر أدخل هذا العنوان. | |
 | Hindi | `hi` | {sender} को भेजा गया आपका संदेश | यह {sender} को भेजे गए आपके संदेश का उत्तर है। आप जो उत्तर देंगे, वह उसी बातचीत में दिखाई देगा। यदि आपने {sender} को संदेश नहीं भेजा है, तो कृपया उत्तर न दें: यह पता किसी और ने दिया है। | |
 
-## The line of the first email to somebody who has not written
+## The subject and the line of the first email to somebody who has not written
 
-Whom the team wrote to first (SU-073), or whom a member added (SU-058). In place of the line above, in the first email alone.
+Whom the team wrote to first (SU-073), or whom a member added (SU-058). The first is in place of the subject above until they answer (`openingSubject`), the second in place of the line above, in the first email alone (`opening`). In English: “A message from {sender}” and “This is a message from {sender}. What you write back is shown in that conversation. If it is not meant for you, please do not answer.”
 
-| Language | Code | Line | Reader |
-| --- | --- | --- | --- |
-| French | `fr` | Ceci est un message de {sender}. Ce que vous répondrez apparaîtra dans cette conversation. S’il ne vous est pas destiné, merci de ne pas répondre. | |
-| Spanish | `es` | Este es un mensaje de {sender}. Lo que conteste aparecerá en esa conversación. Si no es para usted, no conteste. | |
-| German | `de` | Dies ist eine Nachricht von {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls sie nicht für Sie bestimmt ist, antworten Sie bitte nicht. | |
-| Italian | `it` | Questo è un messaggio di {sender}. Ciò che risponde comparirà in quella conversazione. Se non è destinato a Lei, non risponda. | |
-| Portuguese (Brazil) | `pt` | Esta é uma mensagem de {sender}. O que você responder aparecerá nessa conversa. Se ela não for para você, não responda. | |
-| Dutch | `nl` | Dit is een bericht van {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Is het niet voor u bestemd, antwoord dan niet. | |
-| Polish | `pl` | To jest wiadomość od {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli nie jest przeznaczona dla Państwa, prosimy nie odpowiadać. | |
-| Swedish | `sv` | Det här är ett meddelande från {sender}. Det du svarar visas i den konversationen. Om det inte är avsett för dig ska du inte svara. | |
-| Danish | `da` | Dette er en besked fra {sender}. Det, du svarer, vises i den samtale. Hvis den ikke er til dig, skal du ikke svare. | |
-| Norwegian (Bokmål) | `no` | Dette er en melding fra {sender}. Det du svarer, vises i den samtalen. Hvis den ikke er til deg, må du ikke svare. | |
-| Finnish | `fi` | Tämän viestin lähettäjä on {sender}. Vastauksesi näkyy samassa keskustelussa. Jos viestiä ei ole tarkoitettu sinulle, älä vastaa. | |
-| Turkish | `tr` | Bu mesajı gönderen: {sender}. Vereceğiniz yanıt o görüşmede görünür. Mesaj size yönelik değilse lütfen yanıtlamayın. | |
-| Japanese | `ja` | このメールは、{sender}からのメッセージです。ご返信いただいた内容は、その会話に表示されます。お心当たりのない場合は、返信しないでください。 | |
-| Korean | `ko` | {sender}에서 보낸 메시지입니다. 회신하신 내용은 해당 대화에 표시됩니다. 본인에게 보낸 메시지가 아니라면 회신하지 마세요. | |
-| Chinese (simplified) | `zh` | 这是{sender}发来的消息。您回复的内容会显示在该对话中。如果这不是发给您的，请不要回复。 | |
-| Arabic | `ar` | هذه رسالة من {sender}. سيظهر ما تكتبه ردًا عليها في تلك المحادثة. إذا لم تكن موجّهة إليك، فيُرجى عدم الرد. | |
-| Hindi | `hi` | यह {sender} की ओर से एक संदेश है। आप जो उत्तर देंगे, वह उसी बातचीत में दिखाई देगा। यदि यह आपके लिए नहीं है, तो कृपया उत्तर न दें। | |
+| Language | Code | Subject | First line | Read by, on |
+| --- | --- | --- | --- | --- |
+| French | `fr` | Un message de {sender} | Ceci est un message de {sender}. Ce que vous répondrez apparaîtra dans cette conversation. S’il ne vous est pas destiné, merci de ne pas répondre. | |
+| Spanish | `es` | Un mensaje de {sender} | Este es un mensaje de {sender}. Lo que conteste aparecerá en esa conversación. Si no es para usted, no conteste. | |
+| German | `de` | Eine Nachricht von {sender} | Dies ist eine Nachricht von {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls sie nicht für Sie bestimmt ist, antworten Sie bitte nicht. | |
+| Italian | `it` | Un messaggio di {sender} | Questo è un messaggio di {sender}. Ciò che risponde comparirà in quella conversazione. Se non è destinato a Lei, non risponda. | |
+| Portuguese (Brazil) | `pt` | Uma mensagem de {sender} | Esta é uma mensagem de {sender}. O que você responder aparecerá nessa conversa. Se ela não for para você, não responda. | |
+| Dutch | `nl` | Een bericht van {sender} | Dit is een bericht van {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Is het niet voor u bestemd, antwoord dan niet. | |
+| Polish | `pl` | Wiadomość od {sender} | To jest wiadomość od {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli nie jest przeznaczona dla Państwa, prosimy nie odpowiadać. | |
+| Swedish | `sv` | Ett meddelande från {sender} | Det här är ett meddelande från {sender}. Det du svarar visas i den konversationen. Om det inte är avsett för dig ska du inte svara. | |
+| Danish | `da` | En besked fra {sender} | Dette er en besked fra {sender}. Det, du svarer, vises i den samtale. Hvis den ikke er til dig, skal du ikke svare. | |
+| Norwegian (Bokmål) | `no` | En melding fra {sender} | Dette er en melding fra {sender}. Det du svarer, vises i den samtalen. Hvis den ikke er til deg, må du ikke svare. | |
+| Finnish | `fi` | Uusi viesti, lähettäjä {sender} | Tämän viestin lähettäjä on {sender}. Vastauksesi näkyy samassa keskustelussa. Jos viestiä ei ole tarkoitettu sinulle, älä vastaa. | |
+| Turkish | `tr` | Yeni mesaj, gönderen: {sender} | Bu mesajı gönderen: {sender}. Vereceğiniz yanıt o görüşmede görünür. Mesaj size yönelik değilse lütfen yanıtlamayın. | |
+| Japanese | `ja` | {sender}からのメッセージ | このメールは、{sender}からのメッセージです。ご返信いただいた内容は、その会話に表示されます。お心当たりのない場合は、返信しないでください。 | |
+| Korean | `ko` | {sender}에서 보낸 메시지 | {sender}에서 보낸 메시지입니다. 회신하신 내용은 해당 대화에 표시됩니다. 본인에게 보낸 메시지가 아니라면 회신하지 마세요. | |
+| Chinese (simplified) | `zh` | {sender}发来的消息 | 这是{sender}发来的消息。您回复的内容会显示在该对话中。如果这不是发给您的，请不要回复。 | |
+| Arabic | `ar` | رسالة من {sender} | هذه رسالة من {sender}. سيظهر ما تكتبه ردًا عليها في تلك المحادثة. إذا لم تكن موجّهة إليك، فيُرجى عدم الرد. | |
+| Hindi | `hi` | {sender} की ओर से एक संदेश | यह {sender} की ओर से एक संदेश है। आप जो उत्तर देंगे, वह उसी बातचीत में दिखाई देगा। यदि यह आपके लिए नहीं है, तो कृपया उत्तर न दें। | |

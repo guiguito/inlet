@@ -65,6 +65,7 @@ export const de: Words = {
   supportMessage: {
     subject: 'Ihre Nachricht an {sender}',
     introduction: 'Dies ist eine Antwort auf Ihre Nachricht an {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls Sie nicht an {sender} geschrieben haben, antworten Sie bitte nicht: Jemand anderes hat diese Adresse angegeben.',
+    openingSubject: 'Eine Nachricht von {sender}',
     opening: 'Dies ist eine Nachricht von {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls sie nicht für Sie bestimmt ist, antworten Sie bitte nicht.',
   },
   preferencesPage: {

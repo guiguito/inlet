@@ -30,6 +30,7 @@ import { entryHtml, entryOriginal } from '../../services/support/files.js';
 import { attachmentNotFound, inDatabase, UNKNOWN_TYPE } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { idempotencyKey } from '../email/messages.js';
+import { withoutTheId } from '../erasures.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 import { asDownload, sendAttachment } from './download.js';
 
@@ -60,6 +61,10 @@ const blockBodySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('domain'), value: z.string().min(1).max(255), note }),
 ]);
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
+
+/** What is logged of a failure on the routes whose body names a person. */
+const OPENING = 'opening a conversation failed';
+const TAKING_PART = 'a change of who takes part failed';
 
 export const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
 const entryParams = conversationParams.extend({ entryId: z.string().min(1) });
@@ -176,6 +181,7 @@ const participantSchema = z.object({
   addedByUserId: z.string().nullable(),
   addedAt: z.date().nullable(),
   removedAt: z.date().nullable().describe('They receive nothing more since.'),
+  merged: z.boolean().describe('SU-017: a second row of somebody who had been added to both of two conversations that were merged. They go on by the other.'),
 });
 const participantParams = conversationParams.extend({ participantId: z.string().min(1) });
 const personMayReadAll = z.boolean().default(false).describe('Whoever asks knows that the person will read all of the conversation in the application.');
@@ -670,7 +676,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Open a conversation',
           description:
-            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked.',
+            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked, with `from: team` too.',
           params: databaseIdParam,
           headers: idempotencyHeaders,
           body: openBodySchema,
@@ -682,8 +688,8 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         const { body } = request;
         const key = idempotencyKey(request.headers);
-        if (body.from === 'team') return reply.code(201).send(await startConversation(ctx, access, principal, body, key));
-        return reply.code(201).send(await openOnBehalf(ctx, access, backendKey(principal), body, key));
+        if (body.from === 'team') return reply.code(201).send(await withoutTheId(request, () => startConversation(ctx, access, principal, body, key), OPENING));
+        return reply.code(201).send(await withoutTheId(request, () => openOnBehalf(ctx, access, backendKey(principal), body, key), OPENING));
       },
     );
 
@@ -895,7 +901,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Add somebody to a conversation',
           description:
-            'SU-058. Creator or Admin, signed in: an API key is refused with `insufficient_scope`. By address, ten at most (`support_limit_reached`). They receive the replies sent from then on, each as an email of their own, and nothing earlier; what they answer is shown to the team alone. Somebody who is there already is answered as they are. `recipient_unreachable` where no email database is linked.',
+            'SU-058. Creator or Admin, signed in: an API key is refused with `insufficient_scope`. By address, ten at most (`support_limit_reached`). `support_blocked` for one that is blocked. They receive the replies sent from then on, each as an email of their own, and nothing earlier; what they answer is shown to the team alone. Somebody who is there already is answered as they are. `recipient_unreachable` where no email database is linked.',
           params: conversationParams,
           body: z.strictObject({ email: address }),
           response: { 201: participantSchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -904,7 +910,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        return reply.code(201).send(await addParticipant(ctx, access, principal, request.params.conversationId, request.body.email));
+        return reply.code(201).send(await withoutTheId(request, () => addParticipant(ctx, access, principal, request.params.conversationId, request.body.email), TAKING_PART));
       },
     );
 
@@ -915,7 +921,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Change the address of the person',
           description:
-            'SU-065. Creator or Admin, signed in. Of the person whose conversation it is. Replies go to it from then on, before any other address of theirs, and so do those that wait. It is `claimed` until they write from it. For somebody who was added, remove them and add the other address.',
+            'SU-065. Creator or Admin, signed in. Of the person whose conversation it is. Replies go to it from then on, before any other address of theirs, and so do those that wait. It is `claimed`: their writing from it proves it, but nothing does where a device or a verified user ID reads the conversation in the application. `support_blocked` for one that is blocked. For somebody who was added, remove them and add the other address.',
           params: participantParams,
           body: z.strictObject({ email: address }),
           response: { 204: z.undefined().describe('Replies go there.'), ...errorsFor(400, 401, 403, 404) },
@@ -924,7 +930,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        await changeAddress(ctx, access, principal, request.params.conversationId, request.params.participantId, request.body.email);
+        await withoutTheId(request, () => changeAddress(ctx, access, principal, request.params.conversationId, request.params.participantId, request.body.email), TAKING_PART);
         return reply.code(204).send();
       },
     );
@@ -943,7 +949,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        await removeParticipant(ctx, access, principal, request.params.conversationId, request.params.participantId);
+        await withoutTheId(request, () => removeParticipant(ctx, access, principal, request.params.conversationId, request.params.participantId), TAKING_PART);
         return reply.code(204).send();
       },
     );
@@ -955,7 +961,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Attach a conversation to a user ID',
           description:
-            'SU-032. Creator or Admin, signed in. For a conversation that began by email or on a device: whoever has a user token of that ID reads all of it in the application from then on, and answers there, so `confirmation_mismatch` until `personMayReadAll` is true. A device that had it reads it no more. The user ID must be one that a user token or a secret key has given to the support of this project, and a conversation of another verified user ID is refused.',
+            'SU-032. Creator or Admin, signed in. For a conversation that began by email or on a device: whoever has a user token of that ID reads all of it in the application from then on, and answers there, so `confirmation_mismatch` until `personMayReadAll` is true, with what they will see. A subject that they are not shown to have written is replaced. A device that had it reads it no more, and a block on it holds for the user ID too. The user ID must be one that a user token or a secret key has given to the support of this project, and a conversation of another verified user ID is refused.',
           params: conversationParams,
           body: z.strictObject({ userId: contactUserIdSchema, personMayReadAll }),
           response: { 204: z.undefined().describe('It is theirs.'), ...errorsFor(400, 401, 403, 404) },
@@ -964,7 +970,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        await attachToUser(ctx, access, principal, request.params.conversationId, request.body);
+        await withoutTheId(request, () => attachToUser(ctx, access, principal, request.params.conversationId, request.body), TAKING_PART);
         return reply.code(204).send();
       },
     );

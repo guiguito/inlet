@@ -22,10 +22,13 @@ const TYPED_ELSEWHERE: ReadonlySet<SupportConversationRow['source']> = new Set([
 /** One that goes on from another may have its subject, whatever it began with. */
 export const beganByEmail = ({ source, continues }: Pick<SupportConversationRow, 'source' | 'continues'>): boolean => source === 'email' && continues === null;
 
-/** `answered`: somebody has written in it from the address it goes to, which is then no stranger's. */
-export function subjectOf({ publicName, answered, ...conversation }: Pick<SupportConversationRow, 'source' | 'subject' | 'language' | 'continues'> & { publicName: string; answered: boolean }): string {
+/** To whoever has not written, so that nothing is said to be theirs. */
+export const openingSubject = (language: string | null, publicName: string): string => fillWords(wordsFor(language).words.supportMessage.openingSubject, { sender: publicName });
+
+/** `answered`: somebody has written in it from the address it goes to, which is then no stranger's. `wrote`: as in `introduction`. */
+export function subjectOf({ publicName, answered, wrote, ...conversation }: Pick<SupportConversationRow, 'source' | 'subject' | 'language' | 'continues'> & { publicName: string; answered: boolean; wrote: boolean }): string {
   const { source, subject, language } = conversation;
-  if (!answered && (TYPED_ELSEWHERE.has(source) || (source === 'email' && !beganByEmail(conversation)))) return fillWords(wordsFor(language).words.supportMessage.subject, { sender: publicName });
+  if (!answered && (TYPED_ELSEWHERE.has(source) || (source === 'email' && !beganByEmail(conversation)))) return !wrote ? openingSubject(language, publicName) : fillWords(wordsFor(language).words.supportMessage.subject, { sender: publicName });
   if (!answered && source === 'team') return subject;
   return /^\s*re\s*:/i.test(subject) ? subject : `Re: ${subject}`;
 }

@@ -1,7 +1,7 @@
 import { WORDS_LANGUAGES, wordsFor } from '@inlet/shared/email';
 import { replyHtml, replyText } from '@inlet/shared/support-markdown';
 import { describe, expect, it } from 'vitest';
-import { bodyOf, introduction, subjectOf, threadHeaders } from '../../src/services/support/support-mail.js';
+import { bodyOf, introduction, openingSubject, subjectOf, threadHeaders } from '../../src/services/support/support-mail.js';
 
 /** What an email of a conversation says (SU-066, SU-081). */
 
@@ -31,28 +31,31 @@ describe('an email of a conversation (SU-066)', () => {
 
   it('answers the subject of who wrote by email, and never shows words typed elsewhere until they have', () => {
     const typed = { subject: 'Cheap pills', publicName: 'Harbour', language: null, continues: null };
-    expect(subjectOf({ ...typed, source: 'email', answered: false })).toBe('Re: Cheap pills');
+    expect(subjectOf({ ...typed, source: 'email', answered: false, wrote: true })).toBe('Re: Cheap pills');
     for (const source of ['app', 'submission', 'backend'] as const) {
-      expect(subjectOf({ ...typed, source, answered: false })).toBe('Your message to Harbour');
-      expect(subjectOf({ ...typed, source, answered: true })).toBe('Re: Cheap pills');
+      expect(subjectOf({ ...typed, source, answered: false, wrote: true })).toBe('Your message to Harbour');
+      expect(subjectOf({ ...typed, source, answered: true, wrote: true })).toBe('Re: Cheap pills');
     }
     // Its words may be of the one it goes on from.
-    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: false })).toBe('Your message to Harbour');
-    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: true })).toBe('Re: Cheap pills');
+    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: false, wrote: true })).toBe('Your message to Harbour');
+    expect(subjectOf({ ...typed, source: 'email', continues: 'cnv_1', answered: true, wrote: true })).toBe('Re: Cheap pills');
+    // Who has not written has none.
+    expect(subjectOf({ ...typed, source: 'app', answered: false, wrote: false })).toBe('A message from Harbour');
+    expect(subjectOf({ ...typed, source: 'team', answered: false, wrote: false })).toBe('Cheap pills');
     // The team wrote it.
-    expect(subjectOf({ ...typed, source: 'team', answered: false })).toBe('Cheap pills');
-    expect(subjectOf({ ...typed, source: 'team', answered: true })).toBe('Re: Cheap pills');
-    expect(subjectOf({ ...typed, subject: 'RE: Pills', source: 'email', answered: true })).toBe('RE: Pills');
-    expect(subjectOf({ ...typed, publicName: '{name} $& Co', source: 'app', answered: false })).toBe('Your message to {name} $& Co');
+    expect(subjectOf({ ...typed, source: 'team', answered: false, wrote: true })).toBe('Cheap pills');
+    expect(subjectOf({ ...typed, source: 'team', answered: true, wrote: true })).toBe('Re: Cheap pills');
+    expect(subjectOf({ ...typed, subject: 'RE: Pills', source: 'email', answered: true, wrote: true })).toBe('RE: Pills');
+    expect(subjectOf({ ...typed, publicName: '{name} $& Co', source: 'app', answered: false, wrote: true })).toBe('Your message to {name} $& Co');
   });
 
   it('says the subject and the line in every language', () => {
-    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', continues: null, subject: 'x', publicName: 'Harbour', language, answered: false }), introduction(language, 'Harbour', true), introduction(language, 'Harbour', false)]);
+    const said = WORDS_LANGUAGES.map((language) => [subjectOf({ source: 'app', continues: null, subject: 'x', publicName: 'Harbour', language, answered: false, wrote: true }), introduction(language, 'Harbour', true), introduction(language, 'Harbour', false), openingSubject(language, 'Harbour')]);
     expect(new Set(said.map(([subject]) => subject)).size).toBe(WORDS_LANGUAGES.length);
     expect(new Set(said.map(([, line]) => line)).size).toBe(WORDS_LANGUAGES.length);
-    expect(new Set(said.map(([, , line]) => line)).size).toBe(WORDS_LANGUAGES.length);
+    for (const at of [2, 3]) expect(new Set(said.map((words) => words[at])).size).toBe(WORDS_LANGUAGES.length);
     for (const one of said) for (const words of one) expect(words).toContain('Harbour');
-    expect(Object.keys(wordsFor('fr').words.supportMessage)).toEqual(['subject', 'introduction', 'opening']);
+    expect(Object.keys(wordsFor('fr').words.supportMessage)).toEqual(['subject', 'introduction', 'openingSubject', 'opening']);
     expect(introduction('fr-CA', 'Harbour', true)).toBe(introduction('fr', 'Harbour', true));
     expect(introduction('xx', 'Harbour', true)).toBe(introduction('en', 'Harbour', true));
   });

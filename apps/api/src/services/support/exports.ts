@@ -8,6 +8,7 @@ import { badCursor, grouped, readCursor, writeCursor } from '../email/suppressio
 import { normalizeSubject, type ErasureSubject } from '../erasure.js';
 import { conversationsWith } from './erasure.js';
 import { selected, tagIdOf, type InboxFilter } from './inbox.js';
+import { isMergedSql } from './participants.js';
 import { entryViews } from './replies.js';
 import { endOf } from './timeline.js';
 
@@ -70,7 +71,7 @@ const participantColumns = {
 async function rowsOf(tx: Db, where: SQL | undefined, limit = 1) {
   const rows = await tx.select(columns).from(c).leftJoin(users, eq(users.id, c.assigneeId)).where(where).orderBy(asc(c.number)).limit(limit);
   const ids = rows.map(({ id }) => id);
-  const people = ids.length === 0 ? [] : await tx.select({ conversationId: p.conversationId, isRequester: p.isRequester, ...participantColumns }).from(p).where(inArray(p.conversationId, ids)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
+  const people = ids.length === 0 ? [] : await tx.select({ conversationId: p.conversationId, isRequester: p.isRequester, addedAt: p.addedAt, removedAt: p.removedAt, merged: isMergedSql, ...participantColumns }).from(p).where(inArray(p.conversationId, ids)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
   const of = grouped(people, ({ conversationId }) => conversationId);
   return rows.map((row) => ({ ...row, participants: (of.get(row.id) ?? []).map(({ conversationId: _, ...one }) => one) }));
 }
@@ -210,7 +211,7 @@ type PersonConversation = Held & {
   /** Those that were merged into it, however many merges ago. Their entries are among its own. */
   merged: Held[];
   /** What is held of them there. Several after a merge. */
-  person: Omit<Exported['participants'][number], 'isRequester'>[];
+  person: Omit<Exported['participants'][number], 'isRequester' | 'addedAt' | 'removedAt' | 'merged'>[];
   entries: ToldEntry[];
   /** What came by email from their address and that their application does not show: nothing proves that they wrote it, or a robot did. */
   unproven: { why: string; messages: ToldEntry[] };

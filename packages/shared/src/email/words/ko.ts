@@ -65,6 +65,7 @@ export const ko: Words = {
   supportMessage: {
     subject: '{sender}에 보내신 메시지',
     introduction: '{sender}에 보내신 메시지에 대한 답변입니다. 회신하신 내용은 해당 대화에 표시됩니다. {sender}에 메시지를 보내신 적이 없다면 다른 사람이 이 주소를 입력한 것이니 회신하지 마세요.',
+    openingSubject: '{sender}에서 보낸 메시지',
     opening: '{sender}에서 보낸 메시지입니다. 회신하신 내용은 해당 대화에 표시됩니다. 본인에게 보낸 메시지가 아니라면 회신하지 마세요.',
   },
   preferencesPage: {

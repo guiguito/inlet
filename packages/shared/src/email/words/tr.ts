@@ -65,6 +65,7 @@ export const tr: Words = {
   supportMessage: {
     subject: '{sender} için mesajınız',
     introduction: 'Bu, {sender} için yazdığınız mesajın yanıtıdır. Vereceğiniz yanıt o görüşmede görünür. {sender} için bir mesaj yazmadıysanız lütfen yanıtlamayın: Bu adresi başka biri vermiştir.',
+    openingSubject: 'Yeni mesaj, gönderen: {sender}',
     opening: 'Bu mesajı gönderen: {sender}. Vereceğiniz yanıt o görüşmede görünür. Mesaj size yönelik değilse lütfen yanıtlamayın.',
   },
   preferencesPage: {

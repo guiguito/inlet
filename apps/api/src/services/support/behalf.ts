@@ -1,20 +1,18 @@
 import { eq, sql } from 'drizzle-orm';
-import { normalizeAddress } from '@inlet/shared/email';
 import { subjectFrom } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportParticipants, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
-import { apiError } from '../../lib/errors.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { changeTags } from './changes.js';
 import { asRequester, isClosed } from './client.js';
 import { once, type Opened } from './idempotency.js';
-import { personSees, type Owner } from './live.js';
-import { isSenderBlocked } from './inbound-rules.js';
+import { personSees } from './live.js';
 import { announceConversation, announceMessage } from './notices.js';
+import { outsideAddress, refuseBlockedPerson } from './participants.js';
 import { holdDeviceOf, userOwner } from './proof.js';
 import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase, toldState } from './timeline.js';
-import { isBlocked, readersOf } from './triage.js';
+import { readersOf } from './triage.js';
 
 /**
  * SU-074: what a backend says in a person's name, to bring in a channel Inlet does not have. By a secret key,
@@ -38,14 +36,6 @@ export type BehalfInput = {
   attributes?: Record<string, string | number | boolean> | undefined;
 };
 
-/** SU-064: not a way around it, whoever they are blocked as. `email`: one that is theirs, and not what somebody typed. */
-async function refuseBlockedPerson(tx: Db, databaseId: string, owners: Owner[], email: string | null): Promise<void> {
-  const address = email === null ? null : normalizeAddress(email);
-  let blocked = address !== null && (await isSenderBlocked(tx, databaseId, address.key));
-  for (const owner of owners) blocked ||= await isBlocked(tx, owner);
-  if (blocked) throw apiError('support_blocked', 'This person is blocked in this support database. Lift the block first.');
-}
-
 const append = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, person: SupportParticipantRow, credentialId: string, text: string, continues?: string) =>
   appendEntry(tx, conversation, { kind: 'message', participantId: person.id, preparedByCredentialId: credentialId, text, continues: continues ?? null, limit: ctx.env.limits.supportEntriesMax });
 
@@ -56,13 +46,14 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
   let id = '';
   try {
     return await once(ctx, database, idempotencyKey, { open: input }, async (tx) => {
-      await refuseBlockedPerson(tx, database.id, owners, email ?? null);
+      const address = email === undefined ? null : (await outsideAddress(tx, database.id, email)).address;
+      await refuseBlockedPerson(tx, database.id, owners, address);
       const { conversation, requester } = await createConversation(tx, database.id, {
         source: 'backend',
         sourceLabel: source || null,
         subject: subjectFrom(text),
         attributes: attributes ?? {},
-        requester: { ...(userId !== undefined && { userId, userIdVerified: true }), ...(email !== undefined && { email, emailCertainty: 'vouched' as const }), name: name || null },
+        requester: { ...(userId !== undefined && { userId, userIdVerified: true }), ...(address !== null && { email: address, emailCertainty: 'vouched' as const }), name: name || null },
         limit,
       });
       id = conversation.id;

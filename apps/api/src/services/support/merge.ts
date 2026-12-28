@@ -1,15 +1,16 @@
-import { and, eq, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
+import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDeliveries, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
 import { SESSIONS_KEPT } from './client.js';
 import { followAddresses, moveEmails } from './deliveries.js';
 import { personSees } from './live.js';
-import { requireWarned } from './participants.js';
-import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, toldState, updateConversation } from './timeline.js';
+import { requireWarned, showSubject, subjectToShow } from './participants.js';
+import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, moveAuthor, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -38,6 +39,22 @@ const readsMore = (a: SupportParticipantRow, b: SupportParticipantRow): boolean 
 async function requesterOf(tx: Db, conversationId: string): Promise<SupportParticipantRow | undefined> {
   const p = supportParticipants;
   return (await tx.select().from(p).where(and(eq(p.conversationId, conversationId), eq(p.isRequester, true))))[0];
+}
+
+/** Whom a member had added to both, by one address (SU-058): the row there stays, and has what the other wrote. The other is left aside, for its reply address, which leads here still. Answers which is which. */
+async function joinAdded(tx: Db, fromId: string, intoId: string): Promise<[gone: string, kept: string][]> {
+  const p = supportParticipants;
+  const rows = await tx.select({ id: p.id, email: p.email, conversationId: p.conversationId }).from(p).where(and(inArray(p.conversationId, [fromId, intoId]), isNotNull(p.addedAt), isNull(p.removedAt)));
+  const keyOf = (email: string | null) => (email === null ? null : normalizeAddress(email)?.key);
+  const joined = rows.flatMap((one): [string, string][] => {
+    const kept = one.conversationId === fromId && rows.find((other) => other.conversationId === intoId && keyOf(other.email) === keyOf(one.email));
+    return kept ? [[one.id, kept.id]] : [];
+  });
+  for (const [gone, kept] of joined) {
+    await tx.update(p).set({ removedAt: new Date(), mergedFrom: fromId }).where(eq(p.id, gone));
+    await moveAuthor(tx, intoId, gone, kept);
+  }
+  return joined;
 }
 
 /** Two drafts of one member are one text. With a note in it, it is a note: what was meant for the team is never sent to the person by a merge. */
@@ -107,7 +124,12 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const [gone, kept] = [await requesterOf(tx, from.id), await requesterOf(tx, into.id)];
       if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, the same device, or an address that is verified on both.');
       if (from.filteredReason || into.filteredReason) throw invalidField('into', 'One of the two is in Filtered. Bring it back to the inbox, then merge.');
-      if (readsMore(gone, kept) || readsMore(kept, gone)) requireWarned(personMayReadAll);
+      let subject = into.subject;
+      if (readsMore(gone, kept) || readsMore(kept, gone)) {
+        subject = await subjectToShow(tx, database, into);
+        const given = gone.addedBy !== null || kept.addedBy !== null;
+        requireWarned(personMayReadAll, subject, ...(given ? ['A member gave or changed the address of one of the two, so somebody else may have written what is in it.'] : []));
+      }
 
       // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
       const waits = waitsForTeam(stateToTell(from, await leavingOf(tx, from.id))) || waitsForTeam(into);
@@ -115,6 +137,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const told = waitsForTeam(await toldState(tx, from)) || waitsForTeam(await toldState(tx, into, []));
       const { read, ...positions } = await joinEntries(tx, from, into, ctx.env.limits.supportEntriesMax);
 
+      const joined = await joinAdded(tx, from.id, into.id);
       const p = supportParticipants;
       await tx.update(p).set({ conversationId: into.id, isRequester: false, mergedFrom: sql`case when ${p.isRequester} then ${from.id} else ${p.mergedFrom} end` }).where(eq(p.conversationId, from.id));
       // SU-101: a crash of either is the person's. The target's last session stays the first, then come those of whoever wrote last.
@@ -147,12 +170,16 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
         ...(newer && { latestContext: latestContext ?? into.latestContext, appVersion: appVersion ?? into.appVersion, attributes }),
         continues: await continuesOf(tx, into),
       });
+      await showSubject(tx, into, actor, subject);
       await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
       if (waits) await openForTeam(tx, into, actor, told);
       // SU-124: the first message no reply answered, of the two. A solved conversation has none.
       if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
       // Either may have had the surer address (SU-065).
       await followAddresses(tx, into);
+      // What left the queue there, or was not in it yet. What is with a provider keeps the row it was sent to.
+      const d = supportDeliveries;
+      for (const [aside, stays] of joined) await tx.update(d).set({ participantId: stays }).where(and(eq(d.participantId, aside), eq(d.state, 'waiting'), isNull(d.messageId)));
     });
   } finally {
     // Asked after the commit, as `changing` does.

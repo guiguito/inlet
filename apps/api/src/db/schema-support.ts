@@ -293,7 +293,7 @@ export const supportParticipants = pgTable(
     addedAt: timestamp('added_at', { withTimezone: true }),
     /** They receive nothing more since. The row stays, for their entries and their reply address. */
     removedAt: timestamp('removed_at', { withTimezone: true }),
-    /** SU-142: the conversation they were the requester of until it was merged. An erasure then takes this one for theirs. */
+    /** SU-142: the conversation they were the requester of until it was merged. An erasure then takes this one for theirs. With `added_at`: that of a row which a merge left aside, since the same person had been added to both. */
     mergedFrom: text('merged_from'),
     createdAt,
   },

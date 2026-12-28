@@ -303,7 +303,7 @@ async function frozenFor(tx: Db, conversation: SupportConversationRow, key: stri
        where x.conversation_id = ${conversation.id} and x.introduces and g.address_normalized = ${key} and g.state in ('accepted', 'delivered') limit 1`)).rows.length > 0;
   return {
     language,
-    subject: subjectOf({ ...conversation, language, publicName, answered }),
+    subject: subjectOf({ ...conversation, language, publicName, answered, wrote }),
     headers: threadHeaders(written.flatMap(({ messageId }) => messageId ?? [])),
     line: known ? null : introduction(language, publicName, wrote),
   };

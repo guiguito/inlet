@@ -689,6 +689,10 @@ export async function joinEntries(tx: Db, from: SupportConversationRow, into: Su
   return { lastPosition: now!.last ?? base, lastClientPosition, read: now!.unread === null ? lastClientPosition : now!.unread - 1 };
 }
 
+/** SU-017: of two rows of one person that a merge joins, what one wrote is the other's. */
+export const moveAuthor = (tx: Db, conversationId: string, fromParticipantId: string, toParticipantId: string) =>
+  tx.update(supportEntries).set({ participantId: toParticipantId }).where(and(eq(supportEntries.conversationId, conversationId), eq(supportEntries.participantId, fromParticipantId)));
+
 /**
  * SU-014: what a member may no longer answer is nobody's again, unless it is solved. Many conversations in
  * one transaction, which no other writer does: under `lockWholeConversations`, and in the order of their IDs.

@@ -18,7 +18,7 @@ import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
-import { outsideAddress } from './participants.js';
+import { outsideAddress, refuseBlockedPerson } from './participants.js';
 import { userOwner } from './proof.js';
 import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
@@ -253,8 +253,8 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
     limit: ctx.env.limits.supportEntriesMax,
   });
   if (principal.kind === 'credential') await countKeyReply(ctx, tx, database.id, entry.id);
-  const { email } = reached.participants.find(({ participantId }) => participantId === reached.requester.id)!;
-  await requireFilesFit(tx, entry.id, email === null || email.suppressed !== null);
+  const { app, email } = reached.participants.find(({ participantId }) => participantId === reached.requester.id)!;
+  await requireFilesFit(tx, entry.id, app && (email === null || email.suppressed !== null));
   await expectDeliveries(ctx, tx, reached, entry, principal);
   await updateConversation(tx, conversation, { awaitingSince: null });
   await applyCause(tx, conversation, CAUSES[input.then], actor);
@@ -329,9 +329,11 @@ export async function startConversation(ctx: AppContext, { database }: SupportDa
   let id = '';
   try {
     return await once(ctx, database, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
+      const address = email === undefined ? null : (await outsideAddress(tx, database.id, email)).address;
+      await refuseBlockedPerson(tx, database.id, userId === undefined ? [] : [userOwner(database.id, userId)], address);
       const requester = {
         ...(userId !== undefined && { userId, userIdVerified: true }),
-        ...(email !== undefined && { email: (await outsideAddress(tx, database.id, email)).address, ...(principal.kind === 'user' ? { emailCertainty: 'claimed' as const, addedBy: principal.userId } : { emailCertainty: 'vouched' as const }) }),
+        ...(address !== null && { email: address, ...(principal.kind === 'user' ? { emailCertainty: 'claimed' as const, addedBy: principal.userId } : { emailCertainty: 'vouched' as const }) }),
       };
       const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester, limit: ctx.env.limits.supportConversationsMax });
       id = conversation.id;

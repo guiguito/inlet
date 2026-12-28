@@ -65,6 +65,7 @@ export const zh: Words = {
   supportMessage: {
     subject: '您发给{sender}的消息',
     introduction: '这是对您发给{sender}的消息的回复。您回复的内容会显示在该对话中。如果您没有联系过{sender}，请不要回复：是其他人填写了此地址。',
+    openingSubject: '{sender}发来的消息',
     opening: '这是{sender}发来的消息。您回复的内容会显示在该对话中。如果这不是发给您的，请不要回复。',
   },
   preferencesPage: {

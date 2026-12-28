@@ -1,4 +1,6 @@
+import { Writable } from 'node:stream';
 import { and, eq, sql } from 'drizzle-orm';
+import { pino } from 'pino';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { emailStreamAssignments, supportAttachments, supportConversations, supportDeliveries, supportDevices, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
@@ -82,7 +84,7 @@ describe('who takes part', () => {
       expect(hers!.replyTo).not.toBe(m.fake.accepted.find(({ to }) => to.address === 'ana@example.org')!.replyTo);
       expect((await m.read(id)).participants).toEqual([
         expect.objectContaining({ email: 'ana@example.org', isRequester: true, addedAt: null, addedByUserId: null, removedAt: null }),
-        { id: lea, isRequester: false, name: null, email: LEA, emailCertainty: 'claimed', givenByMember: true, addedByUserId: ana.id, addedAt: expect.any(String), removedAt: null },
+        { id: lea, isRequester: false, name: null, email: LEA, emailCertainty: 'claimed', givenByMember: true, addedByUserId: ana.id, addedAt: expect.any(String), removedAt: null, merged: false },
       ]);
       expect(await activities(id)).toContainEqual({ kind: 'participant_added', details: { participantId: lea }, userId: ana.id });
       // The address is said from its one place, which an erasure empties.
@@ -174,6 +176,12 @@ describe('who takes part', () => {
       expect(line(LEA)).toMatch(/^This is a message from Support\./);
       expect(line('bo@example.net')).toMatch(/^This is an answer to your message to Support\./);
       expect(JSON.stringify(m.fake.accepted)).not.toContain('pills');
+      const about = (address: string) => m.fake.accepted.filter(({ to }) => to.address === address).map(({ subject }) => subject);
+      expect([about(LEA), about('bo@example.net')]).toEqual([['A message from Support'], ['Your message to Support']]);
+      // Once she has answered, she knows what it is about.
+      await m.arrive({ to: m.fake.accepted.find(({ to }) => to.address === LEA)!.replyTo!, from: LEA });
+      await replied(id, 'Again');
+      expect(about(LEA)).toEqual(['A message from Support', 'Re: Cheap pills']);
     });
 
     it('is written to once after a merge, from whichever of the two they come', async () => {
@@ -183,6 +191,54 @@ describe('who takes part', () => {
       ok(await merge(from, into));
       await replied(into, 'one');
       expect(letters().toSorted()).toEqual([['bo@example.net', 'one'], [LEA, 'one']]);
+    });
+
+    it('is one of the conversation after a merge that brings them twice, with what they wrote and what waits, and leaves it at once', async () => {
+      const token = await s.token('u1');
+      const [from, into] = [(await s.openAs({ token })).conversation.id, (await s.openAs({ token })).conversation.id];
+      const [first, second] = [await added(from), await added(into, 'LEA@example.net')];
+      ok(await reply(from, 'waits'));
+      await release();
+      const to = await m.replyTo(first);
+      await m.arrive({ to, from: LEA, text: 'From Léa' });
+      ok(await merge(from, into));
+      expect((await m.read(into)).participants.filter(({ isRequester, removedAt }: any) => !isRequester && removedAt === null)).toMatchObject([{ id: second, merged: false }]);
+      expect((await m.messages(into)).find(({ text }) => text === 'From Léa')).toMatchObject({ participantId: second });
+      await leave();
+      expect(letters().map(([to, text]) => [to!.toLowerCase(), text])).toEqual([[LEA, 'waits']]);
+      // Her other reply address is hers still.
+      await m.arrive({ to, from: LEA, text: 'Again' });
+      expect((await m.messages(into)).at(-1)).toMatchObject({ text: 'Again', participantId: second });
+      ok(await reply(into, 'late'));
+      await release();
+      ok(await remove(into, second));
+      await replied(into, 'later');
+      expect(letters().map(([to, text]) => [to!.toLowerCase(), text])).toEqual([[LEA, 'waits']]);
+      await m.arrive({ to, from: LEA, text: 'Still here' });
+      expect((await m.messages(into)).at(-1)).toMatchObject({ text: 'Still here', participantId: null });
+    });
+
+    it('is not somebody who is blocked, nor is the address of the person', async () => {
+      const { id, person } = await m.begun();
+      ok(await ana.call('POST', '/blocks', { kind: 'address', value: LEA }));
+      ok(await ana.call('POST', '/blocks', { kind: 'domain', value: 'corp.example' }));
+      for (const address of [LEA, 'bo@corp.example']) {
+        const refused = await add(id, address);
+        expect([errorCode(refused), refused.json().error.message]).toEqual(['support_blocked', expect.stringContaining('Lift the block first')]);
+        expect(errorCode(await change(id, person.id, address))).toBe('support_blocked');
+      }
+    });
+
+    it('is told apart in the export: when they were added and removed, and who a merge left', async () => {
+      const token = await s.token('u1', { email: 'bo@example.net' });
+      const [from, into] = [(await s.openAs({ token })).conversation.id, (await s.openAs({ token })).conversation.id];
+      ok(await remove(into, await added(into)));
+      ok(await merge(from, into));
+      const { conversations } = (await ana.call('GET', '/export?format=json')).json();
+      const [person, ...others] = conversations[0].participants;
+      expect(person).toMatchObject({ isRequester: true, merged: false, addedAt: null, removedAt: null });
+      expect(others).toHaveLength(2);
+      expect(others).toEqual(expect.arrayContaining([expect.objectContaining({ email: LEA, merged: false, addedAt: expect.any(String), removedAt: expect.any(String) }), expect.objectContaining({ email: 'bo@example.net', merged: true, addedAt: null, removedAt: null })]));
     });
 
     it('is nobody the context panel or another page takes for the person', async () => {
@@ -315,6 +371,71 @@ describe('who takes part', () => {
       expect(errorCode(await attach(mine.id, 'typed'))).toBe('validation_failed');
     });
 
+    it('takes no ID that a conversation has only because it goes on from another', async () => {
+      const { id } = await m.begun();
+      const opened = ok(await ana.call('POST', '/conversations', { from: 'team', userId: 'typed', subject: 'Hello', markdown: 'Hello' })).conversationId;
+      await release();
+      await m.set(opened, 'solved');
+      await h.ctx.db.execute(sql`update support_conversations set solved_at = now() - interval '31 days' where id = ${opened}`);
+      const next = ok(await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations/${opened}/messages`, { text: 'x' })).conversationId;
+      expect(await m.requester(next)).toMatchObject({ userId: 'typed', userIdVerified: true });
+      expect(errorCode(await attach(id, 'typed'))).toBe('validation_failed');
+      // One that a key opened to is what the key gave.
+      await m.admin('PATCH', s.base, { keyReplies: true, keyReplyName: 'Bot' });
+      ok(await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'team', userId: 'by-key', subject: 'x', markdown: 'x' }));
+      ok(await attach(id, 'by-key'));
+    });
+
+    it('shows no subject that the person is not shown to have written, and the warning says which they will see', async () => {
+      const token = await s.token('u1');
+      await s.openAs({ token });
+      const subject = async (id: string) => (await read(id, { token })).json().conversation.subject;
+      // Forged, then their own.
+      const forged = await m.begun({ verified: false, subject: 'FORGED words', text: 'x' });
+      await m.arrive({ to: forged.reply, subject: 'Mine', text: 'y' });
+      const warned = await attach(forged.id, 'u1', {});
+      expect(warned.json().error.message).toContain('“Mine”');
+      expect((await row(forged.id)).subject).toBe('FORGED words');
+      ok(await attach(forged.id, 'u1'));
+      expect(await subject(forged.id)).toBe('Mine');
+      expect(await activities(forged.id)).toContainEqual({ kind: 'subject_changed', details: { from: 'FORGED words', to: 'Mine' }, userId: ana.id });
+      // Nothing of theirs is shown but the reply.
+      const alone = await m.begun({ verified: false, subject: 'FORGED words' });
+      await replied(alone.id);
+      ok(await attach(alone.id, 'u1'));
+      expect(await subject(alone.id)).toBe('A message from Support');
+      // What they wrote themselves stays, and so does what a member chose.
+      const own = await m.begun({ subject: 'Mine too' });
+      ok(await attach(own.id, 'u1'));
+      expect(await subject(own.id)).toBe('Mine too');
+      const chosen = await m.begun({ verified: false, subject: 'FORGED words' });
+      ok(await ana.call('PATCH', `/conversations/${chosen.id}`, { subject: 'Chosen' }));
+      await replied(chosen.id);
+      ok(await attach(chosen.id, 'u1'));
+      expect(await subject(chosen.id)).toBe('Chosen');
+    });
+
+    it('takes the block of the device along to the user ID, as a claim does, and says so', async () => {
+      const token = await s.token('u1');
+      const theirs = (await s.openAs({ token })).conversation.id;
+      const { id, proof } = await inApp();
+      const other = (await s.openAs(proof, message('Another'))).conversation.id;
+      const { deviceId } = await m.requester(id);
+      ok(await ana.call('POST', '/blocks', { kind: 'device', value: deviceId, note: 'Insults' }));
+      expect((await attach(id, 'u1', {})).json().error.message).toMatch(/blocked/);
+      ok(await attach(id, 'u1'));
+      expect(errorCode(await s.client('POST', `/conversations/${theirs}/messages`, message(), { token }))).toBe('support_blocked');
+      // The device keeps what is its own, and its block.
+      expect(errorCode(await s.client('POST', `/conversations/${other}/messages`, message(), proof))).toBe('support_blocked');
+      expect(ok(await ana.call('GET', '/blocks'))).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'user', value: 'u1', note: 'Insults' }), expect.objectContaining({ kind: 'device' })]));
+      expect(JSON.stringify(ok(await ana.call('GET', '/activity')))).toContain('was attached to a user ID, who is blocked now');
+      // Blocked already, nothing is added.
+      const again = await inApp();
+      ok(await ana.call('POST', '/blocks', { kind: 'device', value: (await m.requester(again.id)).deviceId }));
+      ok(await attach(again.id, 'u1'));
+      expect(ok(await ana.call('GET', '/blocks'))).toHaveLength(3);
+    });
+
     it('takes one that signed in on a device, wherever in the project', async () => {
       const { id } = await m.begun();
       const { proof } = await inApp();
@@ -354,6 +475,24 @@ describe('who takes part', () => {
       const [one, two] = [await m.begun(), await m.begun()];
       ok(await merge(one.id, two.id));
     });
+
+    it('warns that a member changed an address, and shows no subject that a stranger wrote', async () => {
+      const token = await s.token('u1', { email: 'ana@example.org' });
+      const app = (await s.openAs({ token })).conversation.id;
+      await m.arrive({ to: await m.replyTo((await m.requester(app)).id) });
+      const plain = await m.begun({ verified: false, subject: 'FORGED words' });
+      await m.arrive({ to: plain.reply, subject: 'Mine' });
+      const warned = await merge(app, plain.id);
+      expect(warned.json().error.message).toContain('“Mine”');
+      expect(warned.json().error.message).not.toMatch(/member/);
+      const changed = await m.begun({ from: 'Bo <bo@example.net>', returnPath: 'bo@example.net' });
+      ok(await change(changed.id, changed.person.id, 'ana@example.org'));
+      await m.arrive({ to: changed.reply });
+      const both = await merge(changed.id, app);
+      expect([errorCode(both), both.json().error.message]).toEqual(['confirmation_mismatch', expect.stringMatching(/a member gave or changed the address/i)]);
+      ok(await merge(app, plain.id, { personMayReadAll: true }));
+      expect((await read(plain.id, { token })).json().conversation.subject).toBe('Mine');
+    });
   });
 
   describe('opened to an address (SU-073)', () => {
@@ -384,6 +523,12 @@ describe('who takes part', () => {
       await m.admin('POST', `/v1/email-databases/${m.emailId}/suppressions`, { address: 'zoe@example.org' });
       expect(errorCode(await start())).toBe('recipient_suppressed');
       expect(errorCode(await start({ email: HELLO }))).toBe('validation_failed');
+      ok(await ana.call('POST', '/blocks', { kind: 'domain', value: 'corp.example' }));
+      ok(await ana.call('POST', '/blocks', { kind: 'user', value: 'u9' }));
+      for (const over of [{ email: 'bo@corp.example' }, { email: undefined, userId: 'u9' }]) {
+        const refused = await start(over);
+        expect([errorCode(refused), refused.json().error.message]).toEqual(['support_blocked', expect.stringContaining('Lift the block first')]);
+      }
       expect(errorCode(await withKey(h.app, s.secretKey, 'POST', `${s.base}/conversations`, { from: 'team', email: 'bo@example.net', subject: 'x', markdown: 'x' }))).toBe('key_replies_disabled');
       await m.admin('DELETE', `${s.base}/channel`);
       expect(errorCode(await start({ email: 'bo@example.net' }))).toBe('recipient_unreachable');
@@ -409,6 +554,11 @@ describe('who takes part', () => {
       ok(await ana.call('POST', '/blocks', { kind: 'domain', value: 'corp.example' }));
       for (const email of ['Zoe@example.org', 'bo@corp.example']) expect(errorCode(await behalf('', { from: 'person', text: 'x', email }))).toBe('support_blocked');
       expect(errorCode(await behalf(`/${id}/messages`, { text: 'x' }))).toBe('support_blocked');
+    });
+
+    it('is of somebody outside', async () => {
+      const { reply: to } = await m.begun();
+      for (const email of [HELLO, to]) expect(errorCode(await behalf('', { from: 'person', text: 'x', email }))).toBe('validation_failed');
     });
   });
 
@@ -460,6 +610,15 @@ describe('who takes part', () => {
       expect(errorCode(await reply(both.id, 'See', { attachmentIds: [(await uploaded(PDF, 'b.pdf')).id] }))).toBe('validation_failed');
     });
 
+    it('are of any kind too where the person has no application, whoever of them can be written to', async () => {
+      const { id } = await m.begun();
+      await added(id);
+      await m.admin('POST', `/v1/email-databases/${m.emailId}/suppressions`, { address: 'ana@example.org' });
+      ok(await reply(id, 'See', { attachmentIds: [(await uploaded(PDF, 'a.pdf')).id] }));
+      await leave();
+      expect(m.fake.accepted.map(({ to, attachments }) => [to.address, attachments.length])).toEqual([[LEA, 1]]);
+    });
+
     it('are no programs, and weigh 10,000,000 bytes in all', async () => {
       for (const [file, name] of [[PROGRAM, 'a.txt'], [Buffer.from('x'), 'a.exe']] as const) expect(errorCode(await upload(file, name)), name).toBe('validation_failed');
       expect(errorCode(await upload(Buffer.alloc(0), 'a.txt'))).toBe('validation_failed');
@@ -471,6 +630,34 @@ describe('who takes part', () => {
       expect(await h.ctx.db.$count(supportEntries, eq(supportEntries.kind, 'reply'))).toBe(0);
       ok(await reply(id, 'See', { attachmentIds: [ids[0]] }));
     });
+  });
+
+  it('writes no address and no user ID in a log', async () => {
+    const lines: string[] = [];
+    const logged = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '' }, { log: pino({ level: 'trace' }, new Writable({ write: (chunk: Buffer, _, done) => (lines.push(chunk.toString('utf8')), done()) })) });
+    try {
+      // It begins with an empty database.
+      s = await setupSupport(logged);
+      ana = await addMember(logged, s, 'ana');
+      const { id, person } = await (await setupMail(logged, s)).begun();
+      await h.ctx.db.execute(sql`alter table support_participants rename column added_by to away`);
+      lines.length = 0;
+      const tries = [
+        ['POST', `/conversations/${id}/participants`, { email: 'secret-lea@example.net' }], ['PATCH', `/conversations/${id}/participants/${person.id}`, { email: 'secret-lea@example.net' }],
+        ['POST', `/conversations/${id}/attach`, { userId: 'secret-u1' }], ['POST', '/conversations', { from: 'team', email: 'secret-lea@example.net', subject: 'x', markdown: 'x' }],
+      ] as const;
+      for (const [method, path, payload] of tries) {
+        const failed = await ana.call(method, path, payload);
+        expect([path, failed.statusCode, errorCode(failed)]).toEqual([path, 500, 'internal_error']);
+      }
+      expect(lines.join('')).toContain('42703');
+      // By `withoutTheId`: what PostgreSQL says of a refused row holds its values, and would be logged with any other error.
+      for (const said of ['a change of who takes part failed', 'opening a conversation failed']) expect(lines.join('')).toContain(said);
+      expect(lines.join('')).not.toMatch(/secret-/);
+    } finally {
+      await h.ctx.db.execute(sql`alter table support_participants rename column away to added_by`).catch(() => undefined);
+      await logged.close();
+    }
   });
 
   it('is a signed-in Creator’s to decide, never a key’s nor a Viewer’s (matrix 7.3)', async () => {

@@ -66,7 +66,7 @@ export async function acknowledge(ctx: AppContext, tx: Db, conversation: Support
       await nested.insert(supportEmails).values({
         messageId: id, supportDatabaseId: database.id, kind: 'acknowledgement', conversationId: conversation.id, participantId, entryIds: [], text, replyDomain: domain,
         sender: { name: sender.fromName, address: sender.fromAddress, replyTo: null, postalAddress: null },
-        subject: subjectOf({ ...conversation, publicName: database.publicName, answered: true }),
+        subject: subjectOf({ ...conversation, publicName: database.publicName, answered: true, wrote: true }),
         headers: [{ name: 'Auto-Submitted', value: 'auto-replied' }, ...threadHeaders(messageId === null ? [] : [messageId])],
       });
     });

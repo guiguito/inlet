@@ -65,6 +65,7 @@ export const da: Words = {
   supportMessage: {
     subject: 'Din besked til {sender}',
     introduction: 'Dette er et svar på din besked til {sender}. Det, du svarer, vises i den samtale. Hvis du ikke har skrevet til {sender}, skal du ikke svare: En anden har angivet denne adresse.',
+    openingSubject: 'En besked fra {sender}',
     opening: 'Dette er en besked fra {sender}. Det, du svarer, vises i den samtale. Hvis den ikke er til dig, skal du ikke svare.',
   },
   preferencesPage: {
