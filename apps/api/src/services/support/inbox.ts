@@ -14,6 +14,7 @@ import { COUNTED_LIVE, rememberCount } from './live.js';
 import { participantsOf, type ParticipantView } from './participants.js';
 import { presenceOf } from './presence.js';
 import { proposalOf, staleSql, type ProposalView } from './proposals.js';
+import { ratingsOf, type RatingView } from './ratings.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
 import { inDatabase } from './timeline.js';
 
@@ -343,6 +344,8 @@ export type ConversationView = Omit<ConversationRowView, 'requester' | 'proposal
     before: number | null;
     /** SU-112: the reader's marker. Null for a key. */
     readTo: number | null;
+    /** SU-125. */
+    ratings: RatingView[];
     /** SU-152. */
     proposal: ProposalView | null;
     draft: { kind: 'reply' | 'note'; markdown: string; updatedAt: Date } | null;
@@ -378,6 +381,7 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         before,
         readTo: more!.readTo,
         participants: await participantsOf(tx, row.id),
+        ratings: (await ratingsOf(tx, [row.id])).get(row.id) ?? [],
         proposal: await proposalOf(tx, row.id),
         draft: draft ?? null,
       };

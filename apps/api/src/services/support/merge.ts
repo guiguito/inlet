@@ -9,6 +9,7 @@ import { invalidField } from '../email/databases.js';
 import { SESSIONS_KEPT } from './client.js';
 import { followAddresses, moveEmails } from './deliveries.js';
 import { personSees } from './live.js';
+import { moveRatings } from './ratings.js';
 import { requireWarned, showSubject, subjectToShow } from './participants.js';
 import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, moveAuthor, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
@@ -157,6 +158,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await endWait(tx, from);
       await joinCrashLinks(tx, from.id, into.id);
       await tx.update(supportSubmissionLinks).set({ conversationId: into.id }).where(eq(supportSubmissionLinks.conversationId, from.id));
+      await moveRatings(tx, from.id, into.id);
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 

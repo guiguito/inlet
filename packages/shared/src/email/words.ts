@@ -126,6 +126,19 @@ export interface Words {
     /** `{sender}`. The same to whom the team wrote first, or whom a member added: they have written nothing. */
     opening: string;
   };
+  /** Customer Support SU-125: the question at the foot of the email that solved a conversation, and the page its link opens, whose title after an answer is `subscribePage.thanksTitle`. */
+  ratingPage: {
+    question: string;
+    /** The words of the link, under the question in the email. */
+    link: string;
+    yes: string;
+    no: string;
+    comment: string;
+    saved: string;
+    /** Too late, or another solution came after: nothing was recorded. */
+    closedTitle: string;
+    closedBody: string;
+  };
   preferencesPage: {
     title: string;
     /** `{email}`. */

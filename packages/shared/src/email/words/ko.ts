@@ -68,6 +68,16 @@ export const ko: Words = {
     openingSubject: '{sender}에서 보낸 메시지',
     opening: '{sender}에서 보낸 메시지입니다. 회신하신 내용은 해당 대화에 표시됩니다. 본인에게 보낸 메시지가 아니라면 회신하지 마세요.',
   },
+  ratingPage: {
+    question: '문제가 해결되었나요?',
+    link: '예 또는 아니요로 답하기',
+    yes: '예',
+    no: '아니요',
+    comment: '의견(선택 사항)',
+    saved: '답변이 저장되었습니다. 변경하려면 7일 이내에 링크를 다시 여세요.',
+    closedTitle: '이 질문은 종료되었습니다.',
+    closedBody: '도움이 더 필요하시면 이 페이지로 안내한 이메일에 회신하세요.',
+  },
   preferencesPage: {
     title: '이메일 설정',
     intro: '이 설정은 {email} 주소에 적용됩니다.',

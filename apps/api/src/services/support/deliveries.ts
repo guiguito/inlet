@@ -16,6 +16,7 @@ import { addressHash, refusalsFor, type Refusal } from '../email/suppressions.js
 import { channelOf, type Channel } from './channel.js';
 import { replyAddress, replyHash } from './reply-address.js';
 import { emailMayLeave, keepDue } from './hold.js';
+import { questionFor } from './ratings.js';
 import { beganByEmail, introduction, subjectOf, threadHeaders } from './support-mail.js';
 import { countsSql, lockConversation } from './timeline.js';
 
@@ -254,7 +255,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   const inMessage = async (messageId: string, set: Partial<typeof d.$inferInsert> = {}) => {
     for (const { id, at } of due) await settle(tx, [id], ids, { messageId, participantId: to.participantId, dueAt: at, ...set });
   };
-  const joined = await join(tx, conversation, ids, address.key, due, replies.flatMap(({ since, isAgain }) => (isAgain ? [since] : [])));
+  const joined = await join(ctx, tx, conversation, ids, isPerson, address.key, due, replies.flatMap(({ since, isAgain }) => (isAgain ? [since] : [])));
   if (joined !== null) return inMessage(joined).then(() => true);
 
   const { sender, domain } = channel;
@@ -282,6 +283,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   await tx.insert(m).values({
     messageId, supportDatabaseId: conversation.supportDatabaseId, kind: 'reply', conversationId: conversation.id, participantId: to.participantId, entryIds: replies.map(({ id }) => id),
     sender: { name: sender.fromName, address: sender.fromAddress, replyTo: null, postalAddress: null }, subject: frozen.subject, headers: frozen.headers, replyDomain: domain, introduces: frozen.line !== null, text: frozen.line,
+    asks: isPerson ? await questionFor(ctx, tx, conversation, replies.map(({ id }) => id)) : null,
   });
   await inMessage(messageId, refusal ? { state: 'failed', reason: suppressionOf(refusal) } : {});
   return true;
@@ -318,7 +320,7 @@ async function frozenFor(tx: Db, conversation: SupportConversationRow, key: stri
 const isUntouched = ({ state, attempts, firstAttemptAt }: MessageFacts): boolean => state === 'queued' && attempts === 0 && firstAttemptAt === null;
 
 /** SU-065: replies that wait together leave in one email, when the first of them is to. Null: none of theirs waits, or it is on its way. */
-async function join(tx: Db, conversation: SupportConversationRow, ids: string[], key: string, due: { id: string; at: Date }[], sentAgain: readonly Date[]): Promise<string | null> {
+async function join(ctx: AppContext, tx: Db, conversation: SupportConversationRow, ids: string[], isPerson: boolean, key: string, due: { id: string; at: Date }[], sentAgain: readonly Date[]): Promise<string | null> {
   const { rows } = await tx.execute<{ id: string }>(sql`
     select x.message_id as id from support_emails x join email_messages g on g.id = x.message_id
      where x.conversation_id = ${conversation.id} and x.kind = 'reply' and x.participant_id = any(${sql.param(ids)}::text[]) and g.state = 'queued' and g.attempts = 0 and g.address_normalized = ${key}
@@ -333,7 +335,7 @@ async function join(tx: Db, conversation: SupportConversationRow, ids: string[],
   const entryIds = [...email!.entryIds, ...due.map(({ id }) => id)];
   const [files] = await tx.select({ bytes: sql<number>`coalesce(sum(${supportAttachments.bytes}), 0)::float8` }).from(supportAttachments).where(inArray(supportAttachments.entryId, entryIds));
   if (files!.bytes > FILES_BYTES_MAX) return null;
-  await tx.update(m).set({ entryIds }).where(eq(m.messageId, message.id));
+  await tx.update(m).set({ entryIds, asks: isPerson ? await questionFor(ctx, tx, conversation, entryIds) : null }).where(eq(m.messageId, message.id));
   const first = earliest(due);
   // The day after which it is given up (SU-050) stays that of its first reply, or one joined each day would keep it for ever.
   if (first < message.notBefore) await writeMessages(tx, [{ before: message, patch: { notBefore: first } }]);

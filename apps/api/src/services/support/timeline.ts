@@ -500,7 +500,8 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
   const now = new Date(Math.max(Date.now(), conversation.stateSince.getTime() + 1));
   const change = (of: Pick<Unseen, 'from' | 'since'>) => appendActivity(tx, conversation, actor, 'state_changed', { from: of.from, to, cause, ...(untold && { ...untold, at: now.toISOString(), since: of.since }) });
   if (to === from) {
-    if (to !== 'open') return conversation;
+    // SU-125: the person says No to a solution that a reply on its way has replaced. Taken back, that reply leaves the conversation open.
+    if (to !== 'open' && cause !== 'rated_no') return conversation;
     if (!untold) {
       const told = await toldState(tx, conversation);
       // They know of their own message whatever stands there, and of an assignment never.

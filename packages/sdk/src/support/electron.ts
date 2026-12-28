@@ -204,6 +204,16 @@ export async function installElectronMain(
       })();
       return;
     }
+    if (op === 'rate') {
+      const { request, answer } = message;
+      if (!isName(request)) return;
+      const conversation = window.held.get(at)?.conversation;
+      if (!conversation) return send(window, { reply: request, reason: 'not-found' });
+      // The client refuses what is no answer, and a comment that is too long.
+      const comment = bounded(message.comment, SUPPORT_LIMITS.ratingCommentMax);
+      void conversation.rate({ answer: answer as 'yes' | 'no', ...(comment !== undefined && { comment }) }).then((result) => send(window, { reply: request, ...(!result.ok && { reason: result.reason }) }));
+      return;
+    }
     if (op === 'list') {
       window.lists.get(at)?.();
       window.lists.delete(at);

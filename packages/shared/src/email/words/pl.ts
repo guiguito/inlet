@@ -68,6 +68,16 @@ export const pl: Words = {
     openingSubject: 'Wiadomość od {sender}',
     opening: 'To jest wiadomość od {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli nie jest przeznaczona dla Państwa, prosimy nie odpowiadać.',
   },
+  ratingPage: {
+    question: 'Czy to rozwiązało Państwa problem?',
+    link: 'Odpowiedz: Tak lub Nie',
+    yes: 'Tak',
+    no: 'Nie',
+    comment: 'Komentarz (opcjonalnie)',
+    saved: 'Odpowiedź została zapisana. Aby ją zmienić, prosimy ponownie otworzyć link w ciągu siedmiu dni.',
+    closedTitle: 'To pytanie jest zamknięte.',
+    closedBody: 'Jeśli nadal potrzebują Państwo pomocy, prosimy odpowiedzieć na e-mail, z którego pochodzi ten link.',
+  },
   preferencesPage: {
     title: 'Ustawienia e-maili',
     intro: 'Te ustawienia dotyczą adresu {email}.',

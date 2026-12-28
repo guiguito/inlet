@@ -68,6 +68,16 @@ export const de: Words = {
     openingSubject: 'Eine Nachricht von {sender}',
     opening: 'Dies ist eine Nachricht von {sender}. Was Sie antworten, erscheint in dieser Unterhaltung. Falls sie nicht für Sie bestimmt ist, antworten Sie bitte nicht.',
   },
+  ratingPage: {
+    question: 'Ist Ihr Problem damit gelöst?',
+    link: 'Mit Ja oder Nein antworten',
+    yes: 'Ja',
+    no: 'Nein',
+    comment: 'Kommentar (optional)',
+    saved: 'Ihre Antwort ist gespeichert. Um sie zu ändern, öffnen Sie den Link innerhalb von sieben Tagen erneut.',
+    closedTitle: 'Diese Frage ist geschlossen.',
+    closedBody: 'Falls Sie noch Hilfe brauchen, antworten Sie auf die E-Mail, die Sie hierher geführt hat.',
+  },
   preferencesPage: {
     title: 'Ihre E-Mail-Einstellungen',
     intro: 'Diese Einstellungen gelten für {email}.',

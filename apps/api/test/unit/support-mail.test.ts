@@ -60,6 +60,12 @@ describe('an email of a conversation (SU-066)', () => {
     expect(introduction('xx', 'Harbour', true)).toBe(introduction('en', 'Harbour', true));
   });
 
+  it('asks at the foot, under the signature, whether it was solved', () => {
+    const { html, text } = bodyOf(null, ['Done', 'Ana'], { question: 'Solved <now>?', link: 'Answer', address: 'https://x.example/s/r/a.b.c' });
+    expect(text).toBe('Done\n\nAna\n\nSolved <now>?\nAnswer: https://x.example/s/r/a.b.c');
+    expect(html).toContain('Solved &lt;now&gt;?<br><a href="https://x.example/s/r/a.b.c">Answer</a></p></body>');
+  });
+
   it('names the messages it follows, the last one twice, in what a provider takes for a header', () => {
     expect(threadHeaders([])).toEqual([]);
     expect(threadHeaders(['<a@x>', '<b@x>'])).toEqual([{ name: 'In-Reply-To', value: '<b@x>' }, { name: 'References', value: '<a@x> <b@x>' }]);

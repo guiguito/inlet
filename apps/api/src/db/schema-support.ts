@@ -675,6 +675,11 @@ export const supportEmails = pgTable(
     introduces: boolean('introduces').notNull().default(false),
     /** Words that are in no entry: of an acknowledgement or a test, all of them; of a reply that `introduces`, its first line. */
     text: text('text'),
+    /**
+     * SU-125: the question at its foot, frozen with the rest, while it holds the reply `entryId` that solved the conversation. The address is without the
+     * token of the link, which is stored nowhere and made of the two IDs each time (ratings.ts).
+     */
+    asks: jsonb('asks').$type<{ entryId: string; conversationId: string; solution: string; question: string; link: string; address: string }>(),
     /** SU-056: the `Message-ID` between its brackets, where an event of the provider told it; else the provider's ID, which it begins with at Amazon SES, copied by the pass since the log forgets its own. */
     providerMessageId: text('provider_message_id'),
     /** When the message last changed state, until the pass has carried the news to `support_deliveries`. Null: nothing new. */

@@ -12,12 +12,14 @@ as in 0.5.0. The module does nothing until `inlet-sdk/support` is initialised.
   `/electron-renderer` and `/react-native` entries and the bare entry for any runtime with `fetch`. A person
   writes to your team, with images, and reads the answers: `openConversation`, `conversation(id)`,
   `getSnapshot`, `subscribe`, `refresh`, `setUserId`, `setAttributes`, `forget`, `flush` and `close`; and on a
-  conversation `send`, `addImage`, `removeImage`, `discard`, `markRead` and `release`. It draws nothing. Needs a
+  conversation `send`, `addImage`, `removeImage`, `loadImage`, `discard`, `markRead`, `rate` and `release`. It draws nothing. Needs a
   deployment whose `/v1/health` lists `support`.
 - **Call `setUserId` at every sign-in, and `setUserId(null)` at every sign-out.** With `getUserToken`, which
   asks your backend for a user token, a person finds their conversations on every device; without it, on the
   device they wrote from.
-- **Browser**: 15.9 KB minified and gzipped, and the build fails past 16 KB. The secret of the device and the messages
+- **`rate({ answer, comment })`** says whether a solution helped, while `canRate` of the snapshot is true. It resolves with
+  what became of it, and is not kept for later.
+- **Browser**: 16.6 KB minified and gzipped, and the build fails past 17 KB. The secret of the device and the messages
   that wait are in `localStorage`; one tab asks for all the tabs of an origin.
 - **Node**, for a command-line tool or a desktop application: files under `<persistenceDir>/support` that their
   user alone can read.

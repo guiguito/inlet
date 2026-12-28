@@ -68,6 +68,16 @@ export const da: Words = {
     openingSubject: 'En besked fra {sender}',
     opening: 'Dette er en besked fra {sender}. Det, du svarer, vises i den samtale. Hvis den ikke er til dig, skal du ikke svare.',
   },
+  ratingPage: {
+    question: 'Løste dette dit problem?',
+    link: 'Svar Ja eller Nej',
+    yes: 'Ja',
+    no: 'Nej',
+    comment: 'Kommentar (valgfri)',
+    saved: 'Dit svar er gemt. Åbn linket igen inden for syv dage for at ændre det.',
+    closedTitle: 'Dette spørgsmål er lukket.',
+    closedBody: 'Hvis du stadig har brug for hjælp, kan du svare på den e-mail, der førte dig hertil.',
+  },
   preferencesPage: {
     title: 'Dine e-mailindstillinger',
     intro: 'Valgene gælder for {email}.',

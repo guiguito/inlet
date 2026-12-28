@@ -68,6 +68,16 @@ export const tr: Words = {
     openingSubject: 'Yeni mesaj, gönderen: {sender}',
     opening: 'Bu mesajı gönderen: {sender}. Vereceğiniz yanıt o görüşmede görünür. Mesaj size yönelik değilse lütfen yanıtlamayın.',
   },
+  ratingPage: {
+    question: 'Bu, sorununuzu çözdü mü?',
+    link: 'Evet veya Hayır yanıtını verin',
+    yes: 'Evet',
+    no: 'Hayır',
+    comment: 'Yorum (isteğe bağlı)',
+    saved: 'Yanıtınız kaydedildi. Değiştirmek için bağlantıyı yedi gün içinde yeniden açın.',
+    closedTitle: 'Bu soru kapatıldı.',
+    closedBody: 'Hâlâ yardıma ihtiyacınız varsa sizi buraya getiren e-postayı yanıtlayın.',
+  },
   preferencesPage: {
     title: 'E-posta tercihleriniz',
     intro: 'Bu seçimler {email} için geçerlidir.',

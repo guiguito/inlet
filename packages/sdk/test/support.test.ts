@@ -1729,6 +1729,94 @@ describe('never in the way', () => {
   });
 });
 
+describe('whether it was solved (SU-125)', () => {
+  const solved = async () => {
+    const client = init(options());
+    const c = client.openConversation({ text: 'It crashes' });
+    c.subscribe(() => {});
+    await settle();
+    const { id } = inlet.conversations[0]!;
+    inlet.reply(id, 'Fixed');
+    const solution = inlet.solve(id);
+    await settle(6_000);
+    return { client, c, id, solution };
+  };
+  const sent = () => inlet.asked('POST', /\/rating$/);
+
+  it('asks once the team solved it, sends the answer about that solution, and shows it at once', async () => {
+    const client = init(options());
+    const early = client.openConversation({ text: 'Hello' });
+    expect(early.getSnapshot()).toMatchObject({ canRate: false, rating: null });
+    expect(await early.rate({ answer: 'no' })).toEqual({ ok: false, reason: 'refused' });
+    client.close();
+    resetSupportSlots();
+    [inlet, store] = [new FakeSupport(), new DiskStore()];
+
+    const { c, solution } = await solved();
+    expect(c.getSnapshot()).toMatchObject({ canRate: true, rating: null });
+    expect(await c.rate({ answer: 'no', comment: 'It still crashes' })).toEqual({ ok: true });
+    expect(sent().map(({ body }) => body)).toEqual([{ solution, answer: 'no', comment: 'It still crashes' }]);
+    expect(c.getSnapshot()).toMatchObject({ conversation: { state: 'open' }, canRate: true, rating: { answer: 'no', comment: 'It still crashes' } });
+    // One after the other, in the order they were pressed.
+    const both = [c.rate({ answer: 'yes' }), c.rate({ answer: 'no', comment: '' })];
+    await settle();
+    expect(await Promise.all(both)).toEqual([{ ok: true }, { ok: true }]);
+    expect(c.getSnapshot().rating).toEqual({ answer: 'no', comment: null });
+  });
+
+  it('says why an answer did not arrive, keeps nothing of it, and takes it again', async () => {
+    const { c, id, client } = await solved();
+    inlet.offline = true;
+    expect(await c.rate({ answer: 'no' })).toEqual({ ok: false, reason: 'network' });
+    expect(c.getSnapshot()).toMatchObject({ canRate: true, rating: null });
+    inlet.offline = false;
+    // Stored, and its answer lost: the same again is harmless.
+    inlet.loseAnswers = 1;
+    expect(await c.rate({ answer: 'no' })).toEqual({ ok: false, reason: 'network' });
+    expect(await c.rate({ answer: 'no' })).toEqual({ ok: true });
+    expect(sent()).toHaveLength(2);
+
+    // Solved once more, and not seen yet: it is no answer about that one, and the new question comes.
+    vi.advanceTimersByTime(1_000);
+    const second = inlet.solve(id);
+    expect(await c.rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'refused' });
+    await settle();
+    expect(c.getSnapshot()).toMatchObject({ canRate: true, rating: null, conversation: { rating: { solution: second } } });
+
+    const count = sent().length;
+    for (const wrong of [{ answer: 'maybe' }, {}, undefined, { answer: 'yes', comment: 'x'.repeat(1_001) }]) expect(await c.rate(wrong as never)).toEqual({ ok: false, reason: 'refused' });
+    expect(sent()).toHaveLength(count);
+
+    inlet.blocked.add(inlet.conversations[0]!.owner);
+    expect(await c.rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'blocked' });
+    expect(reasons()).toContain('blocked');
+    client.close();
+    expect(await c.rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'not-found' });
+  });
+
+  it('is of the person who was asked, and of nobody who came since', async () => {
+    const { c, client } = await solved();
+    inlet.respond = (asked) => (asked.path.endsWith('/rating') ? new Promise((resolve) => setTimeout(resolve, 500, undefined)) : undefined);
+    client.setUserId('A');
+    await settle();
+    const late = c.rate({ answer: 'yes' });
+    await settle(100);
+    client.setUserId(null);
+    await settle();
+    expect(await late).toEqual({ ok: false, reason: 'not-found' });
+    expect(client.getSnapshot().conversations).toEqual([]);
+    expect(await c.rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'not-found' });
+  });
+
+  it('asks nothing on a server that has no ratings', async () => {
+    inlet.asksNothing = true;
+    const { c } = await solved();
+    expect(c.getSnapshot()).toMatchObject({ conversation: { state: 'solved' }, canRate: false, rating: null });
+    expect(await c.rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'refused' });
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe('what an adapter supplies', () => {
   it('makes a device inside the lock, which reads the stored secret again', async () => {
     const values = new Map<string, string>();

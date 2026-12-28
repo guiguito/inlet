@@ -159,9 +159,40 @@ describe('Electron (SU-169, CR-111)', () => {
     c.addImage(png());
     await one.refresh();
     await settle();
-    const allowed: Record<string, string[]> = { open: ['at', 'text', 'images', 'subject', 'email', 'name'], send: ['at', 'text'], image: ['at', 'id', 'image'], visible: ['visible'], hello: [], refresh: ['request'] };
+    void c.rate({ answer: 'yes', comment: 'c', solution: 'x', by: 'x' } as never);
+    await settle();
+    const allowed: Record<string, string[]> = { open: ['at', 'text', 'images', 'subject', 'email', 'name'], send: ['at', 'text'], image: ['at', 'id', 'image'], visible: ['visible'], hello: [], refresh: ['request'], rate: ['at', 'answer', 'comment', 'request'] };
     for (const { op, ...fields } of sent) expect(allowed[op], op).toEqual(expect.arrayContaining(Object.keys(fields)));
-    expect(new Set(sent.map(({ op }) => op))).toEqual(new Set(['hello', 'visible', 'open', 'send', 'image', 'refresh']));
+    expect(new Set(sent.map(({ op }) => op))).toEqual(new Set(['hello', 'visible', 'open', 'send', 'image', 'refresh', 'rate']));
+  });
+
+  it('a window rates through main, which takes an answer and a comment and gives the solution itself (SU-125)', async () => {
+    const { electron, window, raw } = fakeElectron();
+    await install(electron);
+    const one = window();
+    const c = one.openConversation({ text: 'Hello' });
+    c.subscribe(() => {});
+    await settle();
+    expect(c.getSnapshot()).toMatchObject({ canRate: false, rating: null });
+    expect(await c.rate({ answer: 'no' })).toEqual({ ok: false, reason: 'refused' });
+    const solution = inlet.solve(inlet.conversations[0]!.id);
+    await settle(6_000);
+    expect(c.getSnapshot().canRate).toBe(true);
+    const answers = () => inlet.asked('POST', /\/rating$/).map(({ body }) => body);
+    const at = c.at;
+    for (const payload of [{ answer: 'no' }, { answer: 'no', request: 5 }, { answer: { toString: () => 'no' }, request: 'a' }, { answer: ['no'], request: 'b' }, { answer: 'no', comment: 'x'.repeat(5_000_000), request: 'c' }, { answer: 'no', at: 'zz', request: 'd' }]) raw(one.contents, { op: 'rate', at, ...payload });
+    await settle();
+    expect(answers()).toEqual([]);
+    expect(one.contents.received.filter((payload) => 'reply' in (payload as object))).toEqual(expect.arrayContaining([{ reply: 'c', reason: 'refused' }, { reply: 'd', reason: 'not-found' }]));
+    raw(one.contents, { op: 'rate', at, answer: 'yes', comment: 7, solution: '2020-01-01T00:00:00.000Z', request: 'e' });
+    await settle();
+    expect(answers()).toEqual([{ solution, answer: 'yes' }]);
+    const rated = c.rate({ answer: 'no', comment: 'Still' });
+    await settle();
+    expect(await rated).toEqual({ ok: true });
+    expect(c.getSnapshot()).toMatchObject({ canRate: true, rating: { answer: 'no', comment: 'Still' }, conversation: { state: 'open' } });
+    // No main to ask.
+    expect(await createElectronRenderer({}, { page: {} }).conversation('cnv_x').rate({ answer: 'yes' })).toEqual({ ok: false, reason: 'network' });
   });
 
   it('main ignores or bounds whatever else a renderer sends', async () => {

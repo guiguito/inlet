@@ -9276,6 +9276,21 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **Whoever writes how an endpoint does asks for the database's row first, and passes over it when it is being deleted**: the cascade holds the endpoints for up to a minute, and eighty answers that waited would hold every connection of the process.
 - The hash of the address is `derived` of `reply-address.ts` and not `addressHash` of Email: `timeline.ts` imports `webhook-events.ts`, which must lead back to it by no way.
 
+### 38.56 Stage D: ratings (SU-125, SU-017, SU-039, SU-066, SU-141, SU-142, SU-162, SU-169)
+
+- **What is asked about is a solution, known by its time** (`solved_at`), as the person knows it (`toldState`): not one of a reply on its way, which may be taken back. Who solved it is read from the `state_changed` written with it: a member or a key asks, Inlet does not. A reply that says "solved" of a conversation that solved itself changes no state, and asks nothing.
+- **An application sends back the solution that it showed**, so that a No pressed offline, or in another tab, is never taken for one about a later solution. It meets `rating_closed` (409, new).
+- **One rule says until when.** A first answer is taken for the 30 days of SU-013, also once the conversation is open again, where a No changes no state. A change is taken for seven days from the first answer. Both end with the next solution, which has its own question: a No about an earlier one would open nothing, and the person would think it had.
+- **A No opens the conversation once**: not when No was the answer already, nor where the person knows it as open. While a reply is on its way that has replaced the solution, the No changes what taking that reply back restores (`reached`), as a message does: the conversation is then open. Once it leaves, its state stands.
+- **The link is `/s/r/<conversation>.<solution>.<keyed hash>`, and nothing is stored of it**: it ends with its conversation or its database. The hash has the form of a reply address (`secretWord`), so `withoutReplyAddresses` takes it out of all that quotes the email, whatever the encoding: the answer of the person, its HTML, its original, what a provider says. What an email asks is frozen beside it in `support_emails.asks`, without the hash, since a batch in doubt goes again with the same bytes. The column is in `0005`, generated again.
+- **It leads to the deployment's own address, and not to the link domain of the email database**: the proxies of the domains there are pass `/e/`, `/m/` and `/n/` alone, and would answer 404.
+- **A press is a form that names its button, from something that does not say it is a program** (`isMachine`, as for clicks). GET and HEAD record nothing. *Accepted*: a scanner that presses a button and hides what it is. Nothing tells it apart without a script or a cookie, the answer can be changed, and at worst a conversation is open for the team to see. *Rejected*: a second press to confirm, which costs every person one and stops no such scanner.
+- **Whoever has the link can answer**, as somebody the email was forwarded to. The page shows the public name and nothing else: neither the subject, nor what was answered, nor the comment. `by` is `email`, which the API and the exports explain. Ten answers an hour for one link.
+- **Who is blocked is refused in the application (`support_blocked`), and told on the page that the question is closed**, as somebody who is too late.
+- **The question is in the email whose reply solved it**, for the requester alone, computed again each time a reply joins that email. A solution without a reply is asked about in the application only.
+- **A comment stays with its answer.** The same answer without one keeps it; the other answer does not take it over. It is in no webhook, no log and no notification.
+- **In the SDK, `rate` is one attempt that says what became of it**, and is in no queue: an answer that leaves days later is about something the person has forgotten. The same answer again changes nothing. Two presses leave in their order. In Electron a window sends the answer and the comment, and main gives the solution.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

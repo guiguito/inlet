@@ -68,6 +68,16 @@ export const zh: Words = {
     openingSubject: '{sender}发来的消息',
     opening: '这是{sender}发来的消息。您回复的内容会显示在该对话中。如果这不是发给您的，请不要回复。',
   },
+  ratingPage: {
+    question: '您的问题解决了吗？',
+    link: '回答“是”或“否”',
+    yes: '是',
+    no: '否',
+    comment: '备注（可选）',
+    saved: '您的回答已保存。如需更改，请在七天内再次打开该链接。',
+    closedTitle: '此问题已关闭。',
+    closedBody: '如果您仍需要帮助，请回复带您来到此页面的邮件。',
+  },
   preferencesPage: {
     title: '您的邮件偏好设置',
     intro: '以下设置适用于 {email}。',

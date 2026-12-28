@@ -177,6 +177,7 @@ describe('keys, proposals and conversations the team opens', () => {
         [`POST ${B}/client/conversations`]: { body: own, answer: 201 },
         [`POST ${C.replace(B, `${B}/client`)}/messages`]: { body: own, answer: 'conversation_not_found' },
         [`POST ${C.replace(B, `${B}/client`)}/read`]: { body: () => ({ position: 1 }), answer: 'conversation_not_found' },
+        [`POST ${C.replace(B, `${B}/client`)}/rating`]: { body: () => ({ solution: new Date().toISOString(), answer: 'no' }), answer: 'conversation_not_found' },
       };
       const { paths } = h.app.swagger() as { paths: Record<string, Record<string, unknown>> };
       const writing = Object.entries(paths).flatMap(([path, methods]) => (path.startsWith(B) ? Object.keys(methods).filter((method) => method !== 'get').map((method) => `${method.toUpperCase()} ${path}`) : []));

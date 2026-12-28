@@ -1,5 +1,5 @@
 {
-  "id": "71103401-2ed5-44ca-8020-37c954009c01",
+  "id": "1c0610f2-d151-4274-852e-0ac82434f3c2",
   "prevId": "98c1ba51-261b-42ff-8922-a5291500ab0c",
   "version": "7",
   "dialect": "postgresql",
@@ -17122,6 +17122,12 @@
         "text": {
           "name": "text",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asks": {
+          "name": "asks",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

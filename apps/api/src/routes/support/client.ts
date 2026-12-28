@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { FastifyRequest } from 'fastify';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { hasZodFastifySchemaValidationErrors } from 'fastify-type-provider-zod';
+import { SUPPORT_LIMITS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import { createAddressCeiling } from '../../lib/address-ceiling.js';
 import { ApiError, apiError } from '../../lib/errors.js';
@@ -9,9 +10,10 @@ import { readUpload } from '../../lib/multipart.js';
 import { credentialFor, isKnownCredential } from '../../services/config-delivery.js';
 import { bearerToken } from '../../services/principal.js';
 import { spend, tooMany, trackSupportCeiling, type ClientLimitKind } from '../../services/support/client-limits.js';
-import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, readOwn, sendMessage } from '../../services/support/client.js';
+import { listOwn, markRead, messageBodySchema, openConversation, openingBodySchema, rateOwn, readOwn, sendMessage } from '../../services/support/client.js';
 import { listKey } from '../../services/support/live.js';
 import { authorKey, proofOf } from '../../services/support/proof.js';
+import { commentOf } from '../../services/support/ratings.js';
 import { attachmentNotFound } from '../../services/support/timeline.js';
 import { admitUpload, attachmentFor, discardUpload, uploadForPerson } from '../../services/support/uploads.js';
 import { readUserToken } from '../../services/user-tokens.js';
@@ -53,6 +55,15 @@ const conversationSchema = z.object({
   unread: z.int(),
   continues: z.string().nullable().describe('The ID of the conversation this one follows.'),
   lastEntry: entrySchema.nullable(),
+  rating: z
+    .object({
+      solution: z.iso.datetime().describe('When it was solved. Send it back with the answer.'),
+      canRate: z.boolean().describe('Whether an answer is taken now: a first one, or for seven days another in its place.'),
+      answer: z.enum(['yes', 'no']).nullable(),
+      comment: z.string().nullable(),
+    })
+    .nullable()
+    .describe('SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask.'),
 });
 const pollsSchema = z.object({ shownSeconds: z.int(), foregroundSeconds: z.int() }).describe('SU-040: how often to ask, while a conversation is shown and while the application is in the foreground with one not solved.');
 const notModifiedSchema = z.object({ notModified: z.literal(true), polls: pollsSchema }).describe('Nothing has changed since `cursor`.');
@@ -229,6 +240,31 @@ export function supportClientRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request, reply) => {
         await markRead(ctx, await reader(request, request.params.databaseId, 'read'), request.params.conversationId, request.body.position);
         return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/client/conversations/:conversationId/rating',
+      {
+        config,
+        bodyLimit,
+        schema: {
+          tags,
+          summary: 'Say whether a solution helped',
+          description: `SU-125. ${PROOF} About the solution that \`rating.solution\` of the conversation names. A No opens the conversation again. The answer may be changed for seven days, until the conversation is solved once more; the same one again changes nothing. \`rating_closed\`: nothing is asked about that solution, or not any more.`,
+          security,
+          params: conversationParams,
+          body: z.strictObject({
+            solution: z.iso.datetime(),
+            answer: z.enum(['yes', 'no']),
+            comment: z.string().max(SUPPORT_LIMITS.ratingCommentMax).nullish().describe('Plain text. Left out, what was written with this same answer stays; null removes it.'),
+          }),
+          response: { 200: z.object({ conversation: conversationSchema }), ...errorsFor(400, 401, 403, 404, 409, 413, 429) },
+        },
+      },
+      async (request) => {
+        const { solution, answer, comment } = request.body;
+        return { conversation: await rateOwn(ctx, await proofOf(ctx, request, request.params.databaseId), request.params.conversationId, { solution: new Date(solution), answer, comment: comment == null ? comment : commentOf(comment) }) };
       },
     );
 

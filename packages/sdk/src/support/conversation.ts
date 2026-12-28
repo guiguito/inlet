@@ -1,6 +1,6 @@
 import type { SupportClient } from './client.js';
 import { isOpened } from './outbox.js';
-import type { ConversationSnapshot, SupportImage } from './types.js';
+import type { ConversationSnapshot, RatingInput, SupportImage, SupportResult } from './types.js';
 
 /** Who a conversation was asked for by. The one object of who is there now: signing in changes it in place, leaving replaces it. */
 export type Person = { owner: string | null };
@@ -91,6 +91,14 @@ export class SupportConversation {
 
   markRead(): void {
     this.#client.markRead(this);
+  }
+
+  /**
+   * SU-125: whether the solution that the snapshot asks about (`canRate`) helped. A No opens the conversation again. Asked once and never kept for later:
+   * say so to the person when it is not `ok`, and let them press again, which is harmless. It never rejects.
+   */
+  rate(input: RatingInput): Promise<SupportResult> {
+    return this.#client.rate(this, input);
   }
 
   /** No longer shown, and its images that were not sent are taken back. What was sent still leaves. */

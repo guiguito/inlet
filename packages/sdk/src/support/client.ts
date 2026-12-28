@@ -8,7 +8,7 @@ import { MemoryIdentityStorage, watchUserId, type IdentityStorage } from '../ide
 import { MemoryStore } from '../store.js';
 import { notifyAll, SupportConversation, unchanged, type Person } from './conversation.js';
 import { isOpened, Outbox, OUTBOX_MAX, storageKeys, unref, type Item, type ItemImage, type Tab } from './outbox.js';
-import type { ConversationSnapshot, OpenConversationInput, OutgoingMessage, PendingEntry, SupportErrorReason, SupportImage, SupportInitOptions, SupportSnapshot } from './types.js';
+import type { ConversationSnapshot, OpenConversationInput, OutgoingMessage, PendingEntry, RatingInput, SupportErrorReason, SupportImage, SupportInitOptions, SupportResult, SupportSnapshot } from './types.js';
 
 export const SDK_NAME = 'inlet-sdk';
 export const SDK_VERSION = '0.6.0';
@@ -200,6 +200,8 @@ export class SupportClient {
   readonly #files = new Map<string, { file: unknown }>();
   /** When this client last changed something by itself: a read that left before says nothing of it. Never twice the same. */
   #wroteAt = 0;
+  /** The last answer to a rating: the next leaves after it, or an earlier press could win. */
+  #rated: Promise<unknown> = Promise.resolve();
 
   // --- Reading (SU-167)
   /** Somebody wrote, subscribed or asked. */
@@ -438,9 +440,11 @@ export class SupportClient {
 
   /** @internal */
   view(by: SupportConversation): ConversationSnapshot {
-    if (!this.#isHere(by)) return { conversation: null, entries: [], images: [], status: this.#status };
+    if (!this.#isHere(by)) return { conversation: null, entries: [], images: [], canRate: false, rating: null, status: this.#status };
     const { key } = by;
     const held = this.#held.get(key);
+    const conversation = this.#known(key) ?? null;
+    const { canRate = false, answer, comment = null } = conversation?.rating ?? {};
     const entries = held?.entries ?? [];
     const sent = new Set(entries.map((entry) => entry.messageId));
     const shown: ConversationSnapshot['entries'] = entries.map((entry) => ({ ...entry, status: 'sent' }));
@@ -458,12 +462,14 @@ export class SupportClient {
       put += 1;
     }
     return {
-      conversation: this.#known(key) ?? null,
+      conversation,
       entries: shown,
       images: [
         ...this.#composing.filter((one) => one.by === by).map(({ image }) => ({ id: image.id, state: this.#stateOf(image) })),
         ...this.#leftOut.filter((one) => one.key === key).map(({ id }) => ({ id, state: 'failed' as const })),
       ],
+      canRate,
+      rating: answer ? { answer, comment } : null,
       status: this.#statusOf(by, key, held),
     };
   }
@@ -582,6 +588,43 @@ export class SupportClient {
     this.#changed();
     // After one that is under way, which may have passed the point where it says so.
     void (this.#asks.get(key) ?? Promise.resolve()).then(() => this.#ask(key));
+  }
+
+  /** @internal SU-125. About the solution that was shown when it was pressed: the server takes it for no other. */
+  rate(by: SupportConversation, input: RatingInput): Promise<SupportResult> {
+    const turn = this.#turn;
+    const { key } = by;
+    const shown = this.#isHere(by) ? this.#known(key)?.rating : undefined;
+    const go = async (): Promise<SupportResult> => {
+      try {
+        if (!this.#isHere(by)) throw LEFT;
+        const { answer, comment } = input ?? {};
+        if (!shown?.canRate || (answer !== 'yes' && answer !== 'no') || String(comment ?? '').length > CLIENT_LIMITS.ratingCommentMax) throw new Failure('refused', 'Nothing is asked, or that is no answer.');
+        this.#still(turn);
+        const answered = (await this.#call(turn, 'POST', `${pathOf(key)}/rating`, () => JSON.stringify({ solution: shown.solution, answer, comment }))) as { conversation?: unknown } | null;
+        this.#still(turn);
+        if (!isConversation(answered?.conversation)) throw malformed();
+        this.#wrote();
+        if (answered.conversation.id !== key) {
+          this.#move(key, answered.conversation.id);
+          this.#gone(key);
+        }
+        this.#put(answered.conversation);
+        this.#changed();
+        // One that was solved was not asked for any more.
+        this.#schedule(LIST);
+        return { ok: true };
+      } catch (error) {
+        const failure = error instanceof Failure ? error : new Failure('not-found', 'That conversation is of somebody who is not signed in now.');
+        // Another solution came, or it is too late: what is asked now is shown.
+        if (turn === this.#turn && failure.code) void this.#ask(key);
+        this.#report(failure);
+        return { ok: false, reason: failure.reason };
+      }
+    };
+    const answer = this.#rated.then(go);
+    this.#rated = answer;
+    return answer;
   }
 
   // --- Who is there (SU-164, SU-165) -------------------------------------------------------------
@@ -967,7 +1010,7 @@ export class SupportClient {
     const waiting = new Map<string, ClientConversation>();
     for (const { conversation: id, body, at } of this.#mine()) {
       if (isOpened(id) || waiting.has(id)) continue;
-      waiting.set(id, { id, number: 0, subject: body.subject || subjectFrom(body.text), state: 'open', writable: true, createdAt: new Date(at).toISOString(), unread: 0, continues: null, lastEntry: null });
+      waiting.set(id, { id, number: 0, subject: body.subject || subjectFrom(body.text), state: 'open', writable: true, createdAt: new Date(at).toISOString(), unread: 0, continues: null, lastEntry: null, rating: null });
     }
     return [...waiting.values()].reverse();
   }

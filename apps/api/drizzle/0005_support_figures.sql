@@ -70,6 +70,7 @@ CREATE TABLE "support_webhook_endpoints" (
 ALTER TABLE "support_conversations" ADD COLUMN "late_told_for" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD COLUMN "reply_target_hours" integer;--> statement-breakpoint
 ALTER TABLE "support_databases" ADD COLUMN "ratings" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "support_emails" ADD COLUMN "asks" jsonb;--> statement-breakpoint
 ALTER TABLE "support_measures" ADD CONSTRAINT "support_measures_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_measures" ADD CONSTRAINT "support_measures_support_database_id_support_databases_id_fk" FOREIGN KEY ("support_database_id") REFERENCES "public"."support_databases"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "support_ratings" ADD CONSTRAINT "support_ratings_conversation_id_support_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."support_conversations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

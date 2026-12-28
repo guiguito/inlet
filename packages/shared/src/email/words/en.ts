@@ -68,6 +68,16 @@ export const en: Words = {
     openingSubject: 'A message from {sender}',
     opening: 'This is a message from {sender}. What you write back is shown in that conversation. If it is not meant for you, please do not answer.',
   },
+  ratingPage: {
+    question: 'Did this solve your problem?',
+    link: 'Answer Yes or No',
+    yes: 'Yes',
+    no: 'No',
+    comment: 'Comment (optional)',
+    saved: 'Your answer is saved. To change it, open the link again within seven days.',
+    closedTitle: 'This question is closed.',
+    closedBody: 'If you still need help, answer the email that brought you here.',
+  },
   preferencesPage: {
     title: 'Your email preferences',
     intro: 'These choices apply to {email}.',

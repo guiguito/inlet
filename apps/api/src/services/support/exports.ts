@@ -10,6 +10,7 @@ import { conversationsWith } from './erasure.js';
 import { selected, tagIdOf, type InboxFilter } from './inbox.js';
 import { conversationsBeside, traceIn } from './forgotten-mail.js';
 import { isMergedSql } from './participants.js';
+import { ratingsOf, type RatingView } from './ratings.js';
 import { entryViews, type EntryView } from './replies.js';
 import { endOf } from './timeline.js';
 
@@ -74,7 +75,8 @@ async function rowsOf(tx: Db, where: SQL | undefined, limit = 1) {
   const ids = rows.map(({ id }) => id);
   const people = ids.length === 0 ? [] : await tx.select({ conversationId: p.conversationId, isRequester: p.isRequester, addedAt: p.addedAt, removedAt: p.removedAt, merged: isMergedSql, ...participantColumns }).from(p).where(inArray(p.conversationId, ids)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
   const of = grouped(people, ({ conversationId }) => conversationId);
-  return rows.map((row) => ({ ...row, participants: (of.get(row.id) ?? []).map(({ conversationId: _, ...one }) => one) }));
+  const ratings = await ratingsOf(tx, ids);
+  return rows.map((row) => ({ ...row, ratings: ratings.get(row.id) ?? [], participants: (of.get(row.id) ?? []).map(({ conversationId: _, ...one }) => one) }));
 }
 type Exported = Awaited<ReturnType<typeof rowsOf>>[number];
 
@@ -93,15 +95,17 @@ const names = (attachments: { name: string }[]) => attachments.map(({ name }) =>
 const HEADER = [
   'number', 'id', 'subject', 'state', 'priority', 'assignee', 'tags', 'source', 'source_label', 'language', 'app_version',
   'name', 'email', 'email_certainty', 'user_id', 'user_id_verified', 'installation_id', 'session_id',
-  'created_at', 'first_replied_at', 'last_replied_at', 'last_person_at', 'last_entry_at', 'solved_at', 'times_reopened', 'messages', 'replies', 'filtered_reason', 'attributes', 'crash_groups',
+  'created_at', 'first_replied_at', 'last_replied_at', 'last_person_at', 'last_entry_at', 'solved_at', 'times_reopened', 'messages', 'replies', 'filtered_reason', 'attributes', 'crash_groups', 'rating', 'rating_comment',
 ];
 const iso = (date: Date | null) => date?.toISOString() ?? null;
 function lineOf(one: Exported): (string | null)[] {
   const person = one.participants[0];
+  // About its last solution that was answered. The JSON has them all.
+  const rating = one.ratings.at(-1);
   return [
     String(one.number), one.id, one.subject, one.state, one.priority, one.assignee?.name ?? null, one.tags.join('; '), one.source, one.sourceLabel, one.language, one.appVersion,
     person?.name ?? null, person?.email ?? null, person?.emailCertainty ?? null, person?.userId ?? null, person?.userId ? String(person.userIdVerified) : null, person?.installationId ?? null, person?.sessionId ?? null,
-    iso(one.createdAt), iso(one.firstRepliedAt), iso(one.lastRepliedAt), iso(one.lastPersonAt), iso(one.lastEntryAt), iso(one.solvedAt), String(one.timesReopened), String(one.messages), String(one.replies), one.filteredReason, JSON.stringify(one.attributes), one.crashGroups.join(' '),
+    iso(one.createdAt), iso(one.firstRepliedAt), iso(one.lastRepliedAt), iso(one.lastPersonAt), iso(one.lastEntryAt), iso(one.solvedAt), String(one.timesReopened), String(one.messages), String(one.replies), one.filteredReason, JSON.stringify(one.attributes), one.crashGroups.join(' '), rating?.answer ?? null, rating?.comment ?? null,
   ];
 }
 
@@ -214,6 +218,8 @@ type PersonConversation = Held & {
   /** What is held of them there. Several after a merge. */
   person: Omit<Exported['participants'][number], 'isRequester' | 'addedAt' | 'removedAt' | 'merged'>[];
   entries: ToldEntry[];
+  /** SU-125. `by` `email`: by the link of an email, which anybody it was forwarded to may have followed. */
+  ratings: RatingView[];
   /** What came by email from their address and that their application does not show: nothing proves that they wrote it, or a robot did. */
   unproven: { why: string; messages: ToldEntry[] };
 };
@@ -231,7 +237,7 @@ export type PersonExport = {
 };
 
 const ABOUT =
-  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Files are named, and can be downloaded in the conversation. `inOthers` holds what came by email from the address in conversations of others. `foldedText` is what the team sees folded below a message that came by email: the signature, and the earlier messages that it quotes, which others may have written. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
+  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Files are named, and can be downloaded in the conversation. `ratings` holds what was answered when they were asked whether it was solved; `by` is `email` where the link of an email was followed, which somebody it was forwarded to may have done. `inOthers` holds what came by email from the address in conversations of others. `foldedText` is what the team sees folded below a message that came by email: the signature, and the earlier messages that it quotes, which others may have written. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
 const UNPROVEN =
   'These arrived by email under the address of the person, and nothing proves that they wrote them: the sender could not be verified, or the message is automatic, blocked, judged spam, or could not be read. Read them before you hand them over.';
 const IN_OTHERS =
@@ -272,7 +278,7 @@ export async function exportPerson(ctx: AppContext, { database }: SupportDatabas
         if (shown === (email !== null && !(email.shownToPerson || (email.verified && !email.automatic && !email.folded && !email.fault)))) return [];
         return [toldEntry(entry)];
       });
-      answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told(true), unproven: { why: UNPROVEN, messages: told(false) } });
+      answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told(true), ratings: (await ratingsOf(tx, [row.id])).get(row.id) ?? [], unproven: { why: UNPROVEN, messages: told(false) } });
       answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));
     }
     if (wanted.kind === 'address') {

@@ -89,6 +89,7 @@ import { supportDatabaseRoutes } from './routes/support/databases.js';
 import { supportLibraryRoutes } from './routes/support/library.js';
 import { supportReportRoutes } from './routes/support/reports.js';
 import { supportWebhookRoutes } from './routes/support/webhooks.js';
+import { ratingRoutes } from './public-email/rating.js';
 import { publicEmailRoutes } from './public-email/routes.js';
 import { linkDomainAnswerRoute, onlyLinksOnLinkDomains } from './public-email/link-domain.js';
 import { LINK_PATHS } from './services/email/link-domain.js';
@@ -315,6 +316,8 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
   await app.register(publicMediaRoute(ctx));
   // The pages and the tracked links that messages lead to (EM-035, EM-040 to EM-046, EM-250 to EM-255).
   await app.register(publicEmailRoutes(ctx));
+  // The question at the foot of an email of support (Customer Support SU-125).
+  await app.register(ratingRoutes(ctx));
   // Newsletters: the subscribe page and its embed (EM-461, EM-462).
   await app.register(newsletterRoutes(ctx));
   await app.register(linkDomainAnswerRoute(ctx));
@@ -433,7 +436,7 @@ const CROSS_ORIGIN_BY_METHOD: { path: RegExp; method: string }[] = [
   // Customer Support SU-042, section 7.1: the client routes, and nothing else under /support-databases.
   { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations$/, method: 'POST' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations(\/[^/]+)?$/, method: 'GET' },
-  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations\/[^/]+\/(messages|read)$/, method: 'POST' },
+  { path: /^\/v1\/support-databases\/[^/]+\/client\/conversations\/[^/]+\/(messages|read|rating)$/, method: 'POST' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads$/, method: 'POST' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/uploads\/[^/]+$/, method: 'DELETE' },
   { path: /^\/v1\/support-databases\/[^/]+\/client\/attachments\/[^/]+$/, method: 'GET' },

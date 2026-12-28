@@ -68,6 +68,16 @@ export const nl: Words = {
     openingSubject: 'Een bericht van {sender}',
     opening: 'Dit is een bericht van {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Is het niet voor u bestemd, antwoord dan niet.',
   },
+  ratingPage: {
+    question: 'Is uw probleem hiermee opgelost?',
+    link: 'Antwoord met Ja of Nee',
+    yes: 'Ja',
+    no: 'Nee',
+    comment: 'Opmerking (optioneel)',
+    saved: 'Uw antwoord is opgeslagen. Open de link binnen zeven dagen opnieuw om het te wijzigen.',
+    closedTitle: 'Deze vraag is gesloten.',
+    closedBody: 'Hebt u nog hulp nodig, beantwoord dan de e-mail die u hierheen heeft gebracht.',
+  },
   preferencesPage: {
     title: 'Uw e-mailvoorkeuren',
     intro: 'Deze keuzes gelden voor {email}.',

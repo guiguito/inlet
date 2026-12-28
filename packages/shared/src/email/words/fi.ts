@@ -68,6 +68,16 @@ export const fi: Words = {
     openingSubject: 'Uusi viesti, lähettäjä {sender}',
     opening: 'Tämän viestin lähettäjä on {sender}. Vastauksesi näkyy samassa keskustelussa. Jos viestiä ei ole tarkoitettu sinulle, älä vastaa.',
   },
+  ratingPage: {
+    question: 'Ratkaisiko tämä ongelmasi?',
+    link: 'Vastaa Kyllä tai Ei',
+    yes: 'Kyllä',
+    no: 'Ei',
+    comment: 'Kommentti (valinnainen)',
+    saved: 'Vastauksesi on tallennettu. Jos haluat muuttaa sitä, avaa linkki uudelleen seitsemän päivän kuluessa.',
+    closedTitle: 'Tämä kysymys on suljettu.',
+    closedBody: 'Jos tarvitset vielä apua, vastaa sähköpostiin, josta tulit tänne.',
+  },
   preferencesPage: {
     title: 'Sähköpostiasetuksesi',
     intro: 'Nämä valinnat koskevat osoitetta {email}.',

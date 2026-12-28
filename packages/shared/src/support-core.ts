@@ -110,7 +110,7 @@ export const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'teal', '
 export type TagColor = (typeof TAG_COLORS)[number];
 
 /** Those the SDK reads, apart so that its bundle has no other (SU-169). */
-export const CLIENT_LIMITS = { textMax: 10_000, imagesPerMessage: 5, pollShownSeconds: 5, pollForegroundSeconds: 60 } as const;
+export const CLIENT_LIMITS = { textMax: 10_000, ratingCommentMax: 1_000, imagesPerMessage: 5, pollShownSeconds: 5, pollForegroundSeconds: 60 } as const;
 
 // Pure, as `MOVES` is.
 export const SUPPORT_LIMITS = /* @__PURE__ */ Object.assign({
@@ -128,7 +128,10 @@ export const SUPPORT_LIMITS = /* @__PURE__ */ Object.assign({
 /** `type`: what its bytes are, null when nobody knows, whatever the name says. Only an image has a width and a height: it can be shown, and any other file is offered as a download (SU-060). */
 export type ClientAttachment = { id: string; name: string; type: string | null; bytes: number; width: number | null; height: number | null };
 export type ClientEntry = { id: string; position: number; kind: 'message' | 'reply'; at: string; text: string; markdown: string | null; author: string | null; messageId: string | null; attachments: ClientAttachment[] };
-export type ClientConversation = { id: string; number: number; subject: string; state: ClientState; writable: boolean; createdAt: string; unread: number; continues: string | null; lastEntry: ClientEntry | null };
+/** SU-125: the last solution that the person was asked about, or may be. `solution`: when it was solved, which an answer repeats, so that it is never taken for one about another. `canRate`: an answer is taken now, the first or another in its place. */
+export type ClientRating = { solution: string; canRate: boolean; answer: 'yes' | 'no' | null; comment: string | null };
+/** `rating`: null while there is nothing to ask. A server from before ratings leaves it out: whoever reads another server asks for it with care. */
+export type ClientConversation = { id: string; number: number; subject: string; state: ClientState; writable: boolean; createdAt: string; unread: number; continues: string | null; lastEntry: ClientEntry | null; rating: ClientRating | null };
 export type Polls = { shownSeconds: number; foregroundSeconds: number };
 export type ClientList = { cursor: string; polls: Polls; canWrite: boolean; unread: number; conversations: ClientConversation[] };
 /** `restart`: the entries begin at the first one and replace all that the client holds, because it gave no cursor or because a merge renumbered them (SU-017). */
