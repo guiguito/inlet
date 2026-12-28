@@ -237,7 +237,11 @@ test('two members see each other, and the second to send reads the new entry abo
   await reply(page).fill('Yes, in Settings.');
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
-  await other.unroute(`**/conversations/${id}?*`);
+  // It hears again once her own reply is on its way, and not before.
+  await other.route(`**/conversations/${id}/replies`, async (route) => {
+    await other.unroute(`**/conversations/${id}?*`);
+    await route.continue();
+  });
   await send(other).click();
   await expect(box(other).getByRole('alert')).toContainText('Your text is kept');
   await expect(reply(other)).toHaveValue('Yes, in');
