@@ -270,11 +270,30 @@ export async function replyAddressee(tx: Db, recipient: string): Promise<{ parti
 // --- The support addresses (SU-052) --------------------------------------------------------------------------
 
 const a = supportAddresses;
+/**
+ * What became of the last test after it left, by its message in the email log. `reason`: in words, when it came back undelivered or did not leave. That message is the
+ * latest diagnostic one to the address: it is queued in the transaction that writes `test_sent_at`, whose clock is the server's and not that of PostgreSQL.
+ */
+const testOutcome = sql<{ state: string; reason: string | null; diagnostic: string | null; bouncedAt: string | null } | null>`(
+  select json_build_object('state', g.state, 'reason', g.state_reason, 'diagnostic', g.diagnostic, 'bouncedAt', g.bounced_at) from email_messages g
+   where g.email_database_id = ${emailReceivingDomains.emailDatabaseId} and g.address_normalized = ${a.address} and g.sending_kind = 'diagnostic' and g.created_at > ${a.testSentAt} - interval '10 seconds'
+   order by g.created_at desc, g.id desc limit 1)`;
+function testView({ testSentAt: sentAt, testReceivedAt: receivedAt }: SupportAddressRow, outcome: { state: string; reason: string | null; diagnostic: string | null; bouncedAt: string | null } | null) {
+  if (sentAt === null) return null;
+  const words = outcome?.diagnostic?.trim() || null;
+  const bouncedAt = outcome?.bouncedAt ? new Date(outcome.bouncedAt) : null;
+  const reason = bouncedAt
+    ? (words ?? 'The mail server that was asked to take it refused it, and did not say why.')
+    : outcome?.state === 'failed' || outcome?.state === 'canceled' || outcome?.state === 'skipped'
+      ? `It did not leave${words ? `: ${words}` : '. The log of the email database says why.'}`
+      : null;
+  return { sentAt, receivedAt, bouncedAt, reason };
+}
 const addressNotFound = () => apiError('not_found', 'That support address does not exist, or was deleted.');
 
 export async function listAddresses(db: Db, databaseId: string, id?: string) {
   const rows = await db
-    .select({ address: a, domain: emailReceivingDomains, provider: emailConnections.provider })
+    .select({ address: a, domain: emailReceivingDomains, provider: emailConnections.provider, outcome: testOutcome })
     .from(a)
     .innerJoin(emailReceivingDomains, eq(emailReceivingDomains.id, a.receivingDomainId))
     .innerJoin(emailConnections, eq(emailConnections.id, emailReceivingDomains.connectionId))
@@ -283,13 +302,13 @@ export async function listAddresses(db: Db, databaseId: string, id?: string) {
   const given = [...new Set(rows.flatMap(({ address }) => address.tagIds))];
   const tags = new Set(given.length === 0 ? [] : (await db.select({ id: supportTags.id }).from(supportTags).where(and(eq(supportTags.supportDatabaseId, databaseId), inArray(supportTags.id, given)))).map((tag) => tag.id));
   const troubles = await troublesOf(db, [...new Set(rows.map(({ domain }) => domain.id))]);
-  return rows.map(({ address: row, domain, provider }) => ({
+  return rows.map(({ address: row, domain, provider, outcome }) => ({
     id: row.id, address: row.address, name: row.name, tagIds: row.tagIds.filter((tag) => tags.has(tag)),
     receivingDomain: { id: domain.id, name: domain.name, state: domain.state, ...asReceiving(domain, provider), problems: troubles.get(domain.id)! },
     automaticMailUntil: new Date(row.forwardingOpenedAt.getTime() + DAY_MS),
     lastMailAt: row.lastMailAt,
     lastTestBackAt: row.testBackAt,
-    test: row.testSentAt && { sentAt: row.testSentAt, receivedAt: row.testReceivedAt },
+    test: testView(row, outcome),
     createdAt: row.createdAt,
   }));
 }
@@ -371,14 +390,29 @@ const TOKEN = /inlet-test-([0-9a-z]{6,12})-([a-z2-7]{26})/;
 /** Known by itself, so that one that comes back after another was sent is a test all the same. */
 const tokenOf = (database: Pick<SupportDatabaseRow, 'secret'>, addressId: string, at: string): string => `inlet-test-${at}-${derived(database, `test:${addressId}:${at}`)}`;
 
+/** SU-053: refused where it is known that it cannot come back, before it bounces. What nobody knows, only a test tells. The path of the detail says which it is. */
+function assertMayArrive({ name, state, providerTakes: takes, testConnection }: { name: string; state: string; providerTakes: boolean | null; testConnection: boolean }): void {
+  const refuse = (code: string, message: string) => {
+    throw apiError('connection_not_ready', message, [{ path: 'receivingDomain', code, message }]);
+  };
+  if (testConnection) refuse('test_connection', `${name} is on the test connection, which receives nothing from outside. Link a receiving domain of a mail provider, and create the address there.`);
+  if (state !== 'found') refuse('record_not_found', `The MX record of ${name} was not found, so no mail arrives there yet. Create it as the email database shows it, check it there, then send the test.`);
+  if (takes === false) refuse('provider_refuses_mail', `The record of ${name} is right, and the mail provider does not take its mail. Its page in the email database says what to change there. Then send the test.`);
+}
+
 /** A message to the address, through the channel. It is a diagnostic one of the email database (EM-205): in no report, and in its log like the others. */
 export async function testAddress(ctx: AppContext, principal: Principal, database: SupportDatabaseRow, id: string) {
-  const { address } = await readOne(ctx.db, database.id, id);
+  const { address, receivingDomain } = await readOne(ctx.db, database.id, id);
   const channel = await channelOf(ctx.db, database);
   if (!channel) throw apiError('connection_not_ready', 'This support database is not linked to an email database any more.');
   if (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)) throw apiError('connection_not_ready', 'This support database, or its email database, was restored from a backup, and nothing leaves by email until an Admin has released both.');
   const { emailDatabase, sender, connection, problem } = channel;
   if (problem) throw apiError(problem.code, problem.message);
+  if (isSimulated(connection)) {
+    const message = 'Replies leave through the test connection, which delivers nothing, so a test never arrives. Choose a sender of a mail provider in the link to the email database.';
+    throw apiError('connection_not_ready', message, [{ path: 'sender', code: 'test_connection', message }]);
+  }
+  assertMayArrive(receivingDomain);
   assertSendRate(ctx, principal);
   const context = await compileContext(ctx, ctx.db, emailDatabase, TEST, { kind: 'transactional', senderId: sender.id });
   const compiled = compileContent(TEST.en!, { ...context, language: 'en' });

@@ -3,7 +3,7 @@ import { sanitizeText } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailConnections, emailDatabases, emailMessages, emailOptOuts, emailProviderEvents, type EmailConnectionRow, type EmailDatabaseRow, type EmailProviderEventRow } from '../../db/schema.js';
+import { emailConnections, emailDatabases, emailMessages, emailOptOuts, emailProviderEvents, supportAddresses, type EmailConnectionRow, type EmailDatabaseRow, type EmailProviderEventRow } from '../../db/schema.js';
 import { BucketedCounters } from '../../lib/buckets.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { refusedForAuthentication } from './connection-state.js';
@@ -120,7 +120,7 @@ const REFUSAL_STATUS = /(?<![\w.])[45](?:\d\d|\.\d{1,3}\.\d{1,3})(?![\w.]*\d)/;
 export const bounceClassOf = ({ bounceClass = 'undetermined', diagnostic }: Pick<ProviderEvent, 'bounceClass' | 'diagnostic'>): NonNullable<ProviderEvent['bounceClass']> =>
   bounceClass === 'undetermined' && REFUSAL_STATUS.test(diagnostic ?? '') ? 'soft' : bounceClass;
 
-type Matched = { row: EmailProviderEventRow; event: ProviderEvent; evidence: Evidence; message: Pick<MessageFacts, 'id' | 'contactId' | 'address' | 'addressNormalized' | 'senderDomain' | 'listId' | 'storeContent'>; connection: EmailConnectionRow; database: EmailDatabaseRow };
+type Matched = { row: EmailProviderEventRow; event: ProviderEvent; evidence: Evidence; message: Pick<MessageFacts, 'id' | 'sendingKind' | 'contactId' | 'address' | 'addressNormalized' | 'senderDomain' | 'listId' | 'storeContent'>; connection: EmailConnectionRow; database: EmailDatabaseRow };
 
 /** 2 seconds, doubled, up to six hours: one that came before its send was recorded finds it at once, and one of another application is seldom asked about. */
 const nextTry = (attempts: number): Date => new Date(Date.now() + Math.min(6 * 3_600_000, 2_000 * 2 ** Math.min(attempts, 14)));
@@ -195,7 +195,7 @@ async function match(ctx: AppContext, rows: readonly EmailProviderEventRow[]): P
 
   const references = [...new Set(read.flatMap(({ event }) => event.reference ?? []))];
   const providerIds = [...new Set(read.flatMap(({ event }) => event.providerMessageId ?? []))];
-  const columns = { id: emailMessages.id, databaseId: emailMessages.emailDatabaseId, contactId: emailMessages.contactId, address: emailMessages.address, addressNormalized: emailMessages.addressNormalized, senderDomain: emailMessages.senderDomain, listId: emailMessages.listId, storeContent: emailMessages.storeContent, providerMessageId: emailMessages.providerMessageId, recipientDomain: emailMessages.recipientDomain, stateReason: emailMessages.stateReason, deliveredAt: emailMessages.deliveredAt };
+  const columns = { id: emailMessages.id, sendingKind: emailMessages.sendingKind, databaseId: emailMessages.emailDatabaseId, contactId: emailMessages.contactId, address: emailMessages.address, addressNormalized: emailMessages.addressNormalized, senderDomain: emailMessages.senderDomain, listId: emailMessages.listId, storeContent: emailMessages.storeContent, providerMessageId: emailMessages.providerMessageId, recipientDomain: emailMessages.recipientDomain, stateReason: emailMessages.stateReason, deliveredAt: emailMessages.deliveredAt };
   const byReference = new Map((references.length === 0 ? [] : await ctx.db.select(columns).from(emailMessages).where(inArray(emailMessages.id, references))).map((message) => [message.id, message]));
   const byProviderId = providerIds.length === 0 ? [] : await ctx.db.select(columns).from(emailMessages).where(inArray(emailMessages.providerMessageId, providerIds));
 
@@ -313,6 +313,8 @@ async function applyToPerson(ctx: AppContext, one: Matched): Promise<void> {
     const { added, now } = await applyToMessages(tx, database.id, [one]);
     // What it repeats was acted on, and may have been lifted since.
     if (!address || !hash || !added.has(one)) return;
+    // SU-053: the test of a support address says how the channel is, and the next one, once it is put right, has to leave.
+    if (message.sendingKind === 'diagnostic' && evidence.type !== 'complained' && (await tx.$count(supportAddresses, eq(supportAddresses.address, address.key))) > 0) return;
 
     const suppress = async (reason: 'hard_bounce' | 'complaint' | 'manual', source: 'bounce' | 'complaint' | 'provider', note?: string) => {
       if (!now.get(message.id)?.address && !holders.some((contact) => contact.addressHash === hash)) {

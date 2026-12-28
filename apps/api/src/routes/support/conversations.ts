@@ -102,7 +102,7 @@ export const entryViewSchema = z.object({
   leavesAt: z.date().nullable(),
   releasedAt: z.date().nullable(),
   deliveries: z
-    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), address: z.string().nullable().describe('Where it went, which may not be their address now. Null while it is in no message, and once the email log no longer has it.'), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.') }))
+    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), address: z.string().nullable().describe('Where it went, which may not be their address now. Null while it is in no message, and once the email log no longer has it.'), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.'), test: z.boolean().describe('It went through the test connection: nobody received it, whatever `state` says.') }))
     .describe('SU-068. Of a reply: how it stands by email with each it is sent to, `canceled` when it did not have to leave. Empty when the application alone shows it.'),
   activity: z.object({ kind: z.string(), details: z.record(z.string(), z.unknown()) }).nullable(),
   mentions: z.array(z.string()),
@@ -120,7 +120,7 @@ export const entryViewSchema = z.object({
       foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
       cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
       leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe(
-          'SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text.',
+          'SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142).',
         ),
       hasHtml: z.boolean().describe('SU-059: `/entries/{entryId}/html` gives it.'),
       hasOriginal: z.boolean().describe('SU-140: an Admin can download it, for 30 days, from `/entries/{entryId}/original`.'),

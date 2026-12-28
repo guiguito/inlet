@@ -8,6 +8,7 @@ import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { lockEmailDatabase } from '../email/databases.js';
 import { nudgeDelivery } from '../email/delivery.js';
+import { RESTORED } from '../email/hold.js';
 import { countKeyReach } from '../email/key-ceilings.js';
 import { queueMessage } from '../email/queue.js';
 import { cancelation, lockMessages, writeMessages, type MessageChange, type MessageFacts } from '../email/states.js';
@@ -410,7 +411,7 @@ export async function followAddresses(tx: Db, conversation: Pick<SupportConversa
   });
   if (changes.length === 0) return;
   await writeMessages(tx, changes);
-  await tx.update(d).set({ messageId: null, stateAt: new Date() }).where(and(inArray(d.messageId, changes.map(({ before }) => before.id)), eq(d.state, 'waiting')));
+  await tx.update(d).set({ messageId: null, stateAt: sql`case when ${d.reason} = ${RESTORED} then ${d.stateAt} else ${new Date().toISOString()}::timestamptz end` }).where(and(inArray(d.messageId, changes.map(({ before }) => before.id)), eq(d.state, 'waiting')));
 }
 
 /**
@@ -426,9 +427,9 @@ export async function moveEmails(tx: Db, fromId: string, intoId: string): Promis
 
 // --- How it stands (SU-068) -----------------------------------------------------------------------------------------
 
-export type DeliveryView = { participantId: string; state: typeof d.$inferSelect['state']; reason: string | null; /** Where it went, which may not be where they are written to now. Null: in no message yet, or the log no longer says. */ address: string | null; stateAt: string; readAt: string | null };
+export type DeliveryView = { participantId: string; state: typeof d.$inferSelect['state']; reason: string | null; /** Where it went, which may not be where they are written to now. Null: in no message yet, or the log no longer says. */ address: string | null; stateAt: string; readAt: string | null; /** It went through the test connection, so nobody received it, whatever its state says. */ test: boolean };
 /** Of the entry of a query on `support_entries`: how it stands by email with each. */
 export const deliveriesSql = (): SQL<DeliveryView[]> => {
   const iso = (column: string) => sql.raw(`to_char(v.${column} at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-  return sql<DeliveryView[]>`(select coalesce(json_agg(json_build_object('participantId', v.participant_id, 'state', v.state, 'reason', v.reason, 'address', (select g.address from email_messages g where g.id = v.message_id), 'stateAt', ${iso('state_at')}, 'readAt', ${iso('read_at')}) order by v.created_at, v.participant_id), '[]') from support_deliveries v where v.entry_id = support_entries.id and v.channel = 'email')`;
+  return sql<DeliveryView[]>`(select coalesce(json_agg(json_build_object('participantId', v.participant_id, 'state', v.state, 'reason', v.reason, 'address', (select g.address from email_messages g where g.id = v.message_id), 'stateAt', ${iso('state_at')}, 'readAt', ${iso('read_at')}, 'test', coalesce((select g.on_test_connection from email_messages g where g.id = v.message_id), false)) order by v.created_at, v.participant_id), '[]') from support_deliveries v where v.entry_id = support_entries.id and v.channel = 'email')`;
 };

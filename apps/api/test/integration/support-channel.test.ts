@@ -13,6 +13,7 @@ import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { FAKE_CAPABILITIES, installFakeProvider, type FakeProvider } from '../setup/fake-provider.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { connectFake } from '../setup/mail.js';
+import { fakeEvents } from '../setup/mail-events.js';
 import { mailFrom, Mailroom, receivingDomain } from '../setup/mailroom.js';
 import { addMember, setupSupport, type Call, type Member, type SupportSetup } from '../setup/support.js';
 
@@ -577,7 +578,7 @@ describe('the email channel', () => {
 
     it('leaves through the channel, is known when it comes back, and is no conversation', async () => {
       const sent = await ok(test());
-      expect(sent.test).toEqual({ sentAt: expect.any(String), receivedAt: null });
+      expect(sent.test).toEqual({ sentAt: expect.any(String), receivedAt: null, bouncedAt: null, reason: null });
       await new Delivery(h.ctx).drain();
       expect(fake.accepted).toMatchObject([{ to: { address: HELLO }, from: { address: 'hello@mail.example.com' } }]);
       const { subject } = fake.accepted[0]!;
@@ -627,6 +628,54 @@ describe('the email channel', () => {
       const { lastMailAt } = (await addresses())[0];
       await h.ctx.db.transaction((tx) => arrivedAt(tx, HELLO, { subject: null, receivedAt: new Date(Date.now() - 3_600_000) }));
       expect((await addresses())[0].lastMailAt).toBe(lastMailAt);
+    });
+
+    it.each([
+      ['test_connection', sql`update email_connections set provider = 'test' where id = (select connection_id from email_receiving_domains limit 1)`],
+      ['record_not_found', sql`update email_receiving_domains set state = 'pending'`],
+      ['record_not_found', sql`update email_receiving_domains set state = 'lost'`],
+      ['provider_refuses_mail', sql`update email_receiving_domains set problems = '[{"code": "rule_missing", "message": "Rule 4411 is not there"}]', problems_read_at = now() + interval '1 minute'`],
+    ])('is refused where it is known that it cannot arrive: %s', async (code, change) => {
+      await h.ctx.db.execute(change);
+      const answer = await test();
+      expect(answer.statusCode).toBe(409);
+      const { error } = answer.json();
+      expect([error.code, error.details[0].code]).toEqual(['connection_not_ready', code]);
+      // What to do, and nothing that the provider said, which is for who may open the email database.
+      expect(error.message).toMatch(/Link|Create|change|Choose/);
+      expect(answer.body).not.toContain('4411');
+      expect(await messages()).toEqual([]);
+      expect((await addresses())[0].test).toBeNull();
+    });
+
+    it('leaves where nobody knows whether the provider takes the mail: only a test tells', async () => {
+      await h.ctx.db.execute(sql`update email_receiving_domains set problems_read_at = null, problems = '[]'`);
+      expect((await addresses())[0].receivingDomain.providerTakes).toBeNull();
+      await ok(test());
+    });
+
+    it('that comes back undelivered says when and why, and suppresses nothing: the next one leaves', async () => {
+      const { event, happens } = fakeEvents(() => h, () => connectionId);
+      await ok(test());
+      await new Delivery(h.ctx).drain();
+      const [{ id: messageId }] = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_messages`)).rows as [{ id: string }];
+      await happens(event('bounced', messageId, { bounceClass: 'hard', diagnostic: '550 5.1.1 No such user here', recipient: HELLO }));
+      expect((await addresses())[0].test).toEqual({ sentAt: expect.any(String), receivedAt: null, bouncedAt: expect.any(String), reason: '550 5.1.1 No such user here' });
+      expect((await h.ctx.db.execute(sql`select 1 from email_suppressions union all select 1 from email_opt_outs`)).rows).toEqual([]);
+      const again = await ok(test());
+      expect(again.test).toEqual({ sentAt: expect.any(String), receivedAt: null, bouncedAt: null, reason: null });
+      await new Delivery(h.ctx).drain();
+      expect(fake.accepted).toHaveLength(2);
+    });
+
+    it('a diagnostic message to anybody else suppresses as before', async () => {
+      const { event, happens } = fakeEvents(() => h, () => connectionId);
+      await ok(test());
+      await new Delivery(h.ctx).drain();
+      await h.ctx.db.execute(sql`delete from support_addresses`);
+      const [{ id: messageId }] = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_messages`)).rows as [{ id: string }];
+      await happens(event('bounced', messageId, { bounceClass: 'hard', recipient: HELLO }));
+      expect((await h.ctx.db.execute(sql`select 1 from email_suppressions`)).rows).toHaveLength(1);
     });
 
     it('may be asked for by a key and by a Creator, and says why it cannot leave', async () => {
@@ -728,7 +777,7 @@ describe('the email channel', () => {
         globalThis.fetch = real;
       }
       expect(sent).toHaveLength(2);
-      expect(sent[0]).toMatch(/Email channel.*Support: .*does not arrive.*tab=channels/s);
+      expect(sent[0]).toMatch(/Email channel.*Support: .*does not arrive.*tab=channels(?:&|&amp;|\\u0026)panel=email/s);
       expect(sent[1]).toMatch(/Email channel.*Support: .*works again/s);
       for (const one of sent) expect(one).not.toMatch(/Harbour|Fake account/);
     });

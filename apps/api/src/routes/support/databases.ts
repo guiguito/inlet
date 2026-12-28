@@ -114,7 +114,7 @@ const addressSchema = z.object({
   automaticMailUntil: z.date().describe('SU-062: until then automatic mail opens a conversation, so that the confirmation of a mailbox that forwards here is seen. Later it goes to Filtered.'),
   lastMailAt: z.date().nullable().describe('When the last message came, a test apart.'),
   lastTestBackAt: z.date().nullable().describe('When a test came back for the last time, the one below or one before it.'),
-  test: z.object({ sentAt: z.date(), receivedAt: z.date().nullable().describe('Null: it has not come back.') }).nullable().describe('The last test message.'),
+  test: z.object({ sentAt: z.date(), receivedAt: z.date().nullable().describe('Null: it has not come back.'), bouncedAt: z.date().nullable().describe('When a mail server refused it: it will not come back. The address is not suppressed for that.'), reason: z.string().nullable().describe('Why it was refused, in the words of that server, or that it did not leave.') }).nullable().describe('The last test message.'),
   createdAt: z.date(),
 });
 const addressName = z.string().overwrite(oneLine).min(1).max(100).describe('For the team.');
@@ -469,7 +469,7 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags,
           summary: 'Send a test message to a support address',
-          description: 'SU-053. Creator or Admin, or a key. It leaves as a reply would, and opens no conversation: `test.receivedAt` says when it came back. `connection_not_ready` or `domain_not_verified` when nothing can leave.',
+          description: 'SU-053. Creator or Admin, or a key. It leaves as a reply would, and opens no conversation: `test.receivedAt` says when it came back. `connection_not_ready` or `domain_not_verified` when nothing can leave. `connection_not_ready` too where it is known that it cannot arrive, with a detail whose `code` is `test_connection`, `record_not_found` or `provider_refuses_mail`.',
           params: addressParam,
           response: { 200: addressSchema, ...errorsFor(401, 403, 404, 409, 429, 503) },
         },

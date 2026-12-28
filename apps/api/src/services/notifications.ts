@@ -821,7 +821,7 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
     case 'support_held':
       return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
     case 'support_channel_problem':
-      return send('', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
+      return send('&panel=email', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
     case 'support_proposals_waiting':
       return send('', { kind, count: await ctx.db.$count(c, and(mine, isNull(c.filteredReason), sql`${c.id} in (select conversation_id from support_proposals)`)) });
   }
