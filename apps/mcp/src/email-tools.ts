@@ -35,6 +35,7 @@ const QUOTES = new Set(['preflight_failed', 'provider_refused', 'connection_not_
 /** EM-150, EM-151: what an agent does with a refusal that a person has to settle. The number of a mismatch is in it, and is nobody's agreement. */
 const NEXT: Record<string, string> = {
   key_sending_disabled: '\n\nNothing was sent. Give a person the address above, where they can do it, and stop there: do not look for another way.',
+  support_replies_pending: '\n\nThose replies are of people who wait for an answer. Show a person how many there are, or wait. Pass acceptLosingReplies only once they have agreed.',
   recipient_count_mismatch: '\n\nDo not repeat this with the new number by yourself. Show it to a person, and call again only once they have agreed to it.',
 };
 function describe(error: unknown): CallToolResult {
@@ -47,6 +48,10 @@ function describe(error: unknown): CallToolResult {
 export function guard(handler: () => Promise<CallToolResult>): Promise<CallToolResult> {
   return handler().catch(describe);
 }
+
+/** Beside `confirm`, of what replies of support leave through (EM-005, FD-008). */
+export const acceptLosingReplies = z.boolean().optional().describe('Replies of support that wait to leave by email are lost. Only after support_replies_pending, and once a person has agreed.');
+export const losing = (accepted: boolean | undefined): string => (accepted ? '?acceptLosingReplies=true' : '');
 
 const ceiling = z.int().min(1).nullable().optional();
 
@@ -161,17 +166,17 @@ export function registerEmailTools(server: McpServer, client: InletClient): void
     {
       title: 'Permanently delete an email database',
       description:
-        'Deletes its contacts and their consent, lists, content, messages, reports, connections with their credentials, webhooks and access, and the suppressions and opt-outs, which must be carried to any tool that writes to these people next. People can no longer unsubscribe through the links of earlier messages. Refused with email_sending_in_progress while a sending is in progress. Read get_deletion_impact first: it names what stays at the mail provider. Pass the email database’s exact name as confirm.',
-      inputSchema: { emailDatabaseId, confirm: z.string().describe('The email database’s exact name.') },
+        'Deletes its contacts and their consent, lists, content, messages, reports, connections with their credentials, webhooks and access, and the suppressions and opt-outs, which must be carried to any tool that writes to these people next. People can no longer unsubscribe through the links of earlier messages. Support databases linked to it can no longer write nor be written to by email. Refused with email_sending_in_progress while a sending is in progress, and with support_replies_pending while replies of support wait to leave through it. Read get_deletion_impact first: it names what stays at the mail provider. Pass the email database’s exact name as confirm.',
+      inputSchema: { emailDatabaseId, confirm: z.string().describe('The email database’s exact name.'), acceptLosingReplies },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    async ({ emailDatabaseId: id, confirm }) =>
+    async ({ emailDatabaseId: id, confirm, acceptLosingReplies: accepted }) =>
       guard(async () => {
         const database = await client.request<{ name: string }>('GET', `/v1/email-databases/${id}`);
         if (confirm.trim() !== database.name) {
           throw new InletError(400, 'confirmation_mismatch', `Refusing to continue. This email database is "${database.name}", but the confirmation said "${confirm.trim()}". Read it first, then pass it exactly.`);
         }
-        return json(await client.request('DELETE', `/v1/email-databases/${id}`));
+        return json(await client.request('DELETE', `/v1/email-databases/${id}${losing(accepted)}`));
       }),
   );
 

@@ -102,7 +102,7 @@ export function registerEmailMessageTools(server: McpServer, client: InletClient
     'get_email_message',
     {
       title: 'Read a message',
-      description: 'Its state, what it waits for, its attachments and its events. With includeContent, what it said too: that is reading a person’s mail, so ask for it only when the user needs it. Links that act for the recipient are never working ones.',
+      description: 'Its state, what it waits for, its attachments and its events. One of Customer Support (`sendingKind` `support`) has no content here: `conversation` says where its words are, for get_conversation. With includeContent, what it said too: that is reading a person’s mail, so ask for it only when the user needs it. Links that act for the recipient are never working ones.',
       inputSchema: { emailDatabaseId, messageId, includeContent: z.boolean().optional() },
       annotations: reads,
     },
