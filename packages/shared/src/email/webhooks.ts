@@ -1,5 +1,5 @@
 /**
- * Outbound webhooks (Foundations FD-034, Email EM-130 to EM-132): what an endpoint can be told of. Here, because
+ * Outbound webhooks (Foundations FD-034, Email EM-130 to EM-132, Customer Support SU-133): what an endpoint can be told of. Here, because
  * the interface offers these names and the API checks them.
  */
 
@@ -14,6 +14,13 @@ export type WebhookEventName = (typeof WEBHOOK_EVENTS)[number];
 export const LATER_WEBHOOK_EVENTS: Readonly<Record<string, string>> = {
   'flow.completed': 'flows',
 };
+
+/** Customer Support SU-133. */
+export const SUPPORT_WEBHOOK_EVENTS = [
+  'conversation.opened', 'conversation.state_changed', 'conversation.assigned', 'conversation.tagged', 'conversation.rated',
+  'message.received', 'reply.sent', 'reply.failed',
+] as const;
+export type SupportWebhookEventName = (typeof SUPPORT_WEBHOOK_EVENTS)[number];
 
 /** Every event there is, those of later versions included. */
 export const ALL_WEBHOOK_EVENTS = '*';

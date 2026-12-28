@@ -12,6 +12,7 @@ import { mayBeAssigned } from './members.js';
 import { announceConversation, announceSelection } from './notices.js';
 import { appendActivity, applyCause, endSnooze, endWait, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, filterConversation } from './triage.js';
+import { queueSupportEvents } from './webhook-events.js';
 
 /** What a member changes in a conversation, alone or in two hundred at once (SU-010 to SU-016, SU-087, SU-088), and what time changes by itself (SU-015, SU-019). */
 
@@ -44,6 +45,7 @@ export async function changeTags(tx: Db, conversation: SupportConversationRow, a
   for (const [kind, tags] of [['tag_removed', removed], ['tag_added', added]] as const) {
     for (const { id, name } of tags.toSorted(byName)) await appendActivity(tx, conversation, actor, kind, { tagId: id, name });
   }
+  if (added.length + removed.length > 0) await queueSupportEvents(tx, conversation.supportDatabaseId, [{ event: 'conversation.tagged', conversationId: conversation.id, added: added.map(({ id }) => id), removed: removed.map(({ id }) => id) }]);
 }
 
 // --- A change by a member or a key --------------------------------------------------------------------

@@ -13,6 +13,7 @@ import { assertReached, DAY_MS, holdMessages, isRead, reach, READ, settle, takeO
 import { replyView, type EntryView } from './replies.js';
 import { appendActivity, applyCause, endSnooze, type Actor } from './timeline.js';
 import { changing, conversationActor } from './triage.js';
+import { queueSupportEvents, type SupportEvent } from './webhook-events.js';
 
 /**
  * What became of a reply sent by email (SU-068), who is told that somebody did not get it (SU-012), and sending it again (SU-069).
@@ -150,10 +151,12 @@ async function tellFailures(tx: Db, conversation: SupportConversationRow, people
     const key = `${row.messageId} ${people.personOf(row.participantId)}`;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
+  const events: SupportEvent[] = [];
   for (const rows of groups.values()) {
     const [first] = rows as [(typeof rows)[number]];
     const isRequester = people.personOf(first.participantId) === people.requesterId;
     if (isRequester && rows.every((row) => isRead(row, people.read))) continue;
+    for (const { entryId, participantId, reason, ...row } of rows) if (!isRequester || !isRead(row, people.read)) events.push({ event: 'reply.failed', conversationId: conversation.id, entryId, participantId: people.personOf(participantId), reason });
     if (!isRequester || !people.has(first.participantId, first.address)) {
       await tellOutcome(tx, conversation, people, { ...first, replyIds: rows.map(({ entryId }) => entryId) });
       continue;
@@ -162,6 +165,7 @@ async function tellFailures(tx: Db, conversation: SupportConversationRow, people
     if (conversation.snoozedUntilReply) await endSnooze(tx, conversation, INLET, { reason: 'delivery_failed' });
     await applyCause(tx, conversation, 'delivery_failed', INLET);
   }
+  await queueSupportEvents(tx, conversation.supportDatabaseId, events);
 }
 const untold = and(eq(d.channel, 'email'), inArray(d.state, ['bounced', 'failed']), isNull(d.failureToldAt));
 const settleTold = (tx: Db, { entryId, participantId }: Pick<SupportDeliveryRow, 'entryId' | 'participantId'>) =>

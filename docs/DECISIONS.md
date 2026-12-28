@@ -9243,6 +9243,22 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **The email databases are held before the ledger by the deletions too.** That of a project holds them alone from the start: a lock that is shared first and taken alone later would wait for others who share it and wait for the ledger.
 - **A provider that is not reached is `provider_refused`, with its name**, and no internal error: nothing says that what a person entered is wrong.
 
+### 38.55 Stage D: the outbound webhooks (SU-004, SU-130, SU-132, SU-133, SU-142, section 11, FD-034, FD-035)
+
+- **One sender and one set of routes for both types, and one worker for each.** What differs is a `WebhookKind` (its tables, its secrets, what a restore holds, who is told of three days of failures) and a `WebhookType` (its events, its log, its locks). Each type has a `WebhookSender` of its own, with its own hundred requests: ten receivers of support that are down take no place from Email's.
+- **What a reply on its way does is told when it leaves.** The state it made and whom it assigned stand in the conversation for ten seconds, and may be taken back. So nothing is told where the state is written: what the receivers know is computed under the lock (`standingsOf`), before the work of a transaction and after it, and the difference is told (`tellChanges`). *Rejected*: an event beside each `state_changed` of the timeline, which would announce what is undone, and twice what a member and a reply both did.
+- **`conversation.opened` carries the message it began with, and `message.received` is of the others**: a tracker needs one event to open an issue, and nobody receives a text twice.
+- **One brought back from Filtered is told as opened, once.** It is known by its times: one that was filtered as it opened has `filtered_at` equal to `created_at`. One that had been told of before says that its state changed. What came while it was in Filtered is not told afterwards (SU-133).
+- **One that the team opens is told once its first reply has left**, since taking that back deletes it.
+- **A merge says of the conversation that is no more that it is `solved`, with `mergedInto`**, or whoever follows it would wait for ever; and of the other its new state and the tags it gained.
+- **A message of a stranger carries the address of the requester, `senderVerified: false` and `fromRequester: false`**, and not the address of the stranger, which SU-133 does not name. What a robot sends, what comes from a blocked sender and what is folded as spam cause nothing, as in Slack. Inlet's own words on a mail it could not read are no text: `text` is null.
+- **`addressVerified` is what SU-055 and SU-035 call verified**: an address that a backend vouches for, or a member gave, is false.
+- **`reply.failed` is of one reply and one person**, with the reason of its delivery, and never what the provider said, which holds the address. A reply to an address already suppressed is told as failed when it leaves. One that was read in the application did not fail.
+- **An erasure deletes the deliveries, sent or not**, by the conversation, by a keyed hash of the address, and by the user ID and the entries, for what a conversation of somebody else had told. A request under way at that instant leaves, and its answer is written nowhere.
+- **Nothing is sent until the support database and the email database it is linked to are both released**, as section 11 says.
+- **Whoever writes how an endpoint does asks for the database's row first, and passes over it when it is being deleted**: the cascade holds the endpoints for up to a minute, and eighty answers that waited would hold every connection of the process.
+- The hash of the address is `derived` of `reply-address.ts` and not `addressHash` of Email: `timeline.ts` imports `webhook-events.ts`, which must lead back to it by no way.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

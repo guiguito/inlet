@@ -35,6 +35,7 @@ export type SupportDatabaseNews =
   | { kind: 'support_unassigned'; count: number; accessRemoved: boolean }
   | { kind: 'support_proposals_waiting'; count: number }
   | { kind: 'support_held'; count: number; mail: boolean }
+  | { kind: 'support_webhook_disabled'; webhook: string; since: Date }
   /** Null: it works again. */
   | { kind: 'support_channel_problem'; problem: ChannelProblem | null };
 
@@ -52,6 +53,7 @@ export const SUPPORT_SLACK_HEADINGS: Record<SupportNotificationKind, string> = {
   support_proposals_waiting: 'Replies to review',
   support_held: 'Conversations held',
   support_channel_problem: 'Email channel',
+  support_webhook_disabled: 'Outbound webhook',
 };
 
 const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend', email: 'by email', submission: 'from a submission' };
@@ -69,6 +71,8 @@ function words(input: AboutConversation | SupportDatabaseNews): string {
       return `${some(input.count, 'proposed reply waits', 'proposed replies wait')} for a member.`;
     case 'support_held':
       return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because ${input.mail ? 'too much mail arrived' : 'too many were opened'} at once.`;
+    case 'support_webhook_disabled':
+      return `the webhook ${said(input.webhook, 120)} has failed since ${input.since.toISOString().slice(0, 16).replace('T', ' ')} UTC, and is disabled. Its events wait, 30 days at most, until an Admin resumes it.`;
     case 'support_channel_problem':
       return input.problem === null ? 'the email channel works again.' : CHANNEL_PROBLEMS[input.problem];
     default: {

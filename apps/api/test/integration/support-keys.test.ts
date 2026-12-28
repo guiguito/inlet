@@ -155,6 +155,14 @@ describe('keys, proposals and conversations the team opens', () => {
         [`DELETE ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, answer: 'insufficient_scope' },
         [`POST ${B}/rules`]: { body: () => ({ feedbackDatabaseId: 'fdb_none' }), answer: 'insufficient_scope' },
         [`DELETE ${B}/rules/{ruleId}`]: { of: { ruleId: 'srl_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks`]: { body: () => ({ name: markdown, url: 'https://hooks.example.com/x', events: ['*'] }), answer: 'insufficient_scope' },
+        [`PATCH ${B}/webhooks/{webhookId}`]: { of: { webhookId: 'whk_none' }, body: () => ({ name: markdown }), answer: 'insufficient_scope' },
+        [`DELETE ${B}/webhooks/{webhookId}`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/rotate`]: { of: { webhookId: 'whk_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks/{webhookId}/pause`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/resume`]: { of: { webhookId: 'whk_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks/{webhookId}/test`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver`]: { of: { webhookId: 'whk_none', deliveryId: 'whd_none' }, answer: 'not_found' },
         // To an address of the team's own.
         [`POST ${B}/addresses/{addressId}/test`]: { of: { addressId: 'sad_none' }, answer: 'not_found' },
         // With its true name, nothing would be left to look at below.

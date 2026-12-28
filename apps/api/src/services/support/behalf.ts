@@ -13,6 +13,7 @@ import { outsideAddress, refuseBlockedPerson } from './participants.js';
 import { holdDeviceOf, userOwner } from './proof.js';
 import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase, toldState } from './timeline.js';
 import { readersOf } from './triage.js';
+import { queueSupportEvents, standingsOf, tellChanges } from './webhook-events.js';
 
 /**
  * SU-074: what a backend says in a person's name, to bring in a channel Inlet does not have. By a secret key,
@@ -60,6 +61,7 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
       const entry = await append(ctx, tx, conversation, requester, credentialId, text);
       if (tags) await changeTags(tx, conversation, { kind: 'key', id: credentialId }, { add: tags }, supportTagsMax);
       await announceConversation(tx, database.id, 'support_conversation_opened', id);
+      await queueSupportEvents(tx, database.id, [{ event: 'conversation.opened', conversationId: id }]);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     });
   } finally {
@@ -85,11 +87,15 @@ export async function addOnBehalf(ctx: AppContext, { database }: SupportDatabase
         touched.push(next.conversation.id);
         const entry = await append(ctx, tx, next.conversation, next.requester, credentialId, text, conversation.id);
         await announceConversation(tx, database.id, 'support_conversation_opened', next.conversation.id);
+        await queueSupportEvents(tx, database.id, [{ event: 'conversation.opened', conversationId: next.conversation.id }]);
         return { conversationId: next.conversation.id, number: next.conversation.number, entryId: entry.id, continues: conversation.id };
       }
+      const before = await standingsOf(tx, database.id, [conversation.id]);
       const entry = await append(ctx, tx, conversation, person!, credentialId, text);
       await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: person!.id });
+      await queueSupportEvents(tx, database.id, [{ event: 'message.received', conversationId: conversation.id, entryId: entry.id }]);
+      await tellChanges(tx, database.id, before);
       return { conversationId: conversation.id, number: conversation.number, entryId: entry.id, continues: null };
     });
   } finally {

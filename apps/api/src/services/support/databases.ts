@@ -152,7 +152,7 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
 }
 
 export const SUPPORT_DELETION_NOTICE =
-  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first. A mailbox that forwards to one of its support addresses goes on forwarding, and nobody receives that mail: end it there.';
+  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies, blocks and webhooks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first. A mailbox that forwards to one of its support addresses goes on forwarding, and nobody receives that mail: end it there.';
 
 /** SU-004, FD-008. An image no entry holds is nobody's to miss, and is not counted. */
 export async function supportDeletionImpact(db: Db, databaseId: string) {

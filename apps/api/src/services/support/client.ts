@@ -16,6 +16,7 @@ import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice
 import { appendEntry, applyCause, attachmentsSql, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
+import { queueSupportEvents, standingsOf, tellChanges } from './webhook-events.js';
 
 /**
  * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
@@ -398,6 +399,7 @@ async function begin(ctx: AppContext, tx: Db, { owner, proven, secretKeyId, addr
   });
   await write(ctx, tx, opened.conversation, opened.requester, { owner, proven, secretKeyId }, body, hash, earlier?.id);
   await (held ? announceHeld(tx, opened.conversation) : announceConversation(tx, owner.databaseId, 'support_conversation_opened', opened.conversation.id));
+  await queueSupportEvents(tx, owner.databaseId, [{ event: 'conversation.opened', conversationId: opened.conversation.id }]);
   return { id: opened.conversation.id, held };
 }
 
@@ -506,6 +508,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
+      const before = await standingsOf(tx, owner.databaseId, [conversation.id]);
       if (isClosed(await toldState(tx, conversation), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const known = asRequester(requester);
         const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...known, ...said(proof, body, known, keepsAddress(proof, conversation, requester)) }, conversation);
@@ -514,7 +517,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       }
 
       counted.push(spend(ctx, listKey(owner), 'message'));
-      await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
+      const { id: entryId } = await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
       await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       const news = said(proof, body, requester, keepsAddress(proof, conversation, requester));
@@ -525,6 +528,8 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
         ...(body.attributes ? { attributes: body.attributes } : {}),
       };
       if (Object.keys(latest).length > 0) await tx.update(c).set(latest).where(eq(c.id, conversation.id));
+      await queueSupportEvents(tx, owner.databaseId, [{ event: 'message.received', conversationId: conversation.id, entryId }]);
+      await tellChanges(tx, owner.databaseId, before);
       return { ...(await written(tx, owner, now, conversation.id)), continues: null };
     });
     if (held) await trimHeld(ctx, owner.databaseId);

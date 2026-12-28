@@ -1,4 +1,5 @@
 import type { AppContext } from '../../context.js';
+import { forgetOldDeliveries, startWebhookSender } from '../email/webhook-sender.js';
 import { watchChannels } from './channel.js';
 import { solveSilent, tellRegressions, wakeForCrashGroups, wakeSnoozed } from './changes.js';
 import { carryNews, missedNews } from './delivery-news.js';
@@ -8,6 +9,7 @@ import { runSupportRetention } from './retention.js';
 import { forgetLostWishes, openWishes } from './submissions.js';
 import { deleteFiltered } from './triage.js';
 import { pruneUploads } from './uploads.js';
+import { SUPPORT_WEBHOOKS } from './webhooks.js';
 
 /** The support worker: passes on timers in the API process, each running once at a time, as the config worker's. A pass that fails is logged and runs at its next tick. */
 
@@ -28,6 +30,7 @@ const passes: Pass[] = [
   { name: 'idempotency keys', intervalMs: 60 * 60_000, run: (ctx) => forgetOldKeys(ctx.db) },
   { name: 'filtered conversations', intervalMs: 10 * 60_000, run: (ctx) => deleteFiltered(ctx, new Date(ctx.now())) },
   { name: 'retention', intervalMs: 60 * 60_000, run: (ctx) => runSupportRetention(ctx) },
+  { name: 'log of outbound webhooks', intervalMs: 60_000, run: (ctx) => forgetOldDeliveries(ctx, undefined, SUPPORT_WEBHOOKS) },
 ];
 
 /** Every pass runs at once, then on its timer. What it returns stops them, and waits for those under way. */
@@ -46,8 +49,9 @@ export function startSupportWorker(ctx: AppContext): () => Promise<void> {
     tick(pass);
     return setInterval(() => tick(pass), pass.intervalMs).unref();
   });
+  const stopWebhooks = startWebhookSender(ctx, SUPPORT_WEBHOOKS);
   return async () => {
     for (const timer of timers) clearInterval(timer);
-    await Promise.all(running.values());
+    await Promise.all([...running.values(), stopWebhooks()]);
   };
 }

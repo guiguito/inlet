@@ -1,7 +1,7 @@
 import { and, eq, isNotNull } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { AppContext } from '../context.js';
-import { emailConnections, emailWebhookEndpoints } from '../db/schema.js';
+import { emailConnections, emailWebhookEndpoints, supportWebhookEndpoints } from '../db/schema.js';
 import { decryptSecret, encryptSecret, isUnderCurrentKey, SecretUnreadableError, type SecretPlace } from '../lib/secrets.js';
 
 /**
@@ -19,6 +19,8 @@ export const SECRET_COLUMNS = {
   connectionSigningSecret: secretColumn(emailConnections, 'email_connections', 'signingSecretEncrypted'),
   webhookSecret: secretColumn(emailWebhookEndpoints, 'email_webhook_endpoints', 'secretEncrypted'),
   webhookPreviousSecret: secretColumn(emailWebhookEndpoints, 'email_webhook_endpoints', 'previousSecretEncrypted'),
+  supportWebhookSecret: secretColumn(supportWebhookEndpoints, 'support_webhook_endpoints', 'secretEncrypted'),
+  supportWebhookPreviousSecret: secretColumn(supportWebhookEndpoints, 'support_webhook_endpoints', 'previousSecretEncrypted'),
 } as const;
 
 /** `sealSecret(ctx, 'connectionCredential', id, secret)`: the value to store in that column of that row. */

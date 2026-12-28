@@ -446,6 +446,7 @@ const SUPPORT_KINDS: Record<SupportNotificationKind, { label: string; note: stri
   support_proposals_waiting: { label: 'Proposed replies wait', note: 'A key, or a member, wrote a reply for the team to send. At most once an hour.' },
   support_held: { label: 'Conversations are held', note: 'Too many were opened at once without a user token, and wait in Filtered. Announced once.' },
   support_channel_problem: { label: 'The email channel stops working', note: 'Replies cannot leave by email, or what people write does not arrive. Announced again when it works.' },
+  support_webhook_disabled: { label: 'A webhook is disabled', note: 'Its address has failed for three days. Its events wait until an Admin resumes it.' },
 };
 
 /** EM-121, EM-123: each is switched by itself. */

@@ -18,6 +18,7 @@ import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, inDatabase, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
+import { forgetDeliveries, standingsOf, tellChanges } from './webhook-events.js';
 
 /** What the team decides about conversations and people: blocks, Filtered (SU-041, SU-063, SU-064), and deletion. What it changes in one is in changes.ts, and merging in merge.ts. */
 
@@ -150,7 +151,7 @@ export async function readersOf(tx: Db, databaseId: string, ids: string[]): Prom
   return rows.flatMap(({ deviceId, userId, userIdVerified }) => [...(deviceId ? [deviceOwner(databaseId, deviceId)] : []), ...(userId && userIdVerified ? [userOwner(databaseId, userId)] : [])]);
 }
 
-/** One transaction under the conversation's lock, after which the person's remembered answers are forgotten. `first` is what must be held before it. */
+/** One transaction under the conversation's lock, after which the webhooks are told what it changed (SU-133), and the person's remembered answers are forgotten. `first` is what must be held before it. */
 export async function changing<T>(ctx: AppContext, databaseId: string, conversationId: string, work: (tx: Db, conversation: SupportConversationRow) => Promise<T>, first?: (tx: Db) => Promise<void>): Promise<T> {
   let id: string | null = null;
   try {
@@ -161,7 +162,10 @@ export async function changing<T>(ctx: AppContext, databaseId: string, conversat
       }
       const conversation = await lockConversation(tx, databaseId, conversationId);
       id = conversation.id;
-      return work(tx, conversation);
+      const before = await standingsOf(tx, databaseId, [id]);
+      const done = await work(tx, conversation);
+      await tellChanges(tx, databaseId, before);
+      return done;
     });
   } finally {
     // Asked after the commit: a device that was claimed while this was under way is its user by then.
@@ -185,9 +189,12 @@ export async function restoreConversation(ctx: AppContext, databaseId: string, p
       if (!database) throw databaseNotFound();
       if (database.nextNumber - 1 > limit) await requireRoom(tx, databaseId, limit);
       const actor = conversationActor(principal);
+      const before = await standingsOf(tx, databaseId, [id]);
       await updateConversation(tx, conversation, { filteredReason: null, filteredAt: null });
       await appendActivity(tx, conversation, actor, 'restored', { reason });
-      return applyCause(tx, conversation, 'restored', actor);
+      await applyCause(tx, conversation, 'restored', actor);
+      await tellChanges(tx, databaseId, before);
+      return conversation;
     });
   } finally {
     personSees(owners, id);
@@ -251,6 +258,7 @@ export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Pro
 
 export async function dropWhole(tx: Db, ids: string[]): Promise<void> {
   await forgetConversations(tx, ids);
+  await forgetDeliveries(tx, ids);
   await tx.delete(c).where(isAnyOf(c.id, ids));
 }
 

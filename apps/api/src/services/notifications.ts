@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   EMAIL_NOTIFICATION_KINDS,
   NOTIFICATION_LIMITS,
@@ -32,6 +32,7 @@ import {
   supportActivity,
   supportConversations,
   supportDatabases,
+  supportWebhookEndpoints,
   users,
   type SlackNotificationRow,
 } from '../db/schema.js';
@@ -801,16 +802,16 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
 /** SU-130: how many wait is counted now, and nothing is said once none does. What a departure left or a selection gave is counted as it was then. */
 async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ activity: supportActivity.kind, details: supportActivity.details, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
+    .select({ activity: supportActivity.kind, details: supportActivity.details, subjectId: supportActivity.subjectId, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
     .from(supportActivity)
     .innerJoin(supportDatabases, eq(supportDatabases.id, supportActivity.supportDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, supportActivity.supportDatabaseId))
     .leftJoin(users, eq(users.id, supportActivity.subjectId))
     .where(eq(supportActivity.id, activityId));
   if (!found || !sends(found.settings, kind)) return 'nothing';
-  const { activity, details, subject, databaseId, databaseName, settings } = found;
+  const { activity, details, subjectId, subject, databaseId, databaseName, settings } = found;
   const send = (view: string, about: SupportDatabaseNews) =>
-    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : 'channels'), settings }) };
+    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : kind === 'support_webhook_disabled' ? 'settings' : 'channels'), settings }) };
   const c = supportConversations;
   const mine = eq(c.supportDatabaseId, databaseId);
   switch (kind) {
@@ -820,6 +821,11 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
       return send('&view=unassigned', { kind, count: Number(details.count), accessRemoved: details.reason === 'access_removed' });
     case 'support_held':
       return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
+    case 'support_webhook_disabled': {
+      // One that was resumed or deleted since is no news.
+      const [webhook] = await ctx.db.select({ name: supportWebhookEndpoints.name }).from(supportWebhookEndpoints).where(and(eq(supportWebhookEndpoints.id, subjectId ?? ''), isNotNull(supportWebhookEndpoints.disabledAt)));
+      return webhook ? send('&panel=webhooks', { kind, webhook: webhook.name, since: new Date(String(details.since)) }) : 'nothing';
+    }
     case 'support_channel_problem':
       return send('&panel=email', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
     case 'support_proposals_waiting':

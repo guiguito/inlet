@@ -31,6 +31,7 @@ import { userOwner } from './proof.js';
 import { withoutReplyAddresses } from './reply-address.js';
 import { appendActivity, appendEntry, createConversation, inDatabase, lockSoon } from './timeline.js';
 import { conversationActor, isBlocked, trimHeld, type FilteredReason } from './triage.js';
+import { queueSupportEvents } from './webhook-events.js';
 
 /**
  * Conversations from submissions (SU-070, SU-071): one that a member or a key opens, and those that a rule wants.
@@ -274,9 +275,11 @@ async function openIn(ctx: AppContext, tx: Db, supportDatabaseId: string, submis
     requester: { userId, userIdVerified: false, ...(address && { email: address.address, emailCertainty: 'claimed' as const }), installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] },
   });
   let first: string | null = null;
+  const more: string[] = [];
   for (const text of texts) {
     const entry = await appendEntry(tx, conversation, { kind: 'message', participantId: requester.id, text, toClient: false, limit: ctx.env.limits.supportEntriesMax });
     if (first === null) await keepCopies(tx, entry, { ...kept, leftOut });
+    if (first !== null) more.push(entry.id);
     first ??= entry.id;
   }
   await appendActivity(tx, conversation, principal ? conversationActor(principal) : { kind: 'inlet' }, 'opened_from_submission', { submissionId: submission.id, ...(leftOut.length > 0 && { leftOut }) });
@@ -284,6 +287,7 @@ async function openIn(ctx: AppContext, tx: Db, supportDatabaseId: string, submis
   // The member who opens it knows.
   if (filteredReason === 'held') await announceHeld(tx, conversation);
   else if (principal?.kind !== 'user') await announceConversation(tx, supportDatabaseId, 'support_conversation_opened', conversation.id);
+  await queueSupportEvents(tx, supportDatabaseId, [{ event: 'conversation.opened', conversationId: conversation.id }, ...more.map((entryId) => ({ event: 'message.received' as const, conversationId: conversation.id, entryId }))]);
   return { conversationId: conversation.id, number: conversation.number, entryId: first!, continues: null, filteredReason };
 }
 

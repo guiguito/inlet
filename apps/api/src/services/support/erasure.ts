@@ -15,12 +15,13 @@ import { authorKey, deviceOwner, erasedBlockValue, forgetDevice, userOwner } fro
 import { forgetWishesOf } from './submissions.js';
 import { lockForDeletion, lockWholeConversations, shareDatabase } from './timeline.js';
 import { dropWhole, purgeWhole, readersOf } from './triage.js';
+import { forgetDeliveriesAbout } from './webhook-events.js';
 
 /**
  * The project's erasure in a support database (SU-142, Foundations FD-033): by a user ID, an installation ID or an address.
  *
  * The conversations they are in go whole, with everything that hangs from them by cascade: participants, entries, files, tags,
- * drafts, proposals, mentions, read markers, idempotency keys and announcements. What no conversation holds is looked for
+ * drafts, proposals, mentions, read markers, idempotency keys and announcements, and the deliveries of webhooks with them (`dropWhole`). What no conversation holds is looked for
  * apart: their devices, the images they had not sent, and the blocks on them, which stay as a keyed hash.
  *
  * An address may have taken part in conversations of others, which stay: what came from it and what names it are taken out of them
@@ -321,6 +322,7 @@ export async function eraseFromSupport(tx: Db, { database, subject, whole, whole
   const { owners, storageKeys } = wholeIds.length === 0 ? { owners: [], storageKeys: [] } : await purgeWhole(tx, databaseId, wholeIds);
   if (wholeIds.length > 0) await dropWhole(tx, wholeIds);
   images += storageKeys.length;
+  await forgetDeliveriesAbout(tx, database, { key: addressOf(subject), userId: userOf(subject), entryIds: [...beside.values()].flatMap(({ entryIds, quoting }) => [...entryIds, ...quoting.map(({ id }) => id)]) });
 
   const theirs = ownersOf(databaseId, subject, userIds, devices);
   const { rowCount: unsent } = await tx.execute(sql`

@@ -355,7 +355,7 @@ describe('the support tools', () => {
     const paths = (h.app.swagger() as { paths: Record<string, object> }).paths;
     // The client routes are a person's, and take a key beside their proof (7.1).
     const routes = Object.entries(paths)
-      .filter(([path]) => /support-(databases|conversations)|user-tokens/.test(path) && !path.includes('/client/'))
+      .filter(([path]) => /support-(databases|conversations)|user-tokens/.test(path) && !path.includes('/client/') && !LATER.test(path))
       .flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace('/v1/support-databases/{databaseId}', '').replace('/v1/projects/{projectId}', 'project') || '/'}`));
     const patterns = routes
       .map((route) => {

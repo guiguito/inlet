@@ -149,6 +149,10 @@ export async function expectDeliveries(ctx: AppContext, tx: Db, { channel, parti
   })));
 }
 
+/** Of replies that leave now: those they do not go to by email, whose address is suppressed. */
+export const refusedAlready = async (tx: Db, entryIds: readonly string[]) =>
+  entryIds.length === 0 ? [] : tx.select({ entryId: d.entryId, participantId: d.participantId, reason: d.reason }).from(d).where(and(inArray(d.entryId, [...entryIds]), eq(d.channel, 'email'), eq(d.state, 'failed'), isNotNull(d.failureToldAt)));
+
 // --- Into the queue (Appendix B, step 3) -----------------------------------------------------------------------
 
 const unqueued = and(eq(d.channel, 'email'), eq(d.state, 'waiting'), isNull(d.messageId), isNotNull(e.releasedAt));

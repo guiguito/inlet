@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { CHANNEL_PROBLEMS, SUPPORT_SLACK_HEADINGS, type ChannelProblem } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered', 'restore_released', 'rule_added', 'rule_deleted'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered', 'restore_released', 'rule_added', 'rule_deleted', 'webhook_created', 'webhook_changed', 'webhook_secret_rotated', 'webhook_paused', 'webhook_resumed', 'webhook_deleted', 'webhook_disabled'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -104,6 +104,7 @@ function settingsChanged({ changed, before, after }: Facts, what: string, settin
 
 const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : kind === 'address' ? 'an address' : kind === 'domain' ? 'a domain' : 'a person');
 
+const webhook = ({ name }: Facts) => `webhook ${typeof name === 'string' ? name : 'of a program'}`;
 const supportAddress = ({ address }: Facts) => `${typeof address === 'string' ? `The support address ${address}` : 'A support address'}`;
 
 /** What an entry says to a person, here once for the interface and for MCP. The actor stands beside it. A new kind does not compile without its words. */
@@ -136,6 +137,13 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'channel_recovered': return 'The email channel works again.';
     case 'rule_added': return `A rule was added: ${details.options === undefined ? 'every new submission' : `the new submissions with ${details.options === 1 ? 'an answer' : `one of ${String(details.options)} answers`}`} of a feedback database ${details.options === undefined ? 'opens' : 'open'} a conversation.`;
     case 'rule_deleted': return 'A rule was removed: submissions open no conversation by it any more.';
+    case 'webhook_created': return `The ${webhook(details)} was added.`;
+    case 'webhook_changed': return `The ${webhook(details)} was changed.`;
+    case 'webhook_secret_rotated': return `The secret of the ${webhook(details)} was replaced.`;
+    case 'webhook_paused': return `The ${webhook(details)} was paused.`;
+    case 'webhook_resumed': return `The ${webhook(details)} was resumed.`;
+    case 'webhook_deleted': return `The ${webhook(details)} was deleted.`;
+    case 'webhook_disabled': return `The ${webhook(details)} had failed for three days, and was disabled.`;
     case 'restore_released': return `It was released after a restore. ${some(details.unknown, 'reply').replace(/replys$/, 'replies')} may have left or not, and ${details.unknown === 1 ? 'is' : 'are'} sent again only by a person.`;
   }
 }

@@ -10,7 +10,7 @@ import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
 import { ATTACHMENTS_BYTES_MAX } from '../email/attachments.js';
 import { invalidField } from '../email/databases.js';
-import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, type DeliveryView, type Reached } from './deliveries.js';
+import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, refusedAlready, type DeliveryView, type Reached } from './deliveries.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
 import { replyName, signatureOf } from './library.js';
@@ -24,6 +24,7 @@ import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSq
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
+import { queueSupportEvents } from './webhook-events.js';
 
 /**
  * The team's side of a conversation: replies, notes and drafts (SU-080 to SU-086).
@@ -528,6 +529,11 @@ export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()
         for (const { id } of held) await holdBack(tx, conversation, id);
         for (const { id } of leaving) await releaseEntry(tx, conversation, id, at);
         if (leaving.length > 0) await updateConversation(tx, conversation, { firstRepliedAt: conversation.firstRepliedAt ?? at, lastRepliedAt: at });
+        await queueSupportEvents(tx, databaseId, [
+          ...leaving.map(({ id }) => ({ event: 'reply.sent' as const, conversationId: conversation.id, entryId: id })),
+          // Known since it was written, and told now that it cannot be taken back. Any other is told where it is found (delivery-news.ts).
+          ...(await refusedAlready(tx, leaving.map(({ id }) => id))).map((one) => ({ event: 'reply.failed' as const, conversationId: conversation.id, ...one })),
+        ]);
         return leaving.length;
       });
     } catch (error) {

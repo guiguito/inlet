@@ -52,7 +52,7 @@ const supportDatabaseSchema = z.object({
   commonSignature: z.string().nullable().describe('SU-083: under every reply by email, in place of the members’ own. Markdown.'),
   acknowledges: z.boolean().describe('SU-061: whether who opens a conversation by email is sent an acknowledgement.'),
   acknowledgements: z.record(z.string(), z.string()).describe('Its text by BCP 47 language. Markdown.'),
-  hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: it was restored from a backup, and no reply leaves by email until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
+  hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: it was restored from a backup, and no reply leaves by email, nor any webhook, until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -143,6 +143,7 @@ const holdSchema = z.object({
     .object({
       fromBackup: z.int().describe('Replies that waited to leave by email when the backup was taken. They may have left since, and become `unknown` at the release.'),
       acceptedSince: z.int().describe('Replies written, or sent again by a person, since. They leave after the release.'),
+      webhooks: z.int().describe('Deliveries of webhooks. They leave after the release, under the IDs they had.'),
     })
     .nullable()
     .describe('Null when it is not held.'),

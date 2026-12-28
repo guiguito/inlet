@@ -22,6 +22,7 @@ import type { AppContext } from '../../context.js';
 import { ApiError, apiError } from '../../lib/errors.js';
 import { departureNow, type Departure } from './members.js';
 import { reached, situationOf, stateToTell, unsnoozed, type Unseen } from './undo.js';
+import { standingsOf, tellChanges } from './webhook-events.js';
 
 /**
  * The timeline of a conversation, and the only writer of `support_entries` (SU-016, section 9.3).
@@ -708,6 +709,7 @@ export async function unassignAll(tx: Db, databaseId: string, userId: string, re
      where support_database_id = ${databaseId} and assignee_id = ${userId} and state <> 'solved' and merged_into is null
      order by id for update`);
   if (rows.length === 0) return 0;
+  const before = await standingsOf(tx, databaseId, rows.map(({ id }) => id));
   const now = new Date().toISOString();
   await tx.execute(sql`
     with given as (
@@ -719,5 +721,6 @@ export async function unassignAll(tx: Db, databaseId: string, userId: string, re
     )
     insert into support_entries (id, support_database_id, conversation_id, position, kind, activity_kind, details, created_at)
     select entry_id, ${databaseId}, id, last_position, 'activity', 'assigned', ${JSON.stringify({ from: userId, to: null, reason })}::jsonb, last_entry_at from moved`);
+  await tellChanges(tx, databaseId, before);
   return rows.length;
 }
