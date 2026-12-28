@@ -330,6 +330,16 @@ describe('replies by email', () => {
       expect(accepted()[1]).toMatchObject({ to: { address: 'new@example.org' }, subject: 'Your message to Support', headers: [], text: expect.stringMatching(/^This is an answer to your message.*\n\nreply-2$/) });
     });
 
+    it('takes no answer whose sender nobody vouches for: whoever knows the reply address may have written it', async () => {
+      const one = await inApp({ email: 'bo@example.net', subject: 'Cheap pills' });
+      const to = await m.replyTo((await person(one.id)).id);
+      expect(await m.arrive({ to, from: 'bo@example.net', verified: false })).toMatchObject({ outcome: 'added' });
+      await replied(one.id, 'reply-1');
+      await later();
+      await deliver(h.ctx);
+      expect(accepted()).toMatchObject([{ subject: 'Your message to Support', headers: [], text: expect.stringMatching(/^This is an answer/) }]);
+    });
+
     it('introduces itself to an address that no email has reached, though another has', async () => {
       const one = await inApp();
       await replied(one.id, 'reply-1');
@@ -784,6 +794,28 @@ describe('replies by email', () => {
       held.open();
       await Promise.all([merging, leaving]);
       expect(await emails()).toMatchObject([{ conversationId: into.id, movedAt: expect.any(Date) }]);
+    });
+
+    it('a merge and a worker that hold the emails of both conversations never wait for each other', async () => {
+      const pair = [await m.begun({ text: 'One' }), await m.begun({ text: 'Two' })];
+      for (const { id } of pair) await replied(id, 'reply-1');
+      // The email of the conversation that stays comes first in the order of IDs, which is that of whoever holds several.
+      const [first, second] = (await emails()).toSorted((a, b) => (a.messageId < b.messageId ? -1 : 1)) as [typeof supportEmails.$inferSelect, typeof supportEmails.$inferSelect];
+      const held = gate();
+      const working = h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select id from email_messages where id = ${first.messageId} for update`);
+        await held.wait();
+        await tx.execute(sql`select id from email_messages where id = ${second.messageId} for update`);
+      });
+      await held.arrived;
+      const merging = ana.call('POST', `/conversations/${second.conversationId}/merge`, { into: first.conversationId! });
+      const merged = merging.then(({ statusCode }) => statusCode);
+      for (let waiting = 0; waiting === 0; ) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        waiting = (await h.ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)).rows[0]!.n;
+      }
+      held.open();
+      expect(await Promise.allSettled([working, merged])).toMatchObject([{ status: 'fulfilled' }, { status: 'fulfilled', value: 204 }]);
     });
 
     it('replies that cannot be read in time are given back, and a receipt claimed with them leaves', { timeout: 30_000 }, async () => {

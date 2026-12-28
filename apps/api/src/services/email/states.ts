@@ -132,7 +132,7 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   if (said.length > 0) await tx.execute(sql`update email_message_events set type = 'informational', bounce_class = null, copied_to_event_store = false where message_id = any(${sql.param(said)}::text[]) and type = 'bounced' and bounce_class = 'undetermined'`);
   await tellOutcomes(tx, written);
   // SU-068: whoever holds a message never asks for a conversation, so a mark is left, which support carries to its replies. Nor does it wait for a deletion, which holds the row until
-  // its cascade has ended: such a row needs no news. Whoever else writes to one holds its message first (`services/support/deliveries.ts`).
+  // its cascade has ended: it is passed over. If that deletion is then undone the news is lost, and the pass of support finds it by comparing now and then. Whoever else writes to one holds its message first (`services/support/deliveries.ts`).
   const moved = written.filter(({ before, after }) => after.sendingKind === 'support' && after.state !== before.state).map(({ before }) => before.id);
   if (moved.length > 0) await tx.execute(sql`update support_emails set moved_at = ${at.toISOString()}::timestamptz where message_id in (select message_id from support_emails where message_id = any(${sql.param(moved)}::text[]) for update skip locked)`);
   await rememberRecipients(tx, written);

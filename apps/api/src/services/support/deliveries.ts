@@ -267,13 +267,13 @@ const earliest = (due: readonly { at: Date }[]): Date => new Date(Math.min(...du
 
 /**
  * SU-066: all that its bytes depend on beside the replies, as it is now. By the address (`key`) and not by the person: whoever has another one of theirs, given by a backend or a member, may
- * be somebody else, who has neither written nor been told what this is.
+ * be somebody else, who has neither written nor been told what this is. A message that nobody vouches for is no answer: whoever knows the reply address could release the subject by it.
  */
 async function frozenFor(tx: Db, conversation: SupportConversationRow, key: string) {
   const [database] = await tx.select({ publicName: supportDatabases.publicName, defaultLanguage: supportDatabases.defaultLanguage }).from(supportDatabases).where(eq(supportDatabases.id, conversation.supportDatabaseId));
   const { publicName, defaultLanguage } = database!;
   const language = conversation.language ?? defaultLanguage;
-  const written = await tx.select({ messageId: e.emailMessageId }).from(e).where(and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), eq(e.channel, 'email'), eq(e.senderAddress, key), countsSql('support_entries'))).orderBy(asc(e.position));
+  const written = await tx.select({ messageId: e.emailMessageId }).from(e).where(and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), eq(e.channel, 'email'), eq(e.senderAddress, key), eq(e.verdict, 'verified'), countsSql('support_entries'))).orderBy(asc(e.position));
   const answered = written.length > 0;
   // Until one of them has arrived there, for all that is known: whoever did not write is told so in the first they see. Where the log has forgotten it, once more.
   const known =
@@ -387,9 +387,12 @@ export async function followAddresses(tx: Db, conversation: Pick<SupportConversa
   await tx.update(d).set({ messageId: null, stateAt: new Date() }).where(and(inArray(d.messageId, changes.map(({ before }) => before.id)), eq(d.state, 'waiting')));
 }
 
-/** SU-017, SU-056: an answer names a message that was sent for either. The messages first: `writeMessages` passes over a row that somebody holds, and its news would be lost. */
+/**
+ * SU-017, SU-056: an answer names a message that was sent for either. The messages first: `writeMessages` passes over a row that somebody holds, and its news would be lost. Those of both
+ * conversations at once, in the order of their IDs: `followAddresses` comes after, and would ask for the others with these in hand, while a worker may hold some and wait for the rest.
+ */
 export async function moveEmails(tx: Db, fromId: string, intoId: string): Promise<void> {
-  const rows = await tx.select({ id: m.messageId }).from(m).where(eq(m.conversationId, fromId));
+  const rows = await tx.select({ id: m.messageId }).from(m).where(inArray(m.conversationId, [fromId, intoId]));
   if (rows.length === 0) return;
   await holdMessages(tx, rows.map(({ id }) => id));
   await tx.update(m).set({ conversationId: intoId }).where(eq(m.conversationId, fromId));
