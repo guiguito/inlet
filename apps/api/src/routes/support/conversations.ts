@@ -112,7 +112,7 @@ export const entryViewSchema = z.object({
       foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
       cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
       leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe(
-          'SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` where scanning is required and the scanner does not take a file so long, `too_much_mail`, or `too_long` for the end of a text.',
+          'SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text.',
         ),
       hasHtml: z.boolean().describe('SU-059: `/entries/{entryId}/html` gives it.'),
       hasOriginal: z.boolean().describe('SU-140: an Admin can download it, for 30 days, from `/entries/{entryId}/original`.'),

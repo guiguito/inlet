@@ -11,7 +11,7 @@ import type { ReadMail } from '../email/inbound/read.js';
 import { arrivedAt, replyAddressee } from './channel.js';
 import { asRequester, isClosed, oneLine } from './client.js';
 import { followAddresses } from './deliveries.js';
-import { attachFiles, entryOfMail, isInfected, keepFiles, KEPT_NOTHING, settleFiles, withoutFiles, type Kept } from './files.js';
+import { attachFiles, entryOfMail, isInfected, keepFiles, KEPT_NOTHING, NOT_LOOKED_AT, settleFiles, withoutFiles, type Kept } from './files.js';
 import { BLOCKED, filteredFor, isSenderBlocked, isTooMuch, type Arriving } from './inbound-rules.js';
 import { personSees } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
@@ -261,8 +261,11 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   }
   if ((await isThere(tx, mail, databaseId, reply && conversation ? conversation.id : null)) || (!reply && (await goesToReply(tx, mail, databaseId)))) return 'same_message';
 
+  // It had its entry when `take` looked, and that was deleted since: at the next try its files are looked at.
+  if (said.kept === NOT_LOOKED_AT) throw new Error('The entry of this message was deleted at this moment.');
+
   const arriving: Arriving = { ...said, blocked: said.key !== null && (await isSenderBlocked(tx, databaseId, said.key)), tooMuch: await isTooMuch(tx, databaseId, ctx.env.limits) };
-  // Blocked since its files were stored, or by the device that the conversation knows (`add`): `settleFiles` purges them.
+  // Blocked since its files were stored: `settleFiles` purges them. So does `add` for a device or a user ID.
   if (arriving.blocked) said = { ...said, kept: withoutFiles(said.kept, 'blocked') };
   if (conversation) return add(ctx, tx, conversation, said, arriving, { reply, noRoom, touched });
 
@@ -318,12 +321,17 @@ async function tag(tx: Db, conversation: SupportConversationRow, tagIds: string[
 /** Not of whom a member added: they are somebody else, and read nothing in the application (SU-058). After a merge both requesters are one person (SU-017). */
 const isTheirs = ({ addedAt }: SupportParticipantRow): boolean => addedAt === null;
 
+/** Whoever takes part under this address: the person first, then the one whose reply address it is. */
+function senderAmong(all: SupportParticipantRow[], key: string | null, reply: Place['reply']): SupportParticipantRow | null {
+  const same = key === null ? [] : all.filter(({ email }) => email?.toLowerCase() === key);
+  return same.find(({ isRequester }) => isRequester) ?? same.find(({ id }) => id === reply?.participantId) ?? same[0] ?? null;
+}
+
 async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow, said: Said, arriving: Arriving, { reply, noRoom, touched }: Pick<Asked, 'noRoom' | 'touched'> & { reply: Place['reply'] }): Promise<string> {
   const databaseId = conversation.supportDatabaseId;
   const p = supportParticipants;
   const all = await tx.select().from(p).where(and(eq(p.conversationId, conversation.id), isNull(p.removedAt)));
-  const same = said.key === null ? [] : all.filter(({ email }) => email?.toLowerCase() === said.key);
-  const sender = same.find(({ isRequester }) => isRequester) ?? same.find(({ id }) => id === reply?.participantId) ?? same[0] ?? null;
+  const sender = senderAmong(all, said.key, reply);
 
   const blocked = arriving.blocked || (sender !== null && (await isParticipantBlocked(tx, databaseId, sender)));
   if (blocked) said = { ...said, kept: withoutFiles(said.kept, 'blocked') };
@@ -391,26 +399,42 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
   return 'opened';
 }
 
-/** Whose files are not taken at all: what comes from a blocked sender or is spam counts toward no ceiling (`isTooMuch`), and the rest is beyond it. */
-async function refusedFor(ctx: AppContext, databaseId: string, mail: InboundMail): Promise<'blocked' | 'spam' | 'too_much_mail' | null> {
-  const sender = senderOf(mail);
-  if (sender && (await isSenderBlocked(ctx.db, databaseId, sender.key))) return 'blocked';
+/**
+ * Whose files are not taken at all: what comes from a blocked sender or is spam counts toward no ceiling (`isTooMuch`), and the rest is beyond it. Asked
+ * before any work is done for them, of the conversation too that knows the sender's device or user ID, as far as the message says which it is.
+ */
+async function refusedFor(ctx: AppContext, { databaseId, reply }: Place, conversationId: string | null, mail: InboundMail): Promise<'blocked' | 'spam' | 'too_much_mail' | null> {
+  const key = senderOf(mail)?.key ?? null;
+  if (key !== null) {
+    if (await isSenderBlocked(ctx.db, databaseId, key)) return 'blocked';
+    const isProven = mail.verified && mail.read?.from?.key === key;
+    const named = conversationId ?? (isProven ? await byReferences(ctx.db, databaseId, key, mail.read!.references.filter(isStorable)) : null);
+    const p = supportParticipants;
+    const sender = named && senderAmong(await ctx.db.select().from(p).where(and(eq(p.conversationId, named), isNull(p.removedAt))), key, reply);
+    if (sender && (await isParticipantBlocked(ctx.db, databaseId, sender))) return 'blocked';
+  }
   if (mail.verdicts.spam === 'fail') return 'spam';
   return (await isTooMuch(ctx.db, databaseId, ctx.env.limits)) ? 'too_much_mail' : null;
 }
 
 /**
  * What was sent is stored first, then named by the entry, and then made sure of: a stop at any point ends in the ledger, which gives the mail again.
- * An entry that is there already has its files, and only the last step may be missing.
+ * An entry that is there already has its files, and only the last step may be missing. So has a message whose entry another recipient made (`deal`).
  */
 async function take(ctx: AppContext, mail: InboundMail): Promise<Outcome> {
   const place = await placeOf(ctx.db, mail.recipient);
-  if (!place) return { outcome: 'nobody' };
-  const { databaseId } = place;
+  if (!place) {
+    const made = { outcome: 'nobody' };
+    if (mail.verdicts.virus === 'fail') await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
+    return made;
+  }
+  const { databaseId, reply } = place;
   const before = await entryOfMail(ctx.db, mail.id);
-  const kept = before ? KEPT_NOTHING : await keepFiles(ctx, databaseId, mail, await refusedFor(ctx, databaseId, mail));
+  const conversationId = reply && ((await ctx.db.execute<{ id: string | null }>(sql`select ${endOf(databaseId, reply.conversationId)} as id`)).rows[0]!.id);
+  const isMade = before !== null || (await isThere(ctx.db, mail, databaseId, conversationId)) || (!reply && (await goesToReply(ctx.db, mail, databaseId)));
+  const kept = isMade ? NOT_LOOKED_AT : await keepFiles(ctx, databaseId, mail, await refusedFor(ctx, place, conversationId, mail));
   const made = await receive(ctx, mail, saidIn(mail, kept));
-  await settleFiles(ctx, mail.id, kept);
+  await settleFiles(ctx, mail, kept);
   if (mail.verdicts.virus === 'fail' || isInfected(before ? before.leftOut : kept.leftOut)) await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
   return made;
 }

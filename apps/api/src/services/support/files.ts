@@ -161,43 +161,87 @@ export type Kept = {
   leftOut: LeftOut[];
 };
 export const KEPT_NOTHING: Kept = { files: [], htmlKey: null, leftOut: [] };
+/** Nobody looked at its files, since the message has its entry. Never to be written in one: it would lose them without a word. */
+export const NOT_LOOKED_AT: Kept = { ...KEPT_NOTHING };
 
 /** Named first, so that no number of files hides it: by it, whoever comes back after a stop knows that the original must go. */
 const INFECTED_ORIGINAL: LeftOut = { name: 'The original', reason: 'infected' };
 export const isInfected = (leftOut: readonly LeftOut[] | null): boolean => leftOut?.[0]?.name === INFECTED_ORIGINAL.name && leftOut[0].reason === INFECTED_ORIGINAL.reason;
 
 /**
- * What one mail may cost, since all of them have one queue: the time of its scans, that of its images, and `mailTimings.limitMs` for storing its files and
- * again for keeping them. And in characters, what images may add to the HTML that names them. Tests change them.
+ * What one message may cost for all its recipients, since all mail has one queue: the time of its scans, that of its images, and `mailTimings.limitMs` for storing
+ * its files and again for keeping them. And in characters, what images may add to the HTML that names them. Tests change them.
  */
 export const mailFileLimits = { scanMs: 60_000, imagesMs: 15_000, inlineMax: 10_000_000 };
 
-type Refusal = 'infected' | 'not_scanned' | null;
-/**
- * Asks the scanner about the files of one mail, one after the other. Null: nothing against it. What it is away for is thrown, where scanning is required:
- * the mail waits (SU-060). Where it is not, one that did not answer in time, or that has had its time, is not asked again for this mail.
- */
-function scannerOf(ctx: AppContext): (bytes: Buffer) => Promise<Refusal> {
-  const end = Date.now() + mailFileLimits.scanMs;
-  let silent = false;
-  return async (bytes) => {
-    if (silent) return null;
+/** A time that is used up by what is done in it, one thing after the other. */
+function timeOf(ms: number): <T>(work: (left: number) => Promise<T>) => Promise<T> {
+  let left = ms;
+  return async (work) => {
+    const began = Date.now();
     try {
-      const outcome = await ctx.scanner.scan(bytes, ctx.log, end - Date.now());
-      silent = outcome.status === 'error' && outcome.timedOut === true;
-      return null;
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'malware_detected') return 'infected';
-      if (error instanceof ApiError && error.code === 'file_too_large') return 'not_scanned';
-      throw error;
+      return await work(left);
+    } finally {
+      left -= Date.now() - began;
     }
+  };
+}
+
+/** `unscanned`: there is no scanner to look at it, and scanning is not required. */
+type Answer = 'clean' | 'infected' | 'not_scanned' | 'unscanned';
+/**
+ * Asks the scanner about the files of one message, and once about each: `of` is what it is known by.
+ *
+ * **A file that is not scanned says nothing of the scanner**, or whoever sends one that takes long, or that ends the connection, would have the virus after it
+ * let through: the scanner is asked whether it is there. It is: that file is `not_scanned`, and so are those that its time was not enough for. It is
+ * not: it is not asked again for this message, which is thrown and waits where scanning is required (SU-060).
+ */
+function scannerOf(ctx: AppContext): (bytes: Buffer, of?: object) => Promise<Answer> {
+  const inTime = timeOf(mailFileLimits.scanMs);
+  const known = new Map<object, Answer>();
+  let away: { error: unknown } | null = null;
+  let isThereAtTheEnd: boolean | undefined;
+  const isThere = () => ctx.scanner.ping(ctx.log);
+  const look = (bytes: Buffer): Promise<Answer> =>
+    inTime(async (left) => {
+      if (left <= 0 && (isThereAtTheEnd ??= await isThere())) return 'not_scanned';
+      let error: unknown = null;
+      try {
+        if ((await ctx.scanner.scan(bytes, ctx.log, Math.max(1, left))).status !== 'error') return 'clean';
+      } catch (thrown) {
+        if (!(thrown instanceof ApiError)) throw thrown;
+        if (thrown.code === 'malware_detected') return 'infected';
+        if (thrown.code === 'file_too_large') return 'not_scanned';
+        error = thrown;
+      }
+      if (await isThere()) return 'not_scanned';
+      away = { error };
+      return 'unscanned';
+    });
+  return async (bytes, of = bytes) => {
+    const answer = known.get(of) ?? (away ? 'unscanned' : await look(bytes));
+    // Required: it was thrown by the scanner, and is again for every other recipient.
+    if (answer === 'unscanned' && away?.error) throw away.error;
+    known.set(of, answer);
+    return answer;
   };
 }
 
 /** One time for all that is done with it, however many calls that takes. */
 function storageOf(): (work: (signal: AbortSignal) => Promise<void>) => Promise<void> {
-  const end = Date.now() + mailTimings.limitMs;
-  return (work) => within(Math.max(1, end - Date.now()), undefined, 'The storage of Inlet', work);
+  const inTime = timeOf(mailTimings.limitMs);
+  return (work) => inTime((left) => within(Math.max(1, left), undefined, 'The storage of Inlet', work));
+}
+
+type Costs = { ask: ReturnType<typeof scannerOf>; encode: ReturnType<typeof encoderOf>; toStore: ReturnType<typeof storageOf>; toKeep: ReturnType<typeof storageOf> };
+/** By the message in memory, which the ledger hands to one recipient after the other. At its next turn it is read again, and has its time again. */
+const costs = new WeakMap<Buffer, Costs>();
+function costsOf(ctx: AppContext, original: Buffer): Costs {
+  const there = costs.get(original);
+  if (there) return there;
+  const made = { ask: scannerOf(ctx), encode: encoderOf(), toStore: storageOf(), toKeep: storageOf() };
+  costs.set(original, made);
+  return made;
 }
 
 const HTML = 'The HTML';
@@ -225,39 +269,40 @@ export async function keepFiles(ctx: AppContext, databaseId: string, { id: mailI
 
   // The original holds what was left out, or could not be read: it is looked at whole.
   const unseen = read === null || files.some(({ reason }) => reason !== null) || (html !== null && html.reason !== null);
-  const refusalOf = scannerOf(ctx);
+  const { ask, encode, toStore } = costsOf(ctx, original);
+  const refusalOf = async (bytes: Buffer, of?: object) => {
+    const answer = await ask(bytes, of);
+    return answer === 'infected' || answer === 'not_scanned' ? answer : null;
+  };
   if (!infected) {
     for (const one of files) one.reason ??= await refusalOf(one.file.bytes);
-    if (html) html = { ...html, reason: html.reason ?? (await refusalOf(Buffer.from(read!.html!))) };
+    if (html) html = { ...html, reason: html.reason ?? (await refusalOf(Buffer.from(read!.html!), read!)) };
   }
   const found = infected || files.some(({ reason }) => reason === 'infected') || html?.reason === 'infected' || (unseen && (await refusalOf(original)) === 'infected');
 
   const kept: Kept = { files: [], htmlKey: null, leftOut: [...(found ? [INFECTED_ORIGINAL] : []), ...files, ...(html ? [html] : [])].flatMap(({ name, reason }) => (reason === null ? [] : [{ name, reason }])) };
-  const [inTime, encode] = [storageOf(), encoderOf()];
-  for (const { file, name, reason } of files) if (reason === null) kept.files.push({ ...(await store(ctx, file, inTime, encode)), name, supportDatabaseId: databaseId, ownerKey: `mail:${mailId}`, position: kept.files.length + 1 });
+  for (const { file, name, reason } of files) if (reason === null) kept.files.push({ ...(await store(ctx, file, toStore, encode)), name, supportDatabaseId: databaseId, ownerKey: `mail:${mailId}`, position: kept.files.length + 1 });
   if (html?.reason === null) {
     const key = `support/${databaseId}/html/${randomUUID()}`;
-    await inTime((signal) => ctx.storage.putPending(key, Buffer.from(withoutReplyAddresses(read!.html!)), UNKNOWN_TYPE, signal));
+    await toStore((signal) => ctx.storage.putPending(key, Buffer.from(withoutReplyAddresses(read!.html!)), UNKNOWN_TYPE, signal));
     kept.htmlKey = key;
   }
   return kept;
 }
 
-/** The images of one mail, for as long as they have together. Null: one that cannot be encoded, or not any more, and is kept as the file it is. */
+/** The images of one message, for as long as they have together. Null: one that cannot be encoded, or not any more, and is kept as the file it is. */
 function encoderOf(): (bytes: Buffer) => Promise<ProcessedImage | null> {
-  let left = mailFileLimits.imagesMs;
-  return async (bytes) => {
-    if (left <= 0) return null;
-    const began = Date.now();
-    try {
-      return await processScreenshot(bytes, began + left);
-    } catch (error) {
-      if (error instanceof ApiError) return null;
-      throw error;
-    } finally {
-      left -= Date.now() - began;
-    }
-  };
+  const inTime = timeOf(mailFileLimits.imagesMs);
+  return (bytes) =>
+    inTime(async (left) => {
+      if (left <= 0) return null;
+      try {
+        return await processScreenshot(bytes, Date.now() + left);
+      } catch (error) {
+        if (error instanceof ApiError) return null;
+        throw error;
+      }
+    });
 }
 
 /** An image as a screenshot is, and one that cannot be as the file it is: animated, damaged, too large, or of another format. */
@@ -300,12 +345,12 @@ async function keysOfMail(db: Db, mailId: string): Promise<string[]> {
  * After the commit, and again by the ledger when it fails: the storage keeps what the entry names, and loses what none does, as of a mail that
  * goes nowhere. The ledger ends a mail only once this has succeeded, so no row is left with a file that expires.
  */
-export async function settleFiles(ctx: AppContext, mailId: string, { files, htmlKey }: Kept): Promise<void> {
+export async function settleFiles(ctx: AppContext, { id: mailId, original }: Pick<InboundMail, 'id' | 'original'>, { files, htmlKey }: Kept): Promise<void> {
   const named = await keysOfMail(ctx.db, mailId);
-  const inTime = storageOf();
+  const { toKeep } = costsOf(ctx, original);
   for (const key of named) {
     try {
-      await inTime((signal) => ctx.storage.markBound(key, signal));
+      await toKeep((signal) => ctx.storage.markBound(key, signal));
     } catch (error) {
       // Its conversation was deleted since, and the file with it.
       if ((await keysOfMail(ctx.db, mailId)).includes(key)) throw error;
@@ -398,8 +443,7 @@ export async function entryOriginal(ctx: AppContext, databaseId: string, convers
     await ctx.scanner.scan(original, ctx.log);
   } catch (error) {
     if (error instanceof ApiError && error.code === 'malware_detected') {
-      await removeInfected(ctx, mail.storageKey!);
-      await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
+      if (await removeInfected(ctx, mail.storageKey!)) await ctx.db.transaction((tx) => dropInfected(tx, inboundId!));
     }
     throw error;
   }
@@ -408,30 +452,40 @@ export async function entryOriginal(ctx: AppContext, databaseId: string, convers
 
 /**
  * SU-060: found by a download, long after they were kept. The files of every entry that was made of this original are asked about again, and those that
- * hold the virus go, named as if they had been left out. Before the original does, so that whatever stops this has the next download do it again.
+ * hold the virus go, named as if they had been left out. Before the original does, so that whatever stops this has the next download do it again. False:
+ * the scanner did not get through all of them, and the original has to stay, or no download would look for the rest. Nobody is given it meanwhile.
  */
-async function removeInfected(ctx: AppContext, original: string): Promise<void> {
+async function removeInfected(ctx: AppContext, original: string): Promise<boolean> {
   const [a, e, m] = [supportAttachments, supportEntries, emailInboundMail];
   const entries = await ctx.db.select({ id: e.id, databaseId: e.supportDatabaseId, conversationId: e.conversationId, htmlKey: e.htmlKey }).from(e).innerJoin(m, eq(m.id, e.inboundId)).where(eq(m.storageKey, original));
-  const refusalOf = scannerOf(ctx);
+  const ask = scannerOf(ctx);
+  let isAll = true;
   const isBad = async (key: string): Promise<boolean> => {
     const bytes = await readObject(ctx, key);
-    return bytes !== null && (await refusalOf(bytes)) === 'infected';
+    // Thrown where scanning is required and the scanner is away: the rest is for the next download too.
+    const answer = bytes === null ? 'clean' : await ask(bytes).catch(() => 'unscanned' as const);
+    isAll &&= answer === 'clean' || answer === 'infected';
+    return answer === 'infected';
   };
-  for (const { id, databaseId, conversationId, htmlKey } of entries) {
+  const found: { entry: (typeof entries)[number]; bad: { id: string; name: string }[]; badHtml: boolean }[] = [];
+  for (const entry of entries) {
     const bad: { id: string; name: string }[] = [];
-    for (const { storageKey, ...file } of await ctx.db.select({ id: a.id, name: a.name, storageKey: a.storageKey }).from(a).where(eq(a.entryId, id)).orderBy(a.position)) if (await isBad(storageKey)) bad.push(file);
-    const badHtml = htmlKey !== null && (await isBad(htmlKey));
+    for (const { storageKey, ...file } of await ctx.db.select({ id: a.id, name: a.name, storageKey: a.storageKey }).from(a).where(eq(a.entryId, entry.id)).orderBy(a.position)) if (await isBad(storageKey)) bad.push(file);
+    found.push({ entry, bad, badHtml: entry.htmlKey !== null && (await isBad(entry.htmlKey)) });
+  }
+  for (const { entry: { id, databaseId, conversationId, htmlKey }, bad, badHtml } of found) {
     await changing(ctx, databaseId, conversationId, async (tx) => {
       const [entry] = await tx.select({ leftOut: e.leftOut }).from(e).where(eq(e.id, id));
       if (!entry) return;
       const gone = bad.length === 0 ? [] : await tx.delete(a).where(inArray(a.id, bad.map((file) => file.id))).returning({ storageKey: a.storageKey });
-      await enqueuePurge(tx, [...gone.map(({ storageKey }) => storageKey), ...(badHtml ? [htmlKey] : [])]);
+      await enqueuePurge(tx, [...gone.map(({ storageKey }) => storageKey), ...(badHtml ? [htmlKey!] : [])]);
       const named = [...bad.map(({ name }) => ({ name, reason: 'infected' })), ...(badHtml ? [{ name: HTML, reason: 'infected' }] : [])];
-      await tx.update(e).set({ leftOut: [...(isInfected(entry.leftOut) ? [] : [INFECTED_ORIGINAL]), ...(entry.leftOut ?? []), ...named], ...(badHtml && { htmlKey: null }) }).where(eq(e.id, id));
+      const leftOut = [...(isAll && !isInfected(entry.leftOut) ? [INFECTED_ORIGINAL] : []), ...(entry.leftOut ?? []), ...named];
+      await tx.update(e).set({ leftOut: leftOut.length > 0 ? leftOut : null, ...(badHtml && { htmlKey: null }) }).where(eq(e.id, id));
     }).catch((error: unknown) => {
       // Deleted meanwhile, with its files.
       if (!(error instanceof ApiError && /_not_found$/.test(error.code))) throw error;
     });
   }
+  return isAll;
 }

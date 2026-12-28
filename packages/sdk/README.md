@@ -1490,7 +1490,8 @@ export function useConversation(id: string) {
 
 A message or a reply lists its images in `attachments`, `{ id, name, type, bytes, width, height }`. A person who also writes by email may have
 sent any other file there: its `width` and `height` are `null`, and `type` says what its bytes are, `null` when nobody knows. Offer such a file as
-a download with `loadImage`, and never open it in your application. Their bytes are given only to who may read the
+a download with `loadImage`, and never open it in your application. A file that is listed may be gone, as when a
+virus is found in it later: `loadImage` then rejects with the reason `not-found` (`attachment_not_found` in the API). Their bytes are given only to who may read the
 conversation, so an `<img>` cannot name them by an address: `loadImage` asks for them, as whoever is there at that moment. Nothing is
 kept, so load an image once for as long as it is shown, and revoke its object URL afterwards:
 

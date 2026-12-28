@@ -187,7 +187,7 @@ describe('files, HTML and originals of mail', () => {
         socket.resume();
       });
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      await during(scanTimings, { limitMs: 300 }, () => work(() => asked, String((server.address() as net.AddressInfo).port))).finally(() => {
+      await during(scanTimings, { limitMs: 300, pingMs: 300 }, () => work(() => asked, String((server.address() as net.AddressInfo).port))).finally(() => {
         for (const socket of sockets) socket.destroy();
         server.close();
       });
@@ -202,12 +202,12 @@ describe('files, HTML and originals of mail', () => {
       await isWhole();
     });
 
-    it('asks a scanner that does not answer once for a mail, and keeps the files where scanning is not required', () =>
+    it('asks a scanner that does not answer once for a mail, and whether it is there, and keeps the files where scanning is not required', () =>
       silent(async (asked, port) => {
         scanning({ INLET_CLAMAV_PORT: port });
         const { view } = await brings([...some(3), { name: 'run.exe', bytes: PROGRAM }], { html: '<p>x</p>' });
         expect((await view()).attachments).toHaveLength(3);
-        expect(asked()).toBe(1);
+        expect(asked()).toBe(2);
       }));
 
     it('waits after one question where scanning is required, and stores nothing', () =>
@@ -215,10 +215,116 @@ describe('files, HTML and originals of mail', () => {
         scanning({ INLET_CLAMAV_PORT: port, INLET_MALWARE_SCAN_REQUIRED: 'true' });
         const { mail } = await brings(some(3));
         expect(mail.state).toBe('fetched');
-        expect(asked()).toBe(1);
+        expect(asked()).toBe(2);
         expect(await files()).toEqual([]);
         await isWhole();
       }));
+
+    /** It is there, and takes longer than anybody waits for one file, or hangs up on another. */
+    const SLOW = Buffer.from('slow to look at');
+    const CRASH = Buffer.from('ends the connection');
+    const slowly = async (over: Record<string, string>, work: () => Promise<void>) => {
+      const slow = await startFakeClamd((bytes) => (bytes.equals(SLOW) ? undefined : bytes.equals(CRASH) ? null : bytes.includes(VIRUS) || bytes.includes(VIRUS.toString('base64')) ? 'stream: Eicar-Test-Signature FOUND' : 'stream: OK'));
+      scanning({ INLET_CLAMAV_PORT: String(slow.port), ...over });
+      await during(scanTimings, { limitMs: 300, pingMs: 300 }, work).finally(() => slow.close());
+    };
+
+    it.each(['false', 'true'])('leaves out what the scanner does not get through while it is there, and looks at the rest: required %s', (required) =>
+      slowly({ INLET_MALWARE_SCAN_REQUIRED: required }, async () => {
+        const { mail, view } = await brings([{ name: 'slow.txt', bytes: SLOW }, { name: 'crash.txt', bytes: CRASH }, { name: 'virus.txt', bytes: VIRUS }, { name: 'a.pdf', bytes: PDF }]);
+        expect(mail).toMatchObject({ state: 'done', outcome: 'opened' });
+        const { attachments, email } = await view();
+        expect(attachments.map(({ name }: { name: string }) => name)).toEqual(['a.pdf']);
+        expect(reasons(email.leftOut)).toEqual(['The original: infected', 'slow.txt: not_scanned', 'crash.txt: not_scanned', 'virus.txt: infected']);
+        await isWhole();
+      }));
+
+    it('leaves out what is left when the time of the scans is over', () =>
+      slowly({}, () =>
+        during(mailFileLimits, { scanMs: 400 }, async () => {
+          const { view } = await brings([{ name: 'a.pdf', bytes: PDF }, { name: '1.txt', bytes: SLOW }, { name: '2.txt', bytes: SLOW }, { name: 'virus.txt', bytes: VIRUS }]);
+          const { attachments, email } = await view();
+          expect(attachments).toMatchObject([{ name: 'a.pdf' }]);
+          expect(reasons(email.leftOut)).toEqual(['1.txt: not_scanned', '2.txt: not_scanned', 'virus.txt: not_scanned']);
+        })));
+
+    it('keeps the original while a download cannot look at all that was kept of it', () =>
+      slowly({}, async () => {
+        const asks = h.ctx.scanner;
+        h.ctx.scanner = plain;
+        const { at, view } = await brings([{ name: 'slow.txt', bytes: SLOW }, { name: 'virus.txt', bytes: VIRUS }]);
+        h.ctx.scanner = asks;
+        expect(errorCode(await asAdmin(h, 'GET', `${at}/original`))).toBe('malware_detected');
+        expect(await view()).toMatchObject({ attachments: [{ name: 'slow.txt' }], email: { hasOriginal: true, leftOut: [{ name: 'virus.txt', reason: 'infected' }] } });
+        // Another day it gets through.
+        scanning();
+        expect(errorCode(await asAdmin(h, 'GET', `${at}/original`))).toBe('malware_detected');
+        expect((await view()).email).toMatchObject({ hasOriginal: false, leftOut: [{ name: 'The original', reason: 'infected' }, { name: 'virus.txt', reason: 'infected' }] });
+        await isWhole();
+      }));
+
+    /** One message for several recipients, dealt with together, with the one original that the ledger has. */
+    const forAll = async (original: Buffer, recipients: string[], letter: Letter = {}) => {
+      const mails: { id: string; messageId: string }[] = [];
+      for (const to of recipients) {
+        const one = await m.arrive({ ...letter, original, to, ...(mails[0] && { as: mails[0].messageId }) }, false);
+        if (mails[0]) {
+          await h.ctx.db.execute(sql`update email_inbound_mail set storage_key = ${`email/${m.emailId}/inbound/${mails[0].id}.eml`} where id = ${one.id}`);
+          await h.ctx.storage.delete(`email/${m.emailId}/inbound/${one.id}.eml`);
+        }
+        mails.push(one);
+      }
+      return mails;
+    };
+    const linked = async (name: string) => {
+      const base = `/v1/support-databases/${(await m.admin('POST', `/v1/projects/${s.projectId}/support-databases`, { name })).id}`;
+      await m.link(base);
+      await m.address(`${name}@${IN}`, {}, base);
+      return `${name}@${IN}`;
+    };
+
+    it('looks at a message for four addresses once, and stores it once', async () => {
+      const recipients = [`hello@${IN}`, ...['b', 'c', 'd'].map((name) => `${name}@${IN}`)];
+      for (const address of recipients.slice(1)) await m.address(address);
+      scanning();
+      const asked = clamd.received.length;
+      const mails = await forAll(mailWith(some(2)), recipients);
+      const put = vi.spyOn(h.ctx.storage, 'putPending');
+      await takeMail(h.ctx);
+      expect((await Promise.all(mails.map(({ id }) => ledger(id)))).map(({ outcome }) => outcome)).toEqual(['opened', 'same_message', 'same_message', 'same_message']);
+      expect(put).toHaveBeenCalledTimes(2);
+      expect(clamd.received.length - asked).toBe(2);
+      await isWhole();
+    });
+
+    it('scans once for two support databases, each of which has its own files', async () => {
+      const other = await linked('other');
+      scanning();
+      const asked = clamd.received.length;
+      await forAll(mailWith([...some(2), { name: 'run.exe', bytes: PROGRAM }], { html: '<p>x</p>' }), [`hello@${IN}`, other]);
+      await takeMail(h.ctx);
+      expect(await files()).toHaveLength(4);
+      // Two files, the HTML and the original.
+      expect(clamd.received.length - asked).toBe(4);
+      await isWhole();
+    });
+
+    it('has one time for all the recipients of a message, and the others have theirs at the next turn', async () => {
+      const other = await linked('other');
+      const mails = await forAll(mailWith(some(2)), [`hello@${IN}`, other]);
+      const put = h.ctx.storage.putPending.bind(h.ctx.storage);
+      const slow = vi.spyOn(h.ctx.storage, 'putPending').mockImplementation(async (...args) => {
+        await new Promise((done) => setTimeout(done, 200));
+        return put(...args);
+      });
+      await during(mailTimings, { limitMs: 700 }, () => takeMail(h.ctx).then(() => undefined));
+      expect((await Promise.all(mails.map(({ id }) => ledger(id)))).map(({ state }) => state)).toEqual(['done', 'fetched']);
+      slow.mockRestore();
+      await due();
+      await takeMail(h.ctx);
+      expect((await ledger(mails[1]!.id)).state).toBe('done');
+      expect(await files()).toHaveLength(4);
+    });
 
     it.each(['putPending', 'markBound'] as const)('waits for a storage that hangs no longer than its limit: %s', async (call) => {
       const hang = vi.spyOn(h.ctx.storage, call).mockImplementation(() => new Promise<void>(() => {}));
@@ -260,8 +366,11 @@ describe('files, HTML and originals of mail', () => {
       const person = await m.requester(conversation.id);
       const reply = await m.replyTo(person.id);
       await m.admin('POST', `${s.base}/blocks`, { kind: 'device', value: person.deviceId! });
+      const put = vi.spyOn(h.ctx.storage, 'putPending');
       const { mail, view } = await brings([picture], { html }, { to: reply });
       expect(mail.outcome).toBe('blocked');
+      // Before any work was done for it, since such mail counts toward no ceiling.
+      expect(put).not.toHaveBeenCalled();
       expect(await view()).toMatchObject(left('blocked'));
       expect(await stored()).toHaveLength(1);
       await isWhole();
@@ -316,6 +425,14 @@ describe('files, HTML and originals of mail', () => {
       expect((await m.conversations()).map(({ source }) => source)).toEqual(['email', 'email']);
       await noOriginal();
       await isWhole();
+    });
+
+    it('goes where nobody has the address any more', async () => {
+      const mail = await m.arrive({ original: mailWith([{ name: 'a.pdf', bytes: PDF }]), virus: true }, false);
+      await h.ctx.db.execute(sql`delete from support_addresses`);
+      await takeMail(h.ctx);
+      expect(await ledger(mail.id)).toMatchObject({ state: 'done', outcome: 'nobody', storageKey: null });
+      await noOriginal();
     });
 
     it('takes the file out of the conversation too, when a download finds the virus later', async () => {

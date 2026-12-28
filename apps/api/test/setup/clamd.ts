@@ -14,7 +14,8 @@ export type FakeClamd = {
 };
 
 export async function startFakeClamd(
-  reply: (payload: Buffer) => string | null,
+  /** Null: it hangs up. Undefined: it never answers, and is there all the same. */
+  reply: (payload: Buffer) => string | null | undefined,
 ): Promise<FakeClamd> {
   const received: Buffer[] = [];
 
@@ -49,6 +50,7 @@ export async function startFakeClamd(
           const body = Buffer.concat(payload);
           received.push(body);
           const answer = reply(body);
+          if (answer === undefined) return;
           if (answer === null) socket.destroy();
           else socket.end(`${answer}\0`);
           return;
