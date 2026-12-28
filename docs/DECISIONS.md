@@ -9208,6 +9208,32 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **An image without this stage (tried: main at 7513155, and Release 10) runs on the migrated database, and loses no mail that arrives meanwhile**: SES keeps it in a queue the older one does not read; the older one takes a post of Resend for an event it does not know, and this one asks Resend for what it missed within the hour after its return.
 - **What the older one does wrong.** One conversation begun by email or from a submission makes every view of the inbox that holds it, its page and the search answer 500 in stage B. One message of support in the log of email makes the log, its page and the activity answer 500 in both. A reply or an acknowledgement in the email queue ends as `failed`, `content_invalid`: nothing is sent, the conversation of the reply is open again when this version is back, and a person sends it again. A submission stored meanwhile opens no conversation, then or later. *Rejected*: teaching an older image the new values, since neither support nor its email was ever released.
 
+### 38.52 Stage C: the load measured, and Amazon SES for real (sections 9.4 and 12, SU-051 to SU-069, EM-247, EM-289)
+
+**The load**, on December 28, 2026: the reference workload of 9.4 on the bundled stack (two processors for Inlet, PostgreSQL and the storage, 2 GB for Inlet), 20 members, 2,000 applications, and 1,000 emails an hour of which one of 40 MB. Two runs of 11 minutes on a quiet machine (load 2 to 5):
+
+| 95th percentile | Run 1 | Run 2 | Budget |
+| --- | --- | --- | --- |
+| Email, from the provider's event to an open inbox | 5.4 s | 5.3 s | 10 s |
+| The one of 40 MB, slowest member | 5.4 s | 6.7 s | 10 s |
+| A view with its counts, the slowest | 23 ms | 26 ms | 300 ms |
+| A search, the slowest kind | 338 ms | 255 ms | 1 s |
+| Message from the application stored | 17 ms | 15 ms | 150 ms |
+| Client request with nothing new, on the server | 0.6 ms | 0.7 ms | 10 ms |
+| A part of the context panel, the slowest | 101 ms | 103 ms | 1 s |
+| Peak memory of Inlet | 478 MB | 515 MB | |
+
+Each of the 179 emails of a run became one entry, at the first try. Of some 14,870 times a message was to be seen in a member's list, 1 and 14 were not: each time another message had come to the same conversation, and the list shows the last.
+
+**Amazon SES**, on the same day, with a real account in the sandbox, in a region that receives, and a real domain. Answered:
+- *Set up receiving* made everything in 2.5 seconds at the first try: SES accepts the policies of the bucket and of the topic with `ArnLike` on `receipt-rule-set/*`, and a verified parent domain is enough for a subdomain.
+- The test of an address was back in one second. An email with HTML, an image and a file was in the inbox after 1.5 seconds, verified; one with a file of 11 MB after 6.7.
+- A `Message-ID` of SES is its message ID and `@<region>.amazonses.com`: an answer finds its conversation by the reply address, and by `References` when it was written to the support address.
+- A delivery, a bounce and a complaint of the mailbox simulator are told as such; the addresses of the last two are suppressed, and a second message to one is refused before it is written.
+- What Inlet has stored is deleted from the bucket. A domain in use is not deleted; once it is, the rule goes, and the answer names the topic, the queue, the bucket and the rule set that stay.
+
+*Not tried for real*: Resend, forwarding from Gmail and Microsoft 365, a sender whose mail is not signed, and how Gmail, Outlook and Apple Mail show a thread.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

@@ -59,7 +59,8 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | The mail of a domain that signs nothing is never verified | Its people are answered, and marked as not verified. Forwarding by a mailbox often leaves the signature as the only proof |
 | Received mail is read one message after the other | At a busy time a message may show some minutes late. Nothing is lost by it |
 | An answer that comes in without its reply address is found by its `References` alone | Where neither leads to a conversation, a new one opens |
-| A reply does not say that it left through the test connection | The reply box says how it is now, and not how it was for each reply |
+| The MX record of a receiving domain is asked of the server's own DNS resolver | One that keeps an old answer has the page say that there is no record yet, while mail arrives. Another resolver for the server settles it |
+| Not tried with real accounts: receiving through Resend, forwarding from Gmail and Microsoft 365, how mail programs show a thread | Amazon SES was ([DECISIONS](DECISIONS.md) 38.52) |
 | An old Office file, or a text that is not UTF-8, may have no known type | It is offered as a download, as any other file. Nothing says whether an old Office file has macros |
 | A program inside a ZIP is not looked for | Only a [scanner](DEPLOYMENT.md#malware-scanning) finds it |
 | An animated image in the HTML of a message is not shown there | It is among the files |
