@@ -169,8 +169,12 @@ async function outsideAddressOf(tx: Db, supportDatabaseId: string, typed: string
 /** The images of one submission together, and how long a pass of the worker goes on to the next. Tests shorten them. */
 export const wishTimings = { copyMs: 15_000, passMs: 30_000 };
 
-/** The storage, and not this submission: whatever else needs it now would wait as long. */
-class StorageAway extends Error {}
+/** `late`: its time ran out, as it would for whatever else needs the storage now. Anything else is of this image alone. */
+class NotCopied extends Error {
+  constructor(message: string, readonly late: boolean) {
+    super(message);
+  }
+}
 
 /** By name, in the activity that says where the conversation comes from. */
 type LeftOut = { name: string; reason: 'missing' | 'held' };
@@ -190,7 +194,7 @@ async function copiesOf(ctx: AppContext, supportDatabaseId: string, submissionId
     try {
       return await work;
     } catch (error) {
-      throw new StorageAway(`The storage did not take or give an image: ${(error as Error).message}`);
+      throw new NotCopied(`The storage did not take or give an image: ${(error as Error).message}`, signal.aborted);
     }
   };
   for (const [i, image] of images.entries()) {
@@ -215,24 +219,26 @@ async function copiesOf(ctx: AppContext, supportDatabaseId: string, submissionId
   return copies;
 }
 
-/** In the transaction that wrote the entry. */
+/** In the transaction that wrote the entry. A purge that was begun may delete the file at any time, though its row is still there. */
 async function keepCopies(tx: Db, entry: { id: string }, { files, purges }: Copies): Promise<void> {
   if (files.length === 0) return;
   await attachFiles(tx, entry, files);
-  const { rowCount } = await tx.delete(storagePurgeQueue).where(inArray(storagePurgeQueue.id, purges));
+  const { rowCount } = await tx.delete(storagePurgeQueue).where(and(inArray(storagePurgeQueue.id, purges), eq(storagePurgeQueue.attempts, 0)));
   if (rowCount !== purges.length) throw new Error('The images of a submission were purged before its conversation was there.');
 }
 
 /**
  * SU-041: past the conversations an hour that a support database takes from people nobody knows, what a rule wants is held. Anybody may fill in a public form, under
- * as many addresses as they like. Those a member opened do not count, nor those that never came to the inbox: after an hour it takes new ones, however long a flood lasts.
+ * as many addresses as they like. Those a member opened do not count, nor those that are not in the inbox: after an hour it takes new ones, however long a flood lasts.
  */
 async function isFlooded(ctx: AppContext, db: Db, supportDatabaseId: string): Promise<boolean> {
   if (ctx.env.INLET_DISABLE_RATE_LIMITS) return false;
+  // `support_conversations_latest_idx`: one opened within the hour has its last entry in it, and only those in the inbox are read.
   const { rows } = await db.execute<{ opened: number }>(sql`
-    select count(*)::int as opened from support_submission_links k join support_conversations c on c.id = k.conversation_id
-     where k.support_database_id = ${supportDatabaseId} and k.rule_id is not null and c.source = 'submission' and c.created_at > now() - interval '1 hour'
-       and (c.filtered_reason is null or c.filtered_reason not in ('held', 'blocked', 'too_many'))`);
+    select count(*)::int as opened from support_conversations c
+     where c.support_database_id = ${supportDatabaseId} and c.filtered_reason is null and c.merged_into is null and c.last_entry_at > now() - interval '1 hour'
+       and c.created_at > now() - interval '1 hour' and c.source = 'submission'
+       and (select k.rule_id from support_submission_links k where k.conversation_id = c.id limit 1) is not null`);
   return rows[0]!.opened >= ctx.env.limits.supportAnonymousOpensPerHour;
 }
 
@@ -307,9 +313,11 @@ export async function openFromSubmission(ctx: AppContext, { database }: SupportD
   const copies = await copiesOf(ctx, database.id, submissionId, contentOf(submission).images);
   return once(ctx, database, idempotencyKey, request, async (tx) => {
     await lockNumbers(tx, database.id);
+    // Without a lock: an erasure may be deleting that conversation and its link, and ask for the row above. Nobody else gives a link its conversation while that row is held.
+    const [link] = await tx.select({ conversationId: l.conversationId }).from(l).where(its);
+    if (link?.conversationId) await refuseSecond(tx, link.conversationId);
     // The row there is or a new one, locked: one that a rule wants and one that was given up are taken over.
-    const [link] = await tx.insert(l).values({ supportDatabaseId: database.id, submissionId, feedbackDatabaseId }).onConflictDoUpdate({ target: [l.supportDatabaseId, l.submissionId], set: { submissionId } }).returning();
-    if (link!.conversationId) await refuseSecond(tx, link!.conversationId);
+    await tx.insert(l).values({ supportDatabaseId: database.id, submissionId, feedbackDatabaseId }).onConflictDoUpdate({ target: [l.supportDatabaseId, l.submissionId], set: { submissionId } });
     const { filteredReason: _none, ...opened } = await openIn(ctx, tx, database.id, submission, copies, principal);
     return opened;
   });
@@ -338,12 +346,15 @@ const postpone = (db: Db, which: SQL | undefined, now: Date, problem: string) =>
     })
     .where(freeWishes(and(which, lte(l.nextAttemptAt, now))));
 
-/** Nothing when somebody else has it in hand, or had. `storageAway`: nothing is asked of it. */
-async function openWish(ctx: AppContext, { supportDatabaseId, submissionId, feedbackDatabaseId }: SupportSubmissionLinkRow, storageAway: boolean): Promise<void> {
+/** Due before the one that kept them waiting, which waits five seconds at least, and after those that need no storage. It was no try of theirs. */
+const letWait = (db: Db, which: SQL | undefined, now: Date) => db.update(l).set({ nextAttemptAt: new Date(now.getTime() + 1_000) }).where(freeWishes(which));
+
+/** Nothing when somebody else has it in hand, or had. False: it needs the storage, which is `storageLate`, and waits. */
+async function openWish(ctx: AppContext, { supportDatabaseId, submissionId, feedbackDatabaseId }: SupportSubmissionLinkRow, storageLate: boolean): Promise<boolean> {
   const submission = await getSubmission(ctx, feedbackDatabaseId, submissionId);
   const { images } = contentOf(submission);
   const isHeld = images.length > 0 && (await isFlooded(ctx, ctx.db, supportDatabaseId));
-  if (storageAway && images.length > 0 && !isHeld) throw new StorageAway('The storage did not answer for another submission a moment ago.');
+  if (storageLate && images.length > 0 && !isHeld) return false;
   const copies = isHeld ? heldBack(images) : await copiesOf(ctx, supportDatabaseId, submissionId, images);
   const opened = await inDatabase(ctx, supportDatabaseId, async (tx) => {
     await lockNumbers(tx, supportDatabaseId);
@@ -351,6 +362,7 @@ async function openWish(ctx: AppContext, { supportDatabaseId, submissionId, feed
     return wish ? openIn(ctx, tx, supportDatabaseId, submission, copies, null) : null;
   });
   if (opened?.filteredReason === 'held') await trimHeld(ctx, supportDatabaseId);
+  return true;
 }
 
 /** What the rules wanted and is due at `now`. One that fails is tried again for a day, and keeps no other. */
@@ -360,14 +372,14 @@ export async function openWishes(ctx: AppContext, now: Date): Promise<void> {
   const end = Date.now() + wishTimings.passMs;
   const due = await ctx.db.select().from(l).where(and(isNull(l.conversationId), lte(l.nextAttemptAt, now))).orderBy(asc(l.nextAttemptAt), asc(l.createdAt)).limit(WISHES_BATCH);
   const stopped = new Set<string>();
-  let storageAway = false;
+  let storageLate = false;
   for (const wish of due) {
     // What is left is due at the next pass, which begins with those that have waited longest, whatever was put off since.
     if (Date.now() > end) return;
     const { supportDatabaseId, submissionId } = wish;
     if (stopped.has(supportDatabaseId)) continue;
     try {
-      await openWish(ctx, wish, storageAway);
+      if (!(await openWish(ctx, wish, storageLate))) await letWait(ctx.db, and(eq(l.supportDatabaseId, supportDatabaseId), eq(l.submissionId, submissionId)), now);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : null;
       const ofDatabase = eq(l.supportDatabaseId, supportDatabaseId);
@@ -383,10 +395,10 @@ export async function openWishes(ctx: AppContext, now: Date): Promise<void> {
         // Together: each would wait its half second, or copy its images, to be told the same.
         stopped.add(supportDatabaseId);
         await postpone(ctx.db, ofDatabase, now, (error as ApiError).message);
-      } else if (error instanceof StorageAway) {
-        if (!storageAway) ctx.log.error({ reason: error.message, supportDatabaseId, submissionId }, 'the images of submissions could not be copied, their conversations are tried again');
-        storageAway = true;
-        await postpone(ctx.db, its, now, 'Its images could not be copied: the storage of Inlet did not answer.');
+      } else if (error instanceof NotCopied) {
+        ctx.log.error({ reason: error.message, supportDatabaseId, submissionId }, 'the images of a submission could not be copied, its conversation is tried again');
+        storageLate ||= error.late;
+        await postpone(ctx.db, its, now, 'Its images could not be copied: the storage of Inlet did not give or take them.');
       } else {
         // Not the error of a query, which quotes its parameters: whose the submission is, and what they wrote.
         const { name, message, cause } = error as Error & { cause?: { code?: unknown } };

@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { pino } from 'pino';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -540,6 +541,35 @@ describe('conversations from submissions', () => {
       expect(await conversations()).toHaveLength(0);
     });
 
+    it('and somebody who presses do not wait for each other, when a conversation came and goes meanwhile', async () => {
+      const { id } = await submit({ images: [await png(8, 8)] });
+      const real = h.ctx.storage.putBound.bind(h.ctx.storage);
+      let release!: () => void;
+      let held: Promise<void> | undefined;
+      // It had none when it was pressed. While its image is copied another opens it, and an erasure deletes that one.
+      h.ctx.storage.putBound = async (...args) => {
+        h.ctx.storage.putBound = real;
+        await real(...args);
+        await ok(open(id));
+        await new Promise<void>((ready) => {
+          held = h.ctx.db.transaction(async (tx) => {
+            await tx.delete(supportConversations);
+            ready();
+            await new Promise<void>((done) => (release = done));
+          });
+        });
+      };
+      try {
+        const pressed = open(id);
+        const first = await Promise.race([pressed, new Promise<null>((resolve) => setTimeout(resolve, 5_000, null))]);
+        release();
+        await Promise.all([held, pressed]);
+        expect(first && errorCode(first)).toBe('submission_has_conversation');
+      } finally {
+        h.ctx.storage.putBound = real;
+      }
+    });
+
     it('takes what waits in memory for a locked table too', async () => {
       await ok(rule());
       await h.ctx.db.transaction(async (tx) => {
@@ -623,7 +653,7 @@ describe('conversations from submissions', () => {
         await pass();
         expect(asked).toBe(1);
         expect((await conversations()).map(({ supportDatabaseId }) => supportDatabaseId).toSorted()).toEqual([s.databaseId, second].toSorted());
-        expect((await wishes()).filter(({ conversationId }) => conversationId === null).map(({ attempts }) => attempts)).toEqual([1, 1, 1]);
+        expect((await wishes()).filter(({ conversationId }) => conversationId === null).map(({ attempts }) => attempts).toSorted()).toEqual([0, 0, 1]);
         // One that is slow, and does answer.
         h.ctx.storage.putBound = async (...args) => {
           await new Promise((resolve) => setTimeout(resolve, 60));
@@ -638,6 +668,51 @@ describe('conversations from submissions', () => {
         h.ctx.storage.putBound = real;
         Object.assign(wishTimings, timings);
       }
+    });
+
+    it('one image that is never read, or is refused at once, costs the others nothing', async () => {
+      await ok(rule());
+      const sent: string[] = [];
+      for (let i = 0; i < 4; i += 1) sent.push((await submit({ images: [await png(8, 8)] })).id);
+      const [bad] = await h.ctx.db.select().from(attachments).where(eq(attachments.submissionId, sent[0]!));
+      const [real, timings] = [h.ctx.storage.get.bind(h.ctx.storage), { ...wishTimings }];
+      const left = async () => (await wishes()).filter(({ conversationId }) => conversationId === null).map(({ submissionId, attempts }) => [submissionId, attempts]);
+      wishTimings.copyMs = 100;
+      try {
+        // Refused at once: the others go on in the same pass.
+        h.ctx.storage.get = async (key, signal) => (key === bad!.storageKey ? Promise.reject(new Error('damaged')) : real(key, signal));
+        await pass();
+        expect(await left()).toEqual([[sent[0], 1]]);
+
+        // Never read to its end: the others wait for the next pass, before it.
+        for (let i = 0; i < 3; i += 1) sent.push((await submit({ images: [await png(8, 8)] })).id);
+        h.ctx.storage.get = async (key, signal) => (key === bad!.storageKey ? { stream: new Readable({ read() {} }), contentType: 'image/webp' } : real(key, signal));
+        await h.ctx.db.execute(sql`update support_submission_links set next_attempt_at = now() - interval '1 minute' where submission_id = ${sent[0]}`);
+        await pass();
+        expect((await left()).toSorted()).toEqual([[sent[0], 2], ...sent.slice(4).map((id) => [id, 0])].toSorted());
+        await pass(2_000);
+        expect(await left()).toEqual([[sent[0], 2]]);
+        expect(await conversations()).toHaveLength(6);
+      } finally {
+        h.ctx.storage.get = real;
+        Object.assign(wishTimings, timings);
+      }
+    });
+
+    it('a copy that the purge has begun to delete is given to no conversation', async () => {
+      const { id } = await submit({ images: [await png(8, 8)] });
+      const real = h.ctx.storage.putBound.bind(h.ctx.storage);
+      h.ctx.storage.putBound = async (...args) => {
+        await real(...args);
+        await h.ctx.db.execute(sql`update storage_purge_queue set attempts = 1`);
+      };
+      try {
+        expect((await open(id)).statusCode).toBe(500);
+      } finally {
+        h.ctx.storage.putBound = real;
+      }
+      expect(await conversations()).toHaveLength(0);
+      expect((await h.ctx.db.execute(sql`select 1 from storage_purge_queue`)).rows).toHaveLength(1);
     });
 
     it('a stop during the copy leaves nothing in the storage that nobody knows of', async () => {
