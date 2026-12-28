@@ -1,5 +1,6 @@
 import { and, desc, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import type { FormDefinition, StoredAnswers } from '@inlet/shared';
+import { isAnyOf } from '../db/any.js';
 import type { AppContext } from '../context.js';
 import type { Db } from '../db/index.js';
 import {
@@ -295,15 +296,15 @@ export async function deleteSubmissionRows(
   const files = await tx
     .select({ storageKey: attachments.storageKey })
     .from(attachments)
-    .where(inArray(attachments.submissionId, ids));
+    .where(isAnyOf(attachments.submissionId, ids));
 
   await tx
     .update(submissionIntents)
     .set({ submissionDeletedAt: new Date() })
-    .where(inArray(submissionIntents.id, rows.map((row) => row.intentId)));
+    .where(isAnyOf(submissionIntents.id, rows.map((row) => row.intentId)));
 
   // Attachments cascade from the submission row.
-  await tx.delete(submissions).where(inArray(submissions.id, ids));
+  await tx.delete(submissions).where(isAnyOf(submissions.id, ids));
 
   const storageKeys = files.map((file) => file.storageKey);
   await enqueuePurge(tx, storageKeys);

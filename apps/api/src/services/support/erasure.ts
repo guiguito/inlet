@@ -8,7 +8,7 @@ import type { ErasureSubject } from '../erasure.js';
 import type { TakenIds } from '../erasure-deletes.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetClientLimits } from './client-limits.js';
-import { conversationsBeside, emailsOf, emailsTo, holdEmailDatabases, mailToForget, takeOut, traceIn, type Trace } from './forgotten-mail.js';
+import { conversationsBeside, emailsOf, emailsTo, holdEmailDatabases, mailToForget, namesWith, takeOut, traceIn, type Trace } from './forgotten-mail.js';
 import { participantsWith } from './lookup.js';
 import { forgetOwnerAnswers, listKey, type Owner } from './live.js';
 import { authorKey, deviceOwner, erasedBlockValue, forgetDevice, userOwner } from './proof.js';
@@ -171,7 +171,8 @@ export async function countForErasure(db: Db, databaseId: string, subject: Suppo
   const key = addressOf(subject);
   const besideIds = key === null ? [] : await conversationsBeside(db, databaseId, key, conversations.map(({ id }) => id));
   const traces: Trace[] = [];
-  for (const id of besideIds) traces.push(await traceIn(db, id, key!));
+  const names = besideIds.length === 0 ? [] : await namesWith(db, databaseId, key!);
+  for (const id of besideIds) traces.push(await traceIn(db, id, key!, names));
   const images = await db.$count(a, sql`${a.entryId} in (select id from support_entries where conversation_id = any(${ids})) or ${a.entryId} = any(${texts(traces.flatMap(({ entryIds }) => entryIds))}) or (${unsentOf(databaseId, owners)})`);
   const blocks = await db.$count(b, blocksOn(databaseId, subject, owners));
   const { rows: beside } = await db.execute<{ number: number }>(sql`select number from support_conversations where id = any(${texts(besideIds)}) order by number`);
@@ -204,6 +205,8 @@ export type HeldErasure = Asked & {
   /** With those merged into them. */
   wholeIds: string[];
   beside: Map<string, Trace>;
+  /** Of an address: as its own mail gave them, read before that mail goes. */
+  names: Set<string>;
   devices: Set<string>;
   userIds: Set<string>;
 };
@@ -231,7 +234,8 @@ async function holdMore(tx: Db, held: HeldErasure, lock = true): Promise<boolean
     wholeIds.push(...locked.ids);
     beside.delete(id);
   }
-  for (const id of others) beside.set(id, await traceIn(tx, id, key!));
+  if (others.length > 0) for (const name of await namesWith(tx, databaseId, key!)) held.names.add(name);
+  for (const id of others) beside.set(id, await traceIn(tx, id, key!, [...held.names]));
   return true;
 }
 
@@ -251,7 +255,7 @@ async function holdMore(tx: Db, held: HeldErasure, lock = true): Promise<boolean
  * ponytail: people who open a conversation wait while the email databases are erased, a second or so. One transaction for each support database if that is ever felt.
  */
 export async function holdForErasure(tx: Db, asked: readonly Asked[], received: (mail: ReceivedMail) => Promise<boolean> = async (mail) => (await eraseReceivedMail(tx, [], mail)).found): Promise<HeldErasure[]> {
-  const helds = asked.map((one): HeldErasure => ({ ...one, whole: new Map(), wholeIds: [], beside: new Map(), devices: new Set(), userIds: new Set() })).sort((x, y) => (x.database.id < y.database.id ? -1 : 1));
+  const helds = asked.map((one): HeldErasure => ({ ...one, whole: new Map(), wholeIds: [], beside: new Map(), names: new Set(), devices: new Set(), userIds: new Set() })).sort((x, y) => (x.database.id < y.database.id ? -1 : 1));
   const databaseIds = [...new Set(helds.map(({ database }) => database.id))];
   for (const id of databaseIds) await shareDatabase(tx, id);
   for (const { database, subject, devices } of helds) for (const { id } of (await tracesOf(tx, database.id, subject)).devices) devices.add(id);
@@ -266,8 +270,8 @@ export async function holdForErasure(tx: Db, asked: readonly Asked[], received: 
       const mail = { erased: [] as string[], without: [] as string[], participantIds: await participantsOfErasure(tx, helds) };
       for (const { database, subject, wholeIds, beside } of helds) {
         const { erased, without } = await mailToForget(tx, database.id, addressOf(subject), wholeIds, [...beside.values()]);
-        mail.erased.push(...erased);
-        mail.without.push(...without);
+        for (const id of erased) mail.erased.push(id);
+        for (const id of without) mail.without.push(id);
       }
       if (await received(mail)) more = true;
     }

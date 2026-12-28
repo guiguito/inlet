@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { normalizeUuid } from '@inlet/shared/analytics-core';
+import { isAnyOf } from '../db/any.js';
 import type { AppContext } from '../context.js';
 import type { QuerySettings } from '../db/clickhouse.js';
 import type { Db } from '../db/index.js';
@@ -93,7 +94,7 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their files, which leave the storage within minutes, and the messages sent for them stay in the counts of the email database without naming anybody. An address that took part in the conversation of somebody else is taken out of it, with what came from it. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, the To line of their emails included, which only the original has, for 30 days at most; nor tags, saved replies and what else the notes of other blocks say. By a user ID or an installation, it does not reach what the person wrote from an address by email, neither the conversations that it began by email nor what it wrote in those of others: erase the address too. In what the mail of others quotes, it looks for the address, a name of two words or more, and six words in a row that came from the address in the same conversation and that nobody else wrote there; a shorter message is found where it is quoted alone. It does not find what somebody quoted between their own lines, forwarded or typed again, which is in the text of their message, nor a quote in a conversation where the address neither wrote, took part, stood in copy nor was written to. An address that refused mail stays in the suppressions of the email database until you erase it there. It does not reach your mail provider’s copies, nor the mailboxes that mail came from, through or to; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their files, which leave the storage within minutes, and the messages sent for them stay in the counts of the email database without naming anybody. An address that took part in the conversation of somebody else is taken out of it, with what came from it. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, the To line of their emails included, which only the original has, for 30 days at most; nor tags, saved replies and what else the notes of other blocks say. By a user ID or an installation, it does not reach what the person wrote from an address by email, neither the conversations that it began by email nor what it wrote in those of others: erase the address too. Emails of other people often quote earlier ones below their own text. Such a quote goes, with the HTML and the original of that email, when it holds the address, six words in a row that the person wrote in the same conversation, a shorter message of theirs on its own, or their full name. The name is known only from emails they sent in the last 30 days. These quotes can stay, so look for them where it matters: one that Inlet does not recognise as a quote, as some mail programs write it, or with the answer below it or between its lines, or in a forwarded email; one whose words somebody else also wrote, or pasted in their own text without a mark; and one in a conversation where the address neither wrote, took part, stood in copy nor was written to. A line in which somebody else names the person in their own words stays too. An address that refused mail stays in the suppressions of the email database until you erase it there. It does not reach your mail provider’s copies, nor the mailboxes that mail came from, through or to; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
 
 /** SU-142: what is left of a block, which depends on what was asked for. */
 const BLOCK_NOTES: Record<ErasureKind, string> = {
@@ -275,7 +276,7 @@ async function crashCounts(db: Db, databaseId: string, ids: { installationIds: s
           .select({ n: sql<number>`count(*)::int` })
           .from(crashGroupUsers)
           .innerJoin(crashGroups, eq(crashGroups.id, crashGroupUsers.crashGroupId))
-          .where(and(eq(crashGroups.crashDatabaseId, databaseId), inArray(crashGroupUsers.userId, ids.userIds)));
+          .where(and(eq(crashGroups.crashDatabaseId, databaseId), isAnyOf(crashGroupUsers.userId, ids.userIds)));
   return { reports: reports?.n ?? 0, groupUsers: users?.n ?? 0 };
 }
 
@@ -432,8 +433,8 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
     for (const one of held) {
       const { id, name } = one.database;
       const { counts, ...told } = await eraseFromSupport(tx, one, emails.ids);
-      people.push(...told.owners);
-      readers.push(...told.readers);
+      for (const owner of told.owners) people.push(owner);
+      for (const reader of told.readers) readers.push(reader);
       await recordErasure(tx, id, principal, counts);
       results.push({ type: 'support', id, name, status: 'erased', deleted: counts });
     }

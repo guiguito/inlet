@@ -4,6 +4,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, lte, sql, type SQL } from 'dr
 import { listQuestions, newId, questionsById, type FormDefinition, type StoredAnswers } from '@inlet/shared';
 import { normalizeAddress, type NormalizedAddress } from '@inlet/shared/email';
 import { subjectFrom, SUPPORT_LIMITS, type SupportState } from '@inlet/shared/support-core';
+import { isAnyOf } from '../../db/any.js';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { feedbackDatabases, storagePurgeQueue, submissions, supportConversations, supportDatabases, supportSubmissionLinks, supportSubmissionRules, users, type AttachmentRow, type SupportSubmissionLinkRow } from '../../db/schema.js';
@@ -432,7 +433,7 @@ export async function forgetWishesOf(tx: Db, supportDatabaseId: string, subject:
   const ids = rows.flatMap((row) => (key === null || Object.values(row.answers).some((answer) => answer.type === 'email' && normalizeAddress(answer.value)?.key === key) ? [row.id] : []));
   for (const one of ids) unasked.get(one)?.except.add(supportDatabaseId);
   if (ids.length === 0) return 0;
-  const gone = await tx.delete(l).where(and(eq(l.supportDatabaseId, supportDatabaseId), isNull(l.conversationId), inArray(l.submissionId, ids)));
+  const gone = await tx.delete(l).where(and(eq(l.supportDatabaseId, supportDatabaseId), isNull(l.conversationId), isAnyOf(l.submissionId, ids)));
   return gone.rowCount ?? 0;
 }
 

@@ -1,5 +1,5 @@
 import { setImmediate as letOthers } from 'node:timers/promises';
-import { quoteIn } from '../email/inbound/quoted.js';
+import { foldAt, quoteIn } from '../email/inbound/quoted.js';
 
 /**
  * Whether what the mail of somebody else quotes holds the words of a person who is erased (SU-142). Mail programs wrap a quote at another width, mark its lines, and name its
@@ -13,20 +13,47 @@ export type Written = { text: string; foldedText: string | null };
 export type Quoted = Written & { /** Not all of it was kept. */ isCut: boolean };
 
 const RUN = 6;
+/** Runs kept of one person in one conversation, some ten megabytes. Whoever wrote more there is not told from others: every quote goes. */
+const RUNS_MAX = 500_000;
 /** Of a script that sets no space between words, each character is one. */
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[\p{L}\p{M}\p{N}]+/gu;
 const MARKS = /^[\s>]*>/;
 const wordsOf = (text: string): string[] => text.split('\n').map((line) => line.replace(MARKS, '')).join('\n').normalize('NFKC').toLowerCase().match(WORD) ?? [];
 
-/** Without what they quote, between their lines or below them: it is somebody else's. */
-function ownWords({ text, foldedText }: Written): { said: string; signed: string } {
-  const parts = foldedText === null ? null : quoteIn(foldedText);
-  const own = (part: string) => part.split('\n').filter((line) => !line.startsWith('>')).join('\n');
-  return { said: own(text), signed: own(parts ? `${parts.before}\n${parts.after}` : (foldedText ?? '')) };
+/** What is quoted, apart. A message that is nothing but a quote was not folded (`foldAt`), and stands in the text: nothing is above it then. */
+function partsOf({ text, foldedText }: Written): { above: string; parts: ReturnType<typeof quoteIn> } {
+  if (foldedText !== null) return { above: text, parts: quoteIn(foldedText) };
+  // As if somebody had written a word above it.
+  const { shown, folded } = foldAt(`x\n\n${text}`);
+  const parts = shown.trim() === 'x' ? quoteIn(folded) : null;
+  return { above: parts ? '' : text, parts };
 }
 
-function* runsOf(words: readonly string[]): Generator<string> {
-  for (let i = 0; i + RUN <= words.length; i += 1) yield words.slice(i, i + RUN).join(' ');
+/** Without what they quote, between their lines or below them: it is somebody else's. */
+function ownWords({ text, foldedText }: Written): { said: string; signed: string } {
+  const { above, parts } = partsOf({ text, foldedText });
+  const own = (part: string) => part.split('\n').filter((line) => !line.startsWith('>')).join('\n');
+  return { said: own(above), signed: own(parts ? `${parts.before}\n${parts.after}` : (foldedText ?? '')) };
+}
+
+/** A number of 53 bits for each run, since the runs of a long conversation would be megabytes of text. */
+function* runsOf(words: readonly string[]): Generator<number> {
+  const hashes = words.map((word) => {
+    let [a, b] = [0x811c9dc5, 0x9e3779b9];
+    for (let i = 0; i < word.length; i += 1) {
+      a = Math.imul(a ^ word.charCodeAt(i), 0x01000193);
+      b = Math.imul(b ^ word.charCodeAt(i), 0x5bd1e995) ^ (b >>> 15);
+    }
+    return [a, b] as const;
+  });
+  for (let i = 0; i + RUN <= hashes.length; i += 1) {
+    let [a, b] = [0, 0];
+    for (let j = i; j < i + RUN; j += 1) {
+      a = Math.imul(a ^ hashes[j]![0], 0x01000193) ^ (a >>> 13);
+      b = Math.imul(b ^ hashes[j]![1], 0x5bd1e995) ^ (b >>> 15);
+    }
+    yield (a >>> 0) * 0x200000 + (b >>> 11);
+  }
 }
 
 const hasInARow = (words: readonly string[], few: readonly string[]): boolean => few.length > 0 && ` ${words.join(' ')} `.includes(` ${few.join(' ')} `);
@@ -72,14 +99,19 @@ export async function quotesOf(theirs: readonly Written[], others: readonly Writ
   }
   const taken = new Set(otherNames.map((name) => wordsOf(name).join(' ')));
   const called = names.map(wordsOf).filter((name) => name.length > 0 && !taken.has(name.join(' ')));
-  const runs = new Set<string>();
+  const runs = new Set<number>();
+  let isAll = false;
   const short = new Set<string>();
   for (const one of theirs) {
     await letOthers();
     const { said, signed } = ownWords(one);
     const words = wordsOf(said);
     const all = [...words, ...wordsOf(signed)];
-    for (const run of runsOf(all)) runs.add(run);
+    if (!isAll) for (const run of runsOf(all)) runs.add(run);
+    if (runs.size > RUNS_MAX) {
+      isAll = true;
+      runs.clear();
+    }
     // With what a program signs with below it, or without.
     for (const few of [words, all]) if (words.length > 0 && few.length < RUN) short.add(few.join(' '));
   }
@@ -89,28 +121,55 @@ export async function quotesOf(theirs: readonly Written[], others: readonly Writ
     if (runs.size > 0) for (const part of [said, signed]) for (const run of runsOf(wordsOf(part))) runs.delete(run);
   }
   const address = wordsOf(key);
-  const isNamed = (words: string[], least: number) => hasInARow(words, address) || called.some((name) => name.length >= least && hasInARow(words, name));
+  const isNamed = (words: string[]) => hasInARow(words, address) || called.some((name) => name.length > 1 && hasInARow(words, name));
 
-  return async ({ text, foldedText, isCut }) => {
+  return async ({ isCut, ...message }) => {
     await letOthers();
-    const parts = foldedText === null ? null : quoteIn(foldedText);
+    const { above, parts } = partsOf(message);
     if (!parts) return null;
     const words = wordsOf(parts.quote);
     // One word alone may be the name of anybody.
-    let isTheirs = isCut || isNamed(words, 2);
+    let isTheirs = isCut || isAll || isNamed(words);
     if (!isTheirs && short.size > 0) for (const block of blocksOf(parts.quote)) if ((isTheirs = short.has(block))) break;
     if (!isTheirs) for (const run of runsOf(words)) if ((isTheirs = runs.has(run))) break;
     if (!isTheirs) return null;
-    const above = (part: string) => withoutAttribution(part, (line) => isNamed(wordsOf(line), 1));
-    const signed = parts.before.trim() === '' ? '' : above(parts.before);
-    return { text: parts.before.trim() === '' ? above(text) : text, foldedText: [signed, parts.after].map((part) => part.trim()).filter((part) => part !== '').join('\n\n') || null };
+    const isAbove = parts.before.trim() === '';
+    const left = (part: string) => withoutAttribution(part, [address, ...called]);
+    return {
+      text: isAbove ? left(above) : above,
+      foldedText: [isAbove ? '' : left(parts.before), parts.after].map((part) => part.trim()).filter((part) => part !== '').join('\n\n') || null,
+    };
   };
 }
 
-/** The line that names the person above a quote, in words that `foldAt` does not know, over three lines at most. */
-function withoutAttribution(text: string, names: (line: string) => boolean): string {
+const LANGUAGES = ['en', 'fr', 'de', 'es'];
+const CALENDAR = new Set(
+  LANGUAGES.flatMap((language) => (['long', 'short'] as const).flatMap((width) => Array.from({ length: 12 }, (_, i) => new Intl.DateTimeFormat(language, { month: width, weekday: width, day: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(2026, i, 1 + i))))))
+    .flatMap(wordsOf).filter((word) => !/\d/.test(word)),
+);
+/** What stands between a date, a time and a name, but for the calendar. */
+const JOINING = new Set('on at the by am pm a m p le à el las la de del der den um uhr h gmt utc cet cest est edt cst cdt mst mdt pst pdt bst'.normalize('NFKC').split(' '));
+const VERBS = new Set('wrote writes écrit schrieb schreibt geschrieben escribió escribe escrito'.normalize('NFKC').split(' '));
+const AUXILIARIES = new Set(['a', 'hat', 'ha']);
+
+/** The name or the address with a date or a time, or with a verb of writing right before the colon, in the languages of `foldAt`, and nothing else. */
+function isAttribution(line: string, people: readonly (readonly string[])[]): boolean {
+  if (!/[:：]\s*$/.test(line)) return false;
+  let words = ` ${wordsOf(line).join(' ')} `;
+  const whole = words;
+  for (const person of people) words = words.replace(` ${person.join(' ')} `, ' ');
+  if (words === whole) return false;
+  const rest = words.trim().split(' ').filter((word) => word !== '');
+  const writes = VERBS.has(rest.at(-1) ?? '') && whole.trimEnd().endsWith(` ${rest.at(-1)}`);
+  const others = writes ? rest.slice(0, -1) : rest;
+  const numbers = others.filter((word) => /^\d+(?:st|nd|rd|th|h\d*|am|pm)?$/.test(word));
+  const isDated = numbers.length > 1 || (numbers.length === 1 && others.some((word) => CALENDAR.has(word)));
+  return (writes || isDated) && others.every((word) => numbers.includes(word) || CALENDAR.has(word) || JOINING.has(word) || AUXILIARIES.has(word));
+}
+
+/** The line that names the author of a quote right above it, where `foldAt` does not know its form, over three lines at most. In doubt it is of whoever quotes, and stays. */
+function withoutAttribution(text: string, people: readonly (readonly string[])[]): string {
   const lines = text.trimEnd().split('\n');
-  if (!/[:：]\s*$/.test(lines.at(-1)!)) return text;
-  for (let n = 1; n <= 3 && n <= lines.length && lines.at(-n)!.trim() !== ''; n += 1) if (names(lines.slice(-n).join('\n'))) return lines.slice(0, -n).join('\n').trimEnd();
+  for (let n = 1; n <= 3 && n <= lines.length && lines.at(-n)!.trim() !== ''; n += 1) if (isAttribution(lines.slice(-n).join('\n'), people)) return lines.slice(0, -n).join('\n').trimEnd();
   return text;
 }

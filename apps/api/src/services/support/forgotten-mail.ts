@@ -2,7 +2,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { namesSql } from '../email/erasure.js';
-import { mailWrittenBy } from '../email/inbound/mail.js';
+import { mailWrittenBy, nameIn } from '../email/inbound/mail.js';
 import { forgetRecipient } from '../email/states.js';
 import { mailRows, purgeMail } from './files.js';
 import { placeOf } from './inbound.js';
@@ -91,8 +91,15 @@ export async function conversationsBeside(db: Db, databaseId: string, key: strin
 
 type EntryRow = { id: string; kind: string; text: string | null; folded_text: string | null; signature: string | null; is_theirs: boolean; is_cut: boolean; is_inlets: boolean };
 
-/** Read under the lock of the conversation, or for a preview. */
-export async function traceIn(db: Db, conversationId: string, key: string): Promise<Trace> {
+/** The names that their own mail gave with the address. No row of support has them: only the notices of that mail do, for as long as Inlet has its original, 30 days at most. */
+export async function namesWith(db: Db, databaseId: string, key: string): Promise<string[]> {
+  const { rows } = await db.execute<{ from: string | null }>(sql`
+    select distinct notice ->> 'from' as from from email_inbound_mail where id in (select inbound_id from support_entries where support_database_id = ${databaseId} and sender_address = ${key} and inbound_id is not null)`);
+  return [...new Set(rows.flatMap(({ from }) => nameIn(from) ?? []))];
+}
+
+/** Read under the lock of the conversation, or for a preview. `names`: those of `namesWith`. */
+export async function traceIn(db: Db, conversationId: string, key: string, names: readonly string[]): Promise<Trace> {
   const { rows: participants } = await db.execute<{ id: string }>(sql`select id from support_participants where conversation_id = ${conversationId} and lower(email) = ${key} and added_at is not null`);
   const participantIds = participants.map(({ id }) => id);
   // A note of the team was sent to nobody, and may hold a copy of their words.
@@ -106,9 +113,11 @@ export async function traceIn(db: Db, conversationId: string, key: string): Prom
   // By their rows, and by that of the person who had this address before a member gave another one.
   const { rows: people } = await db.execute<{ name: string; is_theirs: boolean }>(sql`
     select name, id = any(${texts(participantIds)}) or id in (select participant_id from support_entries where id = any(${texts(entryIds)})) as is_theirs from support_participants where conversation_id = ${conversationId} and name is not null`);
+  const { rows: senders } = await db.execute<{ from: string | null }>(sql`
+    select distinct m.notice ->> 'from' as from from support_entries e join email_inbound_mail m on m.id = e.inbound_id where e.conversation_id = ${conversationId} and e.id <> all(${texts(entryIds)})`);
   const written = (row: EntryRow) => ({ text: row.text ?? '', foldedText: row.kind === 'reply' ? row.signature : row.folded_text });
   const namesOf = (which: boolean) => people.flatMap(({ name, is_theirs: is }) => (is === which ? [name] : []));
-  const without = await quotesOf(theirs.filter((row) => !row.is_inlets).map(written), others.filter((row) => !row.is_inlets).map(written), key, namesOf(true), namesOf(false));
+  const without = await quotesOf(theirs.filter((row) => !row.is_inlets).map(written), others.filter((row) => !row.is_inlets).map(written), key, [...names, ...namesOf(true)], [...namesOf(false), ...senders.flatMap(({ from }) => nameIn(from) ?? [])]);
   const quoting: Trace['quoting'] = [];
   for (const row of others) {
     const left = row.kind === 'message' ? await without({ ...written(row), isCut: row.is_cut }) : null;
@@ -174,20 +183,23 @@ export async function takeOut(tx: Db, databaseId: string, key: string, { convers
   const { rows: files } = await tx.execute<{ storage_key: string }>(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where entry_id = any(${ids}) returning storage_key`);
   await purgeMail(tx, sql`select unnest(${texts([...entryIds, ...quoting.map(({ id }) => id)])})`, databaseId, sql`id = any(${texts(participantIds)})`);
   let shown = false;
+  // What was nothing but a quote is an empty message now: the team reads why (`left_out`), and the application of its person shows none (`isShown` of inbound.ts).
   for (const { id, text, foldedText } of quoting) {
     const { rows } = await tx.execute<{ shown: boolean }>(sql`
-      update support_entries e set text = ${text}, folded_text = ${foldedText}, html_key = null, left_out = coalesce(e.left_out, '[]'::jsonb) || ${QUOTED}::jsonb
-        from support_entries was where was.id = e.id and e.id = ${id} returning e.client_position is not null and was.text <> e.text as shown`);
+      update support_entries e set text = ${text}, folded_text = ${foldedText}, html_key = null,
+        client_position = case when ${text} = '' and not exists (select 1 from support_attachments a where a.entry_id = e.id) then null else e.client_position end, left_out = coalesce(e.left_out, '[]'::jsonb) || ${QUOTED}::jsonb
+        from support_entries was where was.id = e.id and e.id = ${id} returning was.client_position is not null and was.text <> e.text as shown`);
     shown ||= rows[0]!.shown;
   }
   await tx.execute(sql`update support_entries set cc = array_remove(cc, ${key}) where conversation_id = ${conversationId} and cc @> ${texts([key])}`);
   // Where a member has given the person another address since, they had begun it from this one: its subject and their name are of what goes. Of the entry that opened it alone:
-  // whoever was added, or a stranger, may have written under the same subject. After a merge there are earlier ones, of the other conversation.
+  // whoever was added, or a stranger, may have written under the same subject. After a merge there are earlier ones, of the other conversation. And of the person's own row: what somebody added
+  // wrote to a closed conversation opens another one, under the subject of whose it is (SU-013).
   const { rows: begun } = await tx.execute<{ subject: string }>(sql`
     update support_conversations c set subject = ${NO_SUBJECT} from support_conversations was where was.id = c.id and c.id = ${conversationId} and c.source = 'email' and c.subject <> ${NO_SUBJECT}
        and exists (
          select 1 from (select * from support_entries o where o.conversation_id = c.id and o.kind = 'message' and o.created_at >= c.created_at order by o.position limit 1) e
-          where e.id = any(${ids}) and (e.details ->> 'subject' = c.subject or starts_with(e.text, c.subject))) returning was.subject`);
+          where e.id = any(${ids}) and e.participant_id in (select id from support_participants where conversation_id = c.id and added_at is null) and (e.details ->> 'subject' = c.subject or starts_with(e.text, c.subject))) returning was.subject`);
   for (const { subject } of begun) {
     await tx.execute(sql`update support_emails set subject = replace(subject, ${subject}, ${NO_SUBJECT}) where conversation_id = ${conversationId}`);
     for (const end of ['from', 'to']) await tx.execute(sql`update support_entries set details = jsonb_set(details, array[${end}], to_jsonb(${NO_SUBJECT}::text)) where conversation_id = ${conversationId} and activity_kind = 'subject_changed' and details ->> ${end} = ${subject}`);

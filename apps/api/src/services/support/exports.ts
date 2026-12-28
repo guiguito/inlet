@@ -278,7 +278,7 @@ export async function exportPerson(ctx: AppContext, { database }: SupportDatabas
     if (wanted.kind === 'address') {
       const key = readAddress(wanted.id).key;
       for (const id of await conversationsBeside(tx, database.id, key, [...found.keys()])) {
-        const { entryIds } = await traceIn(tx, id, key);
+        const { entryIds } = await traceIn(tx, id, key, []);
         const [row] = entryIds.length === 0 ? [] : await tx.select({ number: c.number }).from(c).where(eq(c.id, id));
         if (row) for (const entry of await entryViews(tx, id, inArray(supportEntries.id, entryIds), entryIds.length)) answer.inOthers.messages.push({ conversation: row.number, ...toldEntry(entry) });
       }

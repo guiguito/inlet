@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import { domainToAscii } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
+import { isAnyOf } from '../../db/any.js';
 import type { Db } from '../../db/index.js';
 import { supportBlocks, supportConversations, supportDatabases, supportDevices, supportParticipants, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
@@ -145,7 +146,7 @@ export const markSpam = (ctx: AppContext, databaseId: string, principal: Princip
 /** Whoever can read the conversations `ids` in the application. */
 export async function readersOf(tx: Db, databaseId: string, ids: string[]): Promise<Owner[]> {
   const p = supportParticipants;
-  const rows = await tx.select().from(p).where(and(inArray(p.conversationId, ids), eq(p.isRequester, true)));
+  const rows = await tx.select().from(p).where(and(isAnyOf(p.conversationId, ids), eq(p.isRequester, true)));
   return rows.flatMap(({ deviceId, userId, userIdVerified }) => [...(deviceId ? [deviceOwner(databaseId, deviceId)] : []), ...(userId && userIdVerified ? [userOwner(databaseId, userId)] : [])]);
 }
 
@@ -239,17 +240,18 @@ async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string,
 
 /** Of conversations that are held, with those merged into them: their files, HTML and originals. The messages sent for them come after, whose locks are the last, and then the rows (`dropWhole`). */
 export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Promise<Deleted> {
+  const isIn = sql`conversation_id = any(${sql.param(ids)}::text[])`;
   const owners = await readersOf(tx, databaseId, ids);
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
-    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, ids)} returning storage_key`);
-  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, ids)}`, databaseId, inArray(sql`conversation_id`, ids));
+    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where e.${isIn} returning storage_key`);
+  await purgeMail(tx, sql`select id from support_entries where ${isIn}`, databaseId, isIn);
   return { owners, storageKeys: rows.map((row) => row.storage_key) };
 }
 
 export async function dropWhole(tx: Db, ids: string[]): Promise<void> {
   await forgetConversations(tx, ids);
-  await tx.delete(c).where(inArray(c.id, ids));
+  await tx.delete(c).where(isAnyOf(c.id, ids));
 }
 
 /** SU-018: by an Admin, who repeats its number. One that was merged is deleted with the conversation it is in now, and not by its own ID. */

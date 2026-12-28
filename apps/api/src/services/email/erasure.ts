@@ -1,6 +1,7 @@
 import { domainToUnicode } from 'node:url';
 import { and, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { normalizeAddress, slugOf, type NormalizedAddress, type SegmentDefinition, type SegmentRule, type SendingDraft } from '@inlet/shared/email';
+import { isAnyOf } from '../../db/any.js';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailContacts, emailCustomEvents, emailImports, emailSegments, emailSendings, emailSuppressions, type EmailContactRow, type EmailDatabaseRow, type EmailImportRow, type EmailTemplateContent } from '../../db/schema.js';
@@ -252,7 +253,7 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
 
   // What the queue holds before messages (`recordAttempt`) is written before them here too.
   const rekeyed = keys.length > 0 ? await forgetBeforeMessages(tx, databaseId, keys) : [];
-  const customEvents = await tx.$count(emailCustomEvents, inArray(emailCustomEvents.contactId, ids));
+  const customEvents = await tx.$count(emailCustomEvents, isAnyOf(emailCustomEvents.contactId, ids));
 
   for (const key of keys) await tx.execute(sql`update email_messages set reply_to = null where lower(reply_to) = ${key} and reply_to is not null and email_database_id = ${databaseId}`);
   // Their messages of any time, and those on their way: an attempt that has begun finds no address, and its batch is not repeated (EM-224).
@@ -272,10 +273,10 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
   const since = (await filesOf(tx, databaseId)).filter(({ id }) => !read.includes(id));
   const files = [...naming, ...(await filesNaming(ctx, database, person, since))];
   if (files.length > 0) {
-    const held = await tx.select({ fileKey: emailImports.fileKey }).from(emailImports).where(and(inArray(emailImports.id, files), isNotNull(emailImports.fileKey))).orderBy(emailImports.id).for('update');
+    const held = await tx.select({ fileKey: emailImports.fileKey }).from(emailImports).where(and(isAnyOf(emailImports.id, files), isNotNull(emailImports.fileKey))).orderBy(emailImports.id).for('update');
     await enqueuePurge(tx, held.flatMap(({ fileKey }) => fileKey ?? []));
     await tx.execute(sql`delete from email_import_problems where import_id = any(${texts(files)})`);
-    await tx.update(emailImports).set({ fileKey: null, filesDeletedAt: new Date() }).where(inArray(emailImports.id, files));
+    await tx.update(emailImports).set({ fileKey: null, filesDeletedAt: new Date() }).where(isAnyOf(emailImports.id, files));
   }
 
   // The ceilings of a key count people, not who they are (EM-079).

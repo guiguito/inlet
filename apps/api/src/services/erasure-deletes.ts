@@ -1,4 +1,5 @@
 import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { isAnyOf } from '../db/any.js';
 import type { Db } from '../db/index.js';
 import { crashGroups, crashGroupUsers, crashReports, submissions } from '../db/schema.js';
 import { deleteSubmissionRows } from './submissions.js';
@@ -14,8 +15,8 @@ export type IdentityIds = { installationIds: string[]; userIds: string[] };
 
 export function carrying(installationColumn: typeof crashReports.installationId | typeof submissions.installationId, userColumn: typeof crashReports.userId | typeof submissions.userId, ids: IdentityIds): SQL {
   const parts = [
-    ...(ids.installationIds.length > 0 ? [inArray(installationColumn, ids.installationIds)] : []),
-    ...(ids.userIds.length > 0 ? [inArray(userColumn, ids.userIds)] : []),
+    ...(ids.installationIds.length > 0 ? [isAnyOf(installationColumn, ids.installationIds)] : []),
+    ...(ids.userIds.length > 0 ? [isAnyOf(userColumn, ids.userIds)] : []),
   ];
   return parts.length > 0 ? or(...parts)! : sql`false`;
 }
@@ -51,13 +52,13 @@ export async function eraseCrashReports(tx: Db, databaseId: string, ids: Identit
     await tx
       .update(crashGroups)
       .set({ latestReportId: sql`(select r.id from crash_reports r where r.crash_group_id = ${crashGroups.id} order by r.received_at desc, r.id desc limit 1)` })
-      .where(and(eq(crashGroups.crashDatabaseId, databaseId), inArray(crashGroups.latestReportId, removed.map((row) => row.id))));
+      .where(and(eq(crashGroups.crashDatabaseId, databaseId), isAnyOf(crashGroups.latestReportId, removed.map((row) => row.id))));
   }
   let groupUsers = 0;
   if (ids.userIds.length > 0) {
     const associations = await tx
       .delete(crashGroupUsers)
-      .where(and(inArray(crashGroupUsers.userId, ids.userIds), inArray(crashGroupUsers.crashGroupId, tx.select({ id: crashGroups.id }).from(crashGroups).where(eq(crashGroups.crashDatabaseId, databaseId)))))
+      .where(and(isAnyOf(crashGroupUsers.userId, ids.userIds), inArray(crashGroupUsers.crashGroupId, tx.select({ id: crashGroups.id }).from(crashGroups).where(eq(crashGroups.crashDatabaseId, databaseId)))))
       .returning({ groupId: crashGroupUsers.crashGroupId });
     groupUsers = associations.length;
     // One association per user and group (the primary key), so each group loses one affected user.
@@ -65,7 +66,7 @@ export async function eraseCrashReports(tx: Db, databaseId: string, ids: Identit
       await tx
         .update(crashGroups)
         .set({ affectedUsers: sql`greatest(${crashGroups.affectedUsers} - 1, 0)` })
-        .where(inArray(crashGroups.id, associations.map((row) => row.groupId)));
+        .where(isAnyOf(crashGroups.id, associations.map((row) => row.groupId)));
     }
   }
   return { reports: removed.length, groupUsers };

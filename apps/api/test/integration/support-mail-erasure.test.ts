@@ -1,5 +1,6 @@
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Client } from 'pg';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emailInboundMail, emailMessages, supportAttachments, supportBlocks, supportConversations, supportDeliveries, supportEmails, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { eraseEvents, EventStoreCopy, forgetErased } from '../../src/services/email/event-store.js';
 import { eraseMail, takeMail } from '../../src/services/email/inbound/mail.js';
@@ -281,8 +282,7 @@ describe('forgetting mail', () => {
       const quoted = async (theirs: string, answer: string, first = 'The words of Bo') => {
         const { id, reply: bos } = await m.begun(from(BO, { from: `Bo Diddley <${BO}>`, text: first }));
         const ada = await add(id, ADA);
-        await h.ctx.db.update(supportParticipants).set({ name: 'Ada Lovelace' }).where(eq(supportParticipants.id, ada));
-        await m.arrive(from(ADA, { to: await m.replyTo(ada), original: mail(ADA, 'Ada Lovelace', theirs) }));
+        await m.arrive(from(ADA, { from: `"Ada Lovelace" <${ADA}>`, to: await m.replyTo(ada), original: mail(ADA, 'Ada Lovelace', theirs) }));
         const { id: mailId } = await m.arrive(from(BO, { to: bos, original: mail(BO, 'Bo Diddley', answer) }));
         await erase('address', ADA);
         const left = (await m.messages(id)).find(({ inboundId }) => inboundId === mailId)!;
@@ -310,6 +310,51 @@ describe('forgetting mail', () => {
       it('takes the line that names the person above a quote, where the program of the sender is not known', async () => {
         expect(await quoted(LONG, `I can come.\n\nAda Lovelace wrote:\n> ${LONG}`)).toMatchObject({ ...GONE, text: 'I can come.', foldedText: null });
         expect(await find(['Lovelace'])).toEqual([]);
+      });
+
+      it('reads the name as a mail program encodes it', async () => {
+        const { id, reply: bos } = await m.begun(from(BO));
+        const ada = await add(id, ADA);
+        await m.arrive(from(ADA, { from: `=?UTF-8?Q?Ad=C3=A9la=C3=AFde_Lovelace?= <${ADA}>`, to: await m.replyTo(ada), text: 'The first words' }));
+        await m.arrive(from(BO, { to: bos, text: 'I agree.\n\nLe lun. 28 déc. 2026 à 09:00, Adélaïde Lovelace a écrit :\n> Something else' }));
+        await erase('address', ADA);
+        expect((await m.messages(id)).map(({ text, foldedText }) => [text, foldedText])).toEqual([['Nothing happens.', null], ['I agree.', null]]);
+      });
+
+      it.each([
+        ['marked', `${wrote}\n> ${LONG}`],
+        ['of a program that is not known', `Ada Lovelace wrote:\n> ${LONG}`],
+        ['of Outlook', `From: Ada Lovelace <${ADA}>\nSent: Monday, December 28, 2026 9:00 AM\nTo: Bo Diddley <${BO}>\nSubject: Re: It does not start\n\n${LONG}`],
+      ])('takes a message that is nothing but a quote: %s', async (_what, answer) => {
+        const left = await quoted(LONG, answer);
+        expect(left).toMatchObject({ ...GONE, text: '', foldedText: null });
+        expect(await find(['Lovelace', 'kitchen'])).toEqual([]);
+        // An empty message is nothing that an application shows, and the team reads why it is empty.
+        const [entry] = await h.ctx.db.select().from(supportEntries).where(eq(supportEntries.text, ''));
+        expect(entry!.clientPosition).toBeNull();
+        await m.read(left.id);
+        ok(await ana.call('GET', '/conversations?view=all'));
+      });
+
+      it('counts as theirs what somebody else has in a message that is nothing but a quote', async () => {
+        const { id, reply: bos } = await m.begun(from(BO));
+        const ada = await add(id, ADA);
+        await m.arrive(from(ADA, { to: await m.replyTo(ada), text: LONG }));
+        const outlook = `From: Somebody\nSent: Monday, December 28, 2026 9:00 AM\nSubject: Re: It does not start\n\n${LONG}`;
+        for (const text of [outlook, `Again.\n\n${outlook}`]) await m.arrive(from(BO, { to: bos, text }));
+        await erase('address', ADA);
+        expect(await find(['kitchen'])).toEqual([]);
+      });
+
+      const OWN = `Do not use ${ADA} any more. My new number is 555 0199, and here is my answer:`;
+      it.each([
+        ['the lines of who quotes, though they name the person', OWN, OWN],
+        ['a sentence that ends in a verb of writing', 'I disagree with what Ada Lovelace wrote:', 'I disagree with what Ada Lovelace wrote:'],
+        ['a name before a colon', 'Dear Ada Lovelace:', 'Dear Ada Lovelace:'],
+        ['what stands above the line that names its author', `See you on Monday\nAda Lovelace <${ADA}> schrieb:`, 'See you on Monday'],
+        ['the same, where that line is broken', `See you.\n\n28.12.2026 09:00, Ada Lovelace\n<${ADA}>:`, 'See you.'],
+      ])('leaves %s', async (_what, above, text) => {
+        expect(await quoted(LONG, `${above}\n> ${LONG}`)).toMatchObject({ ...GONE, text, foldedText: null });
       });
 
       it('goes by the name alone too, where what it quotes was never here', async () => {
@@ -347,6 +392,21 @@ describe('forgetting mail', () => {
       expect((await m.messages(id)).map(({ text }) => text)).toEqual([`${greeting}, says Bo`]);
     });
 
+    it('leaves the subject of a conversation that their mail opened after a closed one of somebody else (SU-013)', async () => {
+      const { id, reply: bos } = await m.begun(from(BO, { subject: 'The boiler of Bo' }));
+      const hers = await m.replyTo(await add(id, ADA));
+      ok(await ana.call('PATCH', `/conversations/${id}`, { state: 'solved' }));
+      h.ctx.now = () => Date.now() + 60 * 86_400_000;
+      await m.arrive(from(ADA, { to: hers, subject: 'The boiler of Bo', text: 'It leaks' }));
+      const next = (await ids()).find((one) => one !== id)!;
+      expect(next).toBeTruthy();
+      expect(await row(next)).toMatchObject({ subject: 'The boiler of Bo' });
+      expect(bos).toBeTruthy();
+      await erase('address', ADA);
+      expect(await row(next)).toMatchObject({ subject: 'The boiler of Bo' });
+      expect(await m.messages(next)).toEqual([]);
+    });
+
     it('leaves the reply address of who stays in the ledger, so that the same mail told again is known', async () => {
       const { id, reply: bos } = await m.begun(from(BO));
       const ada = await add(id, ADA);
@@ -376,6 +436,31 @@ describe('forgetting mail', () => {
     expect(rows[0]!.n).toBe(20_000);
     await h.ctx.db.execute(sql`delete from storage_purge_queue`);
   }, 30_000);
+
+  it('erases somebody with twenty thousand conversations, and asks nothing with a parameter for each', async () => {
+    const { id } = await whole();
+    const many = 20_000;
+    const copy = (table: string, set: string, where: string) => h.ctx.db.execute(sql.raw(`insert into ${table} select (jsonb_populate_record(x, ${set})).* from ${table} x, generate_series(1, ${many}) i where ${where}`));
+    // As the server made the first. The generated column is left out by name.
+    await copy('support_conversations', "jsonb_build_object('id', 'cnv_x' || i, 'number', 100 + i)", `x.id = '${id}'`);
+    await copy('support_participants', "jsonb_build_object('id', 'prt_x' || i, 'conversation_id', 'cnv_x' || i, 'reply_hash', null)", `x.conversation_id = '${id}'`);
+    await h.ctx.db.execute(sql.raw(`insert into support_entries (id, support_database_id, conversation_id, position, kind, channel, participant_id, text, created_at)
+      select 'ent_x' || i, x.support_database_id, 'cnv_x' || i, 1, x.kind, x.channel, 'prt_x' || i, x.text, x.created_at from support_entries x, generate_series(1, ${many}) i where x.id = (select id from support_entries where conversation_id = '${id}' and kind = 'message' limit 1)`));
+    await copy('email_messages', "jsonb_build_object('id', 'msg_x' || i, 'batch_id', null, 'batch_position', null, 'provider_message_id', null)", "x.state = 'queued'");
+    await h.ctx.db.execute(sql.raw(`insert into support_emails select (jsonb_populate_record(x, jsonb_build_object('message_id', 'msg_x' || i, 'conversation_id', 'cnv_x' || i, 'participant_id', 'prt_x' || i, 'provider_message_id', null))).* from support_emails x, generate_series(1, ${many}) i where x.message_id = (select id from email_messages where state = 'queued' and id not like 'msg_x%')`));
+    for (const table of ['support_conversations', 'support_participants', 'support_entries', 'support_emails', 'email_messages']) await h.ctx.db.execute(sql.raw(`analyze ${table}`));
+    const asked = vi.spyOn(Client.prototype, 'query');
+    const began = Date.now();
+    const { databases } = await erase('address', ADA);
+    const took = Date.now() - began;
+    const most = (asked.mock.calls as unknown as [unknown, unknown[] | undefined][]).reduce((max, [, values]) => Math.max(max, Array.isArray(values) ? values.length : 0), 0);
+    asked.mockRestore();
+    console.log(`erased ${many} conversations in ${took} ms, ${most} parameters at most`);
+    expect(databases[0].deleted.conversations).toBe(many + 1);
+    expect(most).toBeLessThan(200);
+    expect((await h.ctx.db.execute(sql`select 1 from email_messages where state = 'queued' or address is not null limit 1`)).rows).toEqual([]);
+    await h.ctx.db.execute(sql`delete from storage_purge_queue`);
+  }, 180_000);
 
   it('a block on the address becomes a hash without its note, and still holds', async () => {
     ok(await ana.call('POST', '/blocks', { kind: 'address', value: ADA, note: `Ada, ${ADA}` }));

@@ -1,5 +1,6 @@
 import { and, asc, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
+import { isAnyOf } from '../../db/any.js';
 import type { Db } from '../../db/index.js';
 import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, supportEmails, type EmailMessageRow } from '../../db/schema.js';
 import { COPIED_TYPES } from './analytics-link.js';
@@ -71,7 +72,7 @@ export type MessageChange = { before: MessageFacts; patch: MessagePatch };
 /** The messages of these IDs, locked in the order of their IDs. Those that are gone are missing. */
 export async function lockMessages(tx: Db, ids: readonly string[]): Promise<MessageFacts[]> {
   if (ids.length === 0) return [];
-  return tx.select(FACTS).from(emailMessages).where(inArray(emailMessages.id, [...ids])).orderBy(asc(emailMessages.id)).for('update');
+  return tx.select(FACTS).from(emailMessages).where(isAnyOf(emailMessages.id, ids)).orderBy(asc(emailMessages.id)).for('update');
 }
 
 const LEFT = new Set<MessageState>(['accepted', 'delivered', 'bounced', 'failed', 'canceled', 'skipped']);

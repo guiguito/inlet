@@ -2,8 +2,10 @@ import { addAbortSignal } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { domainToASCII } from 'node:url';
 import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { addressParser } from 'postal-mime';
 import { newId, sanitizeText } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
+import { isAnyOf } from '../../../db/any.js';
 import type { AppContext } from '../../../context.js';
 import type { Db } from '../../../db/index.js';
 import { emailConnections, emailInboundMail, emailIncidents, emailReceivingDomains, type EmailConnectionRow } from '../../../db/schema.js';
@@ -543,7 +545,7 @@ export async function releaseOriginals(tx: Db, keys: readonly (string | null)[],
   if (given.length === 0) return;
   // Two that let go of the last two rows of a message would each still see the other's.
   for (const key of given) await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
-  const named = new Set((await tx.select({ key: emailInboundMail.storageKey }).from(emailInboundMail).where(inArray(emailInboundMail.storageKey, given))).map(({ key }) => key));
+  const named = new Set((await tx.select({ key: emailInboundMail.storageKey }).from(emailInboundMail).where(isAnyOf(emailInboundMail.storageKey, given))).map(({ key }) => key));
   await enqueuePurge(tx, given.filter((key) => !named.has(key)), uploading);
 }
 
@@ -618,6 +620,9 @@ const addressesOf = (text: string | null): string[] => {
   const bare = (text ?? '').replace(/"(?:[^"\\]|\\.)*"/g, '');
   return (bare.includes('<') ? [...bare.matchAll(/<([^<>]*)>/g)].map(([, one]) => one!) : bare.split(',')).flatMap((one) => normalizeAddress(one)?.key ?? []);
 };
+
+/** The name before the address, as their mail program wrote it. */
+export const nameIn = (from: string | null): string | null => (from === null ? null : addressParser(from, { flatten: true })[0]?.name.trim() || null);
 
 /** The messages written from one of these addresses, among the rows whose notice names one. */
 export async function mailWrittenBy(db: Db, keys: readonly string[], naming: ReturnType<typeof sql>): Promise<{ ids: string[]; messages: number }> {

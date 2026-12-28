@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../db/index.js';
 import { storagePurgeQueue } from '../db/schema.js';
 import type { AppContext } from '../context.js';
@@ -27,7 +27,9 @@ export const UPLOADS_OVER = sql`now() + interval '10 minutes'`;
  */
 export async function enqueuePurge(tx: Db, storageKeys: string[], uploading = false): Promise<void> {
   if (storageKeys.length === 0) return;
-  await tx.insert(storagePurgeQueue).values(storageKeys.flatMap((storageKey) => [{ storageKey }, ...(uploading ? [{ storageKey, nextAttemptAt: UPLOADS_OVER }] : [])]));
+  const queue = (at: SQL) => tx.execute(sql`insert into storage_purge_queue (storage_key, next_attempt_at) select key, ${at} from unnest(${sql.param(storageKeys)}::text[]) as gone (key)`);
+  await queue(sql`now()`);
+  if (uploading) await queue(UPLOADS_OVER);
 }
 
 /**
