@@ -33,7 +33,8 @@ const MOVES: Record<SupportCause, Move> = /* @__PURE__ */ (() => ({
   snooze_ended: from('open', 'waiting', 'open'),
   group_regressed: from('open', 'waiting', 'solved'),
   auto_solved: from('solved', 'waiting'),
-  rated_no: from('open', 'solved'),
+  // SU-125: also once another reply has followed the one that solved it, or nobody would hear of it.
+  rated_no: from('open', 'waiting', 'solved'),
   restored: always('new'),
   // SU-017: only the caller knows whether either of the two waited for the team.
   merged_for_team: always('open'),

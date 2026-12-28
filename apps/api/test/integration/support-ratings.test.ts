@@ -185,6 +185,36 @@ describe('ratings', () => {
       expect(await ratings()).toMatchObject([{ answer: 'no' }]);
     });
 
+    it('opens the conversation on a No also when another reply has followed the solution, whether it has left or not', async () => {
+      // It has left, and the person had said Yes.
+      const one = await inApp();
+      await patch(one.id, { state: 'solved' });
+      await rate(one, 'yes');
+      await reply(one.id, 'wait', 'One more thing');
+      await release();
+      expect((await row(one.id)).state).toBe('waiting');
+      expect((await rate(one, 'no')).json().conversation.state).toBe('open');
+      expect((await row(one.id)).state).toBe('open');
+
+      // It leaves after the No.
+      const two = await inApp();
+      await patch(two.id, { state: 'solved' });
+      await reply(two.id, 'wait', 'One more thing');
+      expect((await rate(two, 'no')).json().conversation.state).toBe('open');
+      await release();
+      expect([(await row(two.id)).state, (await seen(two)).state]).toEqual(['open', 'open']);
+    });
+
+    it('tells an open application at once that ratings were switched off', async () => {
+      const one = await inApp();
+      await patch(one.id, { state: 'solved' });
+      const cursor = (await ok(s.client('GET', '/conversations', undefined, one.proof))).cursor;
+      await m.admin('PATCH', s.base, { ratings: false });
+      const again = await s.client('GET', `/conversations?cursor=${encodeURIComponent(cursor)}`, undefined, one.proof);
+      expect(again.statusCode).toBe(200);
+      expect(again.json().conversations[0].rating).toBeNull();
+    });
+
     it('takes a late No about the last solution, and none about one that another followed', async () => {
       const one = await inApp();
       await patch(one.id, { state: 'solved' });

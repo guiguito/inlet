@@ -84,6 +84,9 @@ export function ratingRoutes(ctx: AppContext): FastifyPluginAsync {
     return null;
   }
 
+  /** The rules for clicks also take the names of a make of telephone and of a messenger's own browser for programs, whose people would be asked again and again. */
+  const isProgram = ({ method, headers }: FastifyRequest) => isMachine(method, { ...headers, 'user-agent': headers['user-agent']?.replace(/cubot|telegram(?!bot)/gi, '') });
+
   return async (app: FastifyInstance) => {
     takeAnyBody(app, BODY_LIMIT);
     app.setErrorHandler((error: Error & { statusCode?: number }, request, reply) => {
@@ -114,7 +117,7 @@ export function ratingRoutes(ctx: AppContext): FastifyPluginAsync {
       if (!open) return invalid(request, reply);
       const form = await readForm(request);
       const answer = (['yes', 'no'] as const).find((one) => one === form.get('answer'));
-      if (!answer || isMachine(request.method, request.headers)) return ask(reply, open);
+      if (!answer || isProgram(request)) return ask(reply, open);
       const wait = limited() ? overPresses(open) : null;
       if (wait !== null) return tooMany(reply, lookOf(open), wait);
       const comment = commentOf(form.get('comment') ?? '');

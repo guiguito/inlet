@@ -82,6 +82,8 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A figure may be of another day after a reply that was taken back within its ten seconds | When the conversation was solved just before, or opened again. The totals stay right |
 | Erasing an address may take the time to first reply of a conversation that stays out of past figures | When the person began it from that address, and a member changed it since |
 | A conversation snoozed at the moment its Late message leaves is not announced when the snooze ends | It is marked Late, and first in To answer |
+| Somebody who is blocked is asked in the email that solves their conversation, and told on the page that the question is closed | Their answer is not taken |
+| An answer to the question is not shown in the application while its conversation is in Filtered | It is there again once the conversation is brought back |
 | A webhook may give one text twice | When a key adds a message of the person to a conversation that the team opened, within its first ten seconds. The `entryId` is the same |
 | A conversation that the team opened, marked as spam before its first reply left and brought back, is never told as opened | Its later messages are |
 

@@ -90,7 +90,7 @@ export async function rate(tx: Db, conversation: SupportConversationRow, partici
   if (isSame && words === given.comment) return true;
   const said = { answer, comment: words, by, changedAt: new Date(now) };
   await tx.insert(r).values({ conversationId: conversation.id, solution, createdAt: new Date(now), ...said }).onConflictDoUpdate({ target: [r.conversationId, r.solution], set: said });
-  if (answer === 'no' && !isSame && told.state === 'solved') await applyCause(tx, conversation, 'rated_no', { kind: 'person', participantId });
+  if (answer === 'no' && !isSame && told.state !== 'open') await applyCause(tx, conversation, 'rated_no', { kind: 'person', participantId });
   // Also where nothing else changed: it is measured again by that (measures.ts).
   await updateConversation(tx, conversation, {});
   if (!isSame) await queueSupportEvents(tx, conversation.supportDatabaseId, [{ event: 'conversation.rated', conversationId: conversation.id, answer }]);

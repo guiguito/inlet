@@ -13,6 +13,7 @@ import { deleteNotificationRows } from '../projects.js';
 import { savedReplyGaps } from '@inlet/shared/support-core';
 import { here } from '../email/hold.js';
 import { recordSupportActivity } from './activity.js';
+import { forgetDatabaseAnswers } from './live.js';
 import { forgetEmailsOfDatabase, forgetSentBy } from './forgotten-mail.js';
 import { readTexts } from './library.js';
 import { forgetSupportDatabase } from './proof.js';
@@ -153,7 +154,11 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
     return updated!;
   });
   // In force for the next client request, and after a failure too: it may have been done.
-  return change.finally(() => forgetSupportDatabase(databaseId));
+  return change.finally(() => {
+    forgetSupportDatabase(databaseId);
+    // Whether a conversation can be rated is in every answer.
+    if (patch.ratings !== undefined) forgetDatabaseAnswers(databaseId);
+  });
 }
 
 export const SUPPORT_DELETION_NOTICE =

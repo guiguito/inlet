@@ -18,6 +18,7 @@ export default defineConfig({
       '/openapi.json': { target: 'http://127.0.0.1:3000', changeOrigin: false },
       // The pages of newsletters come from the server.
       '/n/': { target: 'http://127.0.0.1:3000', changeOrigin: false },
+      '/s/': { target: 'http://127.0.0.1:3000', changeOrigin: false },
       '/docs': { target: 'http://127.0.0.1:3000', changeOrigin: false },
     },
   },
