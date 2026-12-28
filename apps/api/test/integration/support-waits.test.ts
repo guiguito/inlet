@@ -127,7 +127,8 @@ describe('while a support database is being deleted', () => {
       const answers = Promise.all(Object.entries(writes).map(async ([name, write]) => [name, await write()] as const));
       expect((await asAdmin(h, 'GET', '/v1/projects')).statusCode).toBe(200);
       const said = (await answers).map(([name, answer]) => [name, answer.statusCode, answer.json().error?.code]);
-      expect(said).toEqual(Object.keys(writes).map((name) => [name, 503, 'support_busy']));
+      // A test through the test connection is refused before it would write anything.
+      expect(said).toEqual(Object.keys(writes).map((name) => (name === 'testAddress' ? [name, 409, 'connection_not_ready'] : [name, 503, 'support_busy'])));
       // Thirty-six at once share nine connections.
       expect(Date.now() - begun).toBeLessThan(6_000);
       expect((await writes.say!()).headers['retry-after']).toBeDefined();

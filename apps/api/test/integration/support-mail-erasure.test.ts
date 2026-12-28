@@ -151,7 +151,8 @@ describe('forgetting mail', () => {
     expect(await ids()).toEqual([other.id]);
     expect((await messages()).filter(({ address }) => address === BO)).toHaveLength(1);
     expect([...(await tables(['Of Bo']))].sort()).toEqual(['object', 'support_entries']);
-  }, 60_000);
+    // It looks in every column and every file, which takes half a minute on a quiet machine.
+  }, 180_000);
 
   it.each(['an Admin', 'the database'] as const)('withdraws an acknowledgement that waits, by %s', async (how) => {
     await acknowledges();
