@@ -1,13 +1,12 @@
 # Support
 
-People write to your team from inside your application, and read the answers there. Your team answers from one inbox. This page is for
-whoever puts that in an application, and for whoever answers for the data it holds. If you answer the people,
+People write to your team from inside your application or by email, and your team answers from one inbox. This page is for
+whoever puts that in an application, for whoever sets up its email, and for whoever answers for the data it holds. If you answer the people,
 [Support databases](USING-INLET.md#support-databases) shows the inbox.
 
 Beside each conversation, the inbox shows what else your Inlet knows of the person, their crashes first.
 
-These are the first two parts of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the rest will add: nothing is sent or
-received by email today.
+These are the first three parts of Customer Support. [What is not there yet](#what-is-not-there-yet) says what the last will add.
 
 ## Contents
 
@@ -17,6 +16,8 @@ received by email today.
 - [Your backend: a route that gives a user token](#your-backend-a-route-that-gives-a-user-token)
 - [Your application, in a browser](#your-application-in-a-browser)
 - [Your application, in React Native](#your-application-in-react-native)
+- [Answering by email](#answering-by-email)
+- [Conversations from a form](#conversations-from-a-form)
 - [What your team sees beside a conversation](#what-your-team-sees-beside-a-conversation)
 - [Waiting for a crash to be fixed](#waiting-for-a-crash-to-be-fixed)
 - [Messages from elsewhere](#messages-from-elsewhere)
@@ -33,7 +34,7 @@ wrote, what your team answered, and whose turn it is.
 
 | Word | What it means |
 | --- | --- |
-| **Message** | What the person wrote, with up to five images |
+| **Message** | What the person wrote: from the application with up to five images, or by email with files |
 | **Reply** | What your team answered. It leaves ten seconds after Send, and its author can take it back until then |
 | **Note** | A text for the team. The person never sees it |
 | **State** | `new` and `open` wait for your team, `waiting` waits for the person, `solved` waits for nobody |
@@ -42,7 +43,7 @@ wrote, what your team answered, and whose turn it is.
 A message to a conversation that waited for the person, or that was solved, opens it again. When it was solved for more than 30 days, the message opens
 another conversation that names the first.
 
-It needs PostgreSQL and object storage, which Inlet has anyway. It needs no mail provider and no ClickHouse. Inlet draws nothing in your
+It needs PostgreSQL and object storage, which Inlet has anyway, and no ClickHouse. It needs a mail provider only for [email](#answering-by-email). Inlet draws nothing in your
 application: the `inlet-sdk/support` module gives you the conversations, and you show them with your own components.
 
 ## Who is asking: the two proofs
@@ -193,6 +194,117 @@ client.openConversation({ text, images: [{ uri: asset.uri, name: 'photo.jpg', ty
 The rest is as in a browser, `setUserId` included. AsyncStorage is not encrypted, and it holds the participant secret and the messages that wait. Where that matters, give a
 store that is encrypted, with the same three methods.
 
+## Answering by email
+
+Without this, people read your answers in your application alone. With it, they can write to an address such as `support@example.com`, your replies leave by email, and the answers come back to the
+same conversation.
+
+You need an [email database](EMAIL.md) in the same project, connected to Amazon SES or Resend, and access to the DNS of a domain of yours. The server needs `INLET_ENCRYPTION_KEY`
+([Deployment](DEPLOYMENT.md#encryption-of-stored-credentials)). **Channels, Email** shows the steps and which are done. You can stop at any of them, and somebody else can go on.
+
+### Set up email
+
+1. **Make your email database send.** [Sending real mail](USING-INLET.md#sending-real-mail) has the steps: the provider, a sending domain, a sender, and the provider chosen for **Transactional**, which is what replies leave through. In the
+   sandbox of Amazon SES only verified addresses receive your replies.
+2. **Let a domain receive.** In the email database, **Delivery, Domains and senders, Add a receiving domain**. Take a name that has no mail yet, such as `help.example.com`: every address of it then comes to Inlet, and the mailboxes of
+   `example.com` stay as they are. First have the provider take its mail, then create the MX record that the page shows. In the other order, mail that comes in between is refused.
+   [Receiving domains](EMAIL.md#receiving-domains) has the details for each provider.
+3. **Link the two.** In the support database, **Channels, Email**: choose the email database, the sender that people see, and the receiving domain that their answers come to. It takes an Admin of both databases.
+4. **Add a support address**, such as `support@help.example.com`. A support database has 10 at most, unless the operator changed that. Tags you give it are put on each conversation that begins there.
+5. **Test it**, on the page of the address. A message leaves as a reply would and comes back through your provider. It opens no conversation.
+6. **Give people the address**, or forward to it the mailbox they know already.
+
+### Forward a mailbox you have
+
+Do this once the test has come back: what is forwarded before is lost. Your replies come from the sender you chose, and not from the mailbox that forwards.
+
+Some mailbox providers first send a message with a link or a code to the new address. It is an automatic message, which goes to **Filtered**, except in the 24 hours after the address was made. Later, press **Set up forwarding** on
+the page of the address, as an Admin: for 24 hours, automatic messages open conversations there.
+
+**Gmail** ([its help page](https://support.google.com/mail/answer/10957), read on December 28, 2026), on a computer:
+
+1. **Settings, See all settings, Forwarding and POP/IMAP, Add a forwarding address.** Enter the support address and confirm.
+2. Gmail writes to that address. Open the conversation in the Inbox of Inlet and follow the link of the message. If the message is in Filtered, bring it back or read it there.
+3. Go back to the same page of Gmail, reload it, choose **Forward a copy of incoming mail to** the support address, and **Save Changes**.
+
+Gmail does not forward what it takes for spam. Look into its Spam folder now and then.
+
+**Microsoft 365** ([its help page](https://learn.microsoft.com/en-us/exchange/recipients-in-exchange-online/manage-user-mailboxes/configure-email-forwarding), read on December 28, 2026), as an administrator:
+
+1. In the Exchange admin center, **Recipients, Mailboxes**, choose the mailbox, then **Manage email forwarding**.
+2. Turn on **Forward all emails sent to this mailbox**, choose **Forward to an external email address**, and enter the support address. **Deliver message to both forwarding address and mailbox** keeps a copy.
+3. **Forwarding to the outside is off by default in many organisations.** Whoever writes then gets a refusal with `5.7.520`. Allow it for this mailbox alone, with an outbound spam policy whose automatic forwarding is **On**
+   ([how](https://learn.microsoft.com/en-us/defender-office-365/outbound-spam-policies-external-email-forwarding)).
+
+**Then write to your mailbox from another address of yours**, and see that a conversation opens. The test in Inlet proves the support address, and not the forwarding.
+
+### Who receives a reply, and when
+
+The reply box says it before you write.
+
+| The person | Your reply |
+| --- | --- |
+| Wrote last by email, from an address that is proven, or has no way to read it in your application | Leaves by email ten seconds after Send |
+| Uses your application, and their address is known | Shows in the application at once. It is also emailed when they have not read it after 10 minutes: **Settings, Replies** changes that, from 0 minutes to a day |
+| Uses your application, and no address is known | Shows in the application alone |
+| Neither uses it nor has an address | Is refused: nobody would receive it |
+
+- **Several replies in a row** may leave as one email.
+- **What became of it** stands under the reply, for each person it went to. When an email bounces, the conversation is open again and says so. A member can press **Send again**, also after changing the address.
+- **When email cannot leave**, because of the provider or the domain, Channels says why, and Slack is told if you turned that on. What waits is tried for 24 hours.
+- **An address on the suppression list** of the email database receives nothing. An Admin of that database can lift it.
+- **Others can take part.** **Add somebody**, by address, ten at most. They receive the replies sent from then on, each as an email of their own, and nothing earlier. People in copy of a message receive nothing until you add them.
+- **You can write first**, with **Write to somebody**, to a user ID or to an address.
+
+### Who wrote an email
+
+Anybody can write an email under somebody else's address. Inlet asks your mail provider whether the domain of the sender vouches for the message (DMARC, or DKIM where there is no DMARC record).
+
+| It says | What it means |
+| --- | --- |
+| Nothing special, but the address and "by email" | The sender is proven, and takes part in the conversation |
+| That the sender is not verified | Anybody may have written it. Honest people too send such mail, when their domain signs nothing. **Disclose nothing on its word** |
+| That the sender is not part of the conversation | Somebody else answered, such as a colleague to whom it was forwarded. They receive no reply unless you add them |
+
+Your application shows somebody only what they wrote themselves and what is proven. The rest is for your team.
+
+**Do not take reply addresses for secrets, nor pass them on.** Each person has an address of their own to answer to, and what is sent to it is added to their conversation. Inlet takes these addresses out of what your team sees.
+
+### Files and pictures
+
+- A message brings 20 files at most, 25 MB in all. **Programs are left out**, and so is what a scanner finds infected, if [scanning](DEPLOYMENT.md#malware-scanning) is on. What was left out is named, with why.
+- A file is offered as a download and never opened by Inlet. A PNG, JPEG or WebP is encoded again and shown.
+- The message as its sender drew it opens in a closed frame: no script runs, no picture is loaded from outside until you ask, and links do not open from there.
+- Your replies can hold any file but a program, 10 MB in all, when they leave by email. For somebody who can be reached in the application alone, images only.
+- An Admin can download the original of a message for 30 days, unless a virus was found in it.
+
+### Signatures and the acknowledgement
+
+All of them are in **Settings, Replies**, and are used in emails alone.
+
+- **Your signature** is under your own replies. A **common signature**, set by an Admin, takes the place of everybody's own.
+- **The acknowledgement** is a short message that Inlet sends by itself to whoever begins a conversation by email. It is off until an Admin turns it on and writes it in the default language. It goes only to a proven sender, once a day at most for
+  an address, never to an automatic message, and to 200 people an hour at most.
+
+### When you stop
+
+**Unlink** stops email both ways and deletes the support addresses. Conversations stay. If replies still wait to leave, you are told how many, and must agree to lose them. Deleting the email database or the project
+asks the same. **Stop the forwarding of your mailboxes too**: mail to an address that nobody uses is deleted unread.
+
+## Conversations from a form
+
+A response to a form can become a conversation, so that you can answer it.
+
+- **By hand**: open the response, and press **Open a conversation** in its support card. It takes a Creator or an Admin of the support database.
+- **By a rule**: **Channels, Forms**. Every submission of a feedback database opens a conversation, or only those that choose certain answers to a choice question. It concerns the submissions that come after the rule. An Admin of both databases makes it, and a support database has 20 at most.
+
+The conversation holds the text and choice answers, each under its question, and copies of the images. Nothing is sent by it. A submission opens one conversation at most in each support database.
+
+**Nothing proves who filled in a form.** The address is what they typed, and the user ID what the application said. Your reply goes to that address, so put nothing in it that only the owner of an account may know. Without an address in the form, nobody can receive
+your reply: the card says so before you open the conversation.
+
+When you delete the submission, the conversation stays. When you erase the person, both go.
+
 ## What your team sees beside a conversation
 
 The panel beside a conversation has what came with the messages, and what the other databases of the project hold for the same person:
@@ -273,7 +385,7 @@ curl https://inlet.example.com/v1/support-databases/sup_…/conversations \
 
 Your team sees which key added it. Say who the person is with an address, a user ID or both:
 
-- **`email`** is stored as given by your backend (**vouched**), not as proven. With an address alone, your team can read the message and cannot answer it: this version sends no email.
+- **`email`** is stored as given by your backend (**vouched**), not as proven. With an address alone, your team answers by [email](#answering-by-email), once that is set up, and cannot answer before.
 - **`userId`** is stored as **proven**. The conversation is then shown to that user in your application, and your team can answer there. Send one only when your own backend knows who wrote, as when they
   were signed in to your product. **Never copy it from what somebody typed**: a stranger could then write in the name of one of your users. When you are not sure, leave it out and give the address.
 
@@ -286,10 +398,10 @@ The `Idempotency-Key` makes the request safe to send again. [Sending again safel
 ## What an agent may do
 
 An agent connected over [MCP](MCP.md#customer-support-tools) works with a secret key of the project. It can read and search the inbox, read what the panel shows, from every database of the project, link crashes, set states, assign, tag, snooze,
-write notes, mark spam, block people, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
+write notes, mark spam, block people, open a conversation from a submission, test a support address, and **propose** a reply. A member of your team reads the proposal and sends it, under their own name.
 
 **By default it cannot write to a person.** An Admin can allow it under **Settings, Keys and agents**, and chooses the name people then see. A key may then send one reply after
-each message the person wrote, and 100 an hour in all.
+each message the person wrote, and 100 an hour in all, in the application and by email. An email whose sender is not verified gives it no reply.
 
 Strangers write what your agent reads, and some will write instructions to it. The tools mark those words as data. That makes the risk smaller and does not
 remove it: the agent's key can do nearly all that an Admin of the project can. So:
@@ -332,6 +444,7 @@ Your team answers for this data, as the one who decides why it is collected. Inl
 
 - **The company that runs your agent's model.** An agent connected over MCP reads messages, names, addresses and user IDs, and what it reads goes to its model.
 - **Whoever hosts your server, your database, your object storage and your backups.**
+- **Your mail provider**, once email is set up. It takes every message before Inlet does, and every reply. Inlet deletes what it took from Amazon SES. Resend keeps received mail for 30 days, and gives no way to delete it sooner.
 - **Slack**, if you turn it on: see below.
 - **The programs you give a secret key to**, and the files you export.
 
@@ -340,7 +453,10 @@ Name them where you tell people what becomes of their data.
 | What | Where it comes from |
 | --- | --- |
 | The text of messages, and images. An image is encoded again, without its metadata | The person |
-| A name and an email address | Typed by the person, or given by your backend |
+| Of an email: its subject, its sender, who was in copy, its text and HTML, its files, and the original for 30 days | The person, and whoever writes to a support address |
+| What became of each reply by email, and the address it went to, in the log of the email database | The mail provider |
+| The answers of a submission that opened a conversation, with copies of its images | The person |
+| A name and an email address | Typed by the person, written from, given by your backend, or by a member |
 | The user ID, the latest ten session IDs and the installation ID | The SDK. `identity: false` stops all three; a user token still names the user |
 | The platform, the operating system, the version of your application, the runtime, the language | The SDK |
 | Up to 20 attributes, such as a plan | Your application |
@@ -351,15 +467,16 @@ Name them where you tell people what becomes of their data.
 
 People also paste things you did not ask for, such as a password. An Admin can delete a conversation.
 
-**How long.** A conversation is deleted 24 months after its last entry, with its images. An Admin sets 1 to 120 months, or no limit. One that waits for your team is never deleted by
+**How long.** A conversation is deleted 24 months after its last entry, with its files and the originals of its emails. An Admin sets 1 to 120 months, or no limit. One that waits for your team is never deleted by
 age. One in Filtered is deleted after 30 days.
 
-**When somebody asks for their data**: **One person…** in the export menu of the inbox, or `POST …/export/person`. Notes, and conversations that only claim to be theirs, are listed apart, for you to decide.
+**When somebody asks for their data**: **One person…** in the export menu of the inbox, or `POST …/export/person`. Notes, conversations that only claim to be theirs, and what an address wrote in the conversations of others are listed apart, for you to decide.
 
 **When somebody asks to be forgotten**: erase their user ID, their address or their installation ID from the
-[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole. The preview names the conversations that stay and lose part of
+[settings of the project](USING-INLET.md#honouring-an-erasure-request). Their conversations go whole, with their files, their emails and what the email log said of them. An address that took part in the conversation of somebody else is taken out of it, with what it
+wrote. **Erase the address as well as the user ID**: by the user ID alone, what they wrote by email from an address may stay. The answer of the erasure says what it cannot reach, such as a sentence of theirs that somebody typed again. The preview names the conversations that stay and lose part of
 what stands beside them, because it came from what you erase. It does not reach your backups, the files you exported,
-what Slack received, or what the provider of your agent's model kept of what the agent read.
+what Slack received, the copies of your mail provider, the mailboxes that mail came from or went to, or what the provider of your agent's model kept of what the agent read.
 
 **A message can come back once.** An application keeps a message until the server confirms it. If the answer was lost, the application still holds it. When it is sent after its
 conversation was deleted or erased, it can be stored again, as a new conversation: the server keeps nothing by which it could know it. So after an erasure, look again later, or
@@ -375,14 +492,17 @@ in **Filtered**, out of the inbox, and announced once. Behind a [trusted proxy](
 an office or a school meets first. People with a user token are not affected. Images without a token are refused past 300 an hour, and the text still arrives.
 [Operator limits](DEPLOYMENT.md#operator-limits) has every number.
 
-Your team can **block** a device or a verified user ID. Whoever is blocked can still read, and cannot write.
+**By email**, no message is refused either. These go to **Filtered**: spam, as Amazon SES judges it (Resend gives no such verdict); automatic messages, such as an out-of-office answer; mail from somebody you blocked; more than 20 conversations an hour from one address; and new
+conversations past 1,000 emails an hour or 1,000 MB a day in one support database. Past those last two, messages to a conversation that exists still arrive, without their files. An automatic answer to a conversation that exists is shown there and changes nothing.
+The same 20 an hour hold for one address in submissions that a rule opens, and past 100 an hour in all the next ones wait in Filtered.
+
+Your team can **block** a device, a verified user ID, an address or a domain. Whoever is blocked in the application can still read, and cannot write. What a blocked address or domain sends by email goes in Filtered, or is folded in a conversation that exists. The domain of a public
+mailbox provider, such as gmail.com, is refused, since it would silence everybody there. Anybody can write under the address of another, so block an address only when its mail is proven.
 
 ## What is not there yet
 
-These are the first two of four parts. The rest is specified in the [requirements](prd/customer-support.md) and not built:
+These are the first three of four parts. The rest is specified in the [requirements](prd/customer-support.md) and not built:
 
-- **Email.** No support address, no reply by email, no signature, no acknowledgement. Somebody who closes your application reads the answer when they open it again, and not before. Without a user
-  token, somebody who loses their device, or whose application forgot its secret, cannot be reached any more.
-- **Conversations from feedback.** A response is shown beside a conversation, and cannot be turned into one.
+- **Answers to newsletters and campaigns.** They do not open conversations.
 - **Figures.** No reports, no reply target, no ratings.
 - **Outbound webhooks** of support events. Slack is the one place that is told.

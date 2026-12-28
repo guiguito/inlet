@@ -3434,7 +3434,9 @@ and only a signed-in person sends it again (`insufficient_scope` for a key).
 **The hold after a restore.** While the server runs with `INLET_EMAIL_HOLD`, `hold` of an email database is `{label, since}` until it is released, and null otherwise; its messages wait with `waitingFor.reason: "hold"`.
 `GET …/hold` answers `{held, label, since, lastActivityAt, optOutsLostSince, waiting, suppressionLists, sendings, canRelease, notice}`: what waited in the backup (`waiting.stagedBefore`, by stream), what was in doubt, what was accepted
 since, and the webhooks that wait. The release takes the `label` repeated. It answers `409 sending_state_conflict` while the suppression list of a provider is read for the first time (`canRelease: false`) or when
-nothing is held, and may be asked for again without harm. It is recorded as `restore_released` in the activity. `GET /v1/health` counts what is not released in `heldEmailDatabases`.
+nothing is held, and may be asked for again without harm. It is recorded as `restore_released` in the activity. `GET /v1/health` counts what is not released in `heldEmailDatabases`. Support databases are held and released [apart](#the-teams-routes).
+
+A message of support has the `sendingKind` `support`, and `conversation` in place of its content: `{supportDatabaseId, conversationId}`. It is neither canceled nor sent again from the log.
 
 An address in a search goes in the body, never in a URL, so that no log keeps it.
 
@@ -3581,6 +3583,7 @@ means deletion is refused with `409 email_sending_in_progress`. `unsubscribeLink
 marketing was sent in the last 60 days, since several countries require its unsubscribe links to work
 until then, and `remainsAtProvider`, the domains, webhooks and queues that stay at your mail
 provider, each with its `connectionId`, since two connections may have one name. Deleting a project is refused in the same way while one of its email databases is sending.
+`supportDatabases` counts the support databases that lose their email, and `supportRepliesWaiting` their replies that wait: above 0, deletion is refused with `409 support_replies_pending` unless the request has `?acceptLosingReplies=true`. Deleting a project asks the same.
 
 Nothing of a deleted database can be read, and its links stop working, when the request answers. Its
 messages and their events are then erased from storage in batches, which takes minutes when there
@@ -3630,8 +3633,7 @@ the MCP tool ask for the exact name.
 ## Support databases
 
 A support database (`sup_…`) holds the conversations people open in your application, and what your team answers.
-[SUPPORT.md](SUPPORT.md) says what it is for, how to put it in an application, and what is not built yet: nothing here sends or
-receives email. Every field of every route is in [`openapi.json`](openapi.json).
+[SUPPORT.md](SUPPORT.md) says what it is for, how to put it in an application, and what is not built yet. Every field of every route is in [`openapi.json`](openapi.json).
 
 There are two families of routes. The **client routes**, under `/client`, are what an application calls for one person. All the others are the team's: they take a
 secret server key or a signed-in member, and refuse a publishable key with `403 insufficient_scope`.
@@ -3713,18 +3715,25 @@ GET|PATCH|DELETE  …/conversations/{conversationId}                            
 POST              …/conversations/{conversationId}/messages                   on the person's behalf, a secret key only
 POST              …/conversations/{conversationId}/replies                    {markdown, lastSeen, then?, …}
 POST              …/conversations/{conversationId}/replies/{entryId}/undo     within its ten seconds
+POST              …/conversations/{conversationId}/replies/{entryId}/resend   {participantIds?, mayReceiveTwice?}, a member only
+GET               …/conversations/{conversationId}/reach                      whom a reply would reach now, and how
+POST              …/conversations/{conversationId}/participants               {email}, a member only
+PATCH|DELETE      …/conversations/{conversationId}/participants/{participantId}   {email}: the address of the person; remove who was added. A member only
+POST              …/conversations/{conversationId}/attach                     {userId, personMayReadAll}, a member only
+GET               …/conversations/{conversationId}/entries/{entryId}/html     {html} of a message by email
+GET               …/conversations/{conversationId}/entries/{entryId}/original the message as it was sent, for 30 days, an Admin or a key
 POST              …/conversations/{conversationId}/notes                      {markdown, mentions?, …}
 GET|PUT|DELETE    …/conversations/{conversationId}/proposal                   a reply for a member to send
 POST              …/conversations/{conversationId}/proposal/send              {createdAt, lastSeen, …}, a member only
 PUT|DELETE        …/conversations/{conversationId}/draft                      one's own, a member only
-POST              …/conversations/{conversationId}/merge                      {into}, a member only
+POST              …/conversations/{conversationId}/merge                      {into, personMayReadAll?}, a member only
 POST              …/conversations/{conversationId}/spam, …/restore            to Filtered, and back
 POST              …/conversations/{conversationId}/read                       {position}, a member only
 POST|DELETE       …/conversations/{conversationId}/presence                   a member only
 GET               …/conversations/{conversationId}/context/{part}             conversations | crashes | submissions | usage | email | config
 GET|POST          …/conversations/{conversationId}/links                      to crash groups: {crashDatabaseId, groupId}
 DELETE            …/conversations/{conversationId}/links/{groupId}
-POST              /v1/support-databases/{id}/uploads                          an image for a reply or a note
+POST              /v1/support-databases/{id}/uploads                          a file for a reply or a note
 GET               /v1/support-databases/{id}/attachments/{attachmentId}
 GET|POST          /v1/support-databases/{id}/blocks, DELETE …/blocks/{blockId}
 GET|POST          /v1/support-databases/{id}/tags, PATCH|DELETE …/tags/{tagId}
@@ -3733,11 +3742,16 @@ GET|PUT|DELETE    /v1/support-databases/{id}/channel                          th
 GET|POST          /v1/support-databases/{id}/addresses                        support addresses: {address, name, tagIds?}
 PATCH|DELETE      /v1/support-databases/{id}/addresses/{addressId}            {name?, tagIds?, forwarding?: true}
 POST              /v1/support-databases/{id}/addresses/{addressId}/test       a message that says whether mail to it arrives
-GET|PATCH         /v1/support-databases/{id}/members/me                       the name people see, a member only
+GET|POST          /v1/support-databases/{id}/rules                            submissions that open conversations: {feedbackDatabaseId, questionId?, optionIds?}
+DELETE            /v1/support-databases/{id}/rules/{ruleId}
+GET               /v1/support-databases/{id}/hold                             after a restore: what waits
+POST              /v1/support-databases/{id}/hold/release                     {label}, a signed-in Admin
+GET|PATCH         /v1/support-databases/{id}/members/me                       {shownName?, signature?}: the name people see and one's signature, a member only
 GET               /v1/support-databases/{id}/export                           ?format=json|csv, a file
 POST              /v1/support-databases/{id}/export                           the JSON a page at a time
 POST              /v1/support-databases/{id}/export/person                    {kind: user | installation | address, id}
 POST              /v1/projects/{projectId}/support-conversations/find         {userIds?, installationIds?, sessionIds?, addresses?}
+GET               /v1/feedback-databases/{id}/submissions/{submissionId}/support-conversations   what was opened from a submission
 ```
 
 **The email channel** is read by a Viewer or a key and changed by a signed-in Admin, never a key. Linking takes an Admin of the email database too; unlinking does not. `channel` answers `linked`, null when nothing
@@ -3746,22 +3760,45 @@ is, with the `sender`, the `receivingDomain` and the `problems` of now, and `rep
 says when it came back. `forwarding: true` says that its page was opened to set up forwarding: until `automaticMailUntil`, 24 hours later, automatic mail opens a conversation there, so that the confirmation of a
 mailbox provider is seen.
 
+`receivingDomain.state` is that of its MX record, and `providerTakes` whether the provider takes its mail: null when that is not known. `lastMailAt` of an address leaves tests out, and `lastTestBackAt` is when one last came back.
+
+**What goes with replies by email** is in `PATCH /v1/support-databases/{id}`: `emailDelayMinutes` (0 to 1,440), `commonSignature`, `acknowledges`, and `acknowledgements`, the texts by language, sent whole. A key may change the first alone.
+
+**A message by email** has `email`, which is null for any other entry: `verified`, `sender`, `partOfConversation`, `shownToPerson`, `automatic`, `fault`, `folded`, `subject`, `foldedText`, `cc`, `leftOut`, `hasHtml` and `hasOriginal`. With `verified` false anybody may have
+written it. With `fault` (`unreadable` or `lost`) the `text` is Inlet's. `leftOut` names what is not here, each with its reason: `program`, `infected`, `spam`, `blocked`, `too_many_files`, `too_large`, `not_scanned`, `too_much_mail`, `too_long` or `erased`. `lastMessage` of a list has the
+first three facts. Show the HTML only in a sandboxed frame without scripts that loads nothing: a stranger wrote it. A file has a `width` and a `height` of null, and is always served as a download.
+
+**What became of a reply by email** is in its `deliveries`, one for each participant: `state`, `reason`, `stateAt`, `readAt`, and `address`, where it went, null while it is in no message or once the email log no longer has it. `resend` is for those that are `bounced`, `failed` or `unknown`. For an `unknown` one it
+answers `confirmation_mismatch` until the body has `mayReceiveTwice: true`.
+
+**Whom a reply would reach**: `GET …/reach` answers `participants`, the person first. `app` says that their application shows it. `email` is null or has `address`, `certainty`, `suppressed` and `when`: `now`, or `if_unread` after the delay. `problem` says what keeps emails from leaving now, and `held` that a restore does.
+
+**Who takes part** is in `participants` of a conversation. A member adds somebody by address, ten at most. `attach`, and a merge after which the person reads more in the application than before, answer `confirmation_mismatch` until `personMayReadAll` is true. The message says what they will read.
+
+**Blocks** are of the kind `device`, `user`, `address` or `domain`. The last two are of mail. **`filteredReason`** is `held`, `spam` or `blocked`, and of mail also `automatic`, `too_many` from one address, `too_much_mail`, `lost`, `conversation_full` or `database_full`.
+
+**After a restore**, `hold` of a support database is `{label, since}` until a signed-in Admin releases it, apart from its email database. `GET …/hold` answers `held`, `waiting` (`fromBackup` and `acceptedSince`), `mailMissing`, `emailDatabaseHeld`, and `toDecide`: the conversations with replies of which nobody knows
+whether they left. After the release those are `unknown`. `GET /v1/health` counts what is not released in `heldSupportDatabases`.
+
+**The export of a person** has `conversations`, those that only `claimed` to be theirs, and the team's `notes`. By an address, `inOthers` has what came from it in the conversations of somebody else. Each message by email has `email` (`verified`, `subject`, `leftOut`), and `unproven` holds what came
+under their address without a proof.
+
 Members, invitations and Slack settings are those of the other databases, under `/v1/support-databases/{id}`. The kinds of announcement are in `supportKinds`. `contentLevel` begins at
 `link_only`; `answers` adds the first 300 characters of what the person wrote, and `answers_with_email` is refused.
 
-**The list** takes `view`: `to_answer` when left out, `unassigned`, `waiting`, `snoozed`, `solved`, `filtered`, `all`, and for a member `mine` and `mentions`. It can be narrowed by `tag`, `assigneeId`, `priority`, `state`,
+**The list** takes `view`: `to_answer` when left out, `unassigned`, `waiting`, `snoozed`, `solved`, `filtered`, `all`, and for a member `mine` and `mentions`. It can be narrowed by `tag`, `assigneeId`, `channel` (`app` or `email`), `priority`, `state`,
 `language`, `appVersion`, `from` and `to`, and by `crashGroupId`, for the conversations linked to a crash group, with `waits=true` for those that wait for it. The export takes the same. `counts` are of the whole views.
 
 **A reply** is Markdown: paragraphs, bold, italic, lists, quotes, links and code. `lastSeen` is the `position` of the last entry its author saw. When something was written since, the answer is
 `409 conversation_changed` and nothing was sent: `details` is an object with the `entries` since, at most 50, and `before`, which is not null when there are more to read. `then` says what the conversation becomes: `wait`, `solve` or `open`. The
-reply leaves ten seconds later. Until then `undo` takes it back, and the conversation is as it was; afterwards it answers `409 reply_already_sent`. A person who has neither a device nor a verified user ID
-cannot receive one: `409 recipient_unreachable`.
+reply leaves ten seconds later. Until then `undo` takes it back, and the conversation is as it was; afterwards it answers `409 reply_already_sent`. A person who has neither a device nor a verified user ID,
+nor an address that can be written to, cannot receive one: `409 recipient_unreachable`. `attachmentIds` names files uploaded within the hour, 10 MB in all, and images alone for a person whom only the application reaches.
 
 **A secret key cannot write to a person** unless an Admin turned on `keyReplies`. Until then its reply, its opening `from: "team"` and its change of a subject are `403 key_replies_disabled`: it proposes instead.
-Once it may, it sends one reply after each message the person wrote, and 100 an hour for all the keys of the database (`409 key_reply_limit`). A key can turn `keyReplies` off, and never on.
+Once it may, it sends one reply after each message the person wrote themselves, which an email that is not verified is not, and 100 an hour for all the keys of the database (`409 key_reply_limit`). A key can turn `keyReplies` off, and never on.
 
-**Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId`, with `subject` and `markdown`. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
-ID is taken as proven, and the conversation is shown to that user, so never copy it from what somebody typed: leave it out and give the address, which is stored as vouched for by you. This one and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
+**Opening a conversation** takes `from`. With `"team"`, a member writes first to a `userId` or to an `email`, not both, with `subject` and `markdown`. With `"submission"`, a `feedbackDatabaseId` and a `submissionId` open one from the answers of a form; it sends nothing, and takes the user ID and the address as claimed. With `"person"`, your backend brings in what somebody said elsewhere, with `text` and a `userId`, an `email` or both: the user
+ID is taken as proven, and the conversation is shown to that user, so never copy it from what somebody typed: leave it out and give the address, which is stored as vouched for by you. `"person"` and `/messages` are for a secret key alone, and are the only ways a key writes in a person's name while key replies are off. The team sees which key it was.
 
 ### Support: what Inlet knows of the person
 
@@ -3772,9 +3809,9 @@ caller can read. The others are not mentioned. [SUPPORT.md](SUPPORT.md#what-your
 | --- | --- |
 | `conversations` | `items`: their latest 20 others in this support database, by a user ID verified on both sides, by device or by address |
 | `crashes` | `items`: 20 crash groups at most, those of the conversation's sessions first, then the latest. `state`, `resolvedIn`, `reports`, and `linked` |
-| `submissions` | `items`: the latest 20 |
+| `submissions` | `items`: the latest 20. `openedFrom`: the submissions this conversation was opened from |
 | `usage` | `databases`: for each analytics database, `profile` or null, and the last 20 `events` before the person's latest message: `name`, `at`, and `screen`, the screen of a `screen_viewed` as the application named it, null for any other. `answer` is `ok`; `partial` when the older events did not come in time; `unavailable` when the event store did not answer within a second. Only `ok` with a null `profile` says that there is none |
-| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed`. A `subject` is null until the message is written, as of a campaign that waits for its wave; when its content is not kept (`storeContent` false); and once it was deleted (`contentRemovedAt`) |
+| `email` | `databases`: `contact` or null, its last 5 `messages`, and `suppressed`. A `subject` is null until the message is written, as of a campaign that waits for its wave; when its content is not kept (`storeContent` false); and once it was deleted (`contentRemovedAt`). A `sendingKind` of `support` is a reply from a conversation, which alone has its words |
 | `config` | `databases`: the parameters of the active version whose value for them is not the default, computed now. `?country=FR` computes with a country; without it none is used |
 
 `by`, or `foundBy`, says what found each: `{ "kind": "user" | "installation" | "session" | "address" | "device", "proof": "verified" | "vouched" | "claimed" }`. `claimed`, at the head of the part, names the kinds that may lead to
@@ -3819,12 +3856,18 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `user_token_required` | 401 | The database refuses whoever has no user token. |
 | `user_token_invalid` | 401 | The token was altered, has expired, or is of another project. Ask your backend for a new one. |
 | `participant_invalid` | 401 | The secret of the device is not known, or not any more: its person signed in, or was erased. |
-| `support_blocked` | 403 | The person is blocked. They still read what they have. |
+| `support_blocked` | 403 | The person is blocked. They still read what they have. Also to a member or a key that would write to them: lift the block first. |
 | `message_id_reused` | 409 | The `messageId` was used for another message. |
 | `unknown_field` | 400 | A client route got a field it does not take. `details` names it. |
 | `conversation_changed` | 409 | Something was written after `lastSeen`, the conversation was merged, or the proposal was replaced. |
 | `reply_already_sent` | 409 | Taking back a reply that has left. |
 | `recipient_unreachable` | 409 | Nobody would receive the reply. |
+| `recipient_suppressed` | 409 | The reply would reach nobody but addresses on the suppression list of the email database. `details` gives the reason. |
+| `connection_not_ready`, `domain_not_verified` | 409 | Email cannot leave now, and nothing else would reach the person; or the test of an address. |
+| `support_replies_pending` | 409 | Replies wait to leave by email, and what was asked would lose them. Pass `acceptLosingReplies=true` once somebody agreed. |
+| `support_address_taken` | 409 | That support address exists already, here or in another support database. |
+| `submission_has_conversation` | 409 | One was opened from this submission here already. The `code` of the detail is its ID. |
+| `block_invalid` | 400 | The domain of a public mailbox provider cannot be blocked. |
 | `merge_refused` | 409 | The two conversations are not proven to be of one person. |
 | `key_replies_disabled` | 403 | A key asks for what a person would read, while key replies are off. |
 | `key_reply_limit` | 409 | A second reply by a key without a new message from the person, or more than 100 an hour. |
@@ -3832,10 +3875,10 @@ The header is optional. It only ever refuses, and gives no right. It is not look
 | `already_taken_back` | 409 | What this `Idempotency-Key` sent was taken back or deleted since. Nothing is sent again. |
 | `signed_in_as_another` | 409 | `Inlet-As` names another member than the one who is signed in. |
 | `name_conflict` | 409 | Another tag has that name, or another saved reply that shortcut. |
-| `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. |
+| `support_limit_reached` | 409 | One conversation, entry, tag, saved reply or block too many. The message names the limit. Also of support addresses, rules, and people added to a conversation. |
 | `crash_group_not_found` | 404 | No such crash group that the caller can read in this project, or no such link. |
 | `support_busy` | 503 | The support database, or its project, is being deleted. Nothing was written. With `Retry-After`: send the same request again. Any request that writes may be answered so. `find` answers it too, when support did not answer within a second, and so do `links` and a part of the context that could not be read within five: nothing was asked to be written, and what they hold is not known. |
-| `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. |
+| `confirmation_mismatch` | 400 | A deletion without the exact name of the database, or the number of the conversation. Also an act that asks for `mayReceiveTwice` or `personMayReadAll`, and a release with another label. |
 | `rate_limit_exceeded` | 429 | Too many requests by one person. `Retry-After` says when. |
 
 ## Erasing an installation or user ID

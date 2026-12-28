@@ -51,6 +51,25 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A regression may go untold | When a reply taken back in the same ten seconds restores the wait that the crash had ended |
 | An MCP tool drops an argument it does not know | At the top level, for every tool of the server, without a word. Inside an object, those of support refuse it |
 
+## Customer Support, stage C
+
+| Gap | What it means |
+| --- | --- |
+| The words of support emails in 18 languages were not read by a fluent person | The [list](plans/support-release-13-words.md) to read, before they are first used |
+| The mail of a domain that signs nothing is never verified | Its people are answered, and marked as not verified. Forwarding by a mailbox often leaves the signature as the only proof |
+| Received mail is read one message after the other | Mail with many files, or a provider that does not answer, makes the other mail wait, for minutes. Nothing is lost by it |
+| An answer that comes in without its reply address is found by its `References` alone | Where neither leads to a conversation, a new one opens |
+| A reply does not say that it left through the test connection | The reply box says how it is now, and not how it was for each reply |
+| An old Office file, or a text that is not UTF-8, may have no known type | It is offered as a download, as any other file. Nothing says whether an old Office file has macros |
+| A program inside a ZIP is not looked for | Only a [scanner](DEPLOYMENT.md#malware-scanning) finds it |
+| An animated image in the HTML of a message is not shown there | It is among the files |
+| The acknowledgement is not in the conversation | The log of the email database has it |
+| The language of a person who writes by email is what their program says | Some programs write that of the program. The acknowledgement may then be in the wrong one |
+| An erasure does not find an address that somebody else wrote in the `To` of their email, nor words of the person typed again in the message of another | The answer of the erasure says so. The original goes after 30 days |
+| A user ID can be attached to a conversation only while a proof of it is here | After the conversation that held it was deleted, the person has to sign in or write again first |
+| A submission may be stored without the conversation that a rule asks for | Only when a table is held for long and the server stops before it was tried again. The log names it, and a person can open one |
+| The replies that wait are not counted before a project is deleted | The refusal says how many there are |
+
 ## Email
 
 | Gap | What it means |

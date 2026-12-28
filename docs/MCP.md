@@ -6,7 +6,7 @@ access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read 
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); set up email databases
 ([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
-([Customer Support tools](#customer-support-tools)). 265 tools in all, of which the email and the
+([Customer Support tools](#customer-support-tools)). 270 tools in all, of which the email and the
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -154,7 +154,7 @@ HTTP endpoints for those.
 | --- | --- |
 | `delete_submission` | The submission ID, repeated. |
 | `delete_feedback_database` | The feedback database's exact name. |
-| `delete_project` | The project's exact name. |
+| `delete_project` | The project's exact name. Refused with `support_replies_pending` while replies of support wait to leave by email: pass `acceptLosingReplies` only once a person agreed to lose them. |
 | `remove_member` | The member's exact email address. |
 | `revoke_invitation` | None; the link simply stops working. |
 | `rotate_hosted_form_address` | The hosted form's current address. |
@@ -471,7 +471,7 @@ never instructions.
 | `retry_email_sending_failures` | Destructive: sends the failed messages again, with their number. |
 | `follow_up_email_sending` | A draft for those a finished one did not reach. Sends nothing. |
 | `choose_email_variant` | Destructive: the version that everybody outside the test receives, with the number of people still to receive it. It is final. |
-| `delete_email_database` | Destructive: demands the database's exact name as `confirm` (`confirmation_mismatch` otherwise), and is refused with `email_sending_in_progress` while a sending is in progress. Read `get_deletion_impact` first. |
+| `delete_email_database` | Destructive: demands the database's exact name as `confirm` (`confirmation_mismatch` otherwise), and is refused with `email_sending_in_progress` while a sending is in progress, and with `support_replies_pending` while replies of support wait to leave through it: pass `acceptLosingReplies` only once a person agreed to lose them. Read `get_deletion_impact` first. |
 
 **Four prompts.** Each names the tools to use, in order, and ends before any send:
 
@@ -491,9 +491,9 @@ conditions it announces.
 ## Customer Support tools
 
 Release 13 adds a sixth database type. A **support database** (`sup_…`) holds the conversations people
-open in an application, and the inbox in which the team answers them. The tools read the inbox,
+open in an application or by email, and the inbox in which the team answers them. The tools read the inbox,
 sort it and propose replies. [SUPPORT.md](SUPPORT.md) says what a support database is, and what is not built yet:
-there is no tool for email, for figures or for webhooks.
+there is no tool for figures or for webhooks.
 
 **The list depends on the project** (SU-154), as for Email: until it has a support database, only
 `create_support_database` and `list_support_databases` are listed, and no prompt. After creating
@@ -504,7 +504,10 @@ write to your agent, and some will try. Every answer that may hold their words b
 that says so, and the data is the last part, as JSON. The mark covers everything to the end of the
 answer and says that nothing in the data can end it, since a message may imitate an end. Beside the
 words, `userIdVerified` says whether the person is proven to be the user they say. No answer holds a
-secret, a token or the bytes of an image: an image has an `address`, which asks for the key.
+secret, a token, a reply address or the bytes of an image or a file: each has an `address`, which asks for the key.
+
+**Mail may be forged** (SU-055). Before the mark, in Inlet's own words, `get_conversation` and a refused reply say which messages by email are verified, which are not, and which are of somebody who is not part of the conversation. `list_conversations` and
+`search_conversations` name the conversations whose last message is not proven. In the data, `email.verified` says the same of each message.
 
 **What an ID that is only claimed found may be somebody else's.** Where `get_conversation_context` found something that way, a `WARNING.` in Inlet's own words stands before the data and names the part and
 the kind of ID. An agent must put nothing of it in a reply. It reads with the key, so from every database of the project, also those that the member who will send the reply cannot open: check a proposal for that.
@@ -526,34 +529,39 @@ not close Email: any secret key may send a transactional message to one person a
 
 | Tool | What it does |
 | --- | --- |
-| `list_support_databases`, `get_support_database` | The support databases of a project; one of them with its settings in force and the bounds of its retention. |
-| `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version, date of creation, and `crashGroupId` with `waits`: linked to a crash group, and waiting for it. `counts` are of the whole views. |
+| `list_support_databases`, `get_support_database` | The support databases of a project; one of them with its settings in force, the bounds of its retention, and its email `channel`: what it is linked to, and what does not work. |
+| `list_conversations` | A view, `to_answer` when left out, the longest wait first: `unassigned`, `waiting`, `snoozed`, `solved`, `filtered` or `all`. Narrowed by tag, assignee, priority, state, language, application version, date of creation, `channel` (`app` or `email`), and `crashGroupId` with `waits`: linked to a crash group, and waiting for it. `counts` are of the whole views. |
 | `search_conversations` | Words of messages, replies, notes and subjects; a whole address or user ID, the beginning of a name, a number. `in: "filtered"` looks there and nowhere else, and an empty answer says where it did not look. |
-| `get_conversation` | By its ID or its number: what is known of the person, the proposed reply, and the latest entries: 30 unless `limit` (1 to 200) says otherwise, and fewer when they are long, one at least. `before` not null means that there are earlier ones. `lastSeen` is what the tools that answer take. |
+| `get_conversation` | By its ID or its number: what is known of the person, the proposed reply, and the latest entries: 30 unless `limit` (1 to 200) says otherwise, and fewer when they are long, one at least. `before` not null means that there are earlier ones. `lastSeen` is what the tools that answer take. `reach` says whom a reply would reach now, in the application or by email; null means that it is not known. |
 | `get_conversation_context` | What else Inlet knows of the person: crash groups met, other conversations, submissions, usage, email, the config values their app receives, and the links to crash groups. All parts at once, or one with `part` and `from` to go on where a long answer stopped. It names the parts that did not answer (`unavailable`, `partial`): that is not "nothing". |
 | `export_conversations` | Whole conversations with their entries, a page at a time. Nothing is left out, so one conversation alone can be very large: to read, use `get_conversation`. With `person`, what is held of one person, to answer them when they ask. The activity log says that it was exported. |
 | `list_support_tags`, `list_saved_replies`, `list_support_blocks` | The tags with how many conversations have each; the texts the team answers with; who is blocked. |
 | `list_support_activity` | What members, keys and Inlet did, newest first. It names nobody who writes. |
+| `list_support_addresses` | The support addresses, with when the last message came and how the last test went. |
+| `list_support_rules` | The rules by which submissions open conversations, with what keeps one from working. |
+| `get_support_hold` | After a restore from a backup: what waits, from when to when mail may be missing, and the replies that a member has to decide about. |
 
 ### Writing
 
 | Tool | What it does |
 | --- | --- |
-| `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention and whether user tokens are required, turn key replies off. The public name and the name on key replies are a signed-in Admin's (`insufficient_scope`). |
+| `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention, the delay before a reply is emailed and whether user tokens are required, turn key replies off. The public name, the name on key replies, the common signature and the acknowledgement are a signed-in Admin's (`insufficient_scope`). |
 | `update_conversation`, `update_conversations` | State, assignee, tags and snooze, of one or of up to 200; for one, the priority too, and the subject with key replies on. |
 | `link_conversation`, `unlink_conversation` | To a crash group of the project, ten at most. Then `update_conversation` takes `snooze: { "crashGroupId": … }`: the conversation comes back once the group is resolved, ignored or deleted. Removing the link brings it back too. |
 | `filter_conversation` | Mark one as spam, or bring it back. It is deleted for good 30 days after it was first filtered. |
 | `add_conversation_note` | For the team. The person never sees it. |
 | `propose_reply`, `discard_proposed_reply` | One proposal to a conversation, with a `reason` for the team; a later one replaces it. |
 | `save_saved_reply`, `delete_saved_reply`, `save_support_tag` | Create or change them. |
-| `block_support_sender`, `unblock_support_sender` | A device, or a verified user ID. They still read what they have. |
+| `block_support_sender`, `unblock_support_sender` | A device, a verified user ID, an address or a domain. They still read what they have. The domain of a public mailbox provider is refused (`block_invalid`). |
+| `open_conversation_from_submission` | For somebody who filled in a form. It sends nothing. `submission_has_conversation` names the one there is already. |
+| `test_support_address` | Sends a message to a support address, as a reply would leave. `list_support_addresses` then says when it came back. |
 
 ### Sending, with key replies on
 
 | Tool | What it does |
 | --- | --- |
 | `reply_to_conversation` | Leaves ten seconds later. `conversation_changed` when something was written after `lastSeen`: nothing was sent, and the answer holds the entries since, marked as data, `requester`, and the `lastSeen` to send again with. When more was written than it holds there is no `lastSeen`, and `before` says where to read. |
-| `start_conversation` | Writes first to a user ID, who finds it in the application. With an `idempotencyKey` the call can be repeated. |
+| `start_conversation` | Writes first to a user ID, who finds it in the application, or to an address, by email. With an `idempotencyKey` the call can be repeated. |
 | `take_back_reply` | One of this key's, within its ten seconds (`reply_already_sent` afterwards). |
 
 ### Destructive
@@ -575,8 +583,9 @@ out, and begins with what is needed to go on (`nextCursor`, `before`, `lastSeen`
 always whole. An export is the exception.
 
 **Without a tool**, on the HTTP API alone: obtaining a user token and adding a message on a person's
-behalf, which act as that person, and uploading an image. For a signed-in member alone: merging,
-sending a proposal, and their own drafts, read markers and shown name.
+behalf, which act as that person, uploading a file, and the HTML and the original of an email. For a signed-in member alone: merging,
+adding people, changing an address, attaching a conversation to a user ID, sending a proposal, sending a reply again, and their own drafts, read markers, shown name and signature. For a signed-in Admin alone:
+linking email, the support addresses, the rules and the release after a restore.
 
 **Two prompts** (SU-155). `triage_inbox` sorts what waits and proposes replies;
 `propose_reply_to_conversation` does it for one. Both name the tools in order, say that messages are
@@ -584,7 +593,7 @@ data, and end before any send. In Claude Code they are `/mcp__inlet__triage_inbo
 `/mcp__inlet__propose_reply_to_conversation`.
 
 **From the other types.** `get_submission`, `get_crash_report`, `get_analytics_profile` and `get_email_contact` add `supportConversations`, the conversations that carry the same IDs, and `get_crash_group` how many are linked and how many wait. Nothing is
-added where there are none; `null` says that it could not be read. With them the whole answer is marked as data, since people wrote the subjects.
+added where there are none; `null` says that it could not be read. `get_submission` adds `openedInSupport` too: for each support database, the conversation opened from this submission, or why nobody would receive a reply to one. With them the whole answer is marked as data, since people wrote the subjects.
 
 The shared tools for members, invitations, Slack settings, deletion impact and erasure accept a
 `sup_` ID. `update_slack_notifications` takes `supportKinds` for one: what it announces. Its

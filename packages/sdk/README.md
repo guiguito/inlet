@@ -1463,7 +1463,7 @@ export function useConversation(id: string) {
 
 | The client | |
 | --- | --- |
-| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is shown to your team as claimed. Nothing is sent to it in this version, and it gives access to nothing. One that cannot be an address, such as `ana@`, is left out and the message leaves without it; `debug` says so |
+| `openConversation({ text, images?, subject?, email?, name? })` | Writes a first message and returns its conversation. `email` is shown to your team as claimed. Where the support database is linked to email, a reply that the person has not read in your application is also sent there. It gives access to nothing. One that cannot be an address, such as `ana@`, is left out and the message leaves without it; `debug` says so |
 | `conversation(id)` | One of the list. Keep the object while you show it |
 | `getSnapshot()`, `subscribe(listener)` | `{ conversations, unread, canWrite, status }`. `status` is `idle`, `loading`, `ready`, `waiting-for-token` or `unavailable`; `canWrite` is false for a person your team blocked |
 | `refresh()` | Asks now, and resolves when it is answered or could not be |
@@ -1489,7 +1489,7 @@ export function useConversation(id: string) {
 ### Images your team sends
 
 A message or a reply lists its images in `attachments`, `{ id, name, type, bytes, width, height }`. A person who also writes by email may have
-sent any other file there: its `width` and `height` are `null`, and `type` says what its bytes are, `null` when nobody knows. Offer such a file as
+sent any other file there, and so may your team, to somebody it reaches by email: its `width` and `height` are `null`, and `type` says what its bytes are, `null` when nobody knows. Offer such a file as
 a download with `loadImage`, and never open it in your application. A file that is listed may be gone, as when a
 virus is found in it later: `loadImage` then rejects with the reason `not-found` (`attachment_not_found` in the API). Their bytes are given only to who may read the
 conversation, so an `<img>` cannot name them by an address: `loadImage` asks for them, as whoever is there at that moment. Nothing is

@@ -1506,9 +1506,9 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 
 ## Support databases
 
-A support database holds the conversations people open in your application. Create one from the project page with **New support
+A support database holds the conversations people open in your application or [by email](#writing-with-people-by-email). Create one from the project page with **New support
 database**: it opens on **Channels**, which has the code for whoever builds your application. The first message shows in the **Inbox** within
-seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there is no email and no figures.
+seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there are no figures.
 
 ### Answering
 
@@ -1528,10 +1528,27 @@ If a colleague or the person wrote while you were typing, your reply is not sent
 | Choose the name people see | **Settings, Replies**. It is "Support" until you do |
 | Find one | Search for words, a number, a name, a whole address or a user ID. Search does not look in **Filtered** unless you ask |
 | Get rid of spam | Mark it as spam. It goes to Filtered, and is deleted 30 days after |
-| Stop somebody | **Block** them from one of their conversations. They can still read, and cannot write |
-| Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people |
+| Stop somebody | **Block** them from one of their conversations. They can still read, and cannot write. What a blocked address or domain sends goes to Filtered |
+| Write first | **Write to somebody**, to a user ID or an address |
+| Answer a response to a form | On the page of the response, **Open a conversation** |
+| Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people. You are warned when the person will then read more in your application than before |
 
-People do not receive your answer by email. They read it when they open your application.
+Over the reply box you read who will receive your answer, and how: in your application, by email, or by email if they have not read it after some minutes. Without email set up, people read it when they open your application, and not before.
+
+### Writing with people by email
+
+An Admin sets it up under **Channels, Email**, which shows the steps and which are done. [SUPPORT.md](SUPPORT.md#answering-by-email) explains each, with the forwarding of a Gmail or Microsoft 365 mailbox.
+
+- **Look at who wrote.** "Sender not verified" means that anybody may have written this under that address: tell them nothing about an account. "Not part of this conversation" means that somebody else answered, who receives nothing from you unless you add them.
+- **People in copy** receive nothing either. **Add somebody** in the panel makes them take part: they receive your replies from then on, and none of the earlier ones.
+- **Under each reply** stands what became of its email. When it bounced, the conversation comes back to you. Correct the address in the panel if it was wrong, then press **Send again**.
+- **If it is not known whether an email left**, Send again asks first, since the person may receive it twice.
+- **Pictures of a message** are not loaded by themselves: loading them tells its sender that somebody looked. Open no file you did not expect.
+- **Look in Filtered now and then.** Spam, automatic answers and mail from blocked addresses are there for 30 days. **Bring back** what does not belong there.
+
+Your own signature, the common one, the delay before a reply is emailed and the acknowledgement are in **Settings, Replies**. **Channels, Forms** has the rules by which responses to a form open conversations by themselves.
+
+**After a restore from a backup**, a panel says that no reply leaves by email. An Admin reads it and presses **Release it**. It then lists the replies of which nobody knows whether they had left. For each, open the conversation and press **Send again**, or solve it to say no. The email database has a panel of its own, and is released apart.
 
 ### What stands beside a conversation
 
@@ -1556,8 +1573,8 @@ Agents cannot write to people by themselves unless an Admin allows it in **Setti
 | | Viewer | Creator | Admin |
 | --- | --- | --- | --- |
 | Read, search and export | Yes | Yes | Yes |
-| Reply, write notes, assign, tag, snooze, merge, block, mark spam; write tags and saved replies | | Yes | Yes |
-| Delete a conversation; change what people see, retention, user tokens, key replies; delete the database | | | Yes |
+| Reply, write first, send again, write notes, assign, tag, snooze, merge, block, mark spam; add people, change an address; open a conversation from a response; write tags and saved replies; test a support address | | Yes | Yes |
+| Delete a conversation; download the original of an email; change what people see, retention, user tokens, key replies; link email (an Admin of the email database too), add support addresses and rules for forms; release after a restore; delete the database | | | Yes |
 
 ## Honouring an erasure request
 
@@ -1683,7 +1700,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 265 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
+It authenticates with a secret server key and exposes 270 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

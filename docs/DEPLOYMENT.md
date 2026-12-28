@@ -147,7 +147,7 @@ Every setting is an environment variable. Four are required and have no default;
 Leave it off unless every project of the deployment may send mail as that identity, since it belongs to the deployment and not to a
 project. Give the role no more than the policy the connection form shows. Turning it off again stops the connections that use
 it. In every other case Inlet reads neither the `AWS_*` variables nor `~/.aws`, and they cannot redirect its calls: they go to
-`email.`, `sqs.` and `sns.<region>.amazonaws.com`, over HTTPS, which a firewall must let through.
+`email.`, `sqs.` and `sns.<region>.amazonaws.com`, and to hosts of `s3.<region>.amazonaws.com` for [received mail](EMAIL.md#receiving-domains), over HTTPS, which a firewall must let through.
 
 ### Link domains for Email
 
@@ -183,13 +183,13 @@ It is made when an Admin chooses the host and then daily. When the host stops an
 
 **If you listed a link domain before Release 11**, add `/n/` to its proxy: the pages of newsletters are there. The check asks for an address under `/e/`, so it does not notice that `/n/` is missing.
 
-Inlet also looks up the DNS of sending domains, with the resolver of the container.
+Inlet also looks up the DNS of sending and receiving domains, with the resolver of the container.
 
 ### Holding email after a restore
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_EMAIL_HOLD` | — | A label, at most 64 letters, digits and `. : _ -`. While it is set, no message and no webhook leaves an email database until an Admin releases it for this label. Set a new one before you start Inlet on a restored backup: see [Restoring a backup](#restoring-a-backup). |
+| `INLET_EMAIL_HOLD` | — | A label, at most 64 letters, digits and `. : _ -`. While it is set, no message and no webhook leaves an email database, and no reply leaves a support database by email, until an Admin releases each for this label. Set a new one before you start Inlet on a restored backup: see [Restoring a backup](#restoring-a-backup). |
 
 ### Encryption of stored credentials
 
@@ -1044,11 +1044,13 @@ If the version you start has support too, read the next section as well.
 
 ### To the release with Customer Support
 
-A deployment of the release with Email upgrades itself when the new version starts, by added migrations: two for support, and one after them for [newsletters and campaigns](#to-the-release-with-newsletters-and-campaigns).
-A deployment that has support already applies the last one alone. The upgrade keeps every row and changes none. For support it adds its tables, a few columns to `projects`, `invitations`,
-`notification_deliveries` and `analytics_pending_erasures`, and values to one type. Those two took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
+A deployment of the release with Email upgrades itself when the new version starts, by added migrations: those of support, of [newsletters and campaigns](#to-the-release-with-newsletters-and-campaigns), and of support by email.
+It applies those it does not have yet. The upgrade keeps every row and changes none. For support it adds its tables, a few columns to `projects`, `invitations`,
+`notification_deliveries` and `analytics_pending_erasures`, and values to one type. The first two took 0.3 seconds with a million Slack announcements in the database. All of it happens in one transaction.
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
+
+Nothing is sent or received by email for support until an Admin [sets it up](SUPPORT.md#answering-by-email). To receive through Amazon SES, an access key made before needs [two more parts of the policy](EMAIL.md#receiving-domains).
 
 #### Going back from it
 
@@ -1066,12 +1068,15 @@ as soon as the new version is back. In this order:
 
 - Delete the projects you no longer want, if they have a support database. The previous version would leave its images in the bucket and its Slack address in the database, for good.
 
+- If support is linked to email, wait until no reply waits to leave: `repliesWaiting` of `GET /v1/support-databases/{id}/channel` is 0.
+
 **2. Go back**: start the previous version, as [described for Email](#going-back).
 
 **3. Meanwhile**
 
 - Remove nobody, erase nobody and delete no project that has a support database, or note whom and what for step 4.
 - The applications you shipped find no support. One that is started then keeps what is written and asks again every ten minutes; in one that was already running, a message is shown as failed, and the person sends it again.
+- What people write by email waits at the provider: 14 days in the queue of Amazon SES, 30 days at Resend. The new version takes it when it is back.
 - Slack announcements about support that were waiting are dropped, and an invitation to a support database cannot be accepted.
 - If a key leaks, do the [steps for a leaked key](SUPPORT.md#who-should-hold-a-secret-key) as far as they go. The previous version can neither end the user tokens nor show who is in a support database.
 
@@ -1230,7 +1235,7 @@ different.
 | | Holds | Lose it and |
 | --- | --- | --- |
 | PostgreSQL | Accounts, projects, forms and every version, responses, crash reports, config drafts, versions and reach counts, contacts with their consent, email templates and messages, support conversations, API key hashes, settings | Everything is gone |
-| Object storage | Screenshot files, hosted form logos, the images of email messages and of support conversations | Responses and conversations survive with broken images, and messages already sent lose theirs |
+| Object storage | Screenshot files, hosted form logos, the images of email messages, the files of support conversations, and the originals of received mail for 30 days | Responses and conversations survive without their images and files, and messages already sent lose theirs |
 | ClickHouse, with analytics | Analytics events and the installation records derived from them | Charts, funnels and cohorts start again from empty; everything else is untouched. See [Analytics → Backups](#backups) |
 | `INLET_SESSION_SECRET` | Nothing, but it signs sessions | Everyone is signed out |
 | `INLET_ENCRYPTION_KEY` | Nothing, but it opens the credentials stored in PostgreSQL | Mail provider keys and webhook secrets are entered again. See [Encryption of stored credentials](#encryption-of-stored-credentials) |
@@ -1261,7 +1266,7 @@ whose screenshot is missing renders a broken image. Neither corrupts the other. 
 
 **If Inlet sends email, a restore is not only a copy back.** The backup holds messages that have left since it was taken, and does not know who unsubscribed
 since. Started as it is, Inlet would send those messages a second time. So it is started with a *hold*: no message and no webhook leaves an email
-database until an Admin releases it. Without email databases, skip steps 1 and 6; the label does no harm.
+database, and no reply leaves a support database by email, until an Admin releases it. Each database of the two types is held apart and released apart. Without any, skip steps 1, 6 and 7; the label does no harm.
 
 1. **Choose a label that was never used**, such as the date, and write it in `.env`, in place of the one of an earlier restore:
 
@@ -1302,8 +1307,8 @@ database until an Admin releases it. Without email databases, skip steps 1 and 6
    curl -s http://localhost:3000/v1/health
    ```
 
-   The answer has `"heldEmailDatabases"` with the number of email databases that send nothing: all of them. An old label left in `.env` holds them too, because the database of step 3 is a new one. After a restore of another
-   kind, such as a snapshot of the volume, it holds nothing, and what waited in the backup has begun to leave: if the number is 0, stop Inlet at once and go back to step 1.
+   The answer has `"heldEmailDatabases"` and `"heldSupportDatabases"`, with the number of databases of each type that send nothing: all of them. An old label left in `.env` holds them too, because the database of step 3 is a new one. After a restore of another
+   kind, such as a snapshot of the volume, it holds nothing, and what waited in the backup has begun to leave: if both numbers are 0 and you have such databases, stop Inlet at once and go back to step 1.
    Everything else works: contacts, pages, unsubscribe links, and your programs, whose new messages are accepted and wait.
 
 6. **Release each email database**, as an Admin of it who is signed in, from its page. An API key cannot. Read first what the page says: when the backup was last alive, what was waiting then, since when unsubscribes are
@@ -1316,29 +1321,34 @@ database until an Admin releases it. Without email databases, skip steps 1 and 6
    rm cookies.txt
    ```
 
+7. **Release each support database too**, as an Admin of it who is signed in, from the panel over its pages. The order of steps 6 and 7 does not matter: a reply leaves by email once its support database and the email database it is linked to
+   are both released. One that is not linked to email is held as well, and loses nothing by it; release it so that the number of `/v1/health` goes to 0. With the API, the routes are the same under `/v1/support-databases/sup_…/hold`.
+
 What the release does:
 
 - Messages that were waiting in the backup, scheduled ones included, become `unknown`: they may have left. None is sent by itself. A signed-in person can send a transactional one again from its page.
 - Messages accepted after the restart leave.
 - **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)). One that was paused in the backup then leaves at once, and does not go back to its pause: its page says that it was paused, and by whom. Leave it unanswered to keep it waiting.
+- **Replies of support** that waited to leave by email in the backup become `unknown`, and none is sent by itself. The panel goes on listing their conversations until a member has decided about each: **Send again** if the person should have it, even twice, or solve the conversation to say no. Replies written since the restore leave.
 - Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
 - The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
 
 What nobody can give back, and you should do:
 
 - **Unsubscribes made after the backup are lost**, and no provider keeps them. If your own programs received them by [webhook](EMAIL.md#telling-your-own-programs-webhooks), import them as suppressions before the release.
+- **What people wrote to support by email after the backup may be missing.** The mail provider deletes what Inlet took from Amazon SES. The panel says between which times. Ask whoever mentions a message you do not have to write again.
 - **Slack messages that were waiting in the backup are sent again.** The hold is for email and its webhooks only.
 - **People erased after the backup are back.** Keep a list of the erasure requests of the last weeks, as long as you keep backups, and erase them again.
 - A program that repeats a request made after the backup, with its `Idempotency-Key`, sends a second message: the key is not known any more.
 
 An upgrade is no restore: the label of an earlier one, left in `.env`, holds nothing again.
 
-Leave the variable as it is afterwards, or remove it once `heldEmailDatabases` is 0. **Removing it sooner lets everything leave**, and the log says so. Do not change it before the release either:
+Leave the variable as it is afterwards, or remove it once `heldEmailDatabases` and `heldSupportDatabases` are 0. **Removing it sooner lets everything leave**, and the log says so. Do not change it before the release either:
 Inlet takes that for a second restore, and what was accepted since the first becomes `unknown` too. The next restore needs another label.
 
 To **try a restore** on another machine, do the same with a copy of `.env`, and do not release anything. **If the real deployment uses a PostgreSQL, a bucket or a ClickHouse
 outside this Compose file, give the trial others**: it would delete files whose time has come from the same bucket, and from the same ClickHouse the events of every database its backup does not know. Under the hold Inlet takes no event
-out of an Amazon SES queue, so the real deployment misses nothing. It does ask the providers for their state and their lists, and it writes to your Slack channels.
+and no received mail out of an Amazon SES queue, so the real deployment misses nothing. It does ask the providers for their state and their lists, and it writes to your Slack channels.
 
 A JSON or CSV export of one feedback database is available from the interface and the
 API, but it is a data export and not a backup — **it does not include screenshot
@@ -1355,7 +1365,7 @@ health check and your load balancer probe. Its `capabilities` list always includ
 which the SDK's config module checks before its first fetch, `support`, which its support module checks, and `email`, and includes `analytics`
 once the analytics event store has answered and been migrated since Inlet started, and
 keeps it through a later ClickHouse outage, which never fails the probe. While `INLET_EMAIL_HOLD` is set, `heldEmailDatabases`
-says how many email databases still wait to be released after a restore, and send nothing: alert when it stays above 0.
+and `heldSupportDatabases` say how many databases of each type still wait to be released after a restore, and send nothing: alert when one stays above 0.
 
 Logs are structured JSON on stdout (pino). Ship them wherever you ship logs. Webhook
 URLs, passwords and tokens are redacted before anything is written. A request is logged
@@ -1384,6 +1394,8 @@ restarts. A shutdown waits for the Slack work in flight, and for the email messa
 closing the database pool. A call to a provider lasts 10 seconds at most, so give the container more than Docker's default
 of 10 seconds to stop: the Compose file sets `stop_grace_period: 30s`. If it is killed before, no message is lost: those whose answer was not
 written are `unknown` until the provider's events or a repeat under the same key settle them.
+
+Received mail is read one message at a time, for all databases. A message may be 40 MB, and the heaviest one tried took 0.7 GB of memory for a second: leave the container that much. One mail with many files may keep the others waiting for a few minutes.
 
 One worker releases support replies, every second, once their ten seconds are over. It also ends snoozes, those that wait for a crash within five seconds of its resolution, and deletes what is past its time: images nobody sent, filtered conversations after 30 days,
 and each hour the conversations past their retention. A reply that was due while Inlet was stopped leaves when it starts.

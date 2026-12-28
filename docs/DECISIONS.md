@@ -9179,6 +9179,14 @@ conversation about twice a minute, and the page's seven questions are asked at o
 ### 39.1 Every table of sendings, in a migration that only adds
 
 **The schema is `0003_newsletters_and_campaigns.sql`**, by the rule of 38.1, which both releases came to. It was `0001` until Customer Support was merged first with a `0001` and a `0002` of its own; it was then
+### 38.50 Stage C: tools and papers (SU-134, SU-150 to SU-154, EM-154, FD-021, section 11)
+
+- **What is known of the sender of a mail is said before the mark, by Inlet**, by the position of each message, in `get_conversation` and in the refusal of a reply, and by the number of the conversation in a list. Beside the words alone, it would stand among what a stranger wrote. The mark itself says what `email.verified` means, for the exports.
+- **`reach` and the channel are fields, and no tools of their own**: `get_conversation` answers whom a reply would reach with the latest entries, and null when that is not known; `get_support_database` answers with `channel`. An agent then learns before it writes that nobody would receive it.
+- **`get_submission` says what was opened from it**, in `openedInSupport`, so that nobody opens a second one or one that cannot be answered.
+- **`acceptLosingReplies` is offered by the two tools that delete, and the refusal says that a person decides.** The words of the API name the parameter, and an agent would pass it by itself.
+- **`/v1/health` counts support databases apart**, `heldSupportDatabases`, those without email included: each is released by itself.
+
 generated again after them, with a later date, and not renamed: the migrator applies only what is dated after the last applied one. The 78 statements are the same, in the same order. *Rejected*: another upgrade recognised by a hash (37.20), once for each release to come.
 
 **A migration drops, renames and retypes nothing, and makes no column required**, so that the version before still starts and writes: `upgrade-to-email.test.ts` fills a database as Release 10 does, upgrades it, compares every row, and writes to it again with the
