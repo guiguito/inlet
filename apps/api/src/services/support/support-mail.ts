@@ -71,6 +71,11 @@ const EXTENSIONS: Record<string, string> = { 'image/webp': 'webp', 'image/png': 
 /** An image is stored in another format than it was uploaded in, under the name it had. */
 const nameOf = ({ name, storedType }: { name: string; storedType: string }): string => (EXTENSIONS[storedType] ? `${name.replace(/\.\w{1,5}$/, '')}.${EXTENSIONS[storedType]}` : name);
 
+type Signed = { markdown: string; signature: string | null };
+/** SU-066: under each reply that of its author, since an email may join those of several. One that follows another with the same leaves it to the last. */
+export const signed = (replies: readonly Signed[]): string[] =>
+  replies.flatMap(({ markdown, signature }, i) => (signature !== null && replies[i + 1]?.signature !== signature ? [markdown, signature] : [markdown]));
+
 /** Registered by the server before the email worker starts. */
 export const supportSource: ContentSource = {
   async read(db, messageIds) {
@@ -79,18 +84,18 @@ export const supportSource: ContentSource = {
     const a = supportAttachments;
     const emails = await db.select({ email: m, secret: supportDatabases.secret }).from(m).innerJoin(supportDatabases, eq(supportDatabases.id, m.supportDatabaseId)).where(inArray(m.messageId, messageIds));
     const ids = [...new Set(emails.flatMap(({ email }) => email.entryIds))];
-    if (ids.length === 0) return new Map();
     // Replies that have left their ten seconds, and never a note.
-    const entries = new Map((await db.select({ id: e.id, markdown: e.markdown }).from(e).where(and(inArray(e.id, ids), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown }) => [id, markdown!]));
+    const entries = new Map((await db.select({ id: e.id, markdown: e.markdown, signature: e.signature }).from(e).where(and(inArray(e.id, ids), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown, signature }) => [id, { markdown: markdown!, signature }]));
     const files = grouped(await db.select({ entryId: a.entryId, storageKey: a.storageKey, name: a.name, storedType: a.storedType, bytes: a.bytes }).from(a).where(inArray(a.entryId, ids)).orderBy(asc(a.position), asc(a.id)), ({ entryId }) => entryId!);
-    return new Map(emails.flatMap(({ email: { messageId, entryIds, participantId, replyDomain, sender, subject, headers, text: line }, secret }) => {
+    return new Map(emails.flatMap(({ email: { messageId, kind, entryIds, participantId, replyDomain, sender, subject, headers, text: line }, secret }) => {
       // Whole or not at all: with a reply missing it would be another email than the one that was attempted.
-      if (participantId === null || replyDomain === null || entryIds.length === 0 || entryIds.some((id) => !entries.has(id))) return [];
+      if (participantId === null || replyDomain === null || (kind === 'reply' ? entryIds.length === 0 : line === null) || entryIds.some((id) => !entries.has(id))) return [];
       return [[messageId, {
         from: sender,
         replyTo: replyAddress({ secret }, participantId, replyDomain),
         subject, headers,
-        ...bodyOf(line, entryIds.map((id) => entries.get(id)!)),
+        // SU-061: an acknowledgement is what an Admin wrote, and nothing else.
+        ...(kind === 'reply' ? bodyOf(line, signed(entryIds.map((id) => entries.get(id)!))) : bodyOf(null, [line!])),
         files: entryIds.flatMap((id) => files.get(id) ?? []).map((file) => ({ storageKey: file.storageKey, bytes: file.bytes, filename: nameOf(file), contentType: file.storedType })),
       }] as const];
     }));

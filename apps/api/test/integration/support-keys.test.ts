@@ -149,6 +149,7 @@ describe('keys, proposals and conversations the team opens', () => {
         [`PATCH ${B}`]: { body: () => ({ keyReplies: true }), answer: 'insufficient_scope' },
         [`PUT ${B}/channel`]: { body: () => ({ emailDatabaseId: 'eml_none', senderId: 'snd_none', receivingDomainId: 'rcd_none' }), answer: 'insufficient_scope' },
         [`DELETE ${B}/channel`]: { answer: 'insufficient_scope' },
+        [`POST ${B}/hold/release`]: { body: () => ({ label: markdown }), answer: 'insufficient_scope' },
         [`POST ${B}/addresses`]: { body: () => ({ address: 'x@in.example.com', name: markdown }), answer: 'insufficient_scope' },
         [`PATCH ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, body: () => ({ name: markdown }), answer: 'insufficient_scope' },
         [`DELETE ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, answer: 'insufficient_scope' },

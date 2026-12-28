@@ -9086,6 +9086,24 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **A participant whom a member added is not "the person" for the context panel and the other pages**: a search still finds the conversation by their address.
 
 ## 39. Release 11: Newsletters and Campaigns
+### 38.45 Stage C: signatures, the acknowledgement, the hold after a restore (SU-003, SU-061, SU-062, SU-066, SU-083, SU-134, SU-151, section 11)
+
+- **A reply keeps the signature it was sent with**, in `support_entries.signature`: the common one of the database, or else its author's own. A key has the common one or none. It is written for a reply that only the application shows too, since its email may leave later.
+- **In an email that joins several replies, each is signed by its own author**, and one who wrote several in a row signs once, after the last. One signature for all would put the name of one member under the words of another. `support_emails.signature`, meant for one, is therefore not written: drop the column when `0004` is next generated again.
+- **A signature is Markdown, as a reply is, of at most 1,000 characters, and nothing marks it.** The line `-- ` would make mail clients fold away the reply that follows it in a joined email.
+- **The acknowledgement is what the Admin wrote and nothing else**: neither a signature nor the introduction. Its subject is `Re:` and that of the message it answers. At most 2,000 characters a language and 20 languages, without the values of saved replies, which nobody would fill in.
+- **It cannot be on without a text in the default language**, so whoever writes in another is always answered in one that was chosen. The language of a person who writes by email is the first `Content-Language` of their message, which Outlook and others write, and becomes that of the conversation. *Rejected*: guessing it from the words.
+- **It goes to who wrote, and to nobody else**: verified, not automatic, of no list, not in Filtered, and not in a conversation that goes on from another when somebody other than its person wrote. Neither to a support address of the deployment, nor to the address that the replies of one leave from, since a mailbox may forward between them.
+- **What was acknowledged is kept in `support_idempotency_keys`**, as a keyed hash of the address for 24 hours, and the 200 an hour are counted there. Read from the messages, a deletion of the conversation would open the day again. Two openings are counted one after the other, by the row that gives a conversation its number.
+- **What refuses it costs nobody their entry**: it is queued in a savepoint. It is not sent through a channel that does not work, nor while support is held: hours later it says nothing.
+- **A mark, and not a clock, tells what waited in a backup.** At the start under a new label the `reason` of every delivery that waits becomes `restored_from_backup`; its state stays. A reply sent again by a person loses the mark, and what is written afterwards never has it. *Rejected*: comparing dates, as the email side does with its messages: a reply that somebody sends again during the hold has an old one.
+- **Nothing is queued while support or its email database is held**, not support alone. A message that waited in a held email database would be given up after 24 hours (EM-078), though a person wrote it under the hold. For the same reason `due_at` of what waits is moved on while either is held, by the pass and at each start: the day of SU-050 begins when both are released.
+- **The release is one transaction, alone with the database**, as unlinking is. It makes the messages `unknown` too, where the email database is still held.
+- **Every support database is held, linked or not**, as section 11 says; not a new one, nor those that an upgrade finds under the label of an earlier restore. The email databases say which it is, so support begins before them.
+- **After the release the page goes on listing the replies nobody decided about.** There is no answer "it had left": one that is not sent again stays there for as long as its delivery is `unknown`.
+- **An address is not tested while support is held**: `connection_not_ready`.
+- **`emailDelayMinutes` became a setting here**, 0 to 1,440: SU-003 names it, and no task had it. A key may change it, as the other settings of time.
+
 
 ### 39.1 Every table of sendings, in a migration that only adds
 

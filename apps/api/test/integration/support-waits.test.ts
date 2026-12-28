@@ -96,6 +96,7 @@ describe('while a support database is being deleted', () => {
       tag: () => admin('POST', '/tags', { name: 'other' }),
       renameTag: () => admin('PATCH', `/tags/${tag}`, { name: 'invoices' }),
       shownName: () => lea.call('PATCH', '/members/me', { shownName: 'Léa' }),
+      signature: () => lea.call('PATCH', '/members/me', { signature: 'Léa' }),
       block: () => admin('POST', '/blocks', { kind: 'user', value: 'u-2' }),
       unblock: () => admin('DELETE', `/blocks/${block.id}`),
       invite: () => admin('POST', '/invitations', { role: 'viewer' }),

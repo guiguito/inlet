@@ -1,7 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import PostalMime, { addressParser, decodeWords } from 'postal-mime';
-import { sanitizeText } from '@inlet/shared';
+import { canonicalLocale, sanitizeText } from '@inlet/shared';
 import { normalizeAddress, type NormalizedAddress } from '@inlet/shared/email';
 
 /**
@@ -50,6 +50,8 @@ export interface ReadMail {
   /** SU-062, but for the empty return path, which the envelope has. */
   automatic: boolean;
   list: boolean;
+  /** What it is written in, by its `Content-Language`: BCP 47, canonical. */
+  language: string | null;
 }
 
 /** What is used of a part, which the types of postal-mime leave out: it says nowhere else which charset a part names. */
@@ -290,5 +292,6 @@ export async function readMail(original: Buffer): Promise<ReadMail> {
     })),
     automatic: values('auto-submitted').map(firstWord).some((word) => word !== '' && word !== 'no') || precedence.some((word) => word === 'bulk' || word === 'junk'),
     list: precedence.includes('list') || headers.some(({ key }) => key.startsWith('list-')),
+    language: canonicalLocale((values('content-language')[0] ?? '').split(',')[0]!.trim()),
   };
 }

@@ -262,14 +262,14 @@ describe('the library of a support database', () => {
     };
 
     it('is Support until they choose one, and stays on what was sent under it', async () => {
-      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false });
+      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false, signature: null });
       await reply();
-      expect(await ok(ana.call('PATCH', '/members/me', { shownName: ' Ana from\u0000\nHarbour\u202E ' }))).toEqual({ shownName: 'Ana from Harbour', chosen: true });
+      expect(await ok(ana.call('PATCH', '/members/me', { shownName: ' Ana from\u0000\nHarbour\u202E ' }))).toEqual({ shownName: 'Ana from Harbour', chosen: true, signature: null });
       await reply();
       await ok(ana.call('PATCH', '/members/me', { shownName: 'Annie' }));
       await reply(await addMember(h, s, 'ben'));
       await ok(ana.call('PATCH', '/members/me', { shownName: null }));
-      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false });
+      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false, signature: null });
       await releaseDueReplies(h.ctx, Date.now() + 11_000);
       const read = (await s.client('GET', `/conversations/${id}`, undefined, { secret })).json() as ClientRead;
       expect(read.entries.filter(({ kind }) => kind === 'reply').map(({ author }) => author)).toEqual(['Support', 'Ana from Harbour', 'Support']);
@@ -351,6 +351,7 @@ describe('the library of a support database', () => {
         address_deleted: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was deleted.'],
         channel_problem: [{ code: 'receiving_domain' }, 'The email channel stopped working. Mail to a receiving domain that is used here does not arrive.'],
         channel_recovered: [{}, 'The email channel works again.'],
+        restore_released: [{ unknown: 1 }, 'It was released after a restore. 1 reply may have left or not, and is sent again only by a person.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
         expect(supportActivityWords(kind, examples[kind][0])).toBe(examples[kind][1]);

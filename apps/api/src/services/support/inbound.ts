@@ -6,8 +6,10 @@ import type { Db } from '../../db/index.js';
 import { supportAddresses, supportConversationTags, supportEntries, supportParticipants, supportTags, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { ApiError } from '../../lib/errors.js';
 import { dropInfected, stillWaits, type InboundMail, type LostMail, type LostReason, type MailConsumer } from '../email/inbound/mail.js';
+import { nudgeDelivery } from '../email/delivery.js';
 import { foldAt } from '../email/inbound/quoted.js';
 import type { ReadMail } from '../email/inbound/read.js';
+import { acknowledge } from './acknowledgement.js';
 import { arrivedAt, replyAddressee } from './channel.js';
 import { asRequester, isClosed, oneLine } from './client.js';
 import { followAddresses } from './deliveries.js';
@@ -60,6 +62,10 @@ type Said = Omit<Arriving, 'blocked' | 'tooMuch'> & {
   subject: string;
   text: string;
   references: string[];
+  /** What it says of itself. */
+  language: string | null;
+  /** SU-062: it came through a list, which nothing answers by itself. */
+  list: boolean;
   /** Its files and its HTML, stored already, and what of them was left out (files.ts). */
   kept: Kept;
   entry: Omit<MailEntry, 'foldedReason' | 'leftOut' | 'htmlKey'>;
@@ -102,6 +108,7 @@ function saidIn(mail: InboundMail, kept: Kept): Said {
     subject: subject || (read ? subjectFrom(text) || 'No subject' : 'A message that could not be read'),
     text, tooLong, kept,
     references: read?.references.filter(isStorable) ?? [],
+    language: read?.language ?? null, list: read?.list ?? false,
     entry: {
       subject: subject || null,
       verdict: verified ? 'verified' : 'not_verified',
@@ -131,7 +138,7 @@ function saidOfLost(mail: LostMail, { code }: LostReason): Said {
   const subject = line(mail.subject ?? '', SUPPORT_LIMITS.subjectMax);
   return {
     sender, key: sender?.key ?? null, verified: false, automatic: mail.returnPath === '', spam: false,
-    name: null, subject: subject || 'A message that was lost', references: [], kept: KEPT_NOTHING, tooLong: false,
+    name: null, subject: subject || 'A message that was lost', references: [], language: null, list: false, kept: KEPT_NOTHING, tooLong: false,
     text: `A message arrived by email and is not here. ${WHY[code]}${mail.stored ? ' Its original can be downloaded for 30 days.' : ' Ask whoever sent it to write again.'}`,
     entry: { subject: subject || null, verdict: 'not_verified', senderAddress: sender?.key ?? null, mailFault: 'lost', automatic: mail.returnPath === '', foldedText: null, cc: [], inboundId: mail.id, emailMessageId: null },
   };
@@ -267,12 +274,12 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   const arriving: Arriving = { ...said, blocked: said.key !== null && (await isSenderBlocked(tx, databaseId, said.key)), tooMuch: await isTooMuch(tx, databaseId, ctx.env.limits) };
   // Blocked since its files were stored: `settleFiles` purges them. So does `add` for a device or a user ID.
   if (arriving.blocked) said = { ...said, kept: withoutFiles(said.kept, 'blocked') };
-  if (conversation) return add(ctx, tx, conversation, said, arriving, { reply, noRoom, touched });
+  if (conversation) return add(ctx, tx, conversation, mail, said, arriving, { reply, noRoom, touched });
 
   const lost = said.entry.mailFault === 'lost' ? 'lost' : null;
   const filteredReason = lost ?? (await filteredFor(tx, databaseId, arriving, expected, ctx.env.limits)) ?? (noRoom ? 'database_full' : null);
   const { conversation: opened, requester } = await createConversation(tx, databaseId, {
-    source: 'email', subject: said.subject, filteredReason, limit: ctx.env.limits.supportConversationsMax,
+    source: 'email', subject: said.subject, language: said.language, filteredReason, limit: ctx.env.limits.supportConversationsMax,
     requester: { ...(said.sender && { email: said.sender.address, emailCertainty: said.verified ? ('verified' as const) : ('claimed' as const) }), name: said.name },
   });
   touched.add(opened.id);
@@ -280,7 +287,13 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   await tag(tx, opened, tagIds);
   if (filteredReason) return filtered(tx, opened, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', opened.id);
+  await answer(ctx, tx, opened, mail, said, requester.id);
   return 'opened';
+}
+
+/** SU-061, SU-062. What is in Filtered is answered by nobody, and does not come here. */
+async function answer(ctx: AppContext, tx: Db, conversation: SupportConversationRow, { receivedAt }: Mail, { sender, verified, automatic, list, entry }: Said, participantId: string): Promise<void> {
+  if (sender && verified && !automatic && !list && entry.mailFault === null) await acknowledge(ctx, tx, conversation, { participantId, to: sender, messageId: entry.emailMessageId ?? null, receivedAt });
 }
 
 /** SU-063: nobody is told of one, but once that too much came at a time. What comes from a blocked sender is known by its outcome (`isTooMuch`). */
@@ -327,7 +340,7 @@ function senderAmong(all: SupportParticipantRow[], key: string | null, reply: Pl
   return same.find(({ isRequester }) => isRequester) ?? same.find(({ id }) => id === reply?.participantId) ?? same[0] ?? null;
 }
 
-async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow, said: Said, arriving: Arriving, { reply, noRoom, touched }: Pick<Asked, 'noRoom' | 'touched'> & { reply: Place['reply'] }): Promise<string> {
+async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow, mail: Mail, said: Said, arriving: Arriving, { reply, noRoom, touched }: Pick<Asked, 'noRoom' | 'touched'> & { reply: Place['reply'] }): Promise<string> {
   const databaseId = conversation.supportDatabaseId;
   const p = supportParticipants;
   const all = await tx.select().from(p).where(and(eq(p.conversationId, conversation.id), isNull(p.removedAt)));
@@ -346,7 +359,7 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
     // What opens no conversation by itself goes in Filtered when there is no room for it, rather than nowhere.
     const next = await successorOf(tx, conversation, !counts);
     if (next !== null) throw new Elsewhere(next);
-    return goOn(ctx, tx, conversation, all, sender, said, arriving, author, { why: counts ? null : 'conversation_full', noRoom, touched, channelClosed: reply?.closed ?? false });
+    return goOn(ctx, tx, conversation, all, sender, mail, said, arriving, author, { why: counts ? null : 'conversation_full', noRoom, touched, channelClosed: reply?.closed ?? false });
   }
 
   const { id: entryId } = await write(ctx, tx, conversation, said, author, { limit });
@@ -380,7 +393,7 @@ async function prove(tx: Db, { id, email, emailCertainty, deviceId, userId, user
 }
 
 /** SU-005, SU-013: another conversation of the same person, whoever wrote, that names the one that is closed or full. Whoever else took part does so there (`bringParticipants`). */
-async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, participants: SupportParticipantRow[], sender: SupportParticipantRow | null, said: Said, arriving: Arriving, author: Author, { why, noRoom, touched, channelClosed }: { why: FilteredReason | null; noRoom: boolean; touched: Set<string>; channelClosed: boolean }): Promise<string> {
+async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, participants: SupportParticipantRow[], sender: SupportParticipantRow | null, mail: Mail, said: Said, arriving: Arriving, author: Author, { why, noRoom, touched, channelClosed }: { why: FilteredReason | null; noRoom: boolean; touched: Set<string>; channelClosed: boolean }): Promise<string> {
   const databaseId = earlier.supportDatabaseId;
   const person = participants.find(({ isRequester }) => isRequester)!;
   const filteredReason = why ?? (await filteredFor(tx, databaseId, arriving, false, ctx.env.limits)) ?? (noRoom ? 'database_full' : null);
@@ -396,6 +409,8 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
   if (channelClosed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
   if (filteredReason) return filtered(tx, conversation, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', conversation.id);
+  // Of somebody else who takes part, it is not the one who opens it.
+  if (author.isOwn && participantId !== null) await answer(ctx, tx, conversation, mail, said, participantId);
   return 'opened';
 }
 
@@ -435,6 +450,8 @@ async function take(ctx: AppContext, mail: InboundMail): Promise<Outcome> {
   const kept = isMade ? NOT_LOOKED_AT : await keepFiles(ctx, databaseId, mail, await refusedFor(ctx, place, conversationId, mail));
   const made = await receive(ctx, mail, saidIn(mail, kept));
   await settleFiles(ctx, mail, kept);
+  // An acknowledgement may wait.
+  if (made.outcome === 'opened') nudgeDelivery(ctx);
   if (mail.verdicts.virus === 'fail' || isInfected(before ? before.leftOut : kept.leftOut)) await ctx.db.transaction((tx) => dropInfected(tx, mail.id, made));
   return made;
 }

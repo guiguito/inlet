@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { Role } from '@inlet/shared';
+import { sanitizeText, type Role } from '@inlet/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
@@ -19,7 +19,9 @@ import {
 import { listSupportActivity, SUPPORT_ACTIVITY_KINDS } from '../../services/support/activity.js';
 import { createAddress, deleteAddress, linkChannel, listAddresses, readChannel, testAddress, unlinkChannel, updateAddress } from '../../services/support/channel.js';
 import { oneLine } from '../../services/support/client.js';
-import { shownNameSchema } from '../../services/support/library.js';
+import { shownNameSchema, signatureSchema } from '../../services/support/library.js';
+import { isHeld } from '../../services/email/hold.js';
+import { readSupportHold, releaseSupportHold } from '../../services/support/hold.js';
 import { CHANNEL_PROBLEMS } from '../../services/support-slack-message.js';
 import { personOnly } from '../../services/email/databases.js';
 import { pageSchema } from '../email/databases.js';
@@ -45,6 +47,11 @@ const supportDatabaseSchema = z.object({
   keyReplyName: z.string().nullable().describe('SU-151: the name people see on them.'),
   retentionMonths: z.int().nullable().describe('SU-140: months a conversation is kept after its last entry, in force at the deployment’s current bounds; null without limit.'),
   retentionBounds: z.object({ min: z.int(), max: z.int() }).describe('FD-032: the bounds on this deployment.'),
+  emailDelayMinutes: z.int().describe('SU-065: how long a reply waits to be read in the application before it is emailed too.'),
+  commonSignature: z.string().nullable().describe('SU-083: under every reply by email, in place of the members’ own. Markdown.'),
+  acknowledges: z.boolean().describe('SU-061: whether who opens a conversation by email is sent an acknowledgement.'),
+  acknowledgements: z.record(z.string(), z.string()).describe('Its text by BCP 47 language. Markdown.'),
+  hold: z.object({ label: z.string(), since: z.date().nullable() }).nullable().describe('Section 11: it was restored from a backup, and no reply leaves by email until a signed-in Admin releases it. See GET …/hold. Null otherwise.'),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -64,6 +71,14 @@ const updateBodySchema = z
     keyReplies: z.boolean().optional().describe('A key may turn it off; only a signed-in Admin turns it on.'),
     keyReplyName: shownNameSchema.nullable().optional().describe('A signed-in Admin only.'),
     retentionMonths: z.int().nullable().optional().describe('Within `retentionBounds`; null keeps without limit.'),
+    emailDelayMinutes: z.int().optional().describe('0 to 1,440.'),
+    commonSignature: signatureSchema.nullable().optional().describe('A signed-in Admin only. Markdown, at most 1,000 characters. Null: each member’s own.'),
+    acknowledges: z.boolean().optional().describe('A signed-in Admin only. It needs a text in the default language.'),
+    acknowledgements: z
+      .record(z.string().max(35), z.string().overwrite(sanitizeText).max(2_000))
+      .refine((texts) => Object.keys(texts).length <= 20, 'At most 20 languages.')
+      .optional()
+      .describe('A signed-in Admin only. All of them, by BCP 47 language: Markdown, at most 2,000 characters each. Whoever writes in another language is sent the one of the default language.'),
   })
   .refine((body) => Object.values(body).some((value) => value !== undefined), 'Send at least one setting.');
 
@@ -104,6 +119,29 @@ const addressName = z.string().overwrite(oneLine).min(1).max(100).describe('For 
 const addressTags = z.array(z.string().max(64)).max(20).describe('IDs of tags. One that is deleted later is passed over.');
 const addressParam = databaseIdParam.extend({ addressId: z.string().min(1).max(64) });
 
+const holdSchema = z.object({
+  held: z.boolean(),
+  label: z.string().nullable().describe('INLET_EMAIL_HOLD of this server, to repeat at the release. Null when it is not set.'),
+  since: z.date().nullable().describe('When this server was first started under the label.'),
+  lastActivityAt: z.date().nullable().describe('The last sign of life in the backup: it was taken after this.'),
+  mailMissing: z.object({ from: z.date(), until: z.date() }).nullable().describe('What people wrote between the two may be missing: a mail provider deletes what Inlet took. Told after the release too.'),
+  waiting: z
+    .object({
+      fromBackup: z.int().describe('Replies that waited to leave by email when the backup was taken. They may have left since, and become `unknown` at the release.'),
+      acceptedSince: z.int().describe('Replies written, or sent again by a person, since. They leave after the release.'),
+    })
+    .nullable()
+    .describe('Null when it is not held.'),
+  toDecide: z
+    .object({
+      replies: z.int(),
+      conversations: z.array(z.object({ id: z.string(), number: z.int(), subject: z.string(), entryIds: z.array(z.string()) })).describe('The first 50, by number.'),
+    })
+    .describe('The replies of which nobody knows whether they left, for a person to look at one by one: `POST …/replies/{entryId}/resend` once it is released. One that is not sent again stays here.'),
+  emailDatabaseHeld: z.boolean().describe('The email database it is linked to is held too, and is released apart: a reply leaves when both are.'),
+  notice: z.string().nullable(),
+});
+
 const activitySchema = z.object({
   id: z.int(),
   kind: z.enum(SUPPORT_ACTIVITY_KINDS),
@@ -134,6 +172,11 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       keyReplyName: row.keyReplyName,
       retentionMonths: effectiveSupportRetention(row, ctx.env.limits),
       retentionBounds: supportRetentionBounds(ctx.env.limits),
+      emailDelayMinutes: row.emailDelayMinutes,
+      commonSignature: row.commonSignature,
+      acknowledges: row.acknowledges,
+      acknowledgements: row.acknowledgements,
+      hold: isHeld(ctx, row) ? { label: ctx.env.INLET_EMAIL_HOLD, since: row.holdSince } : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     });
@@ -202,7 +245,7 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Rename a support database or change its settings',
           description:
-            'SU-003. Send only what changes. A name takes a Creator or Admin; everything else an Admin of the database or the project. An API key is refused with `insufficient_scope` for the public name, the name shown on key replies, and turning key replies on; it may turn them off. For an Admin or a key, repeating a setting as it is changes nothing and is not refused; a Creator sends `name` alone. Changes are recorded in the activity, without their texts.',
+            'SU-003. Send only what changes. A name takes a Creator or Admin; everything else an Admin of the database or the project. An API key is refused with `insufficient_scope` for the public name, the name shown on key replies, the common signature, the acknowledgement, and turning key replies on; it may turn them off. For an Admin or a key, repeating a setting as it is changes nothing and is not refused; a Creator sends `name` alone. Changes are recorded in the activity, without their texts.',
           params: databaseIdParam,
           body: updateBodySchema,
           response: { 200: supportDatabaseSchema, ...errorsFor(400, 401, 403, 404) },
@@ -298,6 +341,40 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const { principal, database } = await at(request, request.params.databaseId, 'admin', 'unlink the email database');
         await unlinkChannel(ctx, principal, database.id, request.query.acceptLosingReplies === 'true');
         return readChannel(ctx.db, principal, database.id);
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/hold',
+      {
+        schema: {
+          tags,
+          summary: 'Whether it is held after a restore, and what waits',
+          description: 'Customer Support section 11. Viewer or above. After a backup is restored, the server is started with `INLET_EMAIL_HOLD` at a new label, and no reply leaves by email until an Admin has released this support database and the email database it is linked to. The application shows replies all the same.',
+          params: databaseIdParam,
+          response: { 200: holdSchema, ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => readSupportHold(ctx, (await at(request, request.params.databaseId, 'viewer')).database.id),
+    );
+
+    app.post(
+      '/support-databases/:databaseId/hold/release',
+      {
+        schema: {
+          tags,
+          summary: 'Release it after a restore',
+          description:
+            'Customer Support section 11. A signed-in Admin, never a key. Replies that waited to leave by email in the backup become `unknown`, and none of them leaves by itself: a person sends one again with `POST …/replies/{entryId}/resend`. What was written since the restore leaves, once the linked email database is released too. `sending_state_conflict` when this server holds nothing, `confirmation_mismatch` for another label. Asked for again, it changes nothing.',
+          params: databaseIdParam,
+          body: z.object({ label: z.string().max(64).describe('The label of the hold, from GET …/hold.') }),
+          response: { 200: holdSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'release a support database that was restored');
+        await releaseSupportHold(ctx, database.id, principal, request.body.label);
+        return readSupportHold(ctx, database.id);
       },
     );
 

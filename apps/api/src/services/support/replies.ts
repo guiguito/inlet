@@ -13,7 +13,7 @@ import { invalidField } from '../email/databases.js';
 import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, type DeliveryView, type Reached } from './deliveries.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
-import { replyName } from './library.js';
+import { replyName, signatureOf } from './library.js';
 import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
@@ -244,6 +244,7 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
     author: authorOf(principal),
     // SU-083: copied, so that what was sent keeps it when they change it.
     authorName: await replyName(tx, database, principal),
+    signature: await signatureOf(tx, database.id, principal),
     text: input.text,
     markdown: input.markdown,
     preparedByCredentialId: preparedBy ?? null,

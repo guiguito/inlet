@@ -17,6 +17,7 @@ import { startConfigWorker } from './services/config-worker.js';
 import { beginHold } from './services/email/hold.js';
 import { registerConsumer } from './services/email/inbound/mail.js';
 import { startEmailWorker } from './services/email/worker.js';
+import { beginSupportHold } from './services/support/hold.js';
 import { registerContentSource } from './services/email/outgoing.js';
 import { supportConsumer } from './services/support/inbound.js';
 import { supportSource } from './services/support/support-mail.js';
@@ -85,6 +86,8 @@ await deleteExpiredSessions(db);
 await rotateStoredSecrets(ctx);
 
 // Email PRD section 11, before a request or a worker: what this database holds when it was restored from a backup.
+// Support first: what the email databases say of the label tells it a restore from an upgrade.
+await beginSupportHold(ctx);
 await beginHold(ctx);
 
 const app = await buildApp(ctx);

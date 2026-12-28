@@ -114,7 +114,7 @@ export type NewEntry = { limit: number; attachments?: Attached } & (
       /** False: the person's application is never told that it exists. Whoever takes a message by email decides it, and says it. */
       toClient?: boolean;
     }
-  | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null })
+  | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null; /** SU-083. For its emails alone. */ signature?: string | null })
   | (TeamText & { kind: 'note' })
 );
 

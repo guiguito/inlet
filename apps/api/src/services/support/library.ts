@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { canonicalLocale, newId } from '@inlet/shared';
-import { SUPPORT_LIMITS, TAG_COLORS, unreadableFallbacks, type TagColor } from '@inlet/shared/support-core';
+import { canonicalLocale, newId, sanitizeText } from '@inlet/shared';
+import { savedReplyGaps, SUPPORT_LIMITS, TAG_COLORS, unreadableFallbacks, type TagColor } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportConversationTags, supportDatabases, supportMembers, supportSavedReplies, supportTags, type SupportDatabaseRow, type SupportSavedReplyRow, type SupportTagRow } from '../../db/schema.js';
@@ -161,18 +161,18 @@ const replyColumns = { id: r.id, name: r.name, shortcut: r.shortcut, tagIds: r.t
 export const listSavedReplies = (db: Db, databaseId: string): Promise<SavedReplyView[]> => db.select(replyColumns).from(r).where(eq(r.supportDatabaseId, databaseId)).orderBy(asc(r.name), asc(r.id));
 
 /** By canonical language. A text whose fallback nobody could use is refused now, and not in front of a person. */
-function readTexts(texts: Record<string, string>): Record<string, string> {
+export function readTexts(texts: Record<string, string>, path = 'texts'): Record<string, string> {
   const read = new Map<string, string>();
   for (const [given, text] of Object.entries(texts)) {
     const language = canonicalLocale(given);
-    if (language === null) throw invalidField(`texts.${given}`, `${given} is not a language. Use a code such as en, fr or pt-BR.`);
-    if (read.has(language)) throw invalidField(`texts.${given}`, `There are two texts in ${language}.`);
-    if (text.trim() === '') throw invalidField(`texts.${given}`, 'Write something.');
+    if (language === null) throw invalidField(`${path}.${given}`, `${given} is not a language. Use a code such as en, fr or pt-BR.`);
+    if (read.has(language)) throw invalidField(`${path}.${given}`, `There are two texts in ${language}.`);
+    if (text.trim() === '') throw invalidField(`${path}.${given}`, 'Write something.');
     const [wrong] = unreadableFallbacks(text);
-    if (wrong) throw invalidField(`texts.${given}`, `Write the fallback of ${wrong} between straight quotes: {{${wrong} | "there"}}.`);
+    if (wrong) throw invalidField(`${path}.${given}`, `Write the fallback of ${wrong} between straight quotes: {{${wrong} | "there"}}.`);
     read.set(language, text);
   }
-  if (read.size === 0) throw invalidField('texts', 'Write the text in one language at least.');
+  if (read.size === 0) throw invalidField(path, 'Write the text in one language at least.');
   return Object.fromEntries(read);
 }
 
@@ -217,7 +217,7 @@ export async function deleteSavedReply(ctx: AppContext, databaseId: string, prin
   });
 }
 
-// --- The name people are shown (SU-083) --------------------------------------------------------------------
+// --- The name people are shown, and what is under one's emails (SU-083) --------------------------------------
 
 /** Given to strangers: one line, without the marks that turn the direction of what follows, and with something to see. */
 export const shownNameSchema = z
@@ -240,13 +240,31 @@ export const shownName = async (tx: Db, databaseId: string, userId: string): Pro
 export const replyName = async (tx: Db, database: Pick<SupportDatabaseRow, 'id' | 'keyReplyName'>, principal: Principal): Promise<string> =>
   principal.kind === 'user' ? shownName(tx, database.id, principal.userId) : (database.keyReplyName ?? UNNAMED);
 
-/** One's own, for the interface: `chosen` is false while it is only the common one. */
-export async function readShownName(db: Db, databaseId: string, userId: string): Promise<{ shownName: string; chosen: boolean }> {
-  const name = await chosenName(db, databaseId, userId);
-  return { shownName: name ?? UNNAMED, chosen: name !== null };
+/** Markdown, as a reply is. Nothing fills in a value of a saved reply here. An empty one is none. */
+export const signatureSchema = z
+  .string()
+  .overwrite((value) => sanitizeText(value).trim())
+  .max(1_000)
+  .refine((value) => savedReplyGaps(value).length === 0, 'Values such as {{name}} are of saved replies, and would be sent as they are written.')
+  .transform((value) => value || null);
+
+/** SU-066, SU-083: what stands under an email of this author: the common one in place of a member's own. A key has no other. As it is now: a reply keeps it. */
+export async function signatureOf(tx: Db, databaseId: string, principal: Principal): Promise<string | null> {
+  const [row] = await tx
+    .select({ common: supportDatabases.commonSignature, own: m.signature })
+    .from(supportDatabases)
+    .leftJoin(m, and(eq(m.supportDatabaseId, supportDatabases.id), eq(m.userId, principal.kind === 'user' ? principal.userId : '')))
+    .where(eq(supportDatabases.id, databaseId));
+  return row?.common ?? row?.own ?? null;
 }
 
-/** Null: the common one again. What was sent keeps the name it was sent under. */
-export async function setShownName(ctx: AppContext, databaseId: string, userId: string, name: string | null): Promise<void> {
-  await inDatabase(ctx, databaseId, (tx) => tx.insert(m).values({ supportDatabaseId: databaseId, userId, shownName: name }).onConflictDoUpdate({ target: [m.supportDatabaseId, m.userId], set: { shownName: name } }));
+/** One's own, for the interface: `chosen` is false while the name is only the common one. */
+export async function readMember(db: Db, databaseId: string, userId: string): Promise<{ shownName: string; chosen: boolean; signature: string | null }> {
+  const [row] = await db.select({ shownName: m.shownName, signature: m.signature }).from(m).where(and(eq(m.supportDatabaseId, databaseId), eq(m.userId, userId)));
+  return { shownName: row?.shownName ?? UNNAMED, chosen: row?.shownName != null, signature: row?.signature ?? null };
+}
+
+/** What is given of the two. Null: the common name again, or no signature. What was sent keeps what it was sent with. */
+export async function setMember(ctx: AppContext, databaseId: string, userId: string, set: { shownName?: string | null | undefined; signature?: string | null | undefined }): Promise<void> {
+  await inDatabase(ctx, databaseId, (tx) => tx.insert(m).values({ supportDatabaseId: databaseId, userId, ...set }).onConflictDoUpdate({ target: [m.supportDatabaseId, m.userId], set }));
 }

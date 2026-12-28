@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { CHANNEL_PROBLEMS, SUPPORT_SLACK_HEADINGS, type ChannelProblem } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered', 'restore_released'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
@@ -77,6 +77,10 @@ const SETTINGS: Record<string, { name: string; say?: (value: unknown) => string 
   defaultLanguage: { name: 'default language', say: String },
   userTokensRequired: { name: 'user tokens required', say: (value) => (value ? 'yes' : 'no') },
   autoSolveDays: { name: 'automatic solving', say: (value) => (value === null ? 'off' : some(value, 'day')) },
+  commonSignature: { name: 'common signature' },
+  acknowledgements: { name: 'acknowledgement texts' },
+  acknowledges: { name: 'acknowledgement', say: (value) => (value ? 'on' : 'off') },
+  emailDelayMinutes: { name: 'delay before a reply is emailed', say: (value) => some(value, 'minute') },
   retentionMonths: { name: 'retention', say: (value) => (value === null ? 'without limit' : some(value, 'month')) },
 };
 /** Those of its Slack notifications. The webhook is a credential, and is named without its value. */
@@ -130,5 +134,6 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'address_deleted': return `${supportAddress(details)} was deleted.`;
     case 'channel_problem': return `The email channel stopped working. ${CHANNEL_PROBLEMS[details.code as ChannelProblem] ?? 'Look at it in Channels.'}`;
     case 'channel_recovered': return 'The email channel works again.';
+    case 'restore_released': return `It was released after a restore. ${some(details.unknown, 'reply').replace(/replys$/, 'replies')} may have left or not, and ${details.unknown === 1 ? 'is' : 'are'} sent again only by a person.`;
   }
 }

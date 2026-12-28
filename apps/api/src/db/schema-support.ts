@@ -565,6 +565,7 @@ export const supportKeyReplies = pgTable('support_key_replies', { entryId: text(
  * The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and
  * nothing of the person. `key` is a keyed hash, since a backend may name them in it. When what it sent is taken back or
  * deleted it stays, with neither hash, answer nor conversation, so that nothing is sent again.
+ * `acknowledged:` and a keyed hash of an address: it was sent an acknowledgement (SU-061, services/support/acknowledgement.ts).
  */
 export const supportIdempotencyKeys = pgTable(
   'support_idempotency_keys',
@@ -660,6 +661,7 @@ export const supportEmails = pgTable(
     /** Those that thread it, and that say what is automatic. Never the reply address (SU-067), which is computed with this domain. */
     headers: jsonb('headers').$type<{ name: string; value: string }[]>().notNull().default([]),
     replyDomain: text('reply_domain'),
+    /** Not written: each reply keeps its author's, and an email may join those of several (`signed` of support-mail.ts). */
     signature: text('signature'),
     /** SU-066: the first about a conversation that did not begin by email: it says in one line where it comes from. */
     introduces: boolean('introduces').notNull().default(false),

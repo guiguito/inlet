@@ -11,6 +11,7 @@ import { takesMessages } from '../email/connection-state.js';
 import { compileContext } from '../email/content.js';
 import { deleteEmailDatabase, invalidField, lockEmailDatabase, repliesWaiting } from '../email/databases.js';
 import { nudgeDelivery } from '../email/delivery.js';
+import { isHeld } from '../email/hold.js';
 import { findReceivingDomain } from '../email/inbound/domains.js';
 import { assertSendRate } from '../email/messages.js';
 import { errorName, isSimulated } from '../email/provider-clients.js';
@@ -345,6 +346,7 @@ export async function testAddress(ctx: AppContext, principal: Principal, databas
   const { address } = await readOne(ctx.db, database.id, id);
   const channel = await channelOf(ctx.db, database);
   if (!channel) throw apiError('connection_not_ready', 'This support database is not linked to an email database any more.');
+  if (isHeld(ctx, database)) throw apiError('connection_not_ready', 'This support database was restored from a backup, and nothing leaves it by email until an Admin releases it.');
   const { emailDatabase, sender, connection, problem } = channel;
   if (problem) throw apiError(problem.code, problem.message);
   assertSendRate(ctx, principal);

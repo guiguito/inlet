@@ -180,6 +180,10 @@ describe('automatic mail and lists', () => {
     expect(await read('automatic-no')).toMatchObject({ automatic: false, list: false });
   });
 
+  it('is in the first language it names, in its canonical form, or in none', async () => {
+    for (const [written, language] of [['fr-ca', 'fr-CA'], ['de, en', 'de'], ['', null], ['"><b>', null], ['x'.repeat(5_000), null]] as const) expect((await readMail(mail(`Content-Language: ${written}`))).language, written.slice(0, 20)).toBe(language);
+  });
+
   it('is of a list, and not automatic, by List-Id or Precedence list', async () => {
     for (const name of ['list-id', 'list-precedence']) expect(await read(name), name).toMatchObject({ automatic: false, list: true });
   });
@@ -229,7 +233,7 @@ describe('hostile messages', () => {
 
   it('reads nothing at all as an empty message', async () => {
     expect(await readMail(Buffer.alloc(0))).toEqual({
-      from: null, fromName: null, to: [], cc: [], subject: '', messageId: null, references: [], text: '', html: null, files: [], automatic: false, list: false,
+      from: null, fromName: null, to: [], cc: [], subject: '', messageId: null, references: [], text: '', html: null, files: [], automatic: false, list: false, language: null,
     });
   });
 });

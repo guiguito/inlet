@@ -324,6 +324,7 @@ describe('the support tools', () => {
     'GET /conversations/{conversationId}/reach': 'Not yet: Task 17 of stage C.',
     'GET /channel': 'Not yet: Task 17 of stage C.',
     'GET /addresses': 'Not yet: list_support_addresses, Task 17 of stage C.',
+    'GET /hold': 'Not yet: get_support_hold, Task 17 of stage C.',
     'POST /addresses/{addressId}/test': 'Not yet: test_support_address, Task 17 of stage C.',
   };
   /** What the matrix refuses to a key (7.3), with a body that reaches the refusal. */
@@ -345,6 +346,7 @@ describe('the support tools', () => {
     'POST project/user-tokens/revoke': undefined,
     'PUT /channel': { emailDatabaseId: 'eml_x', senderId: 'snd_x', receivingDomainId: 'rcd_x' },
     'DELETE /channel': undefined,
+    'POST /hold/release': { label: 'x' },
     'POST /addresses': { address: 'x@in.example.com', name: 'x' },
     'PATCH /addresses/{addressId}': { name: 'x' },
     'DELETE /addresses/{addressId}': undefined,

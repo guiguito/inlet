@@ -14,6 +14,7 @@ import { cancelation, lockMessages, writeMessages, type MessageChange, type Mess
 import { addressHash, refusalsFor, type Refusal } from '../email/suppressions.js';
 import { channelOf, type Channel } from './channel.js';
 import { replyAddress, replyHash } from './reply-address.js';
+import { emailMayLeave, keepDue } from './hold.js';
 import { beganByEmail, introduction, subjectOf, threadHeaders } from './support-mail.js';
 import { countsSql, lockConversation } from './timeline.js';
 
@@ -159,12 +160,14 @@ const AGAIN_MS = 30_000;
 /**
  * What has left its ten seconds and is in no message yet. Each person in a transaction of their own, after the release: a fault of the email side then
  * keeps no reply from the application, and nobody holds the counters of one message while asking for those of the next.
+ * Nothing of a support database that is held after a restore, or whose email database is: it waits here, where its day does not pass (hold.ts).
  */
 export async function queueReplies(ctx: AppContext, now: Date): Promise<void> {
+  await keepDue(ctx);
   const waiting = await ctx.db
     .select({ databaseId: d.supportDatabaseId, conversationId: e.conversationId, participantId: d.participantId })
     .from(d).innerJoin(e, eq(e.id, d.entryId))
-    .where(unqueued)
+    .where(and(unqueued, emailMayLeave(ctx, d.supportDatabaseId)))
     .groupBy(d.supportDatabaseId, e.conversationId, d.participantId)
     .orderBy(asc(sql`min(${d.dueAt})`))
     .limit(QUEUE_BATCH + later.size);
@@ -202,7 +205,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   const ids = isPerson ? own : [asked];
   const to = reached.participants.find(({ participantId }) => participantId === (isPerson ? requester.id : asked));
   let replies = (await tx
-    .select({ id: e.id, releasedAt: e.releasedAt, clientPosition: e.clientPosition, readBeforeMerge: e.readBeforeMerge, userId: e.userId, credentialId: e.credentialId, again: againSql })
+    .select({ id: e.id, releasedAt: e.releasedAt, dueAt: d.dueAt, clientPosition: e.clientPosition, readBeforeMerge: e.readBeforeMerge, userId: e.userId, credentialId: e.credentialId, again: againSql })
     .from(d).innerJoin(e, eq(e.id, d.entryId))
     .where(and(unqueued, eq(e.conversationId, conversation.id), inArray(d.participantId, ids)))
     .orderBy(asc(e.position))
@@ -214,7 +217,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   if (isPerson) await end(replies.filter((one) => isRead(one, requester.readClientPosition)), { state: 'canceled', reason: READ, readAt: new Date() });
   if (!to) await end(replies, { state: 'canceled', reason: 'participant_removed' });
   // SU-050. A fault that lasts, or a link that lost its connection: nothing waits for ever.
-  await end(replies.filter(({ since }) => now.getTime() - since.getTime() > DAY_MS + reached.delayMs), { state: 'failed', reason: 'expired' });
+  await end(replies.filter(({ since, dueAt }) => now.getTime() - Math.max(since.getTime() + reached.delayMs, dueAt?.getTime() ?? 0) > DAY_MS), { state: 'failed', reason: 'expired' });
   if (replies.length === 0) return true;
   if (!to || !channel) return false;
   if (!to.email) return end(replies, { state: 'failed', reason: 'no_address' }).then(() => true);
@@ -238,7 +241,11 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   const { when } = to.email;
   // From its release, also when it is queued again for another address: the day of SU-050 does not begin anew.
   const clock = Date.now();
-  const due = replies.map(({ id, since, isAgain }) => ({ id, at: when === 'now' || isAgain ? new Date(Math.min(clock, since.getTime())) : new Date(since.getTime() + reached.delayMs) }));
+  const due = replies.map(({ id, since, isAgain, dueAt }) => {
+    const at = when === 'now' || isAgain ? Math.min(clock, since.getTime()) : since.getTime() + reached.delayMs;
+    // Later where it was held after a restore: the queue counts its day from here too.
+    return { id, at: new Date(Math.max(at, Math.min(clock, dueAt?.getTime() ?? 0))) };
+  });
   const inMessage = async (messageId: string, set: Partial<typeof d.$inferInsert> = {}) => {
     for (const { id, at } of due) await settle(tx, [id], ids, { messageId, participantId: to.participantId, dueAt: at, ...set });
   };
