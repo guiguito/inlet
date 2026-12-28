@@ -89,6 +89,8 @@ export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer,
     },
     /** Of what is over. An act under way still has its answer to give, a refusal above all. */
     reset: () => void (busy.current || act.reset()),
+    /** At once, where `isPending` waits to be drawn: for what closes a dialog. */
+    isBusy: () => busy.current,
   };
 }
 

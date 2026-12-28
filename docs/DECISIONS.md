@@ -9147,6 +9147,21 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **An address that somebody else wrote in the `To` of their email, and nowhere else, is not found.** Only the original has it, for 30 days at most, and an erasure would have to read every original of the database. The answer says so. A `Cc` is a column and is found.
 - **The export of a person has what their address wrote in the conversations of others**, apart (`inOthers`), and nothing else of those.
 
+### 38.49 Stage C: the conversation on screen (SU-012, SU-017, SU-032, SU-055 to SU-060, SU-063 to SU-070, SU-073, SU-081, SU-103, EM-092, EM-095, FR-213)
+
+- **Who receives a reply is asked of the server and never worked out by the page**: `GET …/reach`, again whenever the conversation shows that it may be another, and every 20 seconds, since an address is suppressed without a word in the conversation. Until it answers the box says that it is looked up, and Send waits unless the application is known to show the reply. When it cannot be asked, that is said, and the server decides.
+- **Ordinary mail has no mark.** A proven sender who takes part is an address and "by email". A stranger and an unproven sender have a box each on their message, and a line over the reply box until the next reply. Somebody who was added since is said to have written "before they took part in this conversation", since "who is not part of it" had stopped being true.
+- **An email that cannot leave closes the box where it is the only way**, as the server then refuses the reply (SU-050): it is said before a word is written, with what is wrong. Where the application shows the reply, the box says that its email waits.
+- **"Sent" is not said of a reply by email.** Each it is for has a line of their own, in words that claim no more than is known: "delivered to their mail server", "left. Whether it arrived is not known yet", "not known: it may have arrived". Once the address of the person was changed, the lines of earlier replies say "The person", since nothing tells which address one went to. While the linked email database sends through the test connection, the box says that nobody receives anything.
+- **Links in the frame do not open.** Each has where it leads as its title, in place of every title the sender wrote, and a list under the frame gives them all, with the host first, and says when the words of a link name another host. From that list one may open them. *Rejected*: writing the address after each link in the message, which breaks what is made of buttons.
+- **A `template` is taken out of the frame**, with the elements that animate a drawing: the first becomes a shadow tree when the frame reads the page, whose links kept the target they had and took the frame to a page of the sender's; the second rewrite a link after it was looked at.
+- **The HTML and its pictures are asked for each time.** Closing the frame forgets that the pictures were loaded.
+- **The original is fetched by the page and then saved**, so that a refusal (30 days, a virus, a scanner that did not get through) is read here and not in a file.
+- **What takes effect once is pressed again after a lost answer**: adding, removing, changing an address, attaching and sending again do nothing more the second time, so the dialog stays, says that it may have been done, and reads the page again. Opening from a submission has one key for each dialog.
+- **The two warnings of `personMayReadAll` are Inlet's own sentences**, shown after a first request that the server refuses, without the last one, which is for a program. Changing what was typed takes the agreement back.
+- **What turns the direction of a text is taken out of names, subjects and names of files** wherever they stand beside Inlet's words: isolation alone lets a program read as a PDF.
+- **A block of somebody known by an address alone** is of the address or of its domain, chosen in the dialog.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ImagePlusIcon, MessageSquareTextIcon, StickyNoteIcon } from 'lucide-react';
+import { ImagePlusIcon, MessageSquareTextIcon, PaperclipIcon, StickyNoteIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { SUPPORT_LIMITS, savedReplyGaps } from '@inlet/shared/support-core';
 import { api, ApiError, type Member, type SupportDatabase, type SupportSavedReply } from '@/lib/api';
-import { inboxApi, useSessionState, type SupportConversation, type SupportProposal, type SupportThen } from '@/lib/support-inbox';
+import { inboxApi, isImage, useSessionState, type SupportConversation, type SupportProposal, type SupportReach, type SupportThen } from '@/lib/support-inbox';
 import { errorText, useAct } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
@@ -14,17 +14,18 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { boxOf, holds, turnTo, useBox, write, type DraftKind, type Place } from './drafts';
 import { mentioned, useNaming } from './mentions';
-import { CLAIMED, isClaimed, personName, useRefreshInbox } from './parts';
+import { Recipients, isReached, takesFiles } from './participants';
+import { personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
-import { AttachedImages, IMAGE_TYPES, useUploads } from './reply-images';
+import { AttachedFiles, IMAGE_TYPES, useUploads } from './reply-images';
 import { SavedReplyPicker } from './saved-reply-picker';
 import { forgetOutcome, isKindOf, isTakenBack, startSending, stopAsking, useSending, watchSending, type Outcome } from './sending';
 import { MOD, useShortcuts } from './shortcuts';
 import { Unanswered } from './start-dialog';
 import { catchUp } from './use-conversation';
 
-/** SU-065, in this release: a proven user ID, or the device it was written from. */
-export const isReachable = ({ userIdVerified, deviceId }: SupportConversation['requester']) => userIdVerified || deviceId !== null;
+/** SU-065: they read a reply in the application, by a proven user ID or the device it was written from. */
+const isReachable = ({ userIdVerified, deviceId }: SupportConversation['requester']) => userIdVerified || deviceId !== null;
 
 /**
  * Where a reply and a note are written (SU-081 to SU-086, SU-152). Which of the two it is, and who will read it, is said
@@ -35,6 +36,9 @@ export function ReplyBox({
   database,
   conversation,
   deleted,
+  reach,
+  reachFailed,
+  onAddress,
   asked,
   members,
   userId,
@@ -50,6 +54,12 @@ export function ReplyBox({
   conversation: SupportConversation;
   /** It is no more, and what is shown is what it was. */
   deleted: boolean;
+  /** Undefined: not known yet. */
+  reach: SupportReach | undefined;
+  /** Why it could not be asked, the last time. */
+  reachFailed: unknown;
+  /** To give the person an address, or another one. */
+  onAddress: () => void;
   /** What the page was opened with: the ID or the number the cache knows it by. */
   asked: string;
   members: Member[];
@@ -88,7 +98,9 @@ export function ReplyBox({
   const proposal = conversation.proposal;
   /** The proposal this text began from, while it is still the one that waits. */
   const basis = box.reply.proposal !== null && box.reply.proposal === proposal?.createdAt ? proposal : null;
-  const canReach = isReachable(requester) && !conversation.filteredReason;
+  const canReach = (isReached(reach) ?? (isReachable(requester) || reachFailed !== null)) && !conversation.filteredReason;
+  /** Known, and not only not known yet: what is typed meanwhile is not taken away. */
+  const nobody = isReached(reach) === false || conversation.filteredReason !== null;
 
   /** One line high until one writes, so that the timeline has the room. */
   const [tall, setTall] = useState(false);
@@ -188,11 +200,14 @@ export function ReplyBox({
     onError: (error) => (toast.error(errorText(error)), void refresh()),
   });
 
-  const { uploading, add } = useUploads(place, kind, setProblem);
+  const { uploading, add } = useUploads(place, kind, kind === 'note' || takesFiles(reach), setProblem);
   const gaps = savedReplyGaps(box.reply.text);
   const busy = attempt !== null;
   const away = session !== 'here';
-  const mayReply = canReach && !deleted && !busy && !away && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0;
+  /** SU-081. Of a note any file is the team's to keep. */
+  const anyFile = kind === 'note' || takesFiles(reach);
+  const unshown = kind === 'reply' && reach && !anyFile ? images.filter((file) => !isImage(file)) : [];
+  const mayReply = canReach && !deleted && !busy && !away && uploading === 0 && box.reply.text.trim() !== '' && gaps.length === 0 && unshown.length === 0;
   const mayNote = !deleted && !busy && !away && uploading === 0 && box.note.text.trim() !== '';
 
   const noImages = kind === 'reply' && basis !== null;
@@ -291,7 +306,7 @@ export function ReplyBox({
           {switchTo('reply', 'Write a reply')}
           {switchTo('note', 'Write a note')}
         </div>
-        <p id={`${ids}-to`} className="min-w-0 flex-1 basis-56 break-words text-[13px] text-muted-foreground" dir="auto">
+        <div id={`${ids}-to`} className="min-w-0 flex-1 basis-56 break-words text-[13px] text-muted-foreground">
           {deleted ? (
             'This conversation was deleted, and nothing can be sent in it. What you have written is kept in this tab only: copy what you need.'
           ) : kind === 'note' ? (
@@ -303,17 +318,10 @@ export function ReplyBox({
             </span>
           ) : conversation.filteredReason ? (
             'This conversation is in Filtered. Bring it back to the inbox to reply.'
-          ) : canReach ? (
-            <>
-              To <strong className="font-semibold text-foreground" dir="auto">{name}</strong>
-              {isClaimed(requester) ? ` (${CLAIMED})` : ''}, in the app. They will see this when they next open the app.
-            </>
           ) : (
-            <>
-              <strong className="font-semibold text-foreground">Nobody would receive a reply.</strong> <bdi>{name}</bdi> has neither a verified user ID nor a device that can read the answer.
-            </>
+            <Recipients database={database} conversation={conversation} reach={reach} failed={reachFailed} onAddress={onAddress} />
           )}
-        </p>
+        </div>
       </div>
 
       {basis && kind === 'reply' ? (
@@ -336,7 +344,7 @@ export function ReplyBox({
           maxLength={SUPPORT_LIMITS.replyMax}
           // What is typed after the press would be neither in what leaves nor in what stays.
           readOnly={busy}
-          disabled={kind === 'reply' && !canReach && text === ''}
+          disabled={kind === 'reply' && nobody && text === ''}
           aria-label={kind === 'note' ? 'Note for the team' : `Reply to ${name}`}
           aria-describedby={`${ids}-to`}
           {...naming.field}
@@ -370,7 +378,8 @@ export function ReplyBox({
         />
       </div>
 
-      <AttachedImages images={images} uploading={uploading} onRemove={busy ? null : (image) => (write(place, kind, { images: images.filter(({ id }) => id !== image.id) }), area.current?.focus())} />
+      <AttachedFiles files={images} uploading={uploading} onRemove={busy ? null : (file) => (write(place, kind, { images: images.filter(({ id }) => id !== file.id) }), area.current?.focus())} />
+      {unshown.length > 0 ? <p className="text-[13px]">This reply goes to the app alone, which shows images: PNG, JPEG or WebP. Remove {unshown.length === 1 ? 'the other file' : 'the other files'} to send it.</p> : null}
 
       {kind === 'reply' && gaps.length > 0 ? (
         <p data-testid="reply-gaps" className="flex flex-wrap items-center gap-x-2 text-[13px]">
@@ -390,9 +399,9 @@ export function ReplyBox({
       {box.unsaved && !away && !deleted ? <p className="text-[13px] text-muted-foreground">Inlet could not be reached, so this text is kept in this tab only for now.</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <input ref={file} type="file" accept={IMAGE_TYPES.join()} multiple hidden onChange={(event) => (add([...(event.target.files ?? [])]), (event.target.value = ''))} />
-        <Button variant="ghost" size="icon-sm" aria-label="Attach images" title={noImages ? 'Images cannot go with a proposed reply' : 'Attach images, or paste one'} disabled={busy || noImages || (kind === 'reply' && !canReach) || images.length >= SUPPORT_LIMITS.imagesPerReply} onClick={() => file.current?.click()}>
-          <ImagePlusIcon />
+        <input ref={file} type="file" {...(anyFile ? {} : { accept: IMAGE_TYPES.join() })} multiple hidden onChange={(event) => (add([...(event.target.files ?? [])]), (event.target.value = ''))} />
+        <Button variant="ghost" size="icon-sm" aria-label={anyFile ? 'Attach files' : 'Attach images'} title={noImages ? 'Files cannot go with a proposed reply' : anyFile ? 'Attach files, 10 MB in all' : 'Attach images, or paste one'} disabled={busy || noImages || (kind === 'reply' && !canReach) || images.length >= SUPPORT_LIMITS.imagesPerReply} onClick={() => file.current?.click()}>
+          {anyFile ? <PaperclipIcon /> : <ImagePlusIcon />}
         </Button>
         {kind === 'reply' ? (
           <Button variant="ghost" size="sm" className="px-2" aria-label="Saved replies" title="Find a saved reply (;)" disabled={!canReach || busy} onClick={() => setPicking(true)}>

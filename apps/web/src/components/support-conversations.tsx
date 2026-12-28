@@ -1,10 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { toast } from 'sonner';
 import { Link } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { SupportState } from '@inlet/shared/support-core';
-import { request, type CrashGroupDetail, type CurrentUser } from '@/lib/api';
+import { ApiError, request, type CrashGroupDetail, type CurrentUser } from '@/lib/api';
 import { isSessionError } from '@/lib/support-inbox';
 import { CLAIMED, STATE_WORDS, subjectOf } from '@/components/support/parts';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { errorText, useAct } from '@/components/email/parts';
+import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -53,7 +57,7 @@ function asked(ids: Ids): Record<string, string[]> {
  * The conversations that carry one of the IDs. `framed`: false inside a card. `late`: what stands below is drawn already, so that
  * what comes now takes one line, and the rest of its height when it is asked to.
  */
-export function SupportConversations({ projectId, framed = true, late = false, ...ids }: Ids & { projectId: string | undefined; framed?: boolean; late?: boolean }) {
+export function SupportConversations({ projectId, framed = true, late = false, except = [], ...ids }: Ids & { projectId: string | undefined; framed?: boolean; late?: boolean; /** Those the page shows already. */ except?: string[] }) {
   const body = asked(ids);
   // Whoever this page is of: another tab may have signed somebody else in (SU-085).
   const reader = useQueryClient().getQueryData<CurrentUser | null>(['session'])?.id;
@@ -64,15 +68,15 @@ export function SupportConversations({ projectId, framed = true, late = false, .
     enabled: projectId !== undefined && Object.keys(body).length > 0,
   });
   const [all, setAll] = useState(false);
-  const { again, show, line, heading } = useLine(JSON.stringify(body), found.data?.items, found.isError, found.isFetching, found.refetch, late);
-  const items = found.data?.items ?? [];
+  const items = found.data?.items.filter(({ id }) => !except.includes(id));
+  const { again, show, line, heading } = useLine(JSON.stringify(body), items, found.isError, found.isFetching, found.refetch, late);
   // The session has ended, or is somebody else's: nothing here is for whoever reads now, and the page says it where it matters.
-  if (isSessionError(found.error) || (items.length === 0 && !line)) return null;
+  if (isSessionError(found.error) || (!items?.length && !line)) return null;
   return (
     <Frame title="Support conversations" framed={framed} heading={heading} line={line && <InPlace line={line} again={again} show={show} none="None carries them." />} description={`Those that carry the same ${body.addresses ? 'user ID or address' : 'IDs'}, in the support databases you can open.`}>
       {/* In the table of the reports, a long word would otherwise widen all of it. */}
       <ul className="space-y-3 text-sm">
-        {(all ? items : items.slice(0, SHOWN)).map((one) => (
+        {(all ? (items ?? []) : (items ?? []).slice(0, SHOWN)).map((one) => (
           <li key={one.id} className="min-w-0 space-y-0.5">
             <Link to={`/support-databases/${one.supportDatabaseId}?tab=inbox&conversation=${one.id}`} dir="auto" title={one.subject} className="line-clamp-2 wrap-anywhere text-left font-medium underline underline-offset-4">
               {subjectOf(one.subject)}
@@ -84,13 +88,13 @@ export function SupportConversations({ projectId, framed = true, late = false, .
           </li>
         ))}
       </ul>
-      {items.length > SHOWN ? (
+      {items && items.length > SHOWN ? (
         // One button, so that the keyboard stays on it.
         <Button variant="ghost" size="sm" className="-ml-2 mt-2 h-7 px-2" aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `Show ${items.length - SHOWN} more`}
         </Button>
       ) : null}
-      {items.length >= ASKED_MAX && all ? <p className="mt-2 text-xs text-muted-foreground">The 20 latest are shown.</p> : null}
+      {(found.data?.items.length ?? 0) >= ASKED_MAX && all ? <p className="mt-2 text-xs text-muted-foreground">The 20 latest are shown.</p> : null}
     </Frame>
   );
 }
@@ -139,6 +143,135 @@ export function CrashGroupSupport({ groupId, isOpen, support, busy, refetch }: {
         })}
       </ul>
     </Frame>
+  );
+}
+
+// --- A submission that became a conversation (SU-070, FR-213) ------------------------------------------
+
+type SubmissionSupport = {
+  supportDatabaseId: string;
+  name: string;
+  mayOpen: boolean;
+  conversation: { id: string; number: number; state: SupportState; assignee: string | null; filtered: boolean } | null;
+  pending: boolean;
+  problem: string | null;
+  unreachable: 'no_address' | 'not_linked' | 'suppressed' | 'channel_problem' | null;
+};
+const PENDING_MS = 3_000;
+/** What the support databases that the reader can open have of a submission. */
+export function useSubmissionSupport(databaseId: string, submissionId: string) {
+  const reader = useQueryClient().getQueryData<CurrentUser | null>(['session'])?.id;
+  return useQuery({
+    queryKey: ['submission-support', databaseId, submissionId, reader],
+    queryFn: async ({ signal }) => (await request<{ databases: SubmissionSupport[] }>(`/v1/feedback-databases/${databaseId}/submissions/${submissionId}/support-conversations`, { signal: AbortSignal.any([signal, AbortSignal.timeout(GIVEN_UP_MS)]) })).databases,
+    // A rule opens one within seconds.
+    refetchInterval: ({ state }) => (state.data?.some(({ pending }) => pending) ? PENDING_MS : false),
+    refetchOnWindowFocus: 'always',
+  });
+}
+
+const UNREACHABLE: Record<NonNullable<SubmissionSupport['unreachable']>, (name: string) => string> = {
+  no_address: () => 'Nobody can receive a reply: the submission holds no address.',
+  not_linked: (name) => `Nobody can receive a reply: ${name} is linked to no email database.`,
+  suppressed: () => 'Nobody can receive a reply: nothing is sent to the address of the submission, which is suppressed in the linked email database.',
+  channel_problem: (name) => `No reply can leave now: the email of ${name} does not work. Its Channels say why.`,
+};
+
+export function SubmissionSupportCard({ databaseId, submissionId }: { databaseId: string; submissionId: string }) {
+  const read = useSubmissionSupport(databaseId, submissionId);
+  const [opening, setOpening] = useState<SubmissionSupport | null>(null);
+  const { again, show, line, heading } = useLine(submissionId, read.data, read.isError && read.data === undefined, read.isFetching, read.refetch);
+  const box = useRef<HTMLUListElement>(null);
+  if (isSessionError(read.error) || (!read.data?.length && !line)) return null;
+  return (
+    <Frame title="Support" framed heading={heading} line={line && <InPlace line={line} again={again} show={show} none="No support database that you can open." />}>
+      <ul ref={box} className="space-y-3 text-sm">
+        {(read.data ?? []).map((one) => (
+          <li key={one.supportDatabaseId} data-support={one.supportDatabaseId} className="min-w-0 space-y-1 wrap-anywhere">
+            {one.conversation ? (
+              <>
+                <Link to={`/support-databases/${one.supportDatabaseId}?tab=inbox&view=all&conversation=${one.conversation.id}`} className="numeric font-medium underline underline-offset-4">
+                  Conversation {one.conversation.number}
+                </Link>
+                <p className="text-xs text-muted-foreground">
+                  In <bdi>{one.name}</bdi>, <span className="font-medium text-foreground">{one.conversation.filtered ? 'in Filtered' : STATE_WORDS[one.conversation.state]}</span>. {one.conversation.assignee ? <>Assigned to <bdi>{one.conversation.assignee}</bdi></> : 'Unassigned'}
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  No conversation in <bdi className="font-medium">{one.name}</bdi> was opened from it.
+                </p>
+                {one.pending ? <p className="text-xs text-muted-foreground">A rule asks for one: Inlet opens it by itself{one.problem ? `, and tries again. ${one.problem}` : ' within seconds.'}</p> : one.problem ? <p className="text-xs text-muted-foreground">A rule asked for one, and it could not be opened. {one.problem}</p> : null}
+                {one.mayOpen ? (
+                  <Button variant="outline" size="sm" onClick={() => setOpening(one)}>
+                    Open a conversation
+                    {(read.data?.length ?? 0) > 1 ? <span className="sr-only"> in {one.name}</span> : null}
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {opening ? (
+        <OpenFromSubmission
+          feedbackDatabaseId={databaseId}
+          submissionId={submissionId}
+          support={opening}
+          again={read.refetch}
+          onClose={() => setOpening(null)}
+          onDone={() => box.current?.querySelector<HTMLElement>(`[data-support="${opening.supportDatabaseId}"] a`)}
+        />
+      ) : null}
+    </Frame>
+  );
+}
+
+function OpenFromSubmission({ feedbackDatabaseId, submissionId, support, again, onClose, onDone }: { feedbackDatabaseId: string; submissionId: string; support: SubmissionSupport; again: () => Promise<unknown>; onClose: () => void; onDone: () => HTMLElement | null | undefined }) {
+  const reader = useQueryClient().getQueryData<CurrentUser | null>(['session'])?.id;
+  // One dialog, one conversation, however often its button is pressed after an answer that was lost.
+  const key = useRef(crypto.randomUUID());
+  const shown = async () => {
+    await again();
+    onClose();
+    // The button that was pressed is gone: the keyboard goes on from the conversation.
+    window.setTimeout(() => (document.activeElement === document.body || document.activeElement === null) && onDone()?.focus(), 60);
+  };
+  const open = useAct({
+    mutationFn: () => request<{ conversationId: string; number: number }>(`/v1/support-databases/${support.supportDatabaseId}/conversations`, { method: 'POST', headers: { 'idempotency-key': key.current, ...(reader ? { 'inlet-as': reader } : {}) }, body: { from: 'submission', feedbackDatabaseId, submissionId } }),
+    onSuccess: async ({ number }) => {
+      await shown();
+      toast.success(`Conversation ${number} is open.`);
+    },
+    onError: async (error) => {
+      if (!(error instanceof ApiError) || error.code !== 'submission_has_conversation') return;
+      // A colleague, or a rule, was first: theirs is what the page shows.
+      await shown();
+      toast(error.message);
+    },
+  });
+  return (
+    <ConfirmDialog
+      open
+      harmless
+      onOpenChange={(next) => !next && !open.isBusy() && onClose()}
+      title="Open a conversation from this submission?"
+      confirmLabel="Open a conversation"
+      pendingLabel="Opening"
+      pending={open.isPending}
+      onConfirm={() => open.mutate()}
+      description={
+        <>
+          <p>
+            It is in <bdi className="font-medium text-foreground">{support.name}</bdi>, and begins with the answers, each under its question, and copies of the images. Nothing is sent: the person hears of it with your first reply.
+          </p>
+          {support.unreachable ? <p className="font-medium text-foreground">{UNREACHABLE[support.unreachable](support.name)}</p> : null}
+        </>
+      }
+    >
+      <Problem>{open.error ? errorText(open.error, 'Inlet did not answer, so it may have been opened. Press again: it is not opened twice.') : null}</Problem>
+    </ConfirmDialog>
   );
 }
 

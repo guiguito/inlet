@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, CheckIcon, EllipsisIcon, RotateCcwIcon, UserRoundIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -9,11 +9,12 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { formatDateTime } from '@/lib/format';
-import { ConversationDialog, blockOf, type Asking } from './conversation-dialogs';
+import { ConversationDialog, blockIn, blockOf, type Asking } from './conversation-dialogs';
 import { moveBox } from './drafts';
 import { backWords } from './entry-words';
 import { LinkDialog, crashWord, useCrashDatabases, mayLink, useCrashLinks, useFreshLinks, useStayed } from './link-dialog';
 import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, subjectOf, useRefreshInbox } from './parts';
+import { TakingDialog, isGiven, useFreshReach, type Taking } from './participants';
 import { Proposal } from './proposal';
 import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
@@ -89,7 +90,10 @@ export function Conversation({
   const heading = useRef<HTMLHeadingElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [asking, setAsking] = useState<Asking | 'link' | null>(null);
+  const [taking, setTaking] = useState<Taking | null>(null);
   const [snoozing, setSnoozing] = useState(false);
+  const reach = useFreshReach(database, conversation);
+  const mail = useMemo(() => ({ onAdd: editable ? (address: string) => setTaking({ what: 'add', address }) : null, isAdmin }), [editable, isAdmin]);
   const last = entries.at(-1)?.position ?? 0;
   const deleted = error instanceof ApiError && error.code === 'conversation_not_found';
   const name = personName(requester);
@@ -248,11 +252,11 @@ export function Conversation({
   });
   const target = blockOf(requester);
   const blocks = useQuery({ queryKey: ['support-blocks', database.id], queryFn: () => api.listSupportBlocks(database.id) });
-  const block = target && blocks.data?.find(({ kind, value }) => kind === target.kind && value === target.value);
+  const block = blockIn(blocks.data, requester);
   const lift = useAct({
     mutationFn: () => api.liftSupportBlock(database.id, block!.id),
     onSuccess: async () => {
-      toast.success(`${name} can write to you again.`);
+      toast.success(block!.kind === 'domain' ? `Mail from ${block!.value} comes to the inbox again.` : `${name} can write to you again.`);
       await queryClient.invalidateQueries({ queryKey: ['support-blocks', database.id] });
     },
     onError: (error) => void toast.error(errorText(error)),
@@ -346,9 +350,10 @@ export function Conversation({
                 <DropdownMenuItem onSelect={() => setAsking('subject')}>Change the subject…</DropdownMenuItem>
                 {mayLink(crashDatabases) ? <DropdownMenuItem onSelect={() => setAsking('link')}>Link a crash…</DropdownMenuItem> : null}
                 {inbox ? <DropdownMenuItem onSelect={() => setAsking('merge')}>Merge into another…</DropdownMenuItem> : null}
+                {requester.userIdVerified ? null : <DropdownMenuItem onSelect={() => setAsking('attach')}>Attach to a user ID…</DropdownMenuItem>}
                 <DropdownMenuSeparator />
                 {filteredReason ? <DropdownMenuItem onSelect={() => restore.mutate()}>Bring back to the inbox</DropdownMenuItem> : <DropdownMenuItem onSelect={() => setAsking('spam')}>Mark as spam…</DropdownMenuItem>}
-                {block ? <DropdownMenuItem onSelect={() => lift.mutate()}>Lift the block</DropdownMenuItem> : target ? <DropdownMenuItem onSelect={() => setAsking('block')}>Block the person…</DropdownMenuItem> : null}
+                {block ? <DropdownMenuItem onSelect={() => lift.mutate()}>{block.kind === 'domain' ? `Lift the block of ${block.value}` : 'Lift the block'}</DropdownMenuItem> : target ? <DropdownMenuItem onSelect={() => setAsking('block')}>Block the person…</DropdownMenuItem> : null}
                 {isAdmin ? (
                   <DropdownMenuItem variant="destructive" onSelect={() => setAsking('delete')}>
                     Delete…
@@ -411,9 +416,11 @@ export function Conversation({
         conversation={conversation}
         userId={userId}
         personName={name}
-        claimed={isClaimed(requester)}
+        claimed={isClaimed(requester) && !isGiven(conversation)}
         nameOf={nameOf}
         crashOf={crashOf}
+        editable={editable}
+        mail={mail}
         newAfter={newAfter}
         seen={seen}
         gap={gap}
@@ -433,6 +440,9 @@ export function Conversation({
           database={database}
           conversation={conversation}
           deleted={deleted}
+          reach={reach.data}
+          reachFailed={reach.error}
+          onAddress={() => setTaking({ what: 'address' })}
           asked={asked}
           members={members}
           userId={userId}
@@ -446,6 +456,7 @@ export function Conversation({
         />
       ) : null}
 
+      {taking ? <TakingDialog databaseId={database.id} conversation={conversation} taking={taking} onClose={() => setTaking(null)} onDone={() => region.current} /> : null}
       {asking === 'link' ? <LinkDialog databaseId={database.id} projectId={database.projectId} conversation={conversation} onClose={() => setAsking(null)} /> : asking ? (
         <ConversationDialog
           asking={asking}

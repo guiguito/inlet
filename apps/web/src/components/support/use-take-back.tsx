@@ -2,7 +2,7 @@ import { useEffect, type ReactNode, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
-import { inboxApi, isImage, type SupportConversation } from '@/lib/support-inbox';
+import { inboxApi, type SupportConversation } from '@/lib/support-inbox';
 import { errorText, useAct, usePlace } from '@/components/email/parts';
 import { putBack } from './drafts';
 import { addLeaving, dropLeaving, useLeaving, type Leaving } from './leaving';
@@ -50,12 +50,12 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
       // Gone, after an answer that was lost: that one had taken it back. What it said is on this page.
       const isBack = silent && 'error' in undone && isGone(undone.error);
       if ('error' in undone && !(isBack && own)) throw undone.error;
-      const back = 'answer' in undone ? undone.answer : { markdown: own!.markdown ?? '', attachments: own!.attachments.filter(isImage) };
+      const back = 'answer' in undone ? undone.answer : { markdown: own!.markdown ?? '', attachments: own!.attachments };
       const there = (await untilAnswered(() => inboxApi.read(databaseId, conversationId), { onSilent, isStopped }))!;
       const deleted = 'error' in there && isGone(there.error);
       if (deleted) {
         // SU-073: the reply had opened it. What was written goes back to where it was written.
-        addOpening(whose, { userId: before.requester.userId ?? '', subject: before.subject, markdown: back.markdown });
+        addOpening(whose, { to: before.requester.userId === null ? 'email' : 'user', userId: before.requester.userId ?? '', email: before.requester.email ?? '', subject: before.subject, markdown: back.markdown });
         onDeleted();
         if (open === conversationId) go({ conversation: null, about: null }, { replace: true });
         queryClient.removeQueries({ queryKey: held?.[0] ?? ['support-conversation', databaseId, conversationId] });

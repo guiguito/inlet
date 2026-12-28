@@ -31,9 +31,9 @@ export function Switcher<T extends string>({ label, options, value, onChange }: 
 
 const WIDTHS = { phone: 390, desktop: 720 } as const;
 /** The HTML of a message in a frame that runs nothing (EM-092). Wider than its place, it is drawn smaller, and stays as wide for the message. */
-export function MessageFrame({ html, width, dark, remote, title, className }: { html: string; width: keyof typeof WIDTHS; dark: boolean; remote: boolean; title: string; className?: string }) {
+export function MessageFrame({ html, width, dark, remote, stranger = false, title, className }: { html: string; width: keyof typeof WIDTHS; dark: boolean; remote: boolean; stranger?: boolean; title: string; className?: string }) {
   const [box, room] = useWidth<HTMLDivElement>(WIDTHS[width]);
-  const source = useMemo(() => frameDocument(html, { dark, remote }), [html, dark, remote]);
+  const source = useMemo(() => frameDocument(html, { dark, remote, stranger }), [html, dark, remote, stranger]);
   const scale = Math.min(1, room / WIDTHS[width]);
   // `--frame-room`: of a place that stays in sight, what the window leaves it.
   const tall = `min(${640 * scale}px, var(--frame-room, 640px))`;

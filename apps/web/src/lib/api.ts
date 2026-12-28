@@ -70,6 +70,8 @@ type RequestOptions = {
   keepalive?: boolean;
   /** The answer is a file of text, and not JSON. */
   text?: boolean;
+  /** The answer is a file, to be saved. */
+  blob?: boolean;
 };
 
 /**
@@ -78,7 +80,7 @@ type RequestOptions = {
  * answer in its place, with any status and a page of its own, as while the server is being replaced: that is the third.
  */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false, text: isText = false } = options;
+  const { method = 'GET', body, headers = {}, signal, credentials = 'same-origin', keepalive = false, text: isText = false, blob = false } = options;
   // A file goes as it is; the browser names the type, with the boundary of its parts.
   const file = body instanceof FormData;
 
@@ -93,6 +95,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.status === 204) return undefined as T;
 
+  if (response.ok && blob) return (await response.blob()) as T;
   const text = await response.text();
   if (response.ok && isText) return text as T;
   const parsed = safeJson(text);
@@ -476,6 +479,10 @@ export type SupportDatabase = {
   /** Null without limit (SU-140). */
   retentionMonths: number | null;
   retentionBounds: { min: number; max: number };
+  /** SU-065. */
+  emailDelayMinutes: number;
+  /** Section 11: restored from a backup, and not released. */
+  hold: { label: string; since: string | null } | null;
   createdAt: string;
   updatedAt: string;
 };

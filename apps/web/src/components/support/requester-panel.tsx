@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime, languageName } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { blockOf } from './conversation-dialogs';
+import { blockIn } from './conversation-dialogs';
 import { Caution, Crashes, EmailOf, LinkedCrashes, Named, OtherConversations, Received, Section, Slot, Submissions, UsageOf, claimedOf, emailShown, identityOf, useFocusKept, usageShown, usePart, type Read } from './context-panel';
 import { STAY_MS, askAgain, linksKey, useCrashLinks } from './link-dialog';
+import { People, hasPeople, isGiven, useLinkedEmail } from './participants';
 import { CLAIMED, personName } from './parts';
 
 const Line = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -25,7 +26,7 @@ const Line = ({ label, children }: { label: string; children: ReactNode }) => (
   </div>
 );
 
-const SURE = { verified: 'verified', vouched: 'given by your backend', claimed: CLAIMED } as const;
+const SURE = { verified: 'verified', vouched: 'given by your backend', claimed: CLAIMED, given: 'given by your team' } as const;
 /** SU-103: an ID or an address, and how sure it is, on one line. */
 const Known = ({ label, hidden = false, sure, children }: { label: string; hidden?: boolean; sure: keyof typeof SURE | null; children: ReactNode }) => (
   <div>
@@ -45,7 +46,7 @@ const SOURCES = { app: 'The app', team: 'Your team wrote first', backend: 'Added
 /** How long the panel waits for its slowest part before it draws those after it. Of the API, only the usage has a limit, of a second. */
 const PATIENCE_MS = 1_500;
 
-type Props = { databaseId: string; conversation: SupportConversation; editable: boolean };
+type Props = { databaseId: string; conversation: SupportConversation; editable: boolean; userId: string; nameOf: (id: string) => string; /** The conversation this one became part of. */ onMerged: (into: string) => void };
 /** The panel of one conversation. Once its person is known as somebody else, it begins anew, and the keyboard stays in it. */
 export function RequesterPanel(props: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -64,13 +65,12 @@ export function RequesterPanel(props: Props) {
  * together, once the reader stays, and drawn from the top: each when those above it have answered, so that nothing is pushed
  * down. After `PATIENCE_MS` all are, and one that is late keeps a line in its place (`Slot`).
  */
-function PersonPanel({ databaseId, conversation, editable }: Props) {
+function PersonPanel({ databaseId, conversation, editable, userId, nameOf, onMerged }: Props) {
   const { to } = usePlace();
   const queryClient = useQueryClient();
   const { requester, firstContext, latestContext, attributes, language, source, sourceLabel, continues } = conversation;
   const blocks = useQuery({ queryKey: ['support-blocks', databaseId], queryFn: () => api.listSupportBlocks(databaseId) });
-  const target = blockOf(requester);
-  const block = target && blocks.data?.find(({ kind, value }) => kind === target.kind && value === target.value);
+  const block = blockIn(blocks.data, requester);
   const claimed = claimedOf(conversation);
   const app = [
     { label: 'Version', first: appOf(firstContext), latest: appOf(latestContext) },
@@ -89,7 +89,9 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
   const config = usePart(databaseId, conversation, 'config', country);
   const held = useCrashLinks(databaseId, conversation.id);
   const links: Read<NonNullable<typeof held.data>> = { data: held.data, error: held.error, isFetching: held.isFetching, again: () => askAgain(queryClient, linksKey(databaseId, conversation.id), held.refetch) };
-  const reads = { crashes, links, others, usage, submissions, email, config };
+  const linkedEmail = useLinkedEmail(databaseId);
+  const mailbox: Read<{ is: boolean }> = { data: linkedEmail.data === undefined ? undefined : { is: linkedEmail.data !== null }, error: linkedEmail.error, isFetching: linkedEmail.isFetching, again: async () => (await linkedEmail.refetch()).isError };
+  const reads = { mailbox, crashes, links, others, usage, submissions, email, config };
   type Name = keyof typeof reads;
 
   // Once a part has answered, or failed, it never holds back those below it again.
@@ -112,6 +114,11 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
   const linkable = { databaseId, conversation, editable };
 
   const steps: { waits?: Name; draw: ReactNode }[] = [
+    {
+      // Before anything is written to them. Come late, it is not put above what is read.
+      waits: 'mailbox',
+      draw: hasPeople(conversation, late?.has('mailbox') ? null : linkedEmail.data) ? <People databaseId={databaseId} conversation={conversation} editable={editable} nameOf={nameOf} /> : null,
+    },
     {
       waits: 'crashes',
       draw: (
@@ -148,7 +155,7 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
       waits: 'others',
       draw: (
         <Slot title="Other conversations" read={others} {...slot('others')} has={({ items }) => items.length > 0}>
-          {(part) => <OtherConversations part={part} />}
+          {(part) => <OtherConversations part={part} databaseId={databaseId} conversation={conversation} userId={userId} editable={editable} onMerged={onMerged} />}
         </Slot>
       ),
     },
@@ -163,7 +170,7 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
     {
       waits: 'submissions',
       draw: (
-        <Slot title="Submissions" read={submissions} {...slot('submissions')} has={({ items }) => items.length > 0}>
+        <Slot title="Submissions" read={submissions} {...slot('submissions')} has={({ items, openedFrom }) => items.length + openedFrom.length > 0}>
           {(part) => <Submissions part={part} />}
         </Slot>
       ),
@@ -249,7 +256,7 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
               {requester.userId === null ? 'Not signed in' : <span className="break-all font-mono">{requester.userId}</span>}
             </Known>
             {requester.email !== null ? (
-              <Known label="Address" hidden sure={requester.emailCertainty ?? 'claimed'}>
+              <Known label="Address" hidden sure={isGiven(conversation) ? 'given' : (requester.emailCertainty ?? 'claimed')}>
                 <span className="break-all">{requester.email}</span>
               </Known>
             ) : null}

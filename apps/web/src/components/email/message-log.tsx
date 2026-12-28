@@ -190,7 +190,7 @@ export function LogPanel() {
                   </TableCell>
                   <TableCell className="min-w-52 max-w-md">
                     <span className="line-clamp-2 break-words" dir="auto">
-                      {message.subject ?? <span className="text-muted-foreground">{noSubject(message)}</span>}
+                      {message.subject ?? <span className="text-muted-foreground">{message.sendingKind === 'support' ? (message.conversation ? 'Its words are in the conversation' : 'Its conversation was deleted') : noSubject(message)}</span>}
                     </span>
                   </TableCell>
                   <TableCell className="min-w-44 max-w-64">

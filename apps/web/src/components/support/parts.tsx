@@ -34,7 +34,7 @@ export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at
 export const countWords = (count: number) => (count > 1_000 ? `about ${Number(count.toPrecision(2)).toLocaleString()}` : count.toLocaleString());
 
 /** What turns the direction of the words after it, which are Inlet's. */
-const withoutDirection = (text: string) => text.replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
+export const withoutDirection = (text: string) => text.replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
 /** Whether anybody can see something of it. A title or a subject of other characters alone would leave a link of nothing. */
 export const isSeen = (text: string) => /[^\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/u.test(text);
 const QUOTED_MAX = 80;
@@ -53,6 +53,10 @@ export const crashWords = (title: string | null) => (title === null ? 'a crash g
 export const crashTitle = (title: string) => (isSeen(title) ? title : 'A crash without a name');
 export const subjectOf = (subject: string) => (isSeen(subject) ? subject : 'No subject');
 export const capital = (words: string) => words.replace(/^./, (first) => first.toUpperCase());
+
+const BRIEF_MAX = 56;
+/** A name or an address in a line that has to stay short, with its beginning and its end: of an address, the end is whose it is. Its title says all of it. */
+export const brief = (text: string) => (text.length > BRIEF_MAX ? `${text.slice(0, BRIEF_MAX / 2)}…${text.slice(1 - BRIEF_MAX / 2)}` : text);
 
 type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId' | 'userIdVerified'>;
 /** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. A mail provider proves an address, and not the name that its holder chose. */
@@ -79,7 +83,7 @@ export function ageWords(since: string): string {
 /** Whatever changes a conversation changes the list, its counts, and how many wait. */
 export function useRefreshInbox(databaseId: string) {
   const queryClient = useQueryClient();
-  return () => Promise.all(['support-conversation', 'support-conversations', 'support-search', 'support-waiting', 'support-tags'].map((key) => queryClient.invalidateQueries({ queryKey: [key, databaseId] })));
+  return () => Promise.all(['support-conversation', 'support-conversations', 'support-search', 'support-waiting', 'support-tags', 'support-reach'].map((key) => queryClient.invalidateQueries({ queryKey: [key, databaseId] })));
 }
 
 /** SU-087: a colour repeats nothing the name does not say. The hues are those of the charts, which have both themes. */

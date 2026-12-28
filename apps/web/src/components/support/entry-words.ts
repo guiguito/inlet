@@ -25,7 +25,7 @@ const mailWords = ({ entryId, sender, verified, partOfConversation }: Record<str
 const text = (value: unknown) => (typeof value === 'string' ? value : '');
 
 /** SU-016: one change, as a sentence. `nameOf` gives a member by their ID, `crashOf` a crash group's title, to who can read it. */
-export function activityWords(entry: SupportEntry, userId: string, personName: string, nameOf: (id: string) => string, crashOf: (groupId: string) => string | null): string {
+export function activityWords(entry: SupportEntry, userId: string, personName: string, nameOf: (id: string) => string, crashOf: (groupId: string) => string | null, addressOf: (participantId: string) => string | null = () => null): string {
   const who = authorOf(entry, userId, personName);
   const { kind, details } = entry.activity ?? { kind: '', details: {} };
   switch (kind) {
@@ -88,7 +88,7 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
     case 'attached':
       return `${who} attached it to a verified user ID: that person reads it in the app`;
     case 'email_outcome':
-      return `${details.outcome === 'delivered' ? 'A reply arrived by email at' : 'A reply did not arrive by email at'} ${details.oldAddress === true ? 'an address that is no longer theirs' : 'the address of somebody who was added'}`;
+      return `${details.outcome === 'delivered' ? 'A reply arrived by email at' : 'A reply did not arrive by email at'} ${details.oldAddress === true ? 'an address that is no longer theirs' : (addressOf(text(details.participantId)) ?? 'the address of somebody who was added')}`;
     case 'opened_from_submission': {
       const left = Array.isArray(details.leftOut) ? (details.leftOut as { reason?: unknown }[]) : [];
       const without = left.length === 0 ? '' : `, without ${left.length === 1 ? 'one image' : `${left.length} images`} it had${left.some(({ reason }) => reason === 'held') ? ': too many were opened at once' : ''}`;

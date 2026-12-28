@@ -188,7 +188,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
         <EmptyState
           icon={<InboxIcon />}
           title="Nobody has written yet"
-          description="People write to you from your application. Channels has the code to put in it, and the first message shows here within seconds."
+          description="People write to you from your application, or by email. Channels has the code to put in it and the addresses to write to, and the first message shows here within seconds."
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <Button asChild>
@@ -477,7 +477,7 @@ export default function InboxPanel({ database, role, members, userId }: SupportP
 
         {conversation ? (
           <aside aria-label="About the person" className={cn('min-h-0 overflow-y-auto overscroll-contain @min-[60rem]/inbox:block @min-[60rem]/inbox:w-64 @min-[60rem]/inbox:flex-none @min-[60rem]/inbox:border-l @min-[84rem]/inbox:w-80', about ? 'min-w-0 flex-1' : 'hidden')}>
-            <RequesterPanel key={conversation.id} databaseId={database.id} conversation={conversation} editable={editable} />
+            <RequesterPanel key={conversation.id} databaseId={database.id} conversation={conversation} editable={editable} userId={userId} nameOf={nameOf} onMerged={(into) => go({ conversation: into, about: null }, { replace: true })} />
           </aside>
         ) : null}
       </div>

@@ -9,7 +9,7 @@ import { AppShell, PageHeader } from '@/components/app-shell';
 import { AnswerList } from '@/components/answer-view';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
-import { SupportConversations } from '@/components/support-conversations';
+import { SubmissionSupportCard, SupportConversations, useSubmissionSupport } from '@/components/support-conversations';
 import { EmailContactLinks, UsageProfileLinks } from '@/components/usage-profile-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -47,6 +47,8 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
     queryKey: ['submission', databaseId, submissionId],
     queryFn: () => api.getSubmission(databaseId, submissionId),
   });
+
+  const opened = useSubmissionSupport(databaseId, submissionId).data?.flatMap(({ conversation }) => conversation ?? []) ?? [];
 
   const remove = useMutation({
     mutationFn: () => api.deleteSubmission(databaseId, submissionId),
@@ -213,7 +215,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                     <p className="text-xs font-medium text-muted-foreground">Client context</p>
                     {submission.data.clientContext === null ||
                     submission.data.clientContext === undefined ? (
-                      <p className="text-sm text-muted-foreground/70">None supplied</p>
+                      <p className="text-sm text-muted-foreground">None supplied</p>
                     ) : (
                       <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs">
                         {JSON.stringify(submission.data.clientContext, null, 2)}
@@ -227,7 +229,8 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                 </CardContent>
               </Card>
               {/* FR-213. Last, so that what comes late moves nothing. */}
-              <SupportConversations projectId={database.data?.projectId} userIds={[submission.data.userId]} installationIds={[submission.data.installationId]} sessionIds={[submission.data.sessionId]} />
+              <SubmissionSupportCard databaseId={databaseId} submissionId={submissionId} />
+              <SupportConversations except={opened.map(({ id }) => id)} projectId={database.data?.projectId} userIds={[submission.data.userId]} installationIds={[submission.data.installationId]} sessionIds={[submission.data.sessionId]} />
             </div>
           </div>
 
@@ -245,6 +248,7 @@ export function SubmissionPage({ user }: { user: CurrentUser }) {
                   {pluralize(submission.data.attachments.length, 'screenshot')}. It cannot be
                   undone.
                 </p>
+                {opened.length > 0 ? <p>{opened.length === 1 ? 'The conversation that was opened from it stays' : 'The conversations that were opened from it stay'}, with the copies of its answers and images.</p> : null}
                 <p>
                   If the original client retries its submission afterwards, it is told the response
                   was deleted rather than having it recreated.

@@ -79,7 +79,8 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
             {row.awaitingSince ? `Waits ${ageWords(row.awaitingSince)}` : formatRelative(row.lastEntryAt)}
           </span>
         </p>
-        {isClaimed(requester) ? <p className="text-xs text-muted-foreground">{CLAIMED}</p> : null}
+        {/* Whom the team wrote to first claims nothing. */}
+        {isClaimed(requester) && row.source !== 'team' ? <p className="text-xs text-muted-foreground">{CLAIMED}</p> : null}
         <Link to={to({ conversation: row.id, about: null })} aria-current={open ? 'true' : undefined} dir="auto" className={cn('block truncate text-left text-sm after:absolute after:inset-0 focus-visible:outline-hidden focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring', unread ? 'font-semibold' : 'font-medium')}>
           {subjectOf(row.subject)}
         </Link>
