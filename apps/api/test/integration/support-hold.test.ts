@@ -8,6 +8,7 @@ import { beginHold, releaseHold } from '../../src/services/email/hold.js';
 import { takeMail } from '../../src/services/email/inbound/mail.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { forgetSecretContent } from '../../src/services/email/secret-content.js';
+import { solveSilent } from '../../src/services/support/changes.js';
 import { carryNews, missedNews } from '../../src/services/support/delivery-news.js';
 import { beginSupportHold } from '../../src/services/support/hold.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
@@ -15,6 +16,7 @@ import { supportSource } from '../../src/services/support/support-mail.js';
 import { asAdmin, errorCode } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { createHarness, type Harness } from '../setup/harness.js';
+import { every } from '../setup/fake-provider.js';
 import { deliver, messagesOf } from '../setup/mail.js';
 import { message, setupSupport, type SupportSetup } from '../setup/support.js';
 import { setupMail, type MailSetup } from '../setup/support-mail.js';
@@ -147,6 +149,119 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     expect((await ok('GET', '/hold')).toDecide).toMatchObject({ replies: 2 });
   });
 
+  it.each(['support first', 'email first'])('asks a person too about a reply that was in doubt already, or with the provider, %s', async (order) => {
+    const doubt = (await m.begun({ from: 'doubt@example.org', returnPath: 'doubt@example.org' })).id;
+    const handed = (await m.begun({ from: 'handed@example.org', returnPath: 'handed@example.org' })).id;
+    m.fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'no answer' });
+    const inDoubt = await reply(doubt, 'in doubt', h.app);
+    await releaseDueReplies(h.ctx, Date.now() + 60_000);
+    await deliver(h.ctx);
+    await carryNews(h.ctx);
+    expect(await standing()).toEqual({ [inDoubt]: 'unknown' });
+    expect((await h.ctx.db.execute(sql`select 1 from email_send_batches where resolve_at is not null`)).rows).toHaveLength(1);
+    // It answers nobody who did not have the first: it may not have left either.
+    const second = await reply(doubt, 'second', h.app);
+    m.fake.answer = () => undefined;
+    // In the hands of the provider when the backup was taken: its message is found in doubt during the hold, with no reason of its own.
+    const under = await reply(handed, 'handed over', h.app);
+    await releaseDueReplies(h.ctx, Date.now() + 60_000);
+    await start();
+    await h.ctx.db.execute(sql`update support_emails set moved_at = now() where message_id = (select message_id from support_deliveries where entry_id = ${under})`);
+    await h.ctx.db.execute(sql`update email_messages set state = 'unknown', state_reason = null where id = (select message_id from support_deliveries where entry_id = ${under})`);
+    await everythingRuns();
+    const asked = async () => (await ok('GET', '/hold')).toDecide;
+    expect(await asked()).toMatchObject({ replies: 3, conversations: [{ id: doubt, entryIds: [inDoubt, second].toSorted() }, { id: handed, entryIds: [under] }] });
+    const both = [() => release(), releaseEmail];
+    if (order === 'email first') both.reverse();
+    for (const one of both) {
+      await one();
+      await everythingRuns();
+    }
+    expect(left()).toEqual([]);
+    expect(await standing()).toEqual({ [inDoubt]: 'unknown', [second]: 'unknown', [under]: 'unknown' });
+    expect((await asked()).replies).toBe(3);
+  });
+
+  describe('what is still to decide', () => {
+    const change = async (path: string, body: object) => expect((await call('PATCH', path, body)).statusCode).toBeLessThan(300);
+    const asked = async () => (await ok('GET', '/hold')).toDecide.conversations.flatMap(({ entryIds }: { entryIds: string[] }) => entryIds).toSorted();
+
+    it.each(['support first', 'email first'])('leaves out what was solved or answered since, during the hold and after the release, %s', async (order) => {
+      const { people, queued, unqueued, leaving } = await backup();
+      // Solved by the reply itself, in the backup: nobody has decided anything.
+      const solving = (await m.begun({ from: 'solved@example.org', returnPath: 'solved@example.org' })).id;
+      const answer = await h.app.inject({ method: 'POST', url: `${s.base}/conversations/${solving}/replies`, headers: { cookie: h.cookie }, payload: { markdown: 'solving', lastSeen: (await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.id, solving)))[0]!.lastPosition, then: 'solve' } });
+      const solved = answer.json().id as string;
+      await start();
+      await everythingRuns();
+      expect(await asked()).toEqual([queued, unqueued, leaving, solved].toSorted());
+      await change(`/conversations/${people[1]}`, { state: 'solved' });
+      expect(await asked()).toEqual([unqueued, leaving, solved].toSorted());
+      const both = [() => release(), releaseEmail];
+      if (order === 'email first') both.reverse();
+      for (const one of both) {
+        await one();
+        await everythingRuns();
+      }
+      expect(await asked()).toEqual([unqueued, leaving, solved].toSorted());
+      await reply(people[2], 'Did you get my answer?');
+      expect(await asked()).toEqual([leaving, solved].toSorted());
+      await change(`/conversations/${people[3]}`, { state: 'solved' });
+      // One that is solved already is opened, then solved.
+      await change(`/conversations/${solving}`, { state: 'open' });
+      expect(await asked()).toEqual([solved]);
+      await change(`/conversations/${solving}`, { state: 'solved' });
+      expect((await ok('GET', '/hold')).toDecide).toEqual({ replies: 0, conversations: [] });
+    });
+
+    it('keeps what Inlet solved by itself, and two of one conversation of which neither answers the other', async () => {
+      const { people, queued, unqueued, leaving } = await backup();
+      const second = await reply(people[3], 'second', h.app);
+      await start();
+      await everythingRuns();
+      await release();
+      await h.ctx.db.update(supportDatabases).set({ autoSolveDays: 1 });
+      await solveSilent(held, Date.now() + 3 * 86_400_000);
+      expect((await h.ctx.db.select().from(supportConversations)).map(({ state }) => state)).toEqual(['solved', 'solved', 'solved', 'solved']);
+      expect(await asked()).toEqual([queued, unqueued, leaving, second].toSorted());
+    });
+
+    it('leaves out what its person has read in the application, and not what somebody else was to receive', async () => {
+      const { conversation, participantSecret } = await s.openAs({}, message('It crashes', { email: 'bo@example.net' }));
+      const proof = { secret: participantSecret! };
+      await m.admin('POST', `${s.base}/conversations/${conversation.id}/participants`, { email: 'lea@example.net' });
+      const waited = await reply(conversation.id, 'to both', h.app);
+      await start();
+      await everythingRuns();
+      await release();
+      expect((await h.ctx.db.select().from(supportDeliveries)).map(({ state }) => state)).toEqual(['unknown', 'unknown']);
+      const { entries } = (await s.client('GET', `/conversations/${conversation.id}`, undefined, proof)).json();
+      await s.client('POST', `/conversations/${conversation.id}/read`, { position: entries.at(-1).position }, proof);
+      expect(await asked()).toEqual([waited]);
+      await h.ctx.db.execute(sql`delete from support_deliveries where participant_id in (select id from support_participants where added_at is not null)`);
+      expect(await asked()).toEqual([]);
+    });
+  });
+
+  it.each(['unlinking', 'the deletion of the email database'])('says that nobody knows of what waited in the backup, after %s during the hold, and asks before it is sent again', async (how) => {
+    const { people, queued, unqueued, leaving } = await backup();
+    await start();
+    const fresh = await reply(people[0], 'fresh');
+    const unlink = (query = '') =>
+      how === 'unlinking'
+        ? app.inject({ method: 'DELETE', url: `${s.base}/channel${query}`, headers: { cookie: h.cookie } })
+        : app.inject({ method: 'DELETE', url: `/v1/email-databases/${m.emailId}${query}`, headers: { cookie: h.cookie }, payload: { confirm: 'Letters' } });
+    expect(errorCode(await unlink())).toBe('support_replies_pending');
+    expect((await unlink('?acceptLosingReplies=true')).statusCode).toBeLessThan(300);
+    await everythingRuns();
+    expect(await standing()).toMatchObject({ [queued]: 'unknown', [unqueued]: 'unknown', [leaving]: 'unknown', [fresh]: 'failed' });
+    expect((await ok('GET', '/hold')).toDecide.replies).toBe(3);
+    expect((await h.ctx.db.select().from(supportActivity).where(eq(supportActivity.kind, 'channel_unlinked')))[0]!.details).toMatchObject({ repliesLost: 1 });
+    // No failure opens these conversations.
+    for (const id of people.slice(1)) expect((await ok('GET', `/conversations/${id}`)).state).toBe('waiting');
+    expect(errorCode(await call('POST', `/conversations/${people[1]}/replies/${queued}/resend`, {}))).toBe('confirmation_mismatch');
+  });
+
   it('is released by a signed-in Admin alone, with its label, and says from when to when messages may be missing', async () => {
     await backup();
     const before = Date.now();
@@ -185,6 +300,9 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     expect(left()).toEqual([]);
     expect(await standing()).toMatchObject({ [fresh]: 'waiting', [unqueued]: 'waiting', [leaving]: 'unknown', [queued]: 'unknown' });
     await releaseEmail();
+    // Its day in the email queue begins now too.
+    await releaseDueReplies(held, Date.now() + 60_000);
+    await forgetSecretContent(held);
     await everythingRuns();
     expect(left().toSorted()).toEqual(['fresh', 'unqueued']);
   });
@@ -239,10 +357,11 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
 
   it('tests no address while it is held', async () => {
     await start();
-    await releaseEmail();
     const test = () => call('POST', `/addresses/${m.addressId}/test`);
     expect(errorCode(await test())).toBe('connection_not_ready');
     await release();
+    expect(errorCode(await test())).toBe('connection_not_ready');
+    await releaseEmail();
     expect((await test()).statusCode).toBe(200);
   });
 
@@ -268,6 +387,8 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     await backup();
     await start();
     await start(h.ctx);
+    // Nobody is asked about what leaves by itself.
+    expect((await asAdmin(h, 'GET', `${s.base}/hold`)).json()).toMatchObject({ held: false, toDecide: { replies: 0, conversations: [] } });
     await everythingRuns(h.ctx);
     expect(left().toSorted()).toEqual(['leaving', 'queued', 'unqueued']);
   });

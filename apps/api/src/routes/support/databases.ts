@@ -71,7 +71,7 @@ const updateBodySchema = z
     keyReplies: z.boolean().optional().describe('A key may turn it off; only a signed-in Admin turns it on.'),
     keyReplyName: shownNameSchema.nullable().optional().describe('A signed-in Admin only.'),
     retentionMonths: z.int().nullable().optional().describe('Within `retentionBounds`; null keeps without limit.'),
-    emailDelayMinutes: z.int().optional().describe('0 to 1,440.'),
+    emailDelayMinutes: z.int().optional().describe('0 to 1,440. For replies that have not left their ten seconds yet: one that waits already keeps the delay it had. One that is held after a restore, or that could not be queued, takes the new one.'),
     commonSignature: signatureSchema.nullable().optional().describe('A signed-in Admin only. Markdown, at most 1,000 characters. Null: each member’s own.'),
     acknowledges: z.boolean().optional().describe('A signed-in Admin only. It needs a text in the default language.'),
     acknowledgements: z
@@ -137,7 +137,7 @@ const holdSchema = z.object({
       replies: z.int(),
       conversations: z.array(z.object({ id: z.string(), number: z.int(), subject: z.string(), entryIds: z.array(z.string()) })).describe('The first 50, by number.'),
     })
-    .describe('The replies of which nobody knows whether they left, for a person to look at one by one: `POST …/replies/{entryId}/resend` once it is released. One that is not sent again stays here.'),
+    .describe('The replies of which nobody knows whether they left, for a person to look at one by one: `POST …/replies/{entryId}/resend` once it is released. To say no, solve the conversation (one that is solved already: open it, then solve it). A reply goes from here once it is sent again, its conversation was solved or answered by the team since, or its person has read it in the application. Inlet solving it by itself decides nothing.'),
   emailDatabaseHeld: z.boolean().describe('The email database it is linked to is held too, and is released apart: a reply leaves when both are.'),
   notice: z.string().nullable(),
 });

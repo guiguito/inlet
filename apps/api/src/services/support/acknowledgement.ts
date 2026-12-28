@@ -25,6 +25,7 @@ const isOurs = async (tx: Db, key: string): Promise<boolean> =>
 
 const PER_HOUR = 200;
 const PREFIX = 'acknowledged:';
+const HOUR_MS = 3_600_000;
 
 /**
  * Once a day an address, and so many an hour. Kept with the requests that are done once a day, as a keyed hash that names nobody, and not read from
@@ -43,11 +44,11 @@ async function mayBeSent(tx: Db, database: { id: string; secret: string }, key: 
 /**
  * For a conversation that has just been opened, not in Filtered, by a message that its provider vouches for and that is neither automatic nor of a list.
  * `participantId` is who wrote, from `to`. It throws only for a fault of ours: what refuses the message costs nobody their entry. None is sent for a mail that was there before a restore, whose
- * sender may have had it, nor while support is held, nor through a channel that does not work: hours later it says nothing.
+ * sender may have had it, nor for one received more than an hour ago, which waited for a release or behind others, nor while support is held, nor through a channel that does not work: hours later it says nothing.
  */
 export async function acknowledge(ctx: AppContext, tx: Db, conversation: SupportConversationRow, { participantId, to, messageId, receivedAt }: { participantId: string; to: NormalizedAddress; messageId: string | null; receivedAt: Date }): Promise<void> {
   const [database] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, conversation.supportDatabaseId));
-  if (!database?.acknowledges || isHeld(ctx, database) || (database.holdSince !== null && receivedAt <= database.holdSince)) return;
+  if (!database?.acknowledges || receivedAt.getTime() < ctx.now() - HOUR_MS || isHeld(ctx, database) || (database.holdSince !== null && receivedAt <= database.holdSince)) return;
   const language = resolveLanguage(conversation.language, Object.keys(database.acknowledgements), database.defaultLanguage);
   const text = database.acknowledgements[language];
   const channel = await channelOf(tx, database);

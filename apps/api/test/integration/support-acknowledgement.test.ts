@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { supportActivity, supportConversations, supportDatabases, supportEmails, supportEntries } from '../../src/db/schema.js';
+import { takeMail } from '../../src/services/email/inbound/mail.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { supportSource } from '../../src/services/support/support-mail.js';
@@ -224,7 +225,6 @@ describe('signatures and the acknowledgement', () => {
     it('writes at most 200 an hour, whatever arrives at once', async () => {
       await h.ctx.db.execute(sql`insert into support_idempotency_keys (support_database_id, key, request_hash, answer, expires_at) select ${s.databaseId}, 'acknowledged:' || n, '', '{}', now() + interval '23 hours 30 minutes' from generate_series(1, 198) n`);
       for (let n = 0; n < 6; n += 1) await m.arrive({ from: `p${n}@example.org`, returnPath: `p${n}@example.org` }, false);
-      const { takeMail } = await import('../../src/services/email/inbound/mail.js');
       await Promise.all([takeMail(h.ctx), takeMail(h.ctx), takeMail(h.ctx)]);
       expect(await m.conversations()).toHaveLength(6);
       expect(await acknowledged()).toBe(2);
@@ -257,6 +257,26 @@ describe('signatures and the acknowledgement', () => {
       expect(await m.arrive({ to })).toMatchObject({ outcome: 'opened' });
       const next = (await m.conversations()).find(({ continues }) => continues === id)!;
       expect((await h.ctx.db.select().from(supportEmails).where(eq(supportEmails.conversationId, next.id))).map(({ kind }) => kind)).toEqual(['acknowledgement']);
+    });
+
+    it('is not sent for somebody else who takes part, whose message opens the one that goes on', async () => {
+      const { id } = await m.begun();
+      await m.admin('POST', `${s.base}/conversations/${id}/participants`, { email: 'lea@example.net' });
+      const { rows: [lea] } = await h.ctx.db.execute<{ id: string }>(sql`select id from support_participants where added_at is not null`);
+      await m.set(id, 'solved');
+      await h.ctx.db.execute(sql`update support_conversations set solved_at = now() - interval '31 days', state_since = now() - interval '31 days'`);
+      expect(await m.arrive({ to: await m.replyTo(lea!.id), from: 'lea@example.net', returnPath: 'lea@example.net' })).toMatchObject({ outcome: 'opened' });
+      expect(await acknowledged()).toBe(1);
+    });
+
+    it('is not sent for what was received more than an hour ago', async () => {
+      for (const [minutes, sent] of [[61, 0], [55, 1]] as const) {
+        const { id } = await m.arrive({}, false);
+        await h.ctx.db.execute(sql`update email_inbound_mail set received_at = now() - make_interval(mins => ${minutes}) where id = ${id}`);
+        await takeMail(h.ctx);
+        expect(await acknowledged()).toBe(sent);
+      }
+      expect(await m.conversations()).toHaveLength(2);
     });
 
     it('costs no message its entry: with nothing linked, a channel that does not work, a suppressed address', async () => {

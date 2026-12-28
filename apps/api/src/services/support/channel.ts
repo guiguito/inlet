@@ -21,6 +21,7 @@ import { cancelation, changeMessages } from '../email/states.js';
 import { readAddress } from '../email/suppressions.js';
 import { CHANNEL_PROBLEMS, type ChannelProblem } from '../support-slack-message.js';
 import { recordSupportActivity } from './activity.js';
+import { doubtRestored } from './hold.js';
 import { announceChannel } from './notices.js';
 import { derived, isReplyLocal, replyHash } from './reply-address.js';
 import { databaseNotFound, inDatabase, lockSoon, shareDatabase } from './timeline.js';
@@ -176,7 +177,10 @@ export const CHANNEL_CLOSED = 'channel_closed';
  * what became of a reply that is with the provider. The failures are told in their conversations as any other: `failure_told_at` stays null.
  */
 async function closeChannel(tx: Db, databaseId: string, principal: Principal, { accepted, gone }: { accepted: boolean; gone: boolean }): Promise<void> {
-  const repliesLost = await assertNoRepliesWaiting(tx, sql`select ${databaseId}`, accepted);
+  await assertNoRepliesWaiting(tx, sql`select ${databaseId}`, accepted);
+  // Held after a restore, those of the backup may have left: they are in doubt, and not lost.
+  await doubtRestored(tx, databaseId);
+  const repliesLost = await repliesWaiting(tx, sql`select ${databaseId}`);
   await cancelSupportMessages(tx, databaseId, 'support_unlinked');
   const waiting = sql`d.support_database_id = ${databaseId} and d.channel = 'email' and d.state = 'waiting'`;
   // What the log knows already, and the pass has not carried over yet: nobody can ask the log later.
@@ -346,7 +350,7 @@ export async function testAddress(ctx: AppContext, principal: Principal, databas
   const { address } = await readOne(ctx.db, database.id, id);
   const channel = await channelOf(ctx.db, database);
   if (!channel) throw apiError('connection_not_ready', 'This support database is not linked to an email database any more.');
-  if (isHeld(ctx, database)) throw apiError('connection_not_ready', 'This support database was restored from a backup, and nothing leaves it by email until an Admin releases it.');
+  if (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)) throw apiError('connection_not_ready', 'This support database, or its email database, was restored from a backup, and nothing leaves by email until an Admin has released both.');
   const { emailDatabase, sender, connection, problem } = channel;
   if (problem) throw apiError(problem.code, problem.message);
   assertSendRate(ctx, principal);

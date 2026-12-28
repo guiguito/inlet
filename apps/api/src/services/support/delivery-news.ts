@@ -6,6 +6,7 @@ import { emailMessages, supportDeliveries, supportEmails, supportEntries, suppor
 import { ApiError, apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { invalidField } from '../email/databases.js';
+import { RESTORED } from '../email/hold.js';
 import type { MessageFacts } from '../email/states.js';
 import { CHANNEL_CLOSED } from './channel.js';
 import { assertReached, DAY_MS, holdMessages, isRead, reach, READ, settle, takeOut } from './deliveries.js';
@@ -82,7 +83,7 @@ async function follow(tx: Db, conversation: SupportConversationRow, messageIds: 
 
   const facts = new Map(messages.map((one) => [one.id, one]));
   const rows = await tx
-    .select({ entryId: d.entryId, participantId: d.participantId, state: d.state, messageId: d.messageId, dueAt: d.dueAt })
+    .select({ entryId: d.entryId, participantId: d.participantId, state: d.state, reason: d.reason, stateAt: d.stateAt, messageId: d.messageId, dueAt: d.dueAt })
     .from(d).innerJoin(e, eq(e.id, d.entryId))
     .where(and(eq(e.conversationId, conversation.id), eq(d.channel, 'email'), or(inArray(d.entryId, entryIds), inArray(d.messageId, ids))));
   const arrived: typeof rows = [];
@@ -94,7 +95,9 @@ async function follow(tx: Db, conversation: SupportConversationRow, messageIds: 
     if (there && there !== current) arrived.push(row);
     const next: Standing | null = there ? { state: 'delivered', reason: null } : current ? standingOf(current) : row.state === 'waiting' && row.messageId !== null && !facts.has(row.messageId) ? { state: 'unknown', reason: 'message_forgotten' } : null;
     // The same state keeps its reason: that of a suppression, known when it was queued, says more than its message.
-    if (next && next.state !== row.state) await settle(tx, [row.entryId], [row.participantId], { ...next, stateAt: (there ?? current)?.stateAt ?? new Date() });
+    if (next && next.state !== row.state) await settle(tx, [row.entryId], [row.participantId], { ...next, stateAt: (there ?? current)?.stateAt ?? new Date(),
+      // After a restore: a person is asked about it, whichever way it came to be in doubt (hold.ts).
+      ...(next.state === 'unknown' && row.reason === RESTORED && { reason: RESTORED, stateAt: row.stateAt }) });
   }
   // Nobody is written to again who has it by now. This marks the messages anew, so it comes after their marks were taken off.
   const waiting = rows.filter(({ state }) => state === 'waiting');
