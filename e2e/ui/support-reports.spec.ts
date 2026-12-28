@@ -48,6 +48,24 @@ test('a reply target is set by an Admin, read by a Viewer, and a wait that is lo
   await list.getByRole('link').first().click();
   await expect(page.getByRole('region', { name: 'Conversation' }).getByText('Late', { exact: true })).toBeVisible();
 
+  const conversation = page.url();
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate((chosen) => localStorage.setItem('inlet-theme', chosen), theme);
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      for (const [name, url, shown] of [
+        ['late', conversation, page.getByRole('region', { name: 'Conversation' }).getByText('Late', { exact: true })],
+        ['late-list', `/support-databases/${s.databaseId}`, list.getByText('Late', { exact: true })],
+        ['target', settings(s.databaseId), page.getByLabel('Hours somebody may wait')],
+      ] as const) {
+        await page.goto(url);
+        await expect(shown).toBeVisible();
+        if (process.env.INLET_SHOTS) await page.screenshot({ path: `${process.env.INLET_SHOTS}/${name}-${theme}-${width}.png` });
+        expect(await page.evaluate(unreadable), `${theme} ${width} ${name}`).toEqual([]);
+      }
+    }
+  }
+
   const viewer = await memberPage(browser, request, s, 'viewer');
   await viewer.goto(settings(s.databaseId));
   await expect(viewer.getByRole('switch', { name: 'Mark conversations Late' })).toBeChecked();
