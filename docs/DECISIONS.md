@@ -9234,6 +9234,15 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 
 *Not tried for real*: Resend, forwarding from Gmail and Microsoft 365, a sender whose mail is not signed, and how Gmail, Outlook and Apple Mail show a thread.
 
+### 38.53 Stage C: after the final review, the server (SU-053, SU-060, SU-068, EM-011, EM-247, section 11)
+
+- **Whatever a stranger writes is read in a time that grows with its length alone**, since one process serves everybody. `test/setup/hostile-mail.ts` has the texts that make a careless pattern or a conversion of the platform take the square of it, and every function that reads a stranger's mail: a new one is added there. No domain is converted past 1,000 characters, which takes the platform the square of its length.
+- **The test of an address is refused where it is known that it cannot arrive**: the test connection, a record that is not found, a provider that does not take the mail. It would bounce, and say nothing that is not known. Where nobody knows, it is sent: only a test tells.
+- **A bounce of a diagnostic message to a support address suppresses nothing.** The address is the team's own, and the test after the fault was put right has to leave. A complaint still does.
+- **What became of a test is read from the email log**, by the latest diagnostic message to the address, and stored nowhere else.
+- **The email databases are held before the ledger by the deletions too.** That of a project holds them alone from the start: a lock that is shared first and taken alone later would wait for others who share it and wait for the ledger.
+- **A provider that is not reached is `provider_refused`, with its name**, and no internal error: nothing says that what a person entered is wrong.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

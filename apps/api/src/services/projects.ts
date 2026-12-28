@@ -145,7 +145,7 @@ export async function deleteProject(
     if (locked.rows.length === 0) throw errors.projectNotFound();
     supportIds = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.projectId, projectId));
     // They are locked before their Slack settings, as `updateSlackNotifications` and `deleteSupportDatabase` do.
-    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`);
+    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`, true);
     // Email EM-005: held by the lock just taken, none is added. The email databases before their messages, as whoever writes those does.
     await tx.execute(sql`select id from email_databases where project_id = ${projectId} order by id for update`);
     await assertNoRepliesWaiting(tx, sql`select id from support_databases where project_id = ${projectId}`, acceptLosingReplies);

@@ -108,6 +108,18 @@ describe('replies by email', () => {
       expect(accepted()).toHaveLength(1);
     });
 
+    it('says of each delivery whether it went through the test connection, which delivers nothing', async () => {
+      const { id } = await m.begun();
+      const real = await replied(id);
+      await deliver(h.ctx);
+      await h.ctx.db.execute(sql`update email_stream_assignments set connection_id = (select id from email_connections where provider = 'test') where email_database_id = ${m.emailId}`);
+      const tried = await replied(id, 'Once more');
+      await deliver(h.ctx);
+      expect(await mail()).toMatchObject([{ state: 'accepted', onTestConnection: false }, { onTestConnection: true }]);
+      expect((await entryView(id, real)).deliveries).toMatchObject([{ address: 'ana@example.org', test: false }]);
+      expect((await entryView(id, tried)).deliveries).toMatchObject([{ address: 'ana@example.org', test: true }]);
+    });
+
     it('waits for who has the application, which shows it at once, and leaves unless it is read there', async () => {
       const { id, proof } = await inApp();
       expect((await reach(id)).participants).toMatchObject([{ app: true, email: { address: 'bo@example.net', certainty: 'claimed', when: 'if_unread' } }]);

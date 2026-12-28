@@ -631,7 +631,7 @@ describe('the email channel', () => {
     });
 
     it.each([
-      ['test_connection', sql`update email_connections set provider = 'test' where id = (select connection_id from email_receiving_domains limit 1)`],
+      ['test_connection', sql`update email_receiving_domains set connection_id = (select id from email_connections where provider = 'test')`],
       ['record_not_found', sql`update email_receiving_domains set state = 'pending'`],
       ['record_not_found', sql`update email_receiving_domains set state = 'lost'`],
       ['provider_refuses_mail', sql`update email_receiving_domains set problems = '[{"code": "rule_missing", "message": "Rule 4411 is not there"}]', problems_read_at = now() + interval '1 minute'`],

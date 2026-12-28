@@ -365,11 +365,20 @@ export async function setUpEvents(ctx: AppContext, database: EmailDatabaseRow, p
   return { ...preview, resources: made.resources, created: true };
 }
 
+const NOT_REACHED = /^(?:E(?:CONN|HOST|NET|PIPE|PROTO|AI_|NOTFOUND|TIMEDOUT)|UND_ERR_|ERR_TLS|ERR_SSL|CERT_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO)/;
+/** The network, or a fault of the provider's own: nothing that a person entered. */
+function isNotReached(error: unknown): boolean {
+  const { name, code, cause, status, $metadata } = error as { name?: string; code?: unknown; cause?: { code?: unknown }; status?: unknown; $metadata?: { httpStatusCode?: number } };
+  const answered = $metadata?.httpStatusCode ?? (name === 'ResendError' && typeof status === 'number' ? status : 0);
+  return name === 'NoAnswer' || answered >= 500 || [code, cause?.code].some((one) => typeof one === 'string' && NOT_REACHED.test(one));
+}
+
 /** A configuration call the provider refused, in its words (7.3). For the domain and suppression routes too. */
-export function refusedByProvider(error: unknown): never {
+export function refusedByProvider(error: unknown, provider = 'The provider'): never {
   if (error instanceof ProviderRefusal) throw apiError('provider_refused', `The provider refused: ${error.message}`);
   const name = (error as { name?: string }).name;
-  if (name === 'TimeoutError' || name === 'AbortError') throw apiError('provider_refused', 'The provider did not answer in time. Try again.');
+  if (name === 'TimeoutError' || name === 'AbortError') throw apiError('provider_refused', `${provider} did not answer in time. Try again.`);
+  if (isNotReached(error)) throw apiError('provider_refused', `${provider} could not be reached, or had a fault of its own. Nothing says that your settings are wrong. Try again in a few minutes.`);
   throw error;
 }
 

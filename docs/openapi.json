@@ -170628,11 +170628,32 @@
                                       }
                                     ],
                                     "description": "Null: it has not come back."
+                                  },
+                                  "bouncedAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date-time"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "When a mail server refused it: it will not come back. The address is not suppressed for that."
+                                  },
+                                  "reason": {
+                                    "description": "Why it was refused, in the words of that server, or that it did not leave.",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   }
                                 },
                                 "required": [
                                   "sentAt",
-                                  "receivedAt"
+                                  "receivedAt",
+                                  "bouncedAt",
+                                  "reason"
                                 ],
                                 "additionalProperties": false
                               },
@@ -170882,11 +170903,32 @@
                                 }
                               ],
                               "description": "Null: it has not come back."
+                            },
+                            "bouncedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When a mail server refused it: it will not come back. The address is not suppressed for that."
+                            },
+                            "reason": {
+                              "description": "Why it was refused, in the words of that server, or that it did not leave.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "sentAt",
-                            "receivedAt"
+                            "receivedAt",
+                            "bouncedAt",
+                            "reason"
                           ],
                           "additionalProperties": false
                         },
@@ -171168,11 +171210,32 @@
                                 }
                               ],
                               "description": "Null: it has not come back."
+                            },
+                            "bouncedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When a mail server refused it: it will not come back. The address is not suppressed for that."
+                            },
+                            "reason": {
+                              "description": "Why it was refused, in the words of that server, or that it did not leave.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "sentAt",
-                            "receivedAt"
+                            "receivedAt",
+                            "bouncedAt",
+                            "reason"
                           ],
                           "additionalProperties": false
                         },
@@ -171336,7 +171399,7 @@
         "tags": [
           "Support databases"
         ],
-        "description": "SU-053. Creator or Admin, or a key. It leaves as a reply would, and opens no conversation: `test.receivedAt` says when it came back. `connection_not_ready` or `domain_not_verified` when nothing can leave.",
+        "description": "SU-053. Creator or Admin, or a key. It leaves as a reply would, and opens no conversation: `test.receivedAt` says when it came back. `connection_not_ready` or `domain_not_verified` when nothing can leave. `connection_not_ready` too where it is known that it cannot arrive, with a detail whose `code` is `test_connection`, `record_not_found` or `provider_refuses_mail`.",
         "parameters": [
           {
             "schema": {
@@ -171483,11 +171546,32 @@
                                 }
                               ],
                               "description": "Null: it has not come back."
+                            },
+                            "bouncedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When a mail server refused it: it will not come back. The address is not suppressed for that."
+                            },
+                            "reason": {
+                              "description": "Why it was refused, in the words of that server, or that it did not leave.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
                             }
                           },
                           "required": [
                             "sentAt",
-                            "receivedAt"
+                            "receivedAt",
+                            "bouncedAt",
+                            "reason"
                           ],
                           "additionalProperties": false
                         },
@@ -174670,6 +174754,10 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "test": {
+                                  "type": "boolean",
+                                  "description": "It went through the test connection: nobody received it, whatever `state` says."
                                 }
                               },
                               "required": [
@@ -174678,7 +174766,8 @@
                                 "reason",
                                 "address",
                                 "stateAt",
-                                "readAt"
+                                "readAt",
+                                "test"
                               ],
                               "additionalProperties": false
                             },
@@ -174868,7 +174957,7 @@
                                       ],
                                       "additionalProperties": false
                                     },
-                                    "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                                    "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                                   },
                                   "hasHtml": {
                                     "type": "boolean",
@@ -177590,6 +177679,10 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "test": {
+                            "type": "boolean",
+                            "description": "It went through the test connection: nobody received it, whatever `state` says."
                           }
                         },
                         "required": [
@@ -177598,7 +177691,8 @@
                           "reason",
                           "address",
                           "stateAt",
-                          "readAt"
+                          "readAt",
+                          "test"
                         ],
                         "additionalProperties": false
                       },
@@ -177788,7 +177882,7 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                             },
                             "hasHtml": {
                               "type": "boolean",
@@ -178105,6 +178199,10 @@
                                                 "string",
                                                 "null"
                                               ]
+                                            },
+                                            "test": {
+                                              "type": "boolean",
+                                              "description": "It went through the test connection: nobody received it, whatever `state` says."
                                             }
                                           },
                                           "required": [
@@ -178113,7 +178211,8 @@
                                             "reason",
                                             "address",
                                             "stateAt",
-                                            "readAt"
+                                            "readAt",
+                                            "test"
                                           ],
                                           "additionalProperties": false
                                         },
@@ -178303,7 +178402,7 @@
                                                   ],
                                                   "additionalProperties": false
                                                 },
-                                                "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                                                "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                                               },
                                               "hasHtml": {
                                                 "type": "boolean",
@@ -179859,6 +179958,10 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "test": {
+                            "type": "boolean",
+                            "description": "It went through the test connection: nobody received it, whatever `state` says."
                           }
                         },
                         "required": [
@@ -179867,7 +179970,8 @@
                           "reason",
                           "address",
                           "stateAt",
-                          "readAt"
+                          "readAt",
+                          "test"
                         ],
                         "additionalProperties": false
                       },
@@ -180057,7 +180161,7 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                             },
                             "hasHtml": {
                               "type": "boolean",
@@ -180374,6 +180478,10 @@
                                                 "string",
                                                 "null"
                                               ]
+                                            },
+                                            "test": {
+                                              "type": "boolean",
+                                              "description": "It went through the test connection: nobody received it, whatever `state` says."
                                             }
                                           },
                                           "required": [
@@ -180382,7 +180490,8 @@
                                             "reason",
                                             "address",
                                             "stateAt",
-                                            "readAt"
+                                            "readAt",
+                                            "test"
                                           ],
                                           "additionalProperties": false
                                         },
@@ -180572,7 +180681,7 @@
                                                   ],
                                                   "additionalProperties": false
                                                 },
-                                                "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                                                "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                                               },
                                               "hasHtml": {
                                                 "type": "boolean",
@@ -181081,6 +181190,10 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "test": {
+                            "type": "boolean",
+                            "description": "It went through the test connection: nobody received it, whatever `state` says."
                           }
                         },
                         "required": [
@@ -181089,7 +181202,8 @@
                           "reason",
                           "address",
                           "stateAt",
-                          "readAt"
+                          "readAt",
+                          "test"
                         ],
                         "additionalProperties": false
                       },
@@ -181279,7 +181393,7 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                             },
                             "hasHtml": {
                               "type": "boolean",
@@ -181644,6 +181758,10 @@
                               "string",
                               "null"
                             ]
+                          },
+                          "test": {
+                            "type": "boolean",
+                            "description": "It went through the test connection: nobody received it, whatever `state` says."
                           }
                         },
                         "required": [
@@ -181652,7 +181770,8 @@
                           "reason",
                           "address",
                           "stateAt",
-                          "readAt"
+                          "readAt",
+                          "test"
                         ],
                         "additionalProperties": false
                       },
@@ -181842,7 +181961,7 @@
                                 ],
                                 "additionalProperties": false
                               },
-                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, or `too_long` for the end of a text."
+                              "description": "SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142)."
                             },
                             "hasHtml": {
                               "type": "boolean",

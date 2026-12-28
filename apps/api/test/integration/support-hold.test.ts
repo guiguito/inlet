@@ -288,6 +288,17 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     expect((await ok('GET', '/activity')).activity[0].summary).toBe('It was released after a restore. 3 replies may have left or not, and are sent again only by a person.');
   });
 
+  it('an address that is changed while it is held leaves the time from which a reply of the backup waits', async () => {
+    const { people, queued } = await backup();
+    await start();
+    const at = async () => (await h.ctx.db.select().from(supportDeliveries).where(eq(supportDeliveries.entryId, queued)))[0]!;
+    const before = await at();
+    expect(before.messageId).not.toBeNull();
+    const person = await m.requester(people[1]);
+    expect((await call('PATCH', `/conversations/${people[1]}/participants/${person.id}`, { email: 'other@example.org' })).statusCode).toBe(204);
+    expect(await at()).toMatchObject({ messageId: null, reason: 'restored_from_backup', stateAt: before.stateAt });
+  });
+
   it('gives up nothing while it is held, however long that lasts, and sends afterwards what was written meanwhile', async () => {
     const { people, unqueued, leaving, queued } = await backup();
     await daysPass(3);

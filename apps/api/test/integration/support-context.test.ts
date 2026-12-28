@@ -477,11 +477,15 @@ describe('the context of a conversation', () => {
       await whileStoreIs('silent', async () => {
         let over = false;
         const asked = usage(id).finally(() => (over = true));
-        // Its own reads of PostgreSQL are done, and it waits for the store alone.
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        expect([querySlots.inUse, h.handle.pool.totalCount - h.handle.pool.idleCount]).toEqual([0, 0]);
-        expect(await all()).toEqual(usual);
-        expect(over).toBe(false);
+        try {
+          // Its own reads of PostgreSQL are done, and it waits for the store alone.
+          await expect.poll(() => [querySlots.inUse, h.handle.pool.totalCount - h.handle.pool.idleCount]).toEqual([0, 0]);
+          expect(await all()).toEqual(usual);
+          expect(over).toBe(false);
+        } finally {
+          // Also when it fails: the next test empties the tables, and would wait for what this one still reads.
+          await asked;
+        }
         expect((await asked).databases[0]!.answer).toBe('unavailable');
       });
     });
@@ -874,12 +878,15 @@ describe('the context of a conversation', () => {
             }),
           ),
         );
-        await wait(300);
-        expect(free()).toBeGreaterThanOrEqual(5);
-        const projects = await Promise.race([asAdmin(h, 'GET', '/v1/projects').then(({ statusCode }) => statusCode), wait(1_000)]);
-        expect(projects).toBe(200);
-        // What does not read it is there at once.
-        await expect.poll(() => answered, { timeout: 1_500 }).toEqual(Object.fromEntries(PARTS.filter((name) => !held.includes(name)).map((name) => [name, [200, 200, 200]])));
+        try {
+          await expect.poll(free, { timeout: 1_500 }).toBeGreaterThanOrEqual(5);
+          const projects = await Promise.race([asAdmin(h, 'GET', '/v1/projects').then(({ statusCode }) => statusCode), wait(1_000)]);
+          expect(projects).toBe(200);
+          // What does not read it is there at once.
+          await expect.poll(() => answered, { timeout: 1_500 }).toEqual(Object.fromEntries(PARTS.filter((name) => !held.includes(name)).map((name) => [name, [200, 200, 200]])));
+        } finally {
+          await asked;
+        }
         expect(await asked).toEqual(opened.flatMap(() => PARTS.map((name) => (held.includes(name) ? [name, 503, 'support_busy'] : [name, 200, null]))));
         expect(performance.now() - from).toBeLessThan(7_000);
       });

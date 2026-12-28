@@ -5,6 +5,7 @@ import { emailInboundMail, emailMessages, supportAttachments, supportBlocks, sup
 import { eraseEvents, EventStoreCopy, forgetErased } from '../../src/services/email/event-store.js';
 import { eraseMail, takeMail } from '../../src/services/email/inbound/mail.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
+import { deleteProject } from '../../src/services/projects.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { carryNews, missedNews } from '../../src/services/support/delivery-news.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
@@ -594,6 +595,20 @@ describe('forgetting mail', () => {
       expect(await find([ADA, WORD])).toEqual([]);
       expect(await deadlocks()).toBe(before);
     }, 30_000);
+
+    it('the deletion of the project asks for the email databases before it holds anything of the ledger', async () => {
+      await m.begun(from(ADA));
+      let deleting: Promise<unknown> | undefined;
+      await h.ctx.db.transaction(async (tx) => {
+        // As whoever deals with a mail: the email database, then its row.
+        await tx.execute(sql`select id from email_databases for key share`);
+        deleting = deleteProject(h.ctx, s.projectId, true);
+        await blocked(1);
+        expect((await tx.execute(sql`select id from email_inbound_mail order by id for update nowait`)).rows.length).toBeGreaterThan(0);
+      });
+      await deleting;
+      expect(await h.ctx.db.$count(emailInboundMail)).toBe(0);
+    });
 
     // What each writer takes, in its order: a mail the conversation, its row of the ledger, that of the database, then a message and its counters; a release and the news of a delivery all but two.
     const STEPS = ['the conversation', 'the conversation of somebody else', 'the ledger', 'the row of the database', 'a message', 'the counters'] as const;

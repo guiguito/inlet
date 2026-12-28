@@ -202,13 +202,13 @@ export async function setUpReceiving(ctx: AppContext, database: EmailDatabaseRow
     return { name, all: [name, ...beside.map((one) => one.name)], setUp: receive.setUp(name, beside.map((one) => one.name)) };
   };
   if (!create) {
-    const { receive } = await receivingOf(ctx, database.id, connectionId);
-    const preview = await planned(receive).then(({ setUp }) => setUp.preview(callSignal())).catch(refusedByProvider);
+    const { connection, receive } = await receivingOf(ctx, database.id, connectionId);
+    const preview = await planned(receive).then(({ setUp }) => setUp.preview(callSignal())).catch((error: unknown) => refusedByProvider(error, adapterOf(connection.provider).form(ctx.env).name));
     return { ...preview, created: false, domain: await readReceivingDomain(ctx, database.id, domainId) };
   }
 
   const made = await inTurn(connectionId, async () => {
-    const { receive } = await receivingOf(ctx, database.id, connectionId);
+    const { connection, receive } = await receivingOf(ctx, database.id, connectionId);
     const now = new Date().toISOString();
     // Before anything is planned: whoever deletes one of them from here on reads that it began, and ends it after this turn; one that is gone already is not
     // read again below. And before the first call: mail may come from then on, and nobody knows its domain until the settings are stored. It began earlier where one was not finished, or what came during it was not asked for yet.
@@ -216,12 +216,16 @@ export async function setUpReceiving(ctx: AppContext, database: EmailDatabaseRow
       update email_receiving_domains set set_up_began_at = ${now}::timestamptz
       where connection_id = ${connectionId} and (set_up_began_at is null or (set_up_at >= set_up_began_at and set_up_at < (select mail_read_at from email_connections where id = ${connectionId})))`);
     const before: { kind: string; name: string }[] = [];
-    const { name, all, result } = await planned(receive, true).then(async ({ setUp, ...plan }) => ({ ...plan, result: await setUp.run(AbortSignal.timeout(SET_UP_LIMIT_MS), (one) => before.push(one)) })).catch(async (error: unknown) => {
-      // Refused before anything was made, nothing began: what is there is not Inlet's to end.
-      if (error instanceof ProviderRefusal && before.length === 0) await ctx.db.execute(sql`update email_receiving_domains set set_up_began_at = null where connection_id = ${connectionId} and set_up_began_at = ${now}::timestamptz and set_up_at is null`);
+    let isAsked = false;
+    const { name, all, result } = await planned(receive, true).then(async ({ setUp, ...plan }) => {
+      isAsked = true;
+      return { ...plan, result: await setUp.run(AbortSignal.timeout(SET_UP_LIMIT_MS), (one) => before.push(one)) };
+    }).catch(async (error: unknown) => {
+      // Refused before anything was made, or never asked, as for one that was deleted at this moment, nothing began, for its neighbours neither: what is there is not Inlet's to end.
+      if (!isAsked || (error instanceof ProviderRefusal && before.length === 0)) await ctx.db.execute(sql`update email_receiving_domains set set_up_began_at = null where connection_id = ${connectionId} and set_up_began_at = ${now}::timestamptz and set_up_at is null`);
       // Refused half-way: what was created stays there, and is named when the connection goes.
       if (before.length > 0) await ctx.db.transaction((tx) => storeSetUp(ctx, tx, database.id, connectionId, { resources: before }));
-      return refusedByProvider(error);
+      return refusedByProvider(error, adapterOf(connection.provider).form(ctx.env).name);
     });
     await ctx.db.transaction(async (tx) => {
       await storeSetUp(ctx, tx, database.id, connectionId, result);

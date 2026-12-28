@@ -3607,7 +3607,7 @@ the MCP tool ask for the exact name.
 | `idempotency_key_reused` | 409 | The `Idempotency-Key` was used within 24 hours with another request. |
 | `connection_not_ready` | 409 | The connection of the stream does not work, or was paused with no known end. Nothing was queued. |
 | `domain_not_verified` | 409 | The domain of a sender is not verified on the connection. The message names what is concerned. |
-| `provider_refused` | 502 | The mail provider refused what was asked of it, with its words. |
+| `provider_refused` | 502 | The mail provider refused what was asked of it, with its words, or was not reached, or had a fault of its own: the message says which. |
 | `rate_limit_exceeded` | 429 | Too many messages, custom events, or different addresses today, for this key. `Retry-After` says when. |
 | `payload_too_large` | 413 | Attachments of more than 10 MB together. |
 | `malware_detected` | 400 | An attachment that the malware scanner refuses. |
@@ -3757,7 +3757,8 @@ GET               /v1/feedback-databases/{id}/submissions/{submissionId}/support
 **The email channel** is read by a Viewer or a key and changed by a signed-in Admin, never a key. Linking takes an Admin of the email database too; unlinking does not. `channel` answers `linked`, null when nothing
 is, with the `sender`, the `receivingDomain` and the `problems` of now, and `repliesWaiting`. `name` is null for who cannot open the email database. Unlinking, and deleting the email database or the project, is refused with
 `support_replies_pending` while replies wait to leave by email, unless `acceptLosingReplies=true`: they then fail in their conversations. A Creator or a key may ask for the test of an address, whose `test.receivedAt`
-says when it came back. `forwarding: true` says that its page was opened to set up forwarding: until `automaticMailUntil`, 24 hours later, automatic mail opens a conversation there, so that the confirmation of a
+says when it came back, and `test.bouncedAt` when a mail server refused it, with `test.reason`, also when it did not leave. The address is not suppressed for that. A test is refused with `connection_not_ready` where it is known that it cannot arrive: the `code` of the detail is `test_connection`,
+`record_not_found` or `provider_refuses_mail`. While `providerTakes` is null it is sent, since only a test tells. `forwarding: true` says that its page was opened to set up forwarding: until `automaticMailUntil`, 24 hours later, automatic mail opens a conversation there, so that the confirmation of a
 mailbox provider is seen.
 
 `receivingDomain.state` is that of its MX record, and `providerTakes` whether the provider takes its mail: null when that is not known, as when the credential may not look, and mail may then arrive all the same. `testConnection` says that the domain is on the test connection, which receives nothing from people, whatever replies leave through, and `problems` what is open against it now. `lastMailAt` of an address leaves tests out, and `lastTestBackAt` is when one last came back.
@@ -3768,7 +3769,7 @@ mailbox provider is seen.
 written it. With `fault` (`unreadable` or `lost`) the `text` is Inlet's. `leftOut` names what is not here, each with its reason: `program`, `infected`, `spam`, `blocked`, `too_many_files`, `too_large`, `not_scanned`, `too_much_mail`, `too_long` or `erased`. `lastMessage` of a list has the
 first three facts. Show the HTML only in a sandboxed frame without scripts that loads nothing: a stranger wrote it. A file has a `width` and a `height` of null, and is always served as a download.
 
-**What became of a reply by email** is in its `deliveries`, one for each participant: `state`, `reason`, `stateAt`, `readAt`, and `address`, where it went, null while it is in no message or once the email log no longer has it. `resend` is for those that are `bounced`, `failed` or `unknown`. For an `unknown` one it
+**What became of a reply by email** is in its `deliveries`, one for each participant: `state`, `reason`, `stateAt`, `readAt`, and `address`, where it went, null while it is in no message or once the email log no longer has it. `test` says that it left through the test connection, which delivers nothing, whatever `state` says. `resend` is for those that are `bounced`, `failed` or `unknown`. For an `unknown` one it
 answers `confirmation_mismatch` until the body has `mayReceiveTwice: true`.
 
 **Whom a reply would reach**: `GET …/reach` answers `participants`, the person first, and `position`, the last entry it takes into account. `app` says that their application shows it. `email` is null or has `address`, `certainty`, `suppressed` and `when`: `now`, or `if_unread` after the delay. `problem` says what keeps emails from leaving now, and `held` that a restore does.

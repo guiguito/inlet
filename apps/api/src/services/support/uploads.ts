@@ -189,10 +189,12 @@ export async function attachmentFor(ctx: AppContext, reader: { proof: SupportPro
 /**
  * Called in the transaction that deletes the databases `databaseIds` yields, before the delete (SU-004,
  * FD-005). They are locked first: an upload under way has its row here, or finds no database and leaves
- * a pending file.
+ * a pending file. Then the email databases of their project, before the ledger, as everybody takes them: `alone` by whoever deletes those
+ * too, since a lock that is shared first and taken alone later waits for others who share it and wait for the ledger.
  */
-export async function purgeSupportFiles(tx: Db, databaseIds: SQL): Promise<void> {
+export async function purgeSupportFiles(tx: Db, databaseIds: SQL, alone = false): Promise<void> {
   await lockSoon(tx, sql`select id from support_databases where id in (${databaseIds}) order by id for update`, DELETION_WAIT_MS);
+  await tx.execute(sql`select id from email_databases where project_id in (select project_id from support_databases where id in (${databaseIds})) order by id for ${alone ? sql`update` : sql`key share`}`);
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where support_database_id in (${databaseIds})`);
   await purgeMail(tx, sql`select id from support_entries where support_database_id in (${databaseIds})`, databaseIds, sql`support_database_id in (${databaseIds})`);
   // What made no entry there, or whose conversation is gone: nobody can open it any more.

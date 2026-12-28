@@ -26,6 +26,8 @@ class Mailroom {
   /** What the next set-up or end waits for. */
   gate: Promise<void> | null = null;
   refuses: string | null = null;
+  /** What setting up throws, as when nothing is reached. */
+  fails: Error | null = null;
   /** Whether it made something before it refused. */
   halfWay = true;
   left: { kind: string; name: string }[] = [];
@@ -57,6 +59,7 @@ class Mailroom {
         preview: async () => ({ resources: [...this.shared, { kind: 'switch', name: domain }, ...others.map((one) => ({ kind: 'switch', name: one })), { kind: 'rule set, only if none is there', name: 'inlet-rules' }], template: 'a template', templateSteps: ['Use it.'], warnings: [{ code: 'careful', message: 'Mind this.' }] }),
         run: (_, made = () => undefined) =>
           this.alone(`set up ${domain} beside ${others.join(' ') || 'none'}`, () => {
+            if (this.fails) throw this.fails;
             if (!this.refuses || this.halfWay) for (const one of [...this.shared, ...(this.refuses ? [] : [{ kind: 'switch', name: domain }])]) made(one);
             if (this.refuses && this.halfWay) made({ kind: 'switch', name: domain });
             if (this.refuses) throw new ProviderRefusal(this.refuses);
@@ -278,6 +281,36 @@ describe('receiving domains', () => {
       await Promise.all([ok(call('DELETE', `/receiving-domains/${a.id}`)), add(connectionId, 'c.example.com').then(({ id: c }) => setUp(c))]);
       expect(room.most).toBe(1);
       expect((await connectionRow(connectionId)).settings).toMatchObject({ receivingDomains: ['b.example.com', 'c.example.com'] });
+    });
+
+    it.each([
+      ['no network', Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:443'), { code: 'ECONNREFUSED' })],
+      ['no name', Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } })],
+      ['a fault of its own', Object.assign(new Error('Internal'), { $metadata: { httpStatusCode: 500 } })],
+    ])('says which provider was not reached: %s', async (_what, error) => {
+      const { id: domainId } = await add(await connect());
+      room.fails = error;
+      const said = await refused(call('POST', `/receiving-domains/${domainId}/setup`, { create: true }), 502, 'provider_refused');
+      expect(said).toMatch(/^Fake.* could not be reached/);
+      expect(said).not.toMatch(/10\.0\.0\.1|ECONN|fetch/);
+    });
+
+    it('of one that is deleted before its turn, leaves no mark on a neighbour', async () => {
+      const connectionId = await connect();
+      const [a, b] = [await add(connectionId, 'a.example.com'), await add(connectionId, 'b.example.com')];
+      let open = () => undefined as void;
+      room.gate = new Promise((resolve) => (open = resolve));
+      const first = setUp(a.id);
+      await expect.poll(() => room.calls.filter((one) => one.startsWith('set up')).length).toBe(1);
+      await add(connectionId, 'c.example.com');
+      const second = call('POST', `/receiving-domains/${b.id}/setup`, { create: true });
+      // It waits for its turn by then.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await h.ctx.db.execute(sql`delete from email_receiving_domains where id = ${b.id}`);
+      open();
+      await first;
+      await refused(second, 404, 'not_found');
+      expect((await row('c.example.com')).setUpBeganAt).toBeNull();
     });
 
     it('refused half-way, keeps the names of what was made, and when it began', async () => {

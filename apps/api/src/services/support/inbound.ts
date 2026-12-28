@@ -99,7 +99,7 @@ function saidIn(mail: InboundMail, kept: Kept): Said {
   const { read } = mail;
   const sender = senderOf(mail);
   const verified = mail.verified && read?.from != null && sender?.key === read.from.key;
-  const { text, foldedText, tooLong } = read ? partsOf(read) : { text: `This message arrived by email and could not be read. ${isInfected(kept.leftOut) ? 'A virus was found in it, so its original was not kept.' : 'Its original can be downloaded for 30 days.'}`, foldedText: null, tooLong: false };
+  const { text, foldedText, tooLong } = read ? partsOf(read) : { text: `This message arrived by email and could not be read. ${isInfected(kept.leftOut) ? 'A virus was found in it, so its original was not kept.' : 'An Admin can download its original for 30 days.'}`, foldedText: null, tooLong: false };
   const automatic = mail.returnPath === '' || (read?.automatic ?? false);
   const subject = line(read?.subject ?? '', SUPPORT_LIMITS.subjectMax);
   return {
@@ -139,7 +139,7 @@ function saidOfLost(mail: LostMail, { code }: LostReason): Said {
   return {
     sender, key: sender?.key ?? null, verified: false, automatic: mail.returnPath === '', spam: false,
     name: null, subject: subject || 'A message that was lost', references: [], language: null, list: false, kept: KEPT_NOTHING, tooLong: false,
-    text: `A message arrived by email and is not here. ${WHY[code]}${mail.stored ? ' Its original can be downloaded for 30 days.' : ' Ask whoever sent it to write again.'}`,
+    text: `A message arrived by email and is not here. ${WHY[code]}${mail.stored ? ' An Admin can download its original for 30 days.' : ' Ask whoever sent it to write again.'}`,
     entry: { subject: subject || null, verdict: 'not_verified', senderAddress: sender?.key ?? null, mailFault: 'lost', automatic: mail.returnPath === '', foldedText: null, cc: [], inboundId: mail.id, emailMessageId: null },
   };
 }
