@@ -753,6 +753,7 @@
                   "participant_invalid",
                   "support_blocked",
                   "message_id_reused",
+                  "rating_closed",
                   "conversation_changed",
                   "merge_refused",
                   "block_invalid",
@@ -4457,6 +4458,7 @@
                   "participant_invalid",
                   "support_blocked",
                   "message_id_reused",
+                  "rating_closed",
                   "conversation_changed",
                   "merge_refused",
                   "block_invalid",
@@ -47591,6 +47593,7 @@
                                   "participant_invalid",
                                   "support_blocked",
                                   "message_id_reused",
+                                  "rating_closed",
                                   "conversation_changed",
                                   "merge_refused",
                                   "block_invalid",
@@ -175188,6 +175191,59 @@
                       ],
                       "description": "SU-112: the last position the reader marked as read. Null for an API key."
                     },
+                    "ratings": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "solution": {
+                            "description": "When it was solved, as it was asked about.",
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "answer": {
+                            "type": "string",
+                            "enum": [
+                              "yes",
+                              "no"
+                            ]
+                          },
+                          "comment": {
+                            "description": "Written by a person.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "by": {
+                            "type": "string",
+                            "enum": [
+                              "app",
+                              "email"
+                            ],
+                            "description": "`email`: by the link of an email, which somebody it was forwarded to may have followed."
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "changedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        },
+                        "required": [
+                          "solution",
+                          "answer",
+                          "comment",
+                          "by",
+                          "createdAt",
+                          "changedAt"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "SU-125: what was answered to “Did this solve your problem?”, one for each solution, in their order."
+                    },
                     "draft": {
                       "anyOf": [
                         {
@@ -175263,6 +175319,7 @@
                     "entries",
                     "before",
                     "readTo",
+                    "ratings",
                     "draft"
                   ],
                   "additionalProperties": false
@@ -183548,6 +183605,59 @@
                               "additionalProperties": false
                             }
                           },
+                          "ratings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "solution": {
+                                  "description": "When it was solved, as it was asked about.",
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "answer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "yes",
+                                    "no"
+                                  ]
+                                },
+                                "comment": {
+                                  "description": "Written by a person.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "app",
+                                    "email"
+                                  ],
+                                  "description": "`email`: by the link of an email, which somebody it was forwarded to may have followed."
+                                },
+                                "createdAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "changedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": [
+                                "solution",
+                                "answer",
+                                "comment",
+                                "by",
+                                "createdAt",
+                                "changedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "SU-125: what was answered to “Did this solve your problem?”, one for each solution, in their order."
+                          },
                           "unproven": {
                             "type": "object",
                             "properties": {
@@ -183678,6 +183788,7 @@
                           "merged",
                           "person",
                           "entries",
+                          "ratings",
                           "unproven"
                         ],
                         "additionalProperties": false
@@ -184054,6 +184165,59 @@
                               "additionalProperties": false
                             }
                           },
+                          "ratings": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "solution": {
+                                  "description": "When it was solved, as it was asked about.",
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "answer": {
+                                  "type": "string",
+                                  "enum": [
+                                    "yes",
+                                    "no"
+                                  ]
+                                },
+                                "comment": {
+                                  "description": "Written by a person.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "app",
+                                    "email"
+                                  ],
+                                  "description": "`email`: by the link of an email, which somebody it was forwarded to may have followed."
+                                },
+                                "createdAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "changedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": [
+                                "solution",
+                                "answer",
+                                "comment",
+                                "by",
+                                "createdAt",
+                                "changedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "SU-125: what was answered to “Did this solve your problem?”, one for each solution, in their order."
+                          },
                           "unproven": {
                             "type": "object",
                             "properties": {
@@ -184184,6 +184348,7 @@
                           "merged",
                           "person",
                           "entries",
+                          "ratings",
                           "unproven"
                         ],
                         "additionalProperties": false
@@ -191574,6 +191739,56 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "rating": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "solution": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "description": "When it was solved. Send it back with the answer."
+                                },
+                                "canRate": {
+                                  "type": "boolean",
+                                  "description": "Whether an answer is taken now: a first one, or for seven days another in its place."
+                                },
+                                "answer": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "yes",
+                                        "no"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "comment": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "solution",
+                                "canRate",
+                                "answer",
+                                "comment"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask."
                         }
                       },
                       "required": [
@@ -191585,7 +191800,8 @@
                         "createdAt",
                         "unread",
                         "continues",
-                        "lastEntry"
+                        "lastEntry",
+                        "rating"
                       ],
                       "additionalProperties": false
                     },
@@ -192039,6 +192255,56 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "rating": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "solution": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                        "description": "When it was solved. Send it back with the answer."
+                                      },
+                                      "canRate": {
+                                        "type": "boolean",
+                                        "description": "Whether an answer is taken now: a first one, or for seven days another in its place."
+                                      },
+                                      "answer": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "yes",
+                                              "no"
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "comment": {
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "solution",
+                                      "canRate",
+                                      "answer",
+                                      "comment"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask."
                               }
                             },
                             "required": [
@@ -192050,7 +192316,8 @@
                               "createdAt",
                               "unread",
                               "continues",
-                              "lastEntry"
+                              "lastEntry",
+                              "rating"
                             ],
                             "additionalProperties": false
                           },
@@ -192403,6 +192670,56 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "rating": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "solution": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                      "description": "When it was solved. Send it back with the answer."
+                                    },
+                                    "canRate": {
+                                      "type": "boolean",
+                                      "description": "Whether an answer is taken now: a first one, or for seven days another in its place."
+                                    },
+                                    "answer": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "yes",
+                                            "no"
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "comment": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "solution",
+                                    "canRate",
+                                    "answer",
+                                    "comment"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask."
                             }
                           },
                           "required": [
@@ -192414,7 +192731,8 @@
                             "createdAt",
                             "unread",
                             "continues",
-                            "lastEntry"
+                            "lastEntry",
+                            "rating"
                           ],
                           "additionalProperties": false,
                           "description": "The one asked for, or the one it was merged into: go on with its ID."
@@ -193167,6 +193485,56 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "rating": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "solution": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "description": "When it was solved. Send it back with the answer."
+                                },
+                                "canRate": {
+                                  "type": "boolean",
+                                  "description": "Whether an answer is taken now: a first one, or for seven days another in its place."
+                                },
+                                "answer": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "yes",
+                                        "no"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "comment": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "solution",
+                                "canRate",
+                                "answer",
+                                "comment"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask."
                         }
                       },
                       "required": [
@@ -193178,7 +193546,8 @@
                         "createdAt",
                         "unread",
                         "continues",
-                        "lastEntry"
+                        "lastEntry",
+                        "rating"
                       ],
                       "additionalProperties": false
                     },
@@ -193483,6 +193852,406 @@
             }
           },
           "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/support-databases/{databaseId}/client/conversations/{conversationId}/rating": {
+      "post": {
+        "summary": "Say whether a solution helped",
+        "tags": [
+          "Support client"
+        ],
+        "description": "SU-125. Send the project’s publishable or secret key as the bearer token, and who is asking: the participant secret as `Inlet-Participant`, or a user token as `Inlet-User-Token`. Both together hand the device’s conversations to the user and end the secret (SU-033). About the solution that `rating.solution` of the conversation names. A No opens the conversation again. The answer may be changed for seven days, until the conversation is solved once more; the same one again changes nothing. `rating_closed`: nothing is asked about that solution, or not any more.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "solution": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "answer": {
+                    "type": "string",
+                    "enum": [
+                      "yes",
+                      "no"
+                    ]
+                  },
+                  "comment": {
+                    "description": "Plain text. Left out, what was written with this same answer stays; null removes it.",
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "solution",
+                  "answer"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "projectKey": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversation": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "number": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "subject": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "answered",
+                            "solved"
+                          ]
+                        },
+                        "writable": {
+                          "type": "boolean",
+                          "description": "False once it has been solved for more than 30 days, when a message sent to it opens another, and for a person who is blocked."
+                        },
+                        "createdAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "unread": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "continues": {
+                          "description": "The ID of the conversation this one follows.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lastEntry": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "position": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991,
+                                  "description": "Its place among what the person sees, from 1."
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "message",
+                                    "reply"
+                                  ]
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "text": {
+                                  "type": "string"
+                                },
+                                "markdown": {
+                                  "description": "Of a reply: what `text` says, with its marks.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "author": {
+                                  "description": "Of a reply: the name its author shows to people.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "messageId": {
+                                  "description": "Of a message: the ID the client gave it.",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "attachments": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "type": {
+                                        "description": "What its bytes are, whatever its name says. Null: not known.",
+                                        "type": [
+                                          "string",
+                                          "null"
+                                        ]
+                                      },
+                                      "bytes": {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "width": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "Null, as the height, for a file that is not an image: offer it as a download."
+                                      },
+                                      "height": {
+                                        "anyOf": [
+                                          {
+                                            "type": "integer",
+                                            "minimum": -9007199254740991,
+                                            "maximum": 9007199254740991
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "type",
+                                      "bytes",
+                                      "width",
+                                      "height"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "position",
+                                "kind",
+                                "at",
+                                "text",
+                                "markdown",
+                                "author",
+                                "messageId",
+                                "attachments"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "rating": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "solution": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                                  "description": "When it was solved. Send it back with the answer."
+                                },
+                                "canRate": {
+                                  "type": "boolean",
+                                  "description": "Whether an answer is taken now: a first one, or for seven days another in its place."
+                                },
+                                "answer": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "yes",
+                                        "no"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "comment": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "solution",
+                                "canRate",
+                                "answer",
+                                "comment"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "SU-125: “Did this solve your problem?”, about the last solution by the team. Null when there is nothing to ask."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "number",
+                        "subject",
+                        "state",
+                        "writable",
+                        "createdAt",
+                        "unread",
+                        "continues",
+                        "lastEntry",
+                        "rating"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "conversation"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
             "description": "Default Response",
             "content": {
               "application/json": {
