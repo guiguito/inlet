@@ -189,7 +189,8 @@ export function useWayBack() {
     if (line && !open && document.activeElement === document.body)
       focusNext({
         get current() {
-          return document.querySelector<HTMLElement>(line);
+          // A dialog that closes gives the focus back to its own button, a moment later: it is not taken from there.
+          return document.activeElement === document.body ? document.querySelector<HTMLElement>(line) : null;
         },
       });
     left.current = open;
