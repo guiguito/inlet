@@ -6,14 +6,13 @@ import { supportParticipants, type SupportConversationRow, type SupportParticipa
 import { apiError } from '../../lib/errors.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { changeTags } from './changes.js';
-import { asRequester, isClosed, leavingOf } from './client.js';
+import { asRequester, isClosed, toldState } from './client.js';
 import { once, type Opened } from './idempotency.js';
 import { personSees, type Owner } from './live.js';
 import { announceConversation, announceMessage } from './notices.js';
-import { userOwner } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase } from './timeline.js';
+import { holdDeviceOf, userOwner } from './proof.js';
+import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase } from './timeline.js';
 import { isBlocked, readersOf } from './triage.js';
-import { stateToTell } from './undo.js';
 
 /**
  * SU-074: what a backend says in a person's name, to bring in a channel Inlet does not have. By a secret key,
@@ -78,14 +77,13 @@ export async function addOnBehalf(ctx: AppContext, { database }: SupportDatabase
   try {
     return await once(ctx, database, idempotencyKey, { add: text, to: conversationId }, async (tx) => {
       await shareDatabase(tx, database.id);
-      // As `holdDevice` for a message of theirs: a claim waits, and takes along the conversation this may open.
-      await tx.execute(sql`select id from support_devices where id in (select device_id from support_participants where conversation_id = ${endOf(database.id, conversationId)} and is_requester) for share`);
+      await holdDeviceOf(tx, database.id, conversationId);
       const conversation = await lockConversation(tx, database.id, conversationId);
       touched.push(conversation.id);
       await refuseBlockedPerson(tx, await readersOf(tx, database.id, [conversation.id]));
       const [person] = await tx.select().from(supportParticipants).where(sql`${eq(supportParticipants.conversationId, conversation.id)} and ${supportParticipants.isRequester}`);
 
-      if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), ctx.now()) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
+      if (isClosed(await toldState(tx, conversation), ctx.now()) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const { sourceLabel, language, attributes } = conversation;
         const next = await createConversation(tx, database.id, { source: 'backend', sourceLabel, subject: subjectFrom(text), language, attributes, continues: conversation.id, requester: asRequester(person!), limit: ctx.env.limits.supportConversationsMax });
         touched.push(next.conversation.id);

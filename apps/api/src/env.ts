@@ -342,6 +342,10 @@ export const OPERATOR_LIMITS = {
   supportAnonymousOpensPerAddressPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR', default: 10, min: 1, max: 10_000 },
   supportAnonymousImagesPerHour: { env: 'INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR', default: 300, min: 1, max: 100_000 },
   supportHeldMax: { env: 'INLET_LIMIT_SUPPORT_HELD', default: 10_000, min: 100, max: 1_000_000 },
+  /** SU-063: what arrives by email. Beyond them nothing is refused nor lost: it goes in Filtered, and in a conversation that exists its files are left out. */
+  supportMailPerHour: { env: 'INLET_LIMIT_SUPPORT_MAIL_PER_HOUR', default: 1_000, min: 10, max: 1_000_000 },
+  supportMailMegabytesPerDay: { env: 'INLET_LIMIT_SUPPORT_MAIL_MB_PER_DAY', default: 1_000, min: 50, max: 1_000_000 },
+  supportMailOpensPerAddressPerHour: { env: 'INLET_LIMIT_SUPPORT_MAIL_OPENS_PER_ADDRESS_PER_HOUR', default: 20, min: 1, max: 10_000 },
   /** SU-140. */
   supportRetentionMonthsMin: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MIN', default: 1, min: 1, max: 120 },
   supportRetentionMonthsMax: { env: 'INLET_SUPPORT_RETENTION_MONTHS_MAX', default: 120, min: 1, max: 600 },

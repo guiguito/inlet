@@ -220,6 +220,8 @@ export const ERROR_STATUS = {
   conversation_changed: 409,
   /** SU-017. */
   merge_refused: 409,
+  /** SU-064: the domain of a public mailbox provider. */
+  block_invalid: 400,
   /** A reply that nobody can receive. */
   recipient_unreachable: 409,
   /** SU-082: taking back a reply after its ten seconds. */

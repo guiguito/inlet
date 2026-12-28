@@ -15,7 +15,9 @@ import { startCrashRetentionWorker } from './services/crashes.js';
 import { startAnalyticsWorker } from './services/analytics-worker.js';
 import { startConfigWorker } from './services/config-worker.js';
 import { beginHold } from './services/email/hold.js';
+import { registerConsumer } from './services/email/inbound/mail.js';
 import { startEmailWorker } from './services/email/worker.js';
+import { supportConsumer } from './services/support/inbound.js';
 import { startSupportWorker } from './services/support/worker.js';
 import { rotateStoredSecrets } from './services/secrets.js';
 
@@ -91,6 +93,8 @@ const stopCrashRetentionWorker = startCrashRetentionWorker(ctx);
 const stopAnalyticsWorker = startAnalyticsWorker(ctx);
 // Remote Config: reach counts (RC-071), the fetch's credential last-used times (RC-047), reach retention (RC-004).
 const stopConfigWorker = startConfigWorker(ctx);
+// Before the email worker, which deletes at the provider what nobody claims (SU-051).
+registerConsumer(supportConsumer);
 // Email: month partitions, and the rows of deleted databases (services/email/worker.ts).
 const stopEmailWorker = startEmailWorker(ctx);
 // Customer Support: images nobody sent (section 7.1), and filtered conversations of 30 days (SU-063).

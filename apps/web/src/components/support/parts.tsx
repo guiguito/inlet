@@ -27,7 +27,9 @@ export const VIEW_WORDS: Record<SupportView, string> = {
   all: 'All',
 };
 /** SU-063: why a conversation is in Filtered. */
-export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at once', spam: 'Marked as spam', blocked: 'From a blocked sender' };
+export const FILTERED_WORDS: Record<string, string> = { held: 'Held: too many at once', spam: 'Marked as spam', blocked: 'From a blocked sender',
+  automatic: 'An automatic message', too_many: 'Too many from one address', too_much_mail: 'Too much mail at once', lost: 'A message that was lost', conversation_full: 'Its conversation is full', database_full: 'The inbox is full',
+};
 /** SU-110: exact up to 1,000. Above, the server counts once a minute, and a figure to the unit would claim more than it knows. */
 export const countWords = (count: number) => (count > 1_000 ? `about ${Number(count.toPrecision(2)).toLocaleString()}` : count.toLocaleString());
 
@@ -56,11 +58,11 @@ type Who = Pick<SupportRequester, 'name' | 'email' | 'emailCertainty' | 'userId'
 /** Whoever wrote, by the best that is known of them: what a backend says goes before what anybody can type. */
 export const personName = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => {
   // Without what turns the direction of the words after it: `claimed, not verified` stands there, also in a title or a toast.
-  const known = withoutDirection(name ?? (emailCertainty === 'vouched' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '');
+  const known = withoutDirection(name ?? (emailCertainty !== 'claimed' ? email : null) ?? (userIdVerified ? userId : null) ?? email ?? userId ?? '');
   return isSeen(known) ? known : 'Somebody without a name';
 };
 /** SU-103, journey 5.7: nothing but their own word says that they are who that name says. */
-export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && (name ?? email ?? userId) !== null;
+export const isClaimed = ({ name, email, emailCertainty, userId, userIdVerified }: Who) => !userIdVerified && emailCertainty !== 'vouched' && emailCertainty !== 'verified' && (name ?? email ?? userId) !== null;
 export const CLAIMED = 'claimed, not verified';
 
 /** How long, in the fewest words: a wait is compared at a glance. */

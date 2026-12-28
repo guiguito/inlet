@@ -1,7 +1,7 @@
 import { and, eq, lt, sql } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDrafts, supportEmails, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
@@ -17,9 +17,18 @@ const waitsForTeam = ({ state }: Pick<SupportConversationRow, 'state'>) => state
 const earliest = (a: Date | null, b: Date | null) => (a && b ? (a < b ? a : b) : (a ?? b));
 const latest = (a: Date | null, b: Date | null) => (a && b ? (a > b ? a : b) : (a ?? b));
 
-/** The same verified user ID, or the same device with its secret. What is only claimed proves nothing: it would show one person what another wrote. */
+/** The same verified user ID, the same device with its secret, or an address that each wrote from. What is only claimed proves nothing: it would show one person what another wrote. */
+const sameAddress = (a: SupportParticipantRow, b: SupportParticipantRow) =>
+  a.email !== null && a.email.toLowerCase() === b.email?.toLowerCase() && a.emailCertainty === 'verified' && b.emailCertainty === 'verified';
+/** Two accounts that proved the same address stay two: whoever signs in to one would read the other's. */
 const samePerson = (a: SupportParticipantRow, b: SupportParticipantRow) =>
-  (a.userId !== null && a.userId === b.userId && a.userIdVerified && b.userIdVerified) || (a.deviceId !== null && a.deviceId === b.deviceId);
+  (a.userId !== null && a.userId === b.userId && a.userIdVerified && b.userIdVerified) || (a.deviceId !== null && a.deviceId === b.deviceId) || (sameAddress(a, b) && !(a.userIdVerified && b.userIdVerified));
+
+/** Merged by an address, one of them may be read in the application and the other not: whoever could read either can read the one that is left. */
+const readsAs = (gone: SupportParticipantRow, kept: SupportParticipantRow) => ({
+  ...(gone.userIdVerified && !kept.userIdVerified && { userId: gone.userId, userIdVerified: true }),
+  ...(gone.deviceId !== null && kept.deviceId === null && { deviceId: gone.deviceId }),
+});
 
 async function requesterOf(tx: Db, conversationId: string): Promise<SupportParticipantRow | undefined> {
   const p = supportParticipants;
@@ -91,7 +100,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       if (from.id === into.id) throw apiError('merge_refused', 'These are one conversation already.');
       ids = [from.id, into.id];
       const [gone, kept] = [await requesterOf(tx, from.id), await requesterOf(tx, into.id)];
-      if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, or the same device.');
+      if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, the same device, or an address that is verified on both.');
       if (from.filteredReason || into.filteredReason) throw invalidField('into', 'One of the two is in Filtered. Bring it back to the inbox, then merge.');
 
       // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
@@ -99,11 +108,13 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const { read, ...positions } = await joinEntries(tx, from, into, ctx.env.limits.supportEntriesMax);
 
       const p = supportParticipants;
-      await tx.update(p).set({ conversationId: into.id, isRequester: false }).where(eq(p.conversationId, from.id));
+      await tx.update(p).set({ conversationId: into.id, isRequester: false, mergedFrom: sql`case when ${p.isRequester} then ${from.id} else ${p.mergedFrom} end` }).where(eq(p.conversationId, from.id));
       // SU-101: a crash of either is the person's. The target's last session stays the first, then come those of whoever wrote last.
       const others = latest(from.lastPersonAt, into.lastPersonAt) === from.lastPersonAt ? [...gone.sessionIds, ...kept.sessionIds] : [...kept.sessionIds, ...gone.sessionIds];
       const sessionIds = [...new Set([...kept.sessionIds.slice(0, 1), ...others])].slice(0, SESSIONS_KEPT);
-      await tx.update(p).set({ readClientPosition: read, sessionIds }).where(eq(p.id, kept.id));
+      await tx.update(p).set({ readClientPosition: read, sessionIds, ...readsAs(gone, kept) }).where(eq(p.id, kept.id));
+      // SU-056: an answer names a message that was sent for either.
+      await tx.update(supportEmails).set({ conversationId: into.id }).where(eq(supportEmails.conversationId, from.id));
       const t = supportConversationTags;
       // Of the tags that are there: one being deleted at this moment is waited for, and left out.
       await tx.execute(sql`

@@ -1,0 +1,412 @@
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { notificationDeliveries, supportConversations, supportEntries, supportParticipants } from '../../src/db/schema.js';
+import { takeMail } from '../../src/services/email/inbound/mail.js';
+import { supportConsumer } from '../../src/services/support/inbound.js';
+import { releaseDueReplies } from '../../src/services/support/replies.js';
+import { asAdmin } from '../setup/api.js';
+import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
+import { createHarness, type Harness } from '../setup/harness.js';
+import { everyClientAnswer, message, setupSupport, type SupportSetup } from '../setup/support.js';
+import { HELLO, IN, setupMail, type Letter, type MailSetup } from '../setup/support-mail.js';
+
+/** Whose conversation a mail belongs to, and who is told of it (SU-054 to SU-058, SU-067). The rules that filter are in support-inbound-rules.test.ts. */
+
+const LEA = 'Léa <lea@example.net>';
+
+describe('what arrives by email', () => {
+  let h: Harness;
+  let s: SupportSetup;
+  let m: MailSetup;
+
+  beforeAll(async () => {
+    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_CLICKHOUSE_URL: '' });
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await h.reset();
+    s = await setupSupport(h);
+    m = await setupMail(h, s);
+  });
+
+  const one = async (id: string) => (await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.id, id)))[0]!;
+  const ago = (id: string, days: number) => h.ctx.db.execute(sql`update support_conversations set solved_at = now() - make_interval(days => ${days}) where id = ${id}`);
+  const client = async (path: string, secret: string) => (await s.client('GET', path, undefined, { secret })).json();
+  /** A conversation of the application whose person gave an address, answered once, and the address their email would go to. */
+  const fromTheApp = async (email = 'ana@example.org') => {
+    const { conversation, participantSecret } = await s.openAs({}, message('It crashes', { email }));
+    const [person] = await h.ctx.db.select().from(supportParticipants).where(eq(supportParticipants.conversationId, conversation.id));
+    return { id: conversation.id, secret: participantSecret!, person: person!, reply: await m.replyTo(person!.id) };
+  };
+
+  describe('which conversation (SU-056)', () => {
+    it('opens one, with the tags of its address', async () => {
+      const tag = await m.admin('POST', `${s.base}/tags`, { name: 'Sales', color: 'blue' });
+      await m.address(`sales@${IN}`, { tagIds: [tag.id] });
+      await h.ctx.db.execute(sql`update support_addresses set tag_ids = tag_ids || '{tag_gone}'`);
+      expect(await m.arrive({ to: `sales@${IN}`, text: 'Nothing happens.\r\n\r\nAna' })).toMatchObject({ state: 'done', outcome: 'opened' });
+      const [opened, ...others] = await m.conversations();
+      expect(others).toEqual([]);
+      expect(opened).toMatchObject({ source: 'email', subject: 'It does not start', state: 'new', filteredReason: null, awaitingSince: expect.any(Date) });
+      expect(await m.requester(opened!.id)).toMatchObject({ email: 'ana@example.org', emailCertainty: 'verified', name: 'Ana', userId: null, deviceId: null });
+      const view = await m.read(opened!.id);
+      expect(view.tags.map(({ name }: { name: string }) => name)).toEqual(['Sales']);
+      expect(view.entries[0]).toMatchObject({ kind: 'message', text: 'Nothing happens.\n\nAna', author: { kind: 'person', name: 'Ana' }, email: { verified: true, sender: 'ana@example.org', partOfConversation: true, automatic: false, fault: null, folded: null, leftOut: [] } });
+      const listed = await m.admin('GET', `${s.base}/conversations?view=to_answer&channel=email`);
+      expect(listed.conversations.map(({ id }: { id: string }) => id)).toEqual([opened!.id]);
+      expect((await m.admin('GET', `${s.base}/conversations?view=to_answer&channel=app`)).conversations).toEqual([]);
+      expect((await m.admin('GET', `${s.base}/addresses`)).addresses.find(({ address }: { address: string }) => address.startsWith('sales')).lastMailAt).not.toBeNull();
+    });
+
+    it('finds it by the reply address, whoever writes', async () => {
+      const { id, reply } = await m.begun();
+      for (const letter of [{}, { verified: false }, { from: LEA, returnPath: 'lea@example.net' }, { from: LEA, verified: false }] satisfies Letter[]) expect(await m.arrive({ ...letter, to: reply.toUpperCase(), subject: 'Something else' })).toMatchObject({ outcome: 'added' });
+      expect(await m.conversations()).toHaveLength(1);
+      expect(await m.messages(id)).toHaveLength(5);
+      expect((await one(id)).subject).toBe('It does not start');
+    });
+
+    it('finds it by References when the sender is verified and takes part, and not otherwise', async () => {
+      const { id, person } = await m.begun({ headers: ['Message-ID: <first@example.org>'] });
+      await h.ctx.db.execute(sql`insert into support_emails (message_id, support_database_id, kind, conversation_id, participant_id, entry_ids, sender, subject, provider_message_id) values ('msg_1', ${s.databaseId}, 'reply', ${id}, ${person.id}, '{}', '{}', 'Re', 'ses-0102')`);
+      expect(await m.arrive({ headers: ['In-Reply-To: <first@example.org>'] })).toMatchObject({ outcome: 'added' });
+      expect(await m.arrive({ headers: ['In-Reply-To: <unknown@example.org>', 'References: <ses-0102@eu-west-3.amazonses.com>'] })).toMatchObject({ outcome: 'added' });
+      expect(await m.messages(id)).toHaveLength(3);
+      for (const letter of [{ verified: false }, { from: LEA }] satisfies Letter[]) expect(await m.arrive({ ...letter, headers: ['In-Reply-To: <first@example.org>'] })).toMatchObject({ outcome: 'opened' });
+      // Whoever was taken out of it takes part no more.
+      await h.ctx.db.update(supportParticipants).set({ removedAt: new Date() }).where(eq(supportParticipants.id, person.id));
+      expect(await m.arrive({ headers: ['In-Reply-To: <first@example.org>'] })).toMatchObject({ outcome: 'opened' });
+      expect(await m.messages(id)).toHaveLength(3);
+    });
+
+    it('never finds it by subject or number', async () => {
+      const { id } = await m.begun({ subject: 'It does not start' });
+      const { number } = await one(id);
+      for (const letter of [{ subject: `Re: [#${number}] It does not start` }, { subject: 'Re: It does not start' }, { subject: `Re: [#${number}]`, verified: false }] satisfies Letter[]) expect(await m.arrive(letter)).toMatchObject({ outcome: 'opened' });
+      expect(await m.messages(id)).toHaveLength(1);
+    });
+
+    it('a reply address of a merged conversation leads to the one that is left', async () => {
+      const [first, second] = [await m.begun(), await m.begun()];
+      await m.admin('POST', `${s.base}/conversations/${first.id}/merge`, { into: second.id });
+      expect(await m.arrive({ to: first.reply })).toMatchObject({ outcome: 'added' });
+      expect(await m.messages(second.id)).toHaveLength(3);
+      expect((await h.ctx.db.select().from(supportParticipants).where(eq(supportParticipants.id, first.person.id)))[0]).toMatchObject({ mergedFrom: first.id, isRequester: false });
+    });
+
+    it('to one solved for 31 days, opens another that names it, and the next mail to that address goes there too', async () => {
+      const { id, reply } = await m.begun();
+      await m.set(id, 'solved');
+      await ago(id, 31);
+      expect(await m.arrive({ to: reply, subject: 'Another matter' })).toMatchObject({ outcome: 'opened' });
+      const [, next] = await m.conversations();
+      expect(next).toMatchObject({ continues: id, subject: 'Another matter', state: 'new', source: 'email' });
+      expect(await m.requester(next!.id)).toMatchObject({ email: 'ana@example.org', emailCertainty: 'verified' });
+      expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'added' });
+      expect(await m.arrive({ to: reply, verified: false })).toMatchObject({ outcome: 'added' });
+      expect(await m.conversations()).toHaveLength(2);
+      expect(await m.messages(next!.id)).toHaveLength(3);
+      expect(await one(id)).toMatchObject({ state: 'solved' });
+      // A stranger opens nothing, and is read where they wrote.
+      expect(await m.arrive({ to: reply, from: LEA })).toMatchObject({ outcome: 'added' });
+      expect(await m.conversations()).toHaveLength(2);
+      expect(await m.messages(id)).toHaveLength(2);
+    });
+
+    it('goes on in another when one is full, and puts in Filtered what may open none', async () => {
+      const { id, reply } = await m.begun();
+      const { limits } = h.ctx.env;
+      const before = limits.supportEntriesMax;
+      limits.supportEntriesMax = 4;
+      try {
+        expect(await m.arrive({ to: reply, from: LEA })).toMatchObject({ outcome: 'added' });
+        // Half of the room is the most that others take.
+        expect(await m.arrive({ to: reply, from: LEA, text: 'Again' })).toMatchObject({ outcome: 'filtered' });
+        expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'added' });
+        expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'added' });
+        expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'opened' });
+      } finally {
+        limits.supportEntriesMax = before;
+      }
+      expect((await m.conversations()).map(({ continues, filteredReason }) => [continues, filteredReason])).toEqual([[null, null], [id, 'conversation_full'], [id, null]]);
+    });
+
+    it('takes a message to two of our addresses once in a conversation', async () => {
+      const { id, reply } = await m.begun();
+      const first = await m.arrive({ to: reply });
+      expect(await m.arrive({ to: HELLO, as: first.messageId, verified: false })).toMatchObject({ outcome: 'same_message' });
+      expect(await m.conversations()).toHaveLength(1);
+      expect(await m.messages(id)).toHaveLength(2);
+    });
+  });
+
+  describe('who wrote (SU-055, SU-057, SU-058)', () => {
+    it('marks one who is not part of it, and one who is not verified', async () => {
+      const { id, reply } = await m.begun();
+      await m.arrive({ to: reply, from: LEA, returnPath: 'lea@example.net' });
+      await m.arrive({ to: reply, verified: false });
+      await m.arrive({ to: reply, original: Buffer.from('From: ana@example.org\r\nFrom: lea@example.net\r\nSubject: Two\r\n\r\nWho am I?') });
+      const { entries } = await m.read(id);
+      const mails = entries.filter(({ kind }: { kind: string }) => kind === 'message').slice(1);
+      expect(mails.map(({ author, email }: any) => [author.kind, author.name, email.sender, email.partOfConversation, email.verified])).toEqual([
+        ['person', 'lea@example.net', 'lea@example.net', false, true],
+        ['person', 'Ana', 'ana@example.org', true, false],
+        ['person', 'Ana', 'ana@example.org', true, false],
+      ]);
+      // Nobody joined, and nobody's address changed.
+      expect((await h.ctx.db.select().from(supportParticipants)).map(({ email }) => email)).toEqual(['ana@example.org']);
+    });
+
+    it('shows Cc and adds nobody', async () => {
+      const { id, reply } = await m.begun();
+      await m.arrive({ to: reply, headers: [`Cc: Bo <Bo@example.org>, ${reply}, bo@example.org`] });
+      expect((await m.read(id)).entries.at(-1).email.cc).toEqual(['bo@example.org']);
+      expect(await h.ctx.db.$count(supportParticipants)).toBe(1);
+    });
+
+    it('a stranger reopens nothing, wakes nothing and starts no wait, and the team is told', async () => {
+      const { id, reply } = await m.begun();
+      await h.ctx.db.execute(sql`insert into slack_notifications (feedback_database_id, enabled, webhook_url) values (${s.databaseId}, true, 'x')`);
+      for (const state of ['waiting', 'solved'] as const) {
+        await m.set(id, state);
+        if (state === 'waiting') await m.admin('PATCH', `${s.base}/conversations/${id}`, { snooze: { untilReply: true } });
+        const before = await one(id);
+        await m.arrive({ to: reply, from: LEA, text: 'I am their colleague' });
+        const { state: now, stateSince, snoozedUntilReply, awaitingSince, lastPersonAt, timesReopened, lastClientPosition } = await one(id);
+        expect({ now, stateSince, snoozedUntilReply, awaitingSince, lastPersonAt, timesReopened, lastClientPosition }).toEqual({ now: before.state, stateSince: before.stateSince, snoozedUntilReply: before.snoozedUntilReply, awaitingSince: before.awaitingSince, lastPersonAt: before.lastPersonAt, timesReopened: before.timesReopened, lastClientPosition: before.lastClientPosition });
+        expect((await m.read(id)).unread).toBe(true);
+      }
+      expect((await h.ctx.db.select().from(notificationDeliveries)).map(({ kind }) => kind)).toEqual(['support_person_replied']);
+    });
+
+    it('one who takes part reopens it and ends the snooze, verified or not', async () => {
+      for (const verified of [true, false]) {
+        const { id, reply } = await m.begun();
+        await m.set(id, 'waiting');
+        await m.admin('PATCH', `${s.base}/conversations/${id}`, { snooze: { untilReply: true } });
+        await m.arrive({ to: reply, verified });
+        expect(await one(id)).toMatchObject({ state: 'open', snoozedUntilReply: false, awaitingSince: expect.any(Date) });
+        await m.set(id, 'solved');
+        await m.arrive({ to: reply, verified });
+        expect(await one(id)).toMatchObject({ state: 'open', timesReopened: 1, awaitingSince: expect.any(Date) });
+      }
+    });
+
+    it('takes an address for proven once its holder wrote from it, and not where somebody typed it in the application', async () => {
+      const mailed = await m.begun({ verified: false });
+      expect(mailed.person.emailCertainty).toBe('claimed');
+      await m.arrive({ to: mailed.reply });
+      expect((await m.requester(mailed.id)).emailCertainty).toBe('verified');
+      const typed = await fromTheApp();
+      await m.arrive({ to: typed.reply });
+      expect(await m.requester(typed.id)).toMatchObject({ emailCertainty: 'claimed' });
+      // It would show what Ana wrote to whoever typed her address.
+      const refused = await asAdmin(h, 'POST', `${s.base}/conversations/${mailed.id}/merge`, { into: typed.id });
+      expect(refused.json().error.code).toBe('merge_refused');
+      expect((await m.arrive({ to: mailed.reply, from: LEA })).outcome).toBe('added');
+      expect((await m.requester(mailed.id)).email).toBe('ana@example.org');
+    });
+
+    it('joins by an address verified on both, and whoever read either in the application reads the one that is left', async () => {
+      const token = await s.token('u1', { email: 'ana@example.org' });
+      const { conversation } = await s.openAs({ token });
+      const person = await m.requester(conversation.id);
+      expect(person.emailCertainty).toBe('vouched');
+      await m.arrive({ to: await m.replyTo(person.id) });
+      // It is not taken back by the next message under a token.
+      await s.client('POST', `/conversations/${conversation.id}/messages`, message('More'), { token });
+      expect((await m.requester(conversation.id)).emailCertainty).toBe('verified');
+      const mailed = await m.begun();
+      await m.arrive({ to: mailed.reply, from: LEA, text: 'SECRET of Léa' });
+      await m.admin('POST', `${s.base}/conversations/${conversation.id}/merge`, { into: mailed.id });
+      const read = await s.client('GET', `/conversations/${conversation.id}`, undefined, { token });
+      expect(read.json().entries).toHaveLength(4);
+      expect(read.body).not.toContain('SECRET');
+    });
+  });
+
+  describe('what the application shows (SU-039)', () => {
+    it('only what its person sent, verified, through every route', async () => {
+      const { id, secret, reply } = await fromTheApp();
+      await m.admin('POST', `${s.base}/conversations/${id}/replies`, { markdown: 'Which version?', lastSeen: 1 });
+      await h.ctx.db.execute(sql`update support_entries set leaves_at = now() - interval '1 minute' where kind = 'reply'`);
+      await releaseDueReplies(h.ctx, Date.now() + 60_000);
+
+      const list = await client('/conversations', secret);
+      const read = await client(`/conversations/${id}`, secret);
+      expect(list.conversations[0]).toMatchObject({ state: 'answered', unread: 1 });
+      const hidden = ['HIDDEN-stranger', 'HIDDEN-forged', 'HIDDEN-robot', 'HIDDEN-spam', 'lea@example.net', 'not be read', 'is not here'];
+      const strange: Letter[] = [
+        { from: LEA, text: 'HIDDEN-stranger', subject: 'HIDDEN-stranger' },
+        { verified: false, text: 'HIDDEN-forged', subject: 'HIDDEN-forged' },
+        { text: 'HIDDEN-robot', headers: ['Auto-Submitted: auto-replied'] },
+        { text: 'HIDDEN-spam', spam: true },
+        { original: Buffer.from('From: ana@example.org\r\nContent-Type: text/plain; charset=x-nobody\r\n\r\n\xff\xfe\xfd', 'latin1') },
+        { lost: { from: 'ana@example.org', subject: 'HIDDEN-stranger' } },
+      ];
+      for (const letter of strange) await m.arrive({ ...letter, to: reply });
+      expect(await m.messages(id)).toHaveLength(7);
+      // The team has it to answer, and the application is not told of that either.
+      expect(await one(id)).toMatchObject({ state: 'open', lastClientPosition: 2 });
+      expect(await client('/conversations', secret)).toEqual(list);
+      expect(await client(`/conversations/${id}`, secret)).toEqual(read);
+      expect(await client(`/conversations?cursor=${list.cursor}`, secret)).toMatchObject({ notModified: true });
+      expect(await client(`/conversations/${id}?cursor=${read.cursor}`, secret)).toMatchObject({ notModified: true });
+
+      await m.arrive({ to: reply, text: 'Version 2, from my mailbox' });
+      const after = await client(`/conversations/${id}?cursor=${read.cursor}`, secret);
+      expect(after.entries).toMatchObject([{ kind: 'message', text: 'Version 2, from my mailbox', author: null, messageId: null }]);
+      expect(after.conversation).toMatchObject({ state: 'open', lastEntry: { text: 'Version 2, from my mailbox' } });
+
+      const answers = (await everyClientAnswer(s, { secret }, id)).join('\n');
+      for (const word of hidden) expect(answers).not.toContain(word);
+    });
+
+    it('is open for them once they write themselves, and stays closed for them what a forger reopened', async () => {
+      const { id, secret, reply } = await fromTheApp();
+      await m.set(id, 'solved');
+      await m.arrive({ to: reply, verified: false });
+      expect((await one(id)).state).toBe('open');
+      expect((await client(`/conversations/${id}`, secret)).conversation).toMatchObject({ state: 'solved', writable: true });
+      const sent = await s.client('POST', `/conversations/${id}/messages`, message('Still broken'), { secret });
+      expect(sent.json().conversation).toMatchObject({ id, state: 'open' });
+    });
+
+    it('shows no conversation, and no subject, that somebody else opened in their name', async () => {
+      const { id, secret, reply } = await fromTheApp();
+      await m.set(id, 'solved');
+      await ago(id, 31);
+      expect(await m.arrive({ to: reply, verified: false, subject: 'HIDDEN' })).toMatchObject({ outcome: 'opened' });
+      expect((await client('/conversations', secret)).conversations).toHaveLength(1);
+      const [, next] = await m.conversations();
+      expect(next!.subject).toBe('It crashes');
+    });
+
+    it('hides it from the export of the person too', async () => {
+      const { id, reply } = await fromTheApp();
+      await m.arrive({ to: reply, from: LEA, text: 'WORDS of Léa' });
+      await m.arrive({ to: reply, verified: false, text: 'WORDS unproven' });
+      await m.arrive({ to: reply, text: 'WORDS of Ana' });
+      const file = await m.admin('POST', `${s.base}/export/person`, { kind: 'address', id: 'ana@example.org' });
+      const [held] = file.claimed;
+      expect(held.id).toBe(id);
+      expect(held.entries.map(({ text }: { text: string }) => text)).toEqual(['It crashes', 'WORDS of Ana']);
+      expect(held.unproven.messages.map(({ text }: { text: string }) => text)).toEqual(['WORDS unproven']);
+      expect(JSON.stringify(file)).not.toContain('Léa');
+      expect(JSON.stringify(file)).not.toContain('lea@');
+    });
+  });
+
+  describe('what is kept', () => {
+    it('removes reply addresses from text, subject, name and quoted text', async () => {
+      const { id, reply } = await m.begun();
+      const local = reply.split('@')[0]!;
+      await m.arrive({ from: `"${reply}" <ana@example.org>`, subject: `About ${reply}`, text: `See ${reply}\r\n\r\nOn Mon, 28 Dec 2026, Harbour <${reply}> wrote:\r\n> write to ${reply}` });
+      await m.arrive({ to: reply, text: `Me again ${reply}` });
+      const all = JSON.stringify([await m.conversations(), await h.ctx.db.select().from(supportEntries), await h.ctx.db.select({ name: supportParticipants.name }).from(supportParticipants)]);
+      expect(all.toLowerCase()).not.toContain(local);
+      const [, other] = await m.conversations();
+      expect(other!.subject).toBe('About reply address');
+      expect((await m.messages(other!.id))[0]).toMatchObject({ text: 'See reply address', foldedText: expect.stringContaining('write to reply address') });
+      expect(await m.messages(id)).toHaveLength(2);
+    });
+
+    it('folds what is quoted, and not what is forwarded', async () => {
+      const quote = 'My answer\r\n\r\nFrom: Bo <bo@example.org>\r\nSent: Monday\r\nTo: Ana\r\nSubject: The original\r\n\r\nWhat Bo wrote';
+      const plain = await m.begun({ text: quote });
+      expect((await m.messages(plain.id))[0]).toMatchObject({ text: 'My answer', foldedText: expect.stringContaining('What Bo wrote') });
+      for (const mark of ['FW', 'Fwd', 'TR', 'WG', 'RV']) {
+        const { id } = await m.begun({ subject: `${mark}: The original`, text: quote });
+        expect((await m.messages(id))[0]).toMatchObject({ text: expect.stringContaining('What Bo wrote'), foldedText: null });
+      }
+    });
+
+    it('cuts what is too long, says so, and names the files that are not taken yet', async () => {
+      const b = 'x';
+      const { id } = await m.begun({
+        original: Buffer.from([
+          'From: Ana <ana@example.org>', `Subject: ${'long '.repeat(200)}`, `Message-ID: <${'i'.repeat(5_000)}@example.org>`, `Content-Type: multipart/mixed; boundary=${b}`, '',
+          `--${b}`, 'Content-Type: text/plain; charset=utf-8', '', 'word '.repeat(30_000), `--${b}`, 'Content-Type: application/pdf', 'Content-Disposition: attachment; filename="invoice.pdf"', '', 'pdf', `--${b}--`,
+        ].join('\r\n')),
+      });
+      const [entry] = await m.messages(id);
+      expect(entry!.text).toHaveLength(20_000);
+      expect(entry!.foldedText).toHaveLength(50_000);
+      expect(entry).toMatchObject({ emailMessageId: null, leftOut: [{ name: 'invoice.pdf', reason: 'not_taken_yet' }, { name: 'The end of the text', reason: 'too_long' }] });
+      expect((await one(id)).subject.length).toBeLessThanOrEqual(200);
+    });
+
+    it('keeps what cannot be read, as an entry that says so', async () => {
+      const broken = Buffer.from('From: ana@example.org\r\nContent-Type: text/plain; charset=x-nobody\r\n\r\n\xff\xfe\xfd', 'latin1');
+      expect(await m.arrive({ original: broken })).toMatchObject({ outcome: 'opened' });
+      const [opened] = await m.conversations();
+      expect(opened).toMatchObject({ subject: 'A message that could not be read' });
+      expect((await m.messages(opened!.id))[0]).toMatchObject({ mailFault: 'unreadable', verdict: 'not_verified', inboundId: expect.any(String), text: expect.stringContaining('could not be read') });
+    });
+
+    it('puts what was lost in the conversation its recipient names, or in Filtered', async () => {
+      const { id, reply } = await m.begun();
+      expect(await m.arrive({ to: reply, lost: { from: 'Ana <ana@example.org>', subject: 'My answer' } })).toMatchObject({ state: 'failed' });
+      expect((await m.messages(id)).at(-1)).toMatchObject({ mailFault: 'lost', text: expect.stringContaining('“My answer”') });
+      expect(await m.arrive({ lost: { from: null, subject: null }, returnPath: null })).toMatchObject({ state: 'failed' });
+      const [, other] = await m.conversations();
+      expect(other).toMatchObject({ filteredReason: 'lost', subject: 'A message that was lost' });
+      // Not ours: left alone, for whoever it is of.
+      await supportConsumer.lost(h.ctx, { id: 'eim_other', emailDatabaseId: m.emailId, recipient: `news@${IN}`, returnPath: null, receivedAt: new Date(), from: null, subject: null, stored: false }, { code: 'gone', message: 'Gone.' });
+      expect(await m.conversations()).toHaveLength(2);
+    });
+
+    it('makes one entry of one mail, however often it is told, and none of one that waits no more', async () => {
+      const mail = await m.arrive();
+      await h.ctx.db.execute(sql`update email_inbound_mail set state = 'fetched', next_attempt_at = now() where id = ${mail.id}`);
+      await Promise.all([takeMail(h.ctx), takeMail(h.ctx)]);
+      expect(await h.ctx.db.$count(supportEntries)).toBe(1);
+      const late = await m.arrive({}, false);
+      await h.ctx.db.execute(sql`update email_inbound_mail set state = 'done' where id = ${late.id}`);
+      const given = { id: late.id, emailDatabaseId: m.emailId, recipient: HELLO, returnPath: null, verified: true, verdicts: { spam: 'pass', virus: 'pass', spf: 'pass', dkim: 'pass', dmarc: 'pass' } as const, original: Buffer.alloc(0), read: null, storageKey: 'x', receivedAt: new Date() };
+      expect(await supportConsumer.take(h.ctx, given)).toMatchObject({ outcome: 'over' });
+      expect(await h.ctx.db.$count(supportConversations)).toBe(1);
+    });
+
+    it('leaves the mail waiting when it fails, and nothing half written', async () => {
+      await h.ctx.db.execute(sql`alter table support_entries add constraint no_room check (text is distinct from 'boom')`);
+      try {
+        expect(await m.arrive({ text: 'boom' })).toMatchObject({ state: 'fetched', outcome: null, problem: expect.any(String) });
+        expect(await m.conversations()).toEqual([]);
+      } finally {
+        await h.ctx.db.execute(sql`alter table support_entries drop constraint no_room`);
+      }
+      await h.ctx.db.execute(sql`update email_inbound_mail set next_attempt_at = now()`);
+      await takeMail(h.ctx);
+      expect(await m.conversations()).toHaveLength(1);
+    });
+
+    it('says in the conversation that its email channel is closed', async () => {
+      const { id, reply } = await m.begun();
+      await m.admin('DELETE', `${s.base}/channel`);
+      expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'added' });
+      expect((await m.entries(id)).map(({ kind, activityKind }) => activityKind ?? kind)).toEqual(['message', 'message', 'channel_closed']);
+      // Its address is gone, and is nobody's.
+      expect(await m.arrive()).toMatchObject({ outcome: 'nobody' });
+      expect(await m.conversations()).toHaveLength(1);
+    });
+
+    it('opens nothing for the test of an address', async () => {
+      await m.admin('POST', `${s.base}/addresses/${m.addressId}/test`);
+      const { rows } = await h.ctx.db.execute<{ token: string }>(sql`select test_token as token from support_addresses where id = ${m.addressId}`);
+      expect(await m.arrive({ subject: `Test of ${HELLO} (${rows[0]!.token})` })).toMatchObject({ outcome: 'test' });
+      expect(await m.conversations()).toEqual([]);
+      expect((await m.admin('GET', `${s.base}/addresses`)).addresses[0].test.receivedAt).not.toBeNull();
+    });
+  });
+
+  it('is taken along by a claim, what a mail opened in the person’s name too', async () => {
+    const { id, secret, reply } = await fromTheApp();
+    await m.set(id, 'solved');
+    await ago(id, 31);
+    await m.arrive({ to: reply });
+    const token = await s.token('u1');
+    const list = (await s.client('GET', '/conversations', undefined, { secret, token })).json();
+    expect(list.conversations).toHaveLength(2);
+  });
+});

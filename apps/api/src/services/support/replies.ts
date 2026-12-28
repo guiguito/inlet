@@ -17,7 +17,7 @@ import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -53,6 +53,15 @@ const viewColumns = {
   text: e.text,
   markdown: e.markdown,
   clientPosition: e.clientPosition,
+  channel: e.channel,
+  verdict: e.verdict,
+  senderAddress: e.senderAddress,
+  mailFault: e.mailFault,
+  automatic: e.automatic,
+  foldedReason: e.foldedReason,
+  foldedText: e.foldedText,
+  cc: e.cc,
+  leftOut: e.leftOut,
   leavesAt: e.leavesAt,
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
@@ -68,6 +77,28 @@ const viewColumns = {
 /** An entry as the team sees it: never for a client, who has `ClientEntry`. */
 export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'createdAt' | 'text' | 'markdown' | 'preparedByCredentialId' | 'leavesAt' | 'releasedAt'> & {
   author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
+  /** Of a message that came by email, else null. */
+  email: {
+    /** SU-055. */
+    verified: boolean;
+    /** Null: not known, or not told by the provider. */
+    sender: string | null;
+    /** SU-057. */
+    partOfConversation: boolean;
+    /** The application of the person shows it, if they have one. */
+    shownToPerson: boolean;
+    /** SU-062. */
+    automatic: boolean;
+    /** SU-054: `text` is then Inlet's words. */
+    fault: 'unreadable' | 'lost' | null;
+    /** SU-063: why all of it is folded. */
+    folded: string | null;
+    /** SU-059: what it quotes, and its signature. */
+    foldedText: string | null;
+    cc: string[];
+    /** SU-060. */
+    leftOut: { name: string; reason: string }[];
+  } | null;
   /** Of the key that proposed a reply (SU-152), or that added a message on the person's behalf (SU-074). */
   preparedByLabel: string | null;
   /** Of a reply: the name the person sees (SU-083). */
@@ -91,9 +122,14 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .where(and(eq(e.conversationId, conversationId), where))
     .orderBy(desc(e.position))
     .limit(limit);
-  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, ...row }) => ({
+  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, channel, verdict, senderAddress, mailFault, automatic, foldedReason, foldedText, cc, leftOut, ...row }) => ({
     ...row,
-    author: { kind: participantId ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name },
+    // By its address, whoever is not part of it: the name they chose may be somebody else's.
+    author: { kind: participantId || row.kind === 'message' ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name: participantId || row.kind !== 'message' ? name : (senderAddress ?? 'Unknown sender') },
+    email:
+      row.kind !== 'message' || channel !== 'email'
+        ? null
+        : { verified: verdict === 'verified', sender: senderAddress, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [] },
     status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo || readBeforeMerge ? 'read' : 'sent',
     activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
   }));
@@ -300,7 +336,7 @@ async function handOver(tx: Db, conversation: SupportConversationRow, reply: Sen
   const { undo } = reply;
   const others = later.flatMap((one) => (one.undo?.conversationId === conversation.id ? [{ ...one, undo: one.undo }] : []));
   const next = others[0];
-  const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), gt(e.position, reply.position)))) > 0;
+  const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), countsSql('support_entries'), gt(e.position, reply.position)))) > 0;
   // One sent in a conversation that was merged since answered nothing here.
   const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
 

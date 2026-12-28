@@ -79,6 +79,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       session: any(session).as('by_session'),
       address: any(address).as('by_address'),
       vouched: any(and(address, eq(p.emailCertainty, 'vouched'))).as('vouched'),
+      wrote: any(and(address, eq(p.emailCertainty, 'verified'))).as('wrote'),
     })
     .from(p)
     .where(and(inArray(p.supportDatabaseId, databaseIds), or(user, installation, session, address)))
@@ -101,6 +102,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       session: found.session,
       address: found.address,
       vouched: found.vouched,
+      wrote: found.wrote,
     })
     .from(found)
     .innerJoinLateral(one, sql`true`)
@@ -122,7 +124,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       ...(by.user ? [{ kind: 'user', proof: by.verified ? 'verified' : 'claimed' } as const] : []),
       ...(by.installation ? [{ kind: 'installation', proof: 'claimed' } as const] : []),
       ...(by.session ? [{ kind: 'session', proof: 'claimed' } as const] : []),
-      ...(by.address ? [{ kind: 'address', proof: by.vouched ? 'vouched' : 'claimed' } as const] : []),
+      ...(by.address ? [{ kind: 'address', proof: by.wrote ? 'verified' : by.vouched ? 'vouched' : 'claimed' } as const] : []),
     ],
   }));
 }

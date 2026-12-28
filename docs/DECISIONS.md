@@ -8995,6 +8995,21 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **A fault of the channel is looked for each minute**, in what the email side knows already: its connection, the domain of its sender, and its open incidents about the receiving domains used here. One incident at a time, whatever else fails meanwhile. What is wrong when somebody links is on their screen, and is not announced, nor is its end (`channel_problem` without `channel_problem_since`). A message that was given up is no fault of the channel: its entry says so.
 - **`INLET_SUPPORT_ADDRESSES_MAX`,** 10 by default, since SU-005 lets the operator change it.
 
+### 38.40 Stage C: which conversation, which entry (SU-011 to SU-017, SU-039, SU-054 to SU-064, SU-067, SU-151, SU-153)
+
+- **A stranger's message changes nothing but the timeline.** It is marked, and announced where the conversation waited or was solved, and leaves the state, the snooze and the wait. SU-012 says that a message opens the conversation "whoever sent it": the PRD is to be amended, or `counts` of `add` in `inbound.ts` and of `timeline.ts` changed. The cost: who answers from another address than theirs is read by whoever looks at Waiting, or follows Slack.
+- **Who takes part and is not verified counts for the team**: it opens, waits, and ends the snooze. Many domains sign nothing, and their people would never be answered otherwise. Their application is told neither of the text nor of the state: the activity `state_changed` of the cause `unseen_message` holds the state from before (`at`, `since`), which `stateToTell` gives the person until something they know of opens it. *Rejected*: a column with the state to tell, which every change of state would have to keep.
+- **`appendEntry` gives a client position only where `toClient` is true**, and every client route, count, cursor and image goes by that position. `isShown` of `inbound.ts` is the one place that decides it.
+- **What the application does not show takes half of the entries of a conversation at most.** One that is full makes the person's next message open another, which a stranger could otherwise bring about. Beyond, who takes part gets another conversation, and anybody else goes in Filtered (`conversation_full`).
+- **A mail goes to the conversation that goes on from one that is closed or full**, by `continues`, so the old reply address leads there without a second address. A stranger's stays in the closed one. The subject of the new one is the mail's only when the person wrote it, verified: they read it.
+- **An address typed in an application is not proven by who answers from it.** Whoever answers holds the address, and may not be who typed it: `verified` would let a member merge the holder's own conversations into the stranger's. A vouched address, and that of a conversation that began by email, become `verified`.
+- **Two accounts with one verified address are not merged.** Of an application and a conversation by email that are, the one that is left is read by who read either.
+- **A message sent to two of our addresses makes one entry** in a conversation, and one in a support database when it came to a support address. By the provider's message ID in the ledger, never by the `Message-ID`, which its sender writes.
+- **The sender is the `From`, else the envelope's**, never proven then. Conversations opened by an address are counted apart for what is verified, or a forger would send its holder's mail to Filtered.
+- **The timeline holds 20,000 characters of a text, and 50,000 of what is folded.** The rest is said to be left out, and the original has it for 30 days: a conversation is read whole every few seconds.
+- **Filtered has five more reasons**, `automatic`, `too_many`, `too_much_mail`, `lost`, and `database_full` with `conversation_full` for want of room: SU-063 names no reason for either of the last two, and a mail cannot be refused.
+- **What somebody wrote in another's conversation is not in that one's export**, and what came under the person's own address without a proof is apart, in `unproven`.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

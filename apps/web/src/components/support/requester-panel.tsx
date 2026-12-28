@@ -40,7 +40,7 @@ const Known = ({ label, hidden = false, sure, children }: { label: string; hidde
 const appOf = (context: SupportContext | null) => [context?.app?.version, context?.app?.build ? `(${context.app.build})` : null].filter(Boolean).join(' ') || null;
 const systemOf = (context: SupportContext | null) => [context?.os?.name, context?.os?.version].filter(Boolean).join(' ') || null;
 const PLATFORMS: Record<string, string> = { ios: 'iOS', android: 'Android', macos: 'macOS', windows: 'Windows', linux: 'Linux', web: 'Web' };
-const SOURCES = { app: 'The app', team: 'Your team wrote first', backend: 'Added by your backend' } as const;
+const SOURCES = { app: 'The app', team: 'Your team wrote first', backend: 'Added by your backend', email: 'By email', submission: 'A submission' } as const;
 
 /** How long the panel waits for its slowest part before it draws those after it. Of the API, only the usage has a limit, of a second. */
 const PATIENCE_MS = 1_500;
@@ -249,7 +249,7 @@ function PersonPanel({ databaseId, conversation, editable }: Props) {
               {requester.userId === null ? 'Not signed in' : <span className="break-all font-mono">{requester.userId}</span>}
             </Known>
             {requester.email !== null ? (
-              <Known label="Address" hidden sure={requester.emailCertainty === 'vouched' ? 'vouched' : 'claimed'}>
+              <Known label="Address" hidden sure={requester.emailCertainty ?? 'claimed'}>
                 <span className="break-all">{requester.email}</span>
               </Known>
             ) : null}

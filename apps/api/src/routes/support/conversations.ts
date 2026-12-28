@@ -30,10 +30,13 @@ import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
 
 /** What the team does with conversations and the people in them (Customer Support 7.2, 7.3). A secret key or a session. */
 
+const FILTERED_REASONS =
+  'SU-063: `held`, `spam`, `blocked`, or of mail `automatic`, `too_many` from one address, `too_much_mail` for the database, `lost`, `conversation_full` or `database_full`. Null in the inbox.';
+
 const blockSchema = z.object({
   id: z.string().describe('Prefixed blk_.'),
-  kind: z.enum(['device', 'user']),
-  value: z.string().describe('The device participant’s ID, or the verified user ID. `erased:` and a keyed hash once the person was erased (SU-142): the block still holds.'),
+  kind: z.enum(['device', 'user', 'address', 'domain']),
+  value: z.string().describe('The device participant’s ID, the verified user ID, the address or the domain. `erased:` and a keyed hash once the person was erased (SU-142): the block still holds.'),
   note: z.string().nullable(),
   createdByUserId: z.string().nullable(),
   createdByCredentialId: z.string().nullable(),
@@ -48,6 +51,8 @@ const note = z
 const blockBodySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('device'), value: z.string().min(1).max(64), note }),
   z.object({ kind: z.literal('user'), value: contactUserIdSchema, note }),
+  z.object({ kind: z.literal('address'), value: z.string().min(1).max(320), note }),
+  z.object({ kind: z.literal('domain'), value: z.string().min(1).max(255), note }),
 ]);
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
 
@@ -55,7 +60,7 @@ export const conversationParams = databaseIdParam.extend({ conversationId: z.str
 const filteredSchema = z.object({
   id: z.string().describe('The conversation asked for, or the one it was merged into.'),
   state: z.enum(['new', 'open', 'waiting', 'solved']),
-  filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
+  filteredReason: z.string().nullable().describe(FILTERED_REASONS),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
 });
 
@@ -78,6 +83,21 @@ export const entryViewSchema = z.object({
   activity: z.object({ kind: z.string(), details: z.record(z.string(), z.unknown()) }).nullable(),
   mentions: z.array(z.string()),
   attachments: z.array(attachmentSchema),
+  email: z
+    .object({
+      verified: z.boolean().describe('SU-055: the mail provider says that the sender is who the message says. False: anybody may have written it.'),
+      sender: z.string().nullable().describe('Its address. Null when it is not known.'),
+      partOfConversation: z.boolean().describe('SU-057. False: somebody else, who receives no reply.'),
+      shownToPerson: z.boolean().describe('Their application shows it, if they have one: only what they wrote themselves, verified.'),
+      automatic: z.boolean().describe('SU-062: such as an out-of-office answer. It changed nothing.'),
+      fault: z.enum(['unreadable', 'lost']).nullable().describe('SU-054: `text` is then Inlet’s, and not the sender’s.'),
+      folded: z.string().nullable().describe('SU-063: `blocked` or `spam`, when all of it is folded.'),
+      foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
+      cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
+      leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe('SU-060: what of it is not here, and why: `not_taken_yet`, `too_much_mail` or `too_long`.'),
+    })
+    .nullable()
+    .describe('Of a message that came by email, else null.'),
 });
 const stateSchema = z.enum(['new', 'open', 'waiting', 'solved']);
 const requesterSchema = z.object({
@@ -103,7 +123,7 @@ const conversationRowSchema = z.object({
   snoozedUntilReply: z.boolean(),
   snoozedGroup: z.string().nullable().describe('SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.'),
   awaitingSince: z.date().nullable().describe('SU-124: since when the person waits for an answer.'),
-  filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
+  filteredReason: z.string().nullable().describe(FILTERED_REASONS),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
   createdAt: z.date(),
   lastEntryAt: z.date(),
@@ -193,6 +213,7 @@ const personHeldSchema = z.object({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()),
 });
+const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), attachments: z.array(z.string()).describe('By name.') });
 const personConversationSchema = personHeldSchema.extend({
   merged: z.array(personHeldSchema).describe('SU-017: what the conversations merged into it still hold. Their entries are among its own.'),
   person: z
@@ -211,7 +232,8 @@ const personConversationSchema = personHeldSchema.extend({
       }),
     )
     .describe('What is held of them there. Several after a merge.'),
-  entries: z.array(z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), attachments: z.array(z.string()).describe('By name.') })),
+  entries: z.array(toldEntrySchema),
+  unproven: z.object({ why: z.string(), messages: z.array(toldEntrySchema) }).describe('What came by email under their address without a proof that they wrote it.'),
 });
 const personExportSchema = z.object({
   supportDatabaseId: z.string(),
@@ -538,7 +560,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Block a person',
           description:
-            'SU-064. Creator or Admin. A device participant or a verified user ID, who is refused with `support_blocked` when they write and still reads what they have. A device whose person signs in, or has signed in since, is blocked as that user ID. Blocking somebody again returns the block there is.',
+            'SU-064. Creator or Admin. A device participant or a verified user ID, who is refused with `support_blocked` when they write and still reads what they have. A device whose person signs in, or has signed in since, is blocked as that user ID. An address or a domain is of mail: what comes from it goes in Filtered, or is folded in a conversation that exists. The domain of a public mailbox provider is refused with `block_invalid`. Blocking somebody again returns the block there is.',
           params: databaseIdParam,
           body: blockBodySchema,
           response: { 201: blockSchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -742,7 +764,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Merge a conversation into another',
           description:
-            'SU-017. Creator or Admin, signed in. It cannot be undone. Both must be of the same person, by the same verified user ID or the same device, else `merge_refused`. The entries of the first take their place by time in `into`, which keeps its assignee and subject, and the ID of the first leads to it from then on.',
+            'SU-017. Creator or Admin, signed in. It cannot be undone. Both must be of the same person, by the same verified user ID, the same device, or an address that is verified on both, else `merge_refused`. The entries of the first take their place by time in `into`, which keeps its assignee and subject, and the ID of the first leads to it from then on.',
           params: conversationParams,
           body: z.object({ into: z.string().min(1).max(64).describe('The conversation that stays.') }),
           response: { 204: z.undefined().describe('Merged.'), ...errorsFor(400, 401, 403, 404, 409) },

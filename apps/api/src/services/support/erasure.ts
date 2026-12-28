@@ -1,4 +1,4 @@
-import { and, eq, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '../../db/index.js';
 import { supportAttachments, supportBlocks, supportParticipants, type SupportDatabaseRow } from '../../db/schema.js';
 import type { Principal } from '../access.js';
@@ -47,7 +47,7 @@ function identityOf(subject: ErasureSubject): { theirs: SQL; proven: SQL } {
   switch (subject.kind) {
     case 'user': return { theirs: eq(p.userId, subject.id), proven: sql`${p.userIdVerified}` };
     case 'installation': return { theirs: eq(p.installationId, subject.id), proven: sql`true` };
-    case 'address': return { theirs: sql`lower(${p.email}) = ${readAddress(subject.id).key}`, proven: sql`${p.emailCertainty} = 'vouched'` };
+    case 'address': return { theirs: sql`lower(${p.email}) = ${readAddress(subject.id).key}`, proven: sql`${p.emailCertainty} in ('vouched', 'verified')` };
   }
 }
 
@@ -60,7 +60,7 @@ function byInstallation({ id, installationIds = [], before }: SupportErasure): S
 
 /**
  * Every participant is asked, and not the requester alone: a merge leaves those of the other conversation, who are the same
- * person (SU-017). None is ever left in a conversation that was merged into another.
+ * person (SU-017). But for those a member added (SU-058): the conversation is somebody else's. None is ever left in a conversation that was merged into another.
  */
 export async function conversationsWith(db: Db, databaseId: string, subject: SupportErasure): Promise<{ id: string; how: How }[]> {
   const { proven, ...identity } = identityOf(subject);
@@ -68,7 +68,7 @@ export async function conversationsWith(db: Db, databaseId: string, subject: Sup
   return db
     .select({ id: p.conversationId, how: sql<How>`case when bool_or(${theirs} and ${proven}) then 'proven' when bool_or(${theirs}) then 'claimed' else 'installation' end` })
     .from(p)
-    .where(and(eq(p.supportDatabaseId, databaseId), or(theirs, byInstallation(subject))))
+    .where(and(eq(p.supportDatabaseId, databaseId), isNull(p.addedAt), or(theirs, byInstallation(subject))))
     .groupBy(p.conversationId)
     .orderBy(p.conversationId);
 }
@@ -120,6 +120,7 @@ const ownersOf = (databaseId: string, subject: SupportErasure, userIds: Iterable
 const unsentOf = (databaseId: string, owners: Owner[]) => sql`${a.supportDatabaseId} = ${databaseId} and ${a.entryId} is null and ${a.ownerKey} = any(${texts(owners.map(authorKey))})`;
 /** The blocks on them, and those on anybody whose note holds the address or the installation ID that is erased: what a member wrote there would keep it. A user ID may be `1`, and is not looked for in a text. */
 const blocksOn = (databaseId: string, subject: SupportErasure, owners: Owner[]) => {
+  const address = subject.kind === 'address' ? sql`(${b.kind} = 'address' and ${b.value} = ${readAddress(subject.id).key})` : sql`false`;
   const of = (kind: Owner['kind']) => sql`(${b.kind} = ${kind} and ${b.value} = any(${texts(owners.flatMap((owner) => (owner.kind === kind ? [owner.id] : [])))}))`;
   const noted =
     subject.kind === 'address'
@@ -127,7 +128,7 @@ const blocksOn = (databaseId: string, subject: SupportErasure, owners: Owner[]) 
       : subject.kind === 'installation'
         ? sql`coalesce(position(${subject.id.replaceAll('-', '')} in lower(replace(${b.note}, '-', ''))) > 0, false)`
         : sql`false`;
-  return sql`${b.supportDatabaseId} = ${databaseId} and (${of('user')} or ${of('device')} or ${noted})`;
+  return sql`${b.supportDatabaseId} = ${databaseId} and (${of('user')} or ${of('device')} or ${address} or ${noted})`;
 };
 
 /** Apart, of a user ID: those that say it without a proof, which somebody else may have written, and those known by an installation alone. */
@@ -237,7 +238,7 @@ export async function eraseFromSupport(tx: Db, database: SupportDatabaseRow, sub
   const gone = new Set(ended.map(({ id }) => id));
   const blocks = await tx.select({ id: b.id, kind: b.kind, value: b.value }).from(b).where(blocksOn(databaseId, subject, theirs));
   for (const { id, kind, value } of blocks) {
-    const erased = kind === 'device' ? gone.has(value) : value === userOf(subject);
+    const erased = kind === 'device' ? gone.has(value) : kind === 'user' ? value === userOf(subject) : kind === 'address' && subject.kind === 'address' && value === readAddress(subject.id).key;
     await tx.update(b).set({ note: null, ...(erased && { value: erasedBlockValue(database.secret, value) }) }).where(eq(b.id, id));
   }
 

@@ -68,7 +68,7 @@ export default function BlockedSettings({ database, role, members }: SupportPane
                       </>
                     ) : (
                       <>
-                        <span className="font-medium">{block.kind === 'user' ? 'A user' : 'A device'}</span>
+                        <span className="font-medium">{{ user: 'A user', device: 'A device', address: 'An address', domain: 'A domain' }[block.kind]}</span>
                         <span className="block break-all font-mono text-xs text-muted-foreground">{block.value}</span>
                       </>
                     )}

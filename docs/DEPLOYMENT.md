@@ -350,6 +350,9 @@ in memory on the API process (see Health and observability).
 | `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR` | `10` | 1 to 10,000 | The same for one client address, applied only behind a trusted proxy |
 | `INLET_LIMIT_SUPPORT_ANONYMOUS_IMAGES_PER_HOUR` | `300` | 1 to 100,000 | Images sent without a user token in an hour to one support database. Further ones are refused, except from a person who has a conversation in the inbox |
 | `INLET_LIMIT_SUPPORT_HELD` | `10000` | 100 to 1,000,000 | Held conversations in one support database; beyond it the oldest is deleted and counted |
+| `INLET_LIMIT_SUPPORT_MAIL_PER_HOUR` | `1000` | 10 to 1,000,000 | Emails one support database takes in an hour. Beyond it, one that would open a conversation goes in Filtered, and one to a conversation that exists is kept without its files |
+| `INLET_LIMIT_SUPPORT_MAIL_MB_PER_DAY` | `1000` | 50 to 1,000,000 | The same, by their size in a day, in megabytes |
+| `INLET_LIMIT_SUPPORT_MAIL_OPENS_PER_ADDRESS_PER_HOUR` | `20` | 1 to 10,000 | Conversations one address opens by email in an hour; further ones go in Filtered |
 | `INLET_SUPPORT_RETENTION_MONTHS_MIN` | `1` | 1 to 120 | Shortest retention of conversations a team may set, in months |
 | `INLET_SUPPORT_RETENTION_MONTHS_MAX` | `120` | 1 to 600 | Longest retention of conversations a team may set in months; a team may also keep them without limit |
 

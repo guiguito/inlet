@@ -98,7 +98,7 @@ function settingsChanged({ changed, before, after }: Facts, what: string, settin
   return `${what} changed: ${each.join(', ')}.`;
 }
 
-const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : 'a person');
+const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : kind === 'address' ? 'an address' : kind === 'domain' ? 'a domain' : 'a person');
 
 const supportAddress = ({ address }: Facts) => `${typeof address === 'string' ? `The support address ${address}` : 'A support address'}`;
 
@@ -109,7 +109,7 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'notifications_changed': return settingsChanged(details, 'Slack notifications', SLACK_SETTINGS);
     case 'key_replies_changed': return details.keyReplies ? 'Keys may reply to people.' : 'Keys may no longer reply to people.';
     case 'member_invited': return `Somebody was invited${typeof details.role === 'string' ? ` as ${details.role}` : ''}${details.scope === 'project' ? ' of the project' : ''}.`;
-    case 'sender_blocked': return details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace('a', 'A')} was blocked.`;
+    case 'sender_blocked': return details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace(/^a/, 'A')} was blocked.`;
     case 'sender_unblocked': return `The block of ${who(details.kind)} was lifted.`;
     case 'conversation_deleted': return details.number === undefined ? 'A conversation was deleted.' : `Conversation ${String(details.number)} was deleted.`;
     case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;

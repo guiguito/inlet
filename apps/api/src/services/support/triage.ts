@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
+import { domainToAscii } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportBlocks, supportConversations, supportDatabases, supportDevices, supportParticipants, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
@@ -7,8 +8,10 @@ import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
+import { readAddress } from '../email/suppressions.js';
 import { recordSupportActivity } from './activity.js';
 import { forgetConversations } from './idempotency.js';
+import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, inDatabase, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
@@ -35,11 +38,21 @@ export async function refuseBlocked(tx: Db, owner: Owner): Promise<void> {
   if (await isBlocked(tx, owner)) throw apiError('support_blocked', 'You can no longer write here. What you have stays readable.');
 }
 
+const isOfClient = (kind: SupportBlockRow['kind']): boolean => kind === 'device' || kind === 'user';
 const ownerOfBlock = ({ supportDatabaseId, kind, value }: Pick<SupportBlockRow, 'supportDatabaseId' | 'kind' | 'value'>) => (kind === 'device' ? deviceOwner : userOwner)(supportDatabaseId, value);
 
 export const listBlocks = (db: Db, databaseId: string): Promise<SupportBlockRow[]> => db.select().from(b).where(eq(b.supportDatabaseId, databaseId)).orderBy(desc(b.createdAt), desc(b.id));
 
-export type BlockInput = { kind: 'device' | 'user'; value: string; note?: string | null | undefined };
+export type BlockInput = { kind: SupportBlockRow['kind']; value: string; note?: string | null | undefined };
+
+/** SU-064: as the address of a message is compared. The domain of a mailbox provider is everybody's. */
+function mailBlockValue(kind: 'address' | 'domain', value: string): string {
+  if (kind === 'address') return readAddress(value).key;
+  const domain = domainToAscii(value.trim().replace(/^@/, ''));
+  if (domain === null) throw invalidField('value', 'Give a domain such as example.com.');
+  if (PUBLIC_MAILBOX_DOMAINS.has(domain)) throw apiError('block_invalid', `Anybody may have a mailbox at ${domain}. Block the address, and not the domain.`, [{ path: 'value', code: 'block_invalid', message: 'Block the address of the person.' }]);
+  return domain;
+}
 
 /**
  * A device that signed in since is blocked as the user it became, as `claimDevice` does with a block that
@@ -49,6 +62,7 @@ export type BlockInput = { kind: 'device' | 'user'; value: string; note?: string
 export async function blockSender(ctx: AppContext, databaseId: string, principal: Principal, input: BlockInput): Promise<SupportBlockRow> {
   const max = ctx.env.limits.supportBlocksMax;
   let { kind, value } = input;
+  if (kind === 'address' || kind === 'domain') value = mailBlockValue(kind, value);
   try {
     return await ctx.db.transaction(async (tx) => {
       await shareDatabase(tx, databaseId);
@@ -84,7 +98,8 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
       return block;
     });
   } finally {
-    forgetOwnerAnswers(ownerOfBlock({ supportDatabaseId: databaseId, kind, value }));
+    // An address or a domain is of mail alone: no application is told of it.
+    if (isOfClient(kind)) forgetOwnerAnswers(ownerOfBlock({ supportDatabaseId: databaseId, kind, value }));
   }
 }
 
@@ -99,14 +114,17 @@ export async function unblock(ctx: AppContext, databaseId: string, principal: Pr
     });
   } finally {
     // Whose an erased one was is not known any more.
-    if (lifted) isErasedBlock(lifted.value) ? forgetDatabaseAnswers(databaseId) : forgetOwnerAnswers(ownerOfBlock(lifted));
+    if (lifted && isOfClient(lifted.kind)) isErasedBlock(lifted.value) ? forgetDatabaseAnswers(databaseId) : forgetOwnerAnswers(ownerOfBlock(lifted));
   }
 }
 
 // --- Filtered (SU-063) -----------------------------------------------------------------------------
 
-/** `held` is set where the conversation opens; `blocked` is of mail, which is filtered and not refused. */
-export type FilteredReason = 'held' | 'spam' | 'blocked';
+/**
+ * `held` is set where the conversation opens; what follows `spam` is of mail, which is filtered and not refused (inbound.ts): `too_many` from
+ * one address, `too_much_mail` for the database, `lost` before Inlet had it, `conversation_full` and `database_full` for want of room.
+ */
+export type FilteredReason = 'held' | 'spam' | 'blocked' | 'automatic' | 'too_many' | 'too_much_mail' | 'lost' | 'conversation_full' | 'database_full';
 
 /** Under the conversation's lock. The person is told nothing, and sees no difference. The 30 days run from the first reason. */
 export async function filterConversation(tx: Db, conversation: SupportConversationRow, reason: FilteredReason, actor: Actor): Promise<void> {

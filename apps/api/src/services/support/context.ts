@@ -96,7 +96,7 @@ const idsOf = ({ userId, installationId, sessionIds }: SupportParticipantRow): I
 
 /**
  * Of the installation and the sessions, those that are known with another identity than the one proven here: a user ID in any
- * crash report or submission that the reader can read, a verified user ID or a vouched address in any other conversation of
+ * crash report or submission that the reader can read, a verified user ID, or a vouched or verified address, in any other conversation of
  * this support database. It is of the ID and not of what a part shows: Zoe's crashes name her, her submission may not, and
  * whoever sends her installation ID is shown both.
  */
@@ -184,19 +184,19 @@ async function othersOf(ctx: AppContext, database: SupportDatabaseRow, conversat
   // Whichever participant has it: a merge leaves those of the other conversation, who are the same person.
   const any = (way: SQL | null) => (way ? sql<boolean>`coalesce(bool_or(${way}), false)` : sql<boolean>`false`);
   const rows = await ctx.db
-    .select({ id: c.id, number: c.number, subject: c.subject, state: c.state, lastEntryAt: c.lastEntryAt, user: any(user), device: any(device), address: any(address), vouched: any(address && sql`(${address} and ${p.emailCertainty} = 'vouched')`) })
+    .select({ id: c.id, number: c.number, subject: c.subject, state: c.state, lastEntryAt: c.lastEntryAt, user: any(user), device: any(device), address: any(address), vouched: any(address && sql`(${address} and ${p.emailCertainty} <> 'claimed')`), proven: any(address && sql`(${address} and ${p.emailCertainty} = 'verified')`) })
     .from(p)
     .innerJoin(c, eq(c.id, p.conversationId))
     .where(and(eq(p.supportDatabaseId, database.id), or(...ways), ne(c.id, own), isNull(c.mergedInto), isNull(c.filteredReason)))
     .groupBy(c.id)
     .orderBy(desc(c.lastEntryAt), desc(c.id))
     .limit(SHOWN);
-  const items = rows.map(({ user: byUser, device: byDevice, address: byAddress, vouched, ...row }) => ({
+  const items = rows.map(({ user: byUser, device: byDevice, address: byAddress, vouched, proven, ...row }) => ({
     ...row,
     foundBy: [
       ...(byUser ? [{ kind: 'user', proof: 'verified' } as const] : []),
       ...(byDevice ? [{ kind: 'device', proof: 'verified' } as const] : []),
-      ...(byAddress ? [{ kind: 'address', proof: vouched && emailCertainty === 'vouched' ? 'vouched' : 'claimed' } as const] : []),
+      ...(byAddress ? [{ kind: 'address', proof: proven && emailCertainty === 'verified' ? 'verified' : vouched && emailCertainty !== 'claimed' ? 'vouched' : 'claimed' } as const] : []),
     ],
   }));
   return { part: 'conversations', claimed: emailCertainty === 'claimed' && items.some(({ foundBy }) => foundBy.every(({ kind }) => kind === 'address')) ? ['address'] : [], items };

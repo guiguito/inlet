@@ -28,8 +28,8 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       if (details.cause === 'assigned') return 'Open, since somebody has it';
       if (details.cause === 'merged_for_team') return 'Open, since one of the two waited for you';
       if (to === 'solved') return `${who} solved it`;
-      if (details.from === 'solved') return details.cause === 'person_message' ? 'Open again: they wrote' : `${who} opened it again`;
-      if (details.cause === 'person_message') return 'Open: they wrote';
+      if (details.from === 'solved') return details.cause === 'person_message' || details.cause === 'unseen_message' ? 'Open again: they wrote' : `${who} opened it again`;
+      if (details.cause === 'person_message' || details.cause === 'unseen_message') return 'Open: they wrote';
       if (to === 'waiting') return 'Now waiting for the person';
       return `${who} marked it as ${(STATE_WORDS[to] ?? '').toLowerCase()}`;
     }
@@ -66,6 +66,8 @@ export function activityWords(entry: SupportEntry, userId: string, personName: s
       return `${who} brought it back from Filtered`;
     case 'merged':
       return `${who} merged conversation ${String(details.number)} into this one`;
+    case 'channel_closed':
+      return 'Email is no longer linked: nobody can answer this message by email';
     default:
       return 'Something changed';
   }

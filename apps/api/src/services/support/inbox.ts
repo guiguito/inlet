@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
 import { SUPPORT_VIEWS, type SupportState, type SupportView, type TagColor } from '@inlet/shared/support-core';
 import type { PgColumn } from 'drizzle-orm/pg-core';
@@ -94,8 +94,8 @@ function narrowed({ tag, assigneeId, channel, priority, state, language, appVers
       ? undefined
       : sql`${c.id} in (select t.conversation_id from support_conversation_tags t where t.tag_id = ${tag})`,
     assigneeId === undefined ? undefined : eq(c.assigneeId, assigneeId),
-    // Every conversation there is can be read in the application; the email channel comes with its own.
-    channel === 'email' ? sql`false` : undefined,
+    // SU-010: where it began.
+    channel === undefined ? undefined : channel === 'email' ? eq(c.source, 'email') : ne(c.source, 'email'),
     priority && eq(c.priority, priority),
     state && eq(c.state, state),
     language === undefined ? undefined : sql`(${c.language} = ${language} or starts_with(${c.language}, ${`${language}-`}))`,
@@ -180,7 +180,7 @@ export type ConversationRowView = Pick<
   /** What is not verified is claimed (SU-103). */
   requester: Requester;
   tags: { id: string; name: string; color: TagColor }[];
-  /** The first line of the last message or reply. `leaving`: a reply its author can still take back. */
+  /** The first line of the last message or reply, but for one that is folded. `leaving`: a reply its author can still take back. */
   lastMessage: { kind: 'message' | 'reply'; line: string; leaving: boolean } | null;
   /** SU-152: one waits for a member. */
   proposal: Pick<ProposalView, 'stale'> | null;
@@ -220,7 +220,7 @@ const rowColumns = (reader: string | null) => ({
   tags: sql<ConversationRowView['tags']>`(select coalesce(json_agg(json_build_object('id', g.id, 'name', g.name, 'color', g.color) order by g.name_key), '[]') from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id})`,
   lastMessage: sql<ConversationRowView['lastMessage']>`(
     select json_build_object('kind', l.kind, 'line', left(split_part(btrim(l.text, E' \\t\\r\\n'), E'\\n', 1), 200), 'leaving', l.kind = 'reply' and l.released_at is null)
-      from support_entries l where l.conversation_id = ${c.id} and l.kind in ('message', 'reply') order by l.position desc limit 1)`,
+      from support_entries l where l.conversation_id = ${c.id} and l.kind in ('message', 'reply') and l.folded_reason is null order by l.position desc limit 1)`,
   proposal: sql<ConversationRowView['proposal']>`(select json_build_object('stale', ${staleSql(sql`q.conversation_id`, sql`q.last_seen`)}) from support_proposals q where q.conversation_id = ${c.id})`,
   unread:
     reader === null

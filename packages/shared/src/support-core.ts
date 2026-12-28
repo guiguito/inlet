@@ -7,7 +7,7 @@
 
 export type SupportState = 'new' | 'open' | 'waiting' | 'solved';
 export type SupportCause =
-  | 'person_message' | 'reply' | 'reply_and_solve' | 'reply_and_open' | 'delivery_failed' | 'assigned' | 'set_open' | 'set_waiting' | 'set_solved'
+  | 'person_message' | 'unseen_message' | 'reply' | 'reply_and_solve' | 'reply_and_open' | 'delivery_failed' | 'assigned' | 'set_open' | 'set_waiting' | 'set_solved'
   | 'snooze_ended' | 'group_regressed' | 'auto_solved' | 'rated_no' | 'restored' | 'merged_for_team';
 
 /** A cause as the states it applies to, and what it makes of them. */
@@ -19,6 +19,8 @@ const always = (to: SupportState): Move => from(to, 'new', 'open', 'waiting', 's
 const MOVES: Record<SupportCause, Move> = /* @__PURE__ */ (() => ({
   // SU-013: a conversation solved for more than 30 days is the caller's to see, and gets a new one instead.
   person_message: from('open', 'waiting', 'solved'),
+  // The same of a message that the person's application does not show: it is not told of the change either (`stateToTell` of the API).
+  unseen_message: from('open', 'waiting', 'solved'),
   reply: always('waiting'),
   reply_and_solve: always('solved'),
   reply_and_open: always('open'),

@@ -52,7 +52,9 @@ export type Actor = { kind: 'person'; participantId: string } | { kind: 'user'; 
 export type ConversationActivityKind =
   | 'state_changed' | 'assigned' | 'priority_changed' | 'subject_changed' | 'tag_added' | 'tag_removed'
   | 'snoozed' | 'snooze_ended' | 'filtered' | 'restored' | 'merged'
-  | 'crash_linked' | 'crash_unlinked' | 'group_regressed';
+  | 'crash_linked' | 'crash_unlinked' | 'group_regressed'
+  /** SU-050: an answer came by email, and none can leave that way any more. */
+  | 'channel_closed';
 
 type ConversationInsert = typeof supportConversations.$inferInsert;
 type ParticipantInsert = typeof supportParticipants.$inferInsert;
@@ -74,9 +76,32 @@ type TeamText = { author: TeamAuthor; authorName?: string | null; text: string; 
 /** Images uploaded before, and as whom (`support_attachments.owner_key`). How many is the caller's to check. */
 type Attached = { ownerKey: string; ids: string[] };
 
+type EntryInsert = typeof supportEntries.$inferInsert;
+/** What an entry keeps of the email it came by, written by inbound.ts alone (SU-054 to SU-063). */
+export type MailEntry = Required<Pick<EntryInsert, 'verdict' | 'senderAddress' | 'mailFault' | 'automatic' | 'foldedReason' | 'foldedText' | 'cc' | 'inboundId' | 'emailMessageId' | 'leftOut'>>;
+
+/**
+ * Whether a message counts as one of somebody who takes part: it starts the wait, ends a snooze, makes a proposal old, and lets a key
+ * reply again. One of a stranger, an automatic one and a folded one do none of it (SU-057, SU-062, SU-063). `alias` is that of
+ * `support_entries` in the query.
+ */
+const counts = ({ participantId, mail }: { participantId: string | null; mail?: MailEntry }) => participantId !== null && !mail?.automatic && !mail?.foldedReason;
+export const countsSql = (alias: string): SQL => {
+  const e = sql.raw(alias);
+  return sql`(${e}.participant_id is not null and not ${e}.automatic and ${e}.folded_reason is null)`;
+};
+
 /** What `appendEntry` takes. An activity is written by `appendActivity`, and carries no text. `limit` is `limits.supportEntriesMax`. */
 export type NewEntry = { limit: number; attachments?: Attached } & (
-  | { kind: 'message'; participantId: string; authorName?: string | null; text: string; sent?: Sent; continues?: string | null; /** SU-074: the key that added it on their behalf. */ preparedByCredentialId?: string }
+  | {
+      kind: 'message'; text: string; sent?: Sent; continues?: string | null; /** SU-074: the key that added it on their behalf. */ preparedByCredentialId?: string;
+      /** Null: somebody who is not part of the conversation, or whom nobody knows. */
+      participantId: string | null;
+      channel?: 'app' | 'email';
+      mail?: MailEntry;
+      /** False: the person's application is never told that it exists. Whoever takes a message by email decides it, and says it. */
+      toClient?: boolean;
+    }
   | (TeamText & { kind: 'reply'; leavesAt: Date; undo?: ReplyUndo | null })
   | (TeamText & { kind: 'note' })
 );
@@ -279,21 +304,15 @@ export async function updateConversation(tx: Db, conversation: SupportConversati
 
 type EntryValues = Omit<typeof supportEntries.$inferInsert, 'id' | 'supportDatabaseId' | 'conversationId' | 'position' | 'clientPosition' | 'createdAt'>;
 
-/** Takes the next position, and the next one the person sees for their own message, and writes the entry. */
-async function write(tx: Db, conversation: SupportConversationRow, entry: EntryValues): Promise<SupportEntryRow> {
-  const seen = entry.kind === 'message';
+/** Takes the next position, and the next one the person sees when the entry is `seen` by them, and writes it. `counts`: as the function of that name. */
+async function write(tx: Db, conversation: SupportConversationRow, entry: EntryValues, { seen = false, counts = false } = {}): Promise<SupportEntryRow> {
   // Read under the lock: the clock of the transaction would be that of its start, before it waited.
   const now = new Date();
   await updateConversation(tx, conversation, {
     lastPosition: sql`${supportConversations.lastPosition} + 1`,
     lastEntryAt: now,
-    ...(seen
-      ? {
-          lastClientPosition: sql`${supportConversations.lastClientPosition} + 1`,
-          lastPersonAt: now,
-          awaitingSince: conversation.awaitingSince ?? now,
-        }
-      : {}),
+    ...(seen ? { lastClientPosition: sql`${supportConversations.lastClientPosition} + 1` } : {}),
+    ...(counts ? { lastPersonAt: now, awaitingSince: conversation.awaitingSince ?? now } : {}),
   });
   const [row] = await tx
     .insert(supportEntries)
@@ -347,17 +366,17 @@ export const isFull = async (tx: Db, { id, lastPosition }: SupportConversationRo
  * created the conversation.
  *
  * **A message from the person is the one thing that starts the wait** (`awaiting_since`, when none
- * runs: SU-124) **and it ends any snooze** (SU-015): this function does both, for every caller. The
- * state is the caller's, by `applyCause(…, 'person_message', …)`, because of the 30 days of SU-013.
+ * runs: SU-124) **and it ends any snooze** (SU-015): this function does both, for every caller, unless it
+ * came by email and does not count (`counts`). The state is the caller's, by `applyCause(…, 'person_message', …)`, because of the 30 days of SU-013.
  * A reply changes nothing here but the timeline: it ends the wait where it is sent (SU-082).
  */
 export async function appendEntry(tx: Db, conversation: SupportConversationRow, { limit, attachments, ...entry }: NewEntry): Promise<SupportEntryRow> {
   if (await isFull(tx, conversation, limit)) throw entriesFull(limit);
   if (entry.kind === 'message') {
-    const { sent, ...message } = entry;
-    const row = await write(tx, conversation, { ...message, ...sent, channel: 'app' });
+    const { sent, mail, channel = 'app', toClient = true, ...message } = entry;
+    const row = await write(tx, conversation, { ...message, ...sent, ...mail, channel }, { seen: toClient, counts: counts(entry) });
     if (attachments) await bindAttachments(tx, row, attachments);
-    await endSnooze(tx, conversation, { kind: 'person', participantId: entry.participantId });
+    if (counts(entry)) await endSnooze(tx, conversation, { kind: 'person', participantId: entry.participantId! });
     return row;
   }
   const { author, sent, ...text } = entry;
@@ -429,21 +448,32 @@ export async function applyCause(tx: Db, conversation: SupportConversationRow, c
   const from = conversation.state;
   const to = nextState(from, cause);
   if (to === from) {
+    if (to === 'open' && cause !== 'unseen_message' && nextState('waiting', cause) === 'open') await tellOpen(tx, conversation);
     const one = to === 'open' && cause !== 'reply_and_open' ? reached(situationOf(conversation), cause, await leavingIn(tx, conversation.id)) : null;
     if (one) await keepUndo(tx, one.id, one.undo);
     return conversation;
   }
   const now = new Date();
+  const since = conversation.stateSince;
   await updateConversation(tx, conversation, {
     state: to,
     stateSince: now,
     ...(to === 'solved' ? { solvedAt: now, awaitingSince: null } : {}),
     ...(from === 'solved' ? { timesReopened: sql`${supportConversations.timesReopened} + 1` } : {}),
   });
-  await appendActivity(tx, conversation, actor, 'state_changed', { from, to, cause });
+  await appendActivity(tx, conversation, actor, 'state_changed', { from, to, cause, ...(cause === 'unseen_message' && { at: now.toISOString(), since: since.toISOString() }) });
   if (to === 'solved') await endSnooze(tx, conversation, actor);
   if (from === 'solved') await unassignDeparted(tx, conversation);
   return conversation;
+}
+
+/**
+ * What made it open first was a message that the person's application does not show, and is not told of (`unseenOf`). Whatever would
+ * open it now makes it open for them too.
+ */
+async function tellOpen(tx: Db, { id, stateSince }: SupportConversationRow): Promise<void> {
+  const e = supportEntries;
+  await tx.update(e).set({ details: sql`${e.details} - 'at'` }).where(and(eq(e.conversationId, id), eq(e.activityKind, 'state_changed'), sql`${e.details} ->> 'at' = ${stateSince.toISOString()}`));
 }
 
 /**

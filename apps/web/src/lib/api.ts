@@ -487,7 +487,7 @@ export type SupportSavedReply = { id: string; name: string; shortcut: string; ta
 export type SupportSavedReplyInput = Pick<SupportSavedReply, 'name' | 'shortcut' | 'tagIds' | 'texts'>;
 export type SupportShownName = { shownName: string; chosen: boolean };
 /** `value` of an erased person is `erased:` and a hash (SU-142). */
-export type SupportBlock = { id: string; kind: 'device' | 'user'; value: string; note: string | null; createdByUserId: string | null; createdByCredentialId: string | null; createdAt: string };
+export type SupportBlock = { id: string; kind: 'device' | 'user' | 'address' | 'domain'; value: string; note: string | null; createdByUserId: string | null; createdByCredentialId: string | null; createdAt: string };
 export type SupportPerson = { kind: 'user' | 'installation' | 'address'; id: string };
 
 // --- Remote Config (Release 9) ---------------------------------------------------

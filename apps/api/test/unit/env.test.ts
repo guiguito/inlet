@@ -216,6 +216,9 @@ describe('support operator limits (FD-032, SU-005, SU-140)', () => {
       supportAnonymousOpensPerAddressPerHour: 10,
       supportAnonymousImagesPerHour: 300,
       supportHeldMax: 10_000,
+      supportMailPerHour: 1_000,
+      supportMailMegabytesPerDay: 1_000,
+      supportMailOpensPerAddressPerHour: 20,
       supportRetentionMonthsMin: 1,
       supportRetentionMonthsMax: 120,
     });

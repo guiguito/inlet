@@ -781,7 +781,7 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
       announced: sql<number>`(select a.number from support_conversations a where a.id = ${conversationId})`,
       tags: sql<string[]>`array(select g.name from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id} order by g.name_key)`,
       excerpt: sql<string | null>`case when ${slackNotifications.contentLevel} = 'answers' then (
-        select e.text from support_entries e where e.conversation_id = ${c.id} and e.kind = 'message'
+        select e.text from support_entries e where e.conversation_id = ${c.id} and e.kind = 'message' and not e.automatic and e.folded_reason is null and e.mail_fault is null
          order by case when ${kind === 'support_conversation_opened'} and ${c.id} = ${conversationId} then e.position else -e.position end limit 1) end`,
     })
     .from(c)

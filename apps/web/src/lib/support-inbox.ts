@@ -6,7 +6,7 @@ import type { MessageState } from '@/lib/email-messages';
 /** The inbox of a support database (Customer Support 7.2): what the API answers, and what a member does there. */
 
 export type SupportImage = { id: string; name: string; width: number; height: number };
-export type SupportRequester = { id: string; name: string | null; email: string | null; emailCertainty: 'claimed' | 'vouched' | null; userId: string | null; userIdVerified: boolean };
+export type SupportRequester = { id: string; name: string | null; email: string | null; emailCertainty: 'claimed' | 'vouched' | 'verified' | null; userId: string | null; userIdVerified: boolean };
 export type SupportConversationRow = {
   id: string;
   number: number;
@@ -14,7 +14,7 @@ export type SupportConversationRow = {
   state: SupportState;
   stateSince: string;
   priority: 'normal' | 'urgent';
-  source: 'app' | 'team' | 'backend';
+  source: 'app' | 'team' | 'backend' | 'email' | 'submission';
   /** SU-074: where a backend says it comes from. */
   sourceLabel: string | null;
   language: string | null;

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, isNotNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportConversations, supportEntries, supportParticipants, users } from '../../db/schema.js';
@@ -211,8 +211,11 @@ type PersonConversation = Held & {
   merged: Held[];
   /** What is held of them there. Several after a merge. */
   person: Omit<Exported['participants'][number], 'isRequester'>[];
-  entries: { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; attachments: string[] }[];
+  entries: ToldEntry[];
+  /** What came by email from their address and that their application does not show: nothing proves that they wrote it, or a robot did. */
+  unproven: { why: string; messages: ToldEntry[] };
 };
+type ToldEntry = { kind: 'message' | 'reply'; at: Date; author: string | null; text: string; attachments: string[] };
 export type PersonExport = {
   supportDatabaseId: string;
   exportedAt: Date;
@@ -224,7 +227,9 @@ export type PersonExport = {
 };
 
 const ABOUT =
-  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. Left out: activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
+  'What this support database holds of the person: their messages, the replies they were sent, and what was known of them. `claimed` holds the conversations whose author gave this user ID or address without a proof: somebody else may have written them, so read them before you hand them over. Images are named, and can be downloaded in the conversation. Left out: what others wrote in these conversations by email, whose words are theirs, and activities, tags, links to crash groups, blocks, drafts and proposed replies, which are the team’s. The other databases of the project may hold more of the person, such as crash reports, submissions, usage and email, and are not in this file: export it there.';
+const UNPROVEN =
+  'These arrived by email under the address of the person, and nothing proves that they wrote them: the sender could not be verified, or the message is automatic, blocked, judged spam, or could not be read. Read them before you hand them over.';
 const NOTES =
   'These notes were written by the team for itself, and are not in the conversations above. The law of some countries gives a person a right to them too. Decide whether to hand them over, and take out what is about somebody else.';
 
@@ -244,14 +249,18 @@ export async function exportPerson(ctx: AppContext, { database }: SupportDatabas
           select m.id from support_conversations m where m.merged_into = ${row.id} union select m.id from support_conversations m join whole on m.merged_into = whole.id
         ) select id from whole)`;
       const merged = await tx.select(heldColumns).from(c).where(sql`${c.id} in ${into}`).orderBy(asc(c.number));
-      const person = await tx.select(participantColumns).from(p).where(eq(p.conversationId, row.id)).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
+      const person = await tx.select(participantColumns).from(p).where(and(eq(p.conversationId, row.id), isNull(p.addedAt))).orderBy(sql`${p.isRequester} desc`, asc(p.createdAt), asc(p.id));
+      const theirs = new Set((await tx.select({ id: p.id }).from(p).where(and(eq(p.conversationId, row.id), isNull(p.addedAt)))).map((one) => one.id));
       const entries = await entriesUpTo(tx, row.id, lastPosition);
-      const told = entries.flatMap((entry) => {
-        const { kind } = entry;
+      const told = (shown: boolean) => entries.flatMap((entry): ToldEntry[] => {
+        const { kind, email } = entry;
         if ((kind !== 'message' && kind !== 'reply') || entry.status === 'leaving') return [];
+        // SU-057: not a word of a stranger, nor of whom a member added.
+        if (email && !theirs.has(entry.author.id ?? '')) return [];
+        if (shown === (email !== null && !email.shownToPerson)) return [];
         return [{ kind, at: entry.releasedAt ?? entry.createdAt, author: kind === 'reply' ? (entry.shownName ?? 'Support') : null, text: entry.text!, attachments: names(entry.attachments) }];
       });
-      answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told });
+      answer[found.get(row.id) === 'claimed' ? 'claimed' : 'conversations'].push({ ...row, merged, person, entries: told(true), unproven: { why: UNPROVEN, messages: told(false) } });
       answer.notes.notes.push(...entries.flatMap((entry) => (entry.kind === 'note' ? [{ conversation: row.number, at: entry.createdAt, text: entry.text!, attachments: names(entry.attachments) }] : [])));
     }
     return answer;

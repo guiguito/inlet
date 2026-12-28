@@ -151,16 +151,16 @@ export const supportDevices = pgTable(
 );
 
 /**
- * SU-064: who may no longer write. `value` is a device ID or a verified user ID, without a foreign key:
- * the block holds whether or not they are known here.
+ * SU-064: who may no longer write. `value` is a device ID or a verified user ID, without a foreign key: the block holds
+ * whether or not they are known here. Or an address or a domain, normalised.
  */
 export const supportBlocks = pgTable(
   'support_blocks',
   {
     id: text('id').primaryKey(),
     supportDatabaseId: databaseId(),
-    /** Text, because the email channel adds an address and a domain. */
-    kind: text('kind').$type<'device' | 'user'>().notNull(),
+    /** An address and a domain are of mail. */
+    kind: text('kind').$type<'device' | 'user' | 'address' | 'domain'>().notNull(),
     value: text('value').notNull(),
     note: text('note'),
     actorUserId: text('actor_user_id'),
