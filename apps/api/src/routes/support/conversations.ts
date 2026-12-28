@@ -17,6 +17,7 @@ import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
 import { sendAgain } from '../../services/support/delivery-news.js';
+import { isHeld } from '../../services/email/hold.js';
 import { reach } from '../../services/support/deliveries.js';
 import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
 import { ENTRIES_MAX, listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
@@ -100,7 +101,7 @@ export const entryViewSchema = z.object({
   leavesAt: z.date().nullable(),
   releasedAt: z.date().nullable(),
   deliveries: z
-    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.') }))
+    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), address: z.string().nullable().describe('Where it went, which may not be their address now. Null while it is in no message, and once the email log no longer has it.'), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.') }))
     .describe('SU-068. Of a reply: how it stands by email with each it is sent to, `canceled` when it did not have to leave. Empty when the application alone shows it.'),
   activity: z.object({ kind: z.string(), details: z.record(z.string(), z.unknown()) }).nullable(),
   mentions: z.array(z.string()),
@@ -734,6 +735,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           response: {
             200: z.object({
               problem: z.object({ code: z.enum(['connection_not_ready', 'domain_not_verified']), message: z.string() }).nullable().describe('SU-050: what keeps emails from leaving now. They wait, for 24 hours.'),
+              held: z.boolean().describe('Section 11: this support database or its email database was restored from a backup, and is not released. Emails wait until both are.'),
               participants: z.array(
                 z.object({
                   participantId: z.string(),
@@ -757,7 +759,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         const { channel, participants } = await reach(ctx.db, { id: await findConversation(ctx.db, database.id, request.params.conversationId), supportDatabaseId: database.id });
-        return { problem: channel?.problem ?? null, participants };
+        return { problem: channel?.problem ?? null, held: channel !== null && (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)), participants };
       },
     );
 

@@ -245,6 +245,8 @@ test('each who takes part has a state of their own; what did not arrive is sent 
   await dialog(page).getByRole('button', { name: 'Change the address' }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(box(page)).toContainText('To ana@example.org', { timeout: SLOW });
+  // What was said of the first still names where it went.
+  await expect(lines.filter({ hasText: 'not received' })).toContainText('bounced@test.inlet');
 
   let calls = 0;
   await page.route('**/resend', async (route) => {
@@ -616,6 +618,7 @@ test('nothing of a stranger breaks the page: direction marks, two hundred charac
       await page.keyboard.press('Escape');
       if (width === 390) await page.goto(inbox(s, `&view=all&conversation=${id}&about=1`));
       await expect(people(page)).toContainText('bounced@test.inlet');
+      await expect(panel(page)).toContainText('A reply from a conversation');
       await shot('people');
       await people(page).getByRole('button', { name: 'Add somebody' }).click();
       await shot('add');

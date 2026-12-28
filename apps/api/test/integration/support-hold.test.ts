@@ -355,6 +355,17 @@ describe('a restore of a support database under INLET_EMAIL_HOLD', () => {
     expect(left()).toEqual(['We have it.']);
   });
 
+  it('says to who is about to reply that no email leaves, until both are released', async () => {
+    const { id } = await m.begun();
+    const isHeld = async () => (await ok('GET', `/conversations/${id}/reach`)).held;
+    await start();
+    expect(await isHeld()).toBe(true);
+    await release();
+    expect(await isHeld()).toBe(true);
+    await releaseEmail();
+    expect(await isHeld()).toBe(false);
+  });
+
   it('tests no address while it is held', async () => {
     await start();
     const test = () => call('POST', `/addresses/${m.addressId}/test`);

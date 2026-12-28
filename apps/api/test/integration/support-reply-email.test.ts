@@ -92,7 +92,7 @@ describe('replies by email', () => {
   describe('who, and when (SU-065)', () => {
     it('leaves at once to who has no application, on the transactional stream', async () => {
       const { id, person: them } = await m.begun();
-      expect(await reach(id)).toEqual({ problem: null, participants: [{ participantId: them.id, app: false, email: { address: 'ana@example.org', certainty: 'verified', suppressed: null, when: 'now' } }] });
+      expect(await reach(id)).toEqual({ problem: null, held: false, participants: [{ participantId: them.id, app: false, email: { address: 'ana@example.org', certainty: 'verified', suppressed: null, when: 'now' } }] });
       const entry = await sent(id);
       // Written with the reply, so that unlinking in its ten seconds knows of it.
       expect(await deliveries()).toMatchObject([{ entryId: entry, participantId: them.id, channel: 'email', state: 'waiting', messageId: null }]);
@@ -247,6 +247,19 @@ describe('replies by email', () => {
       await deliver(h.ctx);
       expect((await states()).toSorted()).toEqual(['skipped', 'skipped']);
       expect(accepted()).toEqual([]);
+    });
+
+    it('says where each reply went, whatever address they have since', async () => {
+      const { id } = await m.begun();
+      const entry = await sent(id);
+      expect((await entryView(id, entry)).deliveries).toMatchObject([{ state: 'waiting', address: null }]);
+      await release();
+      await deliver(h.ctx);
+      const [them] = (await ana.call('GET', `/conversations/${id}`)).json().participants;
+      expect((await ana.call('PATCH', `/conversations/${id}/participants/${them.id}`, { email: 'new@example.org' })).statusCode).toBeLessThan(300);
+      const next = await replied(id, 'And this');
+      expect((await entryView(id, entry)).deliveries).toMatchObject([{ address: 'ana@example.org' }]);
+      expect((await entryView(id, next)).deliveries).toMatchObject([{ address: 'new@example.org' }]);
     });
 
     it('answers who is reached to a Viewer and a key, and not to a stranger', async () => {

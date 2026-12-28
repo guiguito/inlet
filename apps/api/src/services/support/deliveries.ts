@@ -426,9 +426,9 @@ export async function moveEmails(tx: Db, fromId: string, intoId: string): Promis
 
 // --- How it stands (SU-068) -----------------------------------------------------------------------------------------
 
-export type DeliveryView = { participantId: string; state: typeof d.$inferSelect['state']; reason: string | null; stateAt: string; readAt: string | null };
+export type DeliveryView = { participantId: string; state: typeof d.$inferSelect['state']; reason: string | null; /** Where it went, which may not be where they are written to now. Null: in no message yet, or the log no longer says. */ address: string | null; stateAt: string; readAt: string | null };
 /** Of the entry of a query on `support_entries`: how it stands by email with each. */
 export const deliveriesSql = (): SQL<DeliveryView[]> => {
   const iso = (column: string) => sql.raw(`to_char(v.${column} at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`);
-  return sql<DeliveryView[]>`(select coalesce(json_agg(json_build_object('participantId', v.participant_id, 'state', v.state, 'reason', v.reason, 'stateAt', ${iso('state_at')}, 'readAt', ${iso('read_at')}) order by v.created_at, v.participant_id), '[]') from support_deliveries v where v.entry_id = support_entries.id and v.channel = 'email')`;
+  return sql<DeliveryView[]>`(select coalesce(json_agg(json_build_object('participantId', v.participant_id, 'state', v.state, 'reason', v.reason, 'address', (select g.address from email_messages g where g.id = v.message_id), 'stateAt', ${iso('state_at')}, 'readAt', ${iso('read_at')}) order by v.created_at, v.participant_id), '[]') from support_deliveries v where v.entry_id = support_entries.id and v.channel = 'email')`;
 };

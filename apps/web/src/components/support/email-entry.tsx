@@ -314,7 +314,7 @@ export const Received = memo(function Received({ databaseId, conversation, entry
       {entry.deliveries.toSorted((a, b) => rank(a) - rank(b)).map((delivery) => {
         // Of the person, a merge may leave a row that is not named any more.
         const added = participants.find((one) => one.id === delivery.participantId && !one.isRequester);
-        const who = added ? (added.email ?? 'Somebody who was added') : movedSince ? 'The person' : (person?.email ?? 'The person');
+        const who = delivery.address ?? (added ? (added.email ?? 'Somebody who was added') : movedSince ? 'The person' : (person?.email ?? 'The person'));
         const again = editable && !conversation.filteredReason && ['bounced', 'failed', 'unknown'].includes(delivery.state) && (added ? added.removedAt === null && !added.merged : !read);
         return <Delivery key={delivery.participantId} databaseId={databaseId} conversationId={conversation.id} entryId={entry.id} delivery={delivery} who={who} words={deliveryWords(delivery, inApp && !added)} personId={added?.id ?? person?.id ?? delivery.participantId} again={again} />;
       })}

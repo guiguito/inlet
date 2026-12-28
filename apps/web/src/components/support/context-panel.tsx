@@ -486,7 +486,7 @@ export function EmailOf({ part }: { part: ContextParts['email'] }) {
                 {(message) => (
                   <>
                     <p dir="auto" className="line-clamp-2 break-words text-left text-xs">
-                      {message.subject === null ? noSubject(message) : quoted(message.subject)}
+                      {message.sendingKind === 'support' ? 'A reply from a conversation' : message.subject === null ? noSubject(message) : quoted(message.subject)}
                     </p>
                     <p className={`numeric ${SMALL}`} title={formatDateTime(message.at)}>
                       {stateWords(message.state)}, {formatRelative(message.at)}

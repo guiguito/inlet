@@ -56,7 +56,7 @@ export type MailEntry = MailSender & {
   hasHtml: boolean;
   hasOriginal: boolean;
 };
-export type SupportDelivery = { participantId: string; state: 'waiting' | 'sent' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled'; reason: string | null; stateAt: string; readAt: string | null };
+export type SupportDelivery = { participantId: string; state: 'waiting' | 'sent' | 'delivered' | 'bounced' | 'failed' | 'unknown' | 'canceled'; reason: string | null; /** Where it went. Null: in no message, or no longer known. */ address: string | null; stateAt: string; readAt: string | null };
 /** SU-058: the person first, then whom a member added, those who were removed included. */
 export type SupportParticipant = {
   id: string;
@@ -74,6 +74,8 @@ export type SupportParticipant = {
 /** SU-065, SU-068: whom a reply would reach now, the person first. */
 export type SupportReach = {
   problem: { code: string; message: string } | null;
+  /** Restored from a backup, here or in the email database, and not released. */
+  held: boolean;
   participants: { participantId: string; app: boolean; email: { address: string; certainty: NonNullable<SupportRequester['emailCertainty']>; suppressed: string | null; when: 'now' | 'if_unread' } | null }[];
 };
 export type SupportEntry = {
@@ -159,7 +161,7 @@ export type ContextParts = {
     events: { name: string; at: string; screen: string | null }[];
     by: FoundBy[];
   }>;
-  email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; subject: string | null; state: MessageState; storeContent: boolean; contentRemovedAt: string | null; at: string }[]; suppressed: boolean; by: FoundBy[] }>;
+  email: DatabasesPart<{ contact: { id: string; address: string } | null; messages: { id: string; sendingKind: string; subject: string | null; state: MessageState; storeContent: boolean; contentRemovedAt: string | null; at: string }[]; suppressed: boolean; by: FoundBy[] }>;
   config: DatabasesPart<{ version: number; parameters: { key: string; value: unknown; defaultValue: unknown; condition: string | null }[] }> & { country: string | null; computedAt: string };
 };
 export type PartName = keyof ContextParts;

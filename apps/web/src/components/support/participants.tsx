@@ -166,9 +166,9 @@ export function Recipients({ database, conversation, reach, failed, onAddress }:
         </p>
       ))}
       {!stuck && (byEmail || reached.length > 0) ? (
-        database.hold ? (
+        reach.held ? (
           <p>
-            <strong className="font-semibold text-foreground">No email leaves now.</strong> This support database was restored from a backup: the email waits until an Admin releases it.
+            <strong className="font-semibold text-foreground">No email leaves now.</strong> {database.hold ? 'This support database' : 'The email database'} was restored from a backup: the email waits until an Admin releases it.
           </p>
         ) : reach.problem ? (
           <p>
