@@ -95,9 +95,7 @@ export function ReplyBox({
   const proposal = conversation.proposal;
   /** The proposal this text began from, while it is still the one that waits. */
   const basis = box.reply.proposal !== null && box.reply.proposal === proposal?.createdAt ? proposal : null;
-  /** Before the first answer: their application shows it, and nobody else ever took part, nor was their address changed. The box names them already, and the server refuses what was changed since. */
-  const themAlone = (requester.userIdVerified || requester.deviceId !== null) && conversation.participants.every(({ isRequester }) => isRequester) && whomChanged(conversation.entries) === 0;
-  const canReach = (isReached(reach) ?? (themAlone || reachFailed !== null)) && !conversation.filteredReason;
+  const canReach = (isReached(reach) ?? reachFailed !== null) && !conversation.filteredReason;
   /** Known, and not only not known yet: what is typed meanwhile is not taken away. */
   const nobody = isReached(reach) === false || conversation.filteredReason !== null;
 

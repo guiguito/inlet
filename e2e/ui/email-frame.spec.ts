@@ -51,6 +51,7 @@ const REMOTE: Record<string, string> = {
   'css import': '<style>@import "http://out.example/6";</style>',
   'css image-set': '<p style="background:image-set(\'http://out.example/7\' 1x)">x',
   'image of a drawing': '<svg><image href="http://out.example/8" width="9" height="9"/></svg>',
+  'css url, escaped': '<p style="background:u\\72 l(\' http://out.example/12\')">x',
   'old image of a drawing': '<svg><image xlink:href="http://out.example/9" width="9" height="9"/></svg>',
   poster: '<video poster="http://out.example/10"></video>',
   input: '<input type="image" src="http://out.example/11">',
@@ -118,6 +119,52 @@ for (const [name, engine, path] of ENGINES)
       for (const one of names)
         for (const html of [`<form name="${one}"></form>`, `<img name="${one}">`, `<form title="a"><input name="${one}"><input id="${one}">`, `<object id="${one}"></object>`]) expect((await show(page, `<p>Hello</p>${html}`)).source, html).toContain('Hello');
       for (const html of ['', '<pre>\n\n\n\nx</pre>', '<p>a<table><tr><td>b</table>', '<a>1<a>2', '<b><p>x</b>y</p>', '<plaintext>x', '<frameset><frame src="x"></frameset>', '<textarea>\n\nx</textarea>', '<!-- a --><!doctype html><html class="x"><head><title>t</title></head><body class="y">z']) expect((await show(page, html)).source, html).not.toBeNull();
+    });
+
+    test('a small message costs little time, whatever is in it', async () => {
+      const n = (text: string, times: number) => text.repeat(times);
+      const link = (words: string) => `<a href="${EVIL}">${words}</a>`;
+      const heavy: Record<string, string> = {
+        'image-set and spaces': `<style>p{background:image-set(${n(' ', 5_000)}x</style>`,
+        'many image-set': `<style>${n('image-set(', 20_000)}</style>`,
+        'url and spaces': `<style>p{background:url(${n(' ', 100_000)}x</style>`,
+        'many url': `<p style="${n('url( ', 40_000)}">x</p>`,
+        escapes: `<style>${n('\\75 ', 50_000)}</style>`,
+        themes: `<style>${n('(', 50_000)}${n(' ', 100_000)}prefers-color-scheme${n(' ', 100_000)}</style>`,
+        srcset: `<img srcset="data:${n(' ', 100_000)}1.1.1${n(' ', 100_000)}z">`,
+        'marks in a link': link(n('!', 50_000)),
+        'letters in a link': link(n('a', 100_000)),
+        'labels in a link': link(n('a-', 50_000)),
+        'dots in a link': link(n('a.', 50_000)),
+        'signs in a link': link(n('a@', 50_000)),
+        'spaces in a link': link(n('a ', 50_000) + n(' ', 50_000)),
+        'nested boxes': n('<div>', 50_000),
+        'nested boxes, fewer': n('<div>', 15_000),
+        'nested boxes, as many as are taken': n('<div>', 9_900),
+        'nested fonts': n('<font><p>', 4_900),
+        'links in drawings': n('<svg><a href="https://evil.example/">x', 4_900),
+        'many boxes': n('<p>x</p>', 100_000),
+      };
+      const slow: string[] = [];
+      for (const [what, html] of Object.entries(heavy)) {
+        const took = await page.evaluate((given) => {
+          const { frameDocument, linksOf, loadsRemote } = (window as any).lib;
+          const from = performance.now();
+          linksOf(given);
+          loadsRemote(given);
+          frameDocument(given, { stranger: true });
+          return performance.now() - from;
+        }, html);
+        if (process.env.INLET_TIMES) console.log(name, what, Math.round(took));
+        if (took > 1_000) slow.push(`${what}: ${Math.round(took)} ms`);
+      }
+      expect(slow).toEqual([]);
+      // Ordinary mail of some size is shown.
+      expect((await show(page, `<table>${n('<tr><td><table><tr><td><a href="https://shop.example/">Read more</a></td></tr></table></td></tr>', 1_000)}</table>`)).source).not.toBeNull();
+      // Words are cut, and the name before the cut is seen.
+      const [cut] = (await show(page, link(`bank.example ${n('x', 5_000)}`))).links;
+      expect(cut!.words.length).toBeLessThan(400);
+      expect(cut!.misleads).toBe(true);
     });
 
     test('words that name another place are said to, and names of files and of the sender are not', async () => {

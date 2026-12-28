@@ -14,7 +14,7 @@ import { moveBox } from './drafts';
 import { backWords } from './entry-words';
 import { LinkDialog, crashWord, useCrashDatabases, mayLink, useCrashLinks, useFreshLinks, useStayed } from './link-dialog';
 import { FILTERED_WORDS, STATE_WORDS, ageWords, capital, isClaimed, personName, subjectOf, useRefreshInbox } from './parts';
-import { TakingDialog, isGiven, useFreshReach, useLinkedEmail, whomChanged, type Taking } from './participants';
+import { TakingDialog, isGiven, useFreshReach, inAppAlone, useLinkedEmail, whomChanged, type Taking } from './participants';
 import { Proposal } from './proposal';
 import { ReplyBox } from './reply-box';
 import { useShortcuts } from './shortcuts';
@@ -93,7 +93,8 @@ export function Conversation({
   const [taking, setTaking] = useState<Taking | null>(null);
   const [snoozing, setSnoozing] = useState(false);
   const reach = useFreshReach(database, conversation);
-  const isLinked = useLinkedEmail(database.id).data != null;
+  const linked = useLinkedEmail(database.id).data;
+  const isLinked = linked != null;
   const mail = useMemo(() => ({ onAdd: editable && isLinked ? (address: string) => setTaking({ what: 'add', address }) : null, isAdmin }), [editable, isLinked, isAdmin]);
   const isCurrent = reach.data !== undefined && reach.data.position >= whomChanged(entries);
   const last = entries.at(-1)?.position ?? 0;
@@ -442,7 +443,7 @@ export function Conversation({
           database={database}
           conversation={conversation}
           deleted={deleted}
-          reach={isCurrent ? reach.data : undefined}
+          reach={isCurrent ? reach.data : linked === null ? inAppAlone(conversation) : undefined}
           reachFailed={reach.error}
           onAddress={() => setTaking({ what: 'address' })}
           asked={asked}

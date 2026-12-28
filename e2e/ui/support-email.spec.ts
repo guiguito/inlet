@@ -622,6 +622,38 @@ test('somebody whom a merge brought twice is sent a reply again; what holds it i
   await expect(messages(page).getByRole('button', { name: /^Add / })).toHaveCount(0);
 });
 
+test('while it is looked up whether an email goes too, nothing is sent; where no email is linked, the application is the answer at once', async ({ page, request, browser }) => {
+  const s = await seed(request, 'at once');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Hello?');
+  await signIn(page);
+  await page.route('**/reach', () => {});
+  await open(page, s, id);
+  await expect(box(page)).toContainText('To Ana Ruiz, in the app. They will see this when they next open the app.');
+  await field(page).fill('Hello Ana');
+  await expect(send(page)).toBeEnabled();
+  await linkMail(request, s);
+  await page.reload();
+  await expect(box(page)).toContainText('Looking up who would receive a reply to Ana Ruiz.');
+  await expect(field(page)).toHaveValue('Hello Ana');
+  await expect(send(page)).toBeDisabled();
+  await ana.close();
+});
+
+test('writing first says that a restore holds email, before a word is written', async ({ page, request }) => {
+  const { s } = await start(page, request, 'held first');
+  await page.route('**/hold', async (route) => {
+    const answer = await route.fetch();
+    return route.fulfill({ response: answer, json: { ...(await answer.json()), emailDatabaseHeld: true } });
+  });
+  await page.goto(inbox(s));
+  await page.getByRole('button', { name: 'Write to somebody' }).click();
+  const words = 'No email leaves now: a backup was restored. It waits until an Admin releases it.';
+  await expect(dialog(page)).not.toContainText(words);
+  await dialog(page).getByRole('radio', { name: 'By email' }).check();
+  await expect(dialog(page)).toContainText(words);
+});
+
 test('the message in the email log leads to the conversation, and shows neither its words nor a way to send it again', async ({ page, request }) => {
   const { s, mail } = await start(page, request, 'log');
   const { conversationId } = await mail.arrive();

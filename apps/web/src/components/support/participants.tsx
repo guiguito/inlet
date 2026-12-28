@@ -73,6 +73,11 @@ const WHOM = ['participant_added', 'participant_removed', 'address_changed', 'at
 const changesWhom = ({ activity }: SupportEntry) => activity !== null && WHOM.includes(activity.kind);
 /** Where the last of them stands. What was asked before it is not shown as what is. */
 export const whomChanged = (entries: SupportEntry[]): number => entries.findLast(changesWhom)?.position ?? 0;
+/** What the server would answer where no email database is linked and the application shows the person a reply: known without asking, so that nobody waits to send it. */
+export const inAppAlone = ({ requester, participants, entries }: SupportConversation): SupportReach | undefined => {
+  const person = participants.find(({ isRequester }) => isRequester);
+  return person && (requester.userIdVerified || requester.deviceId !== null) ? { position: entries.at(-1)?.position ?? 0, problem: null, held: false, participants: [{ participantId: person.id, app: true, email: null }] } : undefined;
+};
 /** Up to where a member has read: nobody scrolls to an activity, and what these changes come to stands in the box. */
 export function seenThrough(entries: SupportEntry[], lastSeen: number): number {
   if (entries[0] === undefined || entries[0].position > lastSeen + 1) return lastSeen;
