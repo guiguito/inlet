@@ -17,6 +17,7 @@ import { FakeDns } from '../../apps/api/test/setup/fake-dns.js';
 import { FakeSes, SES_EVENTS, type Sent as SentMail } from '../../apps/api/test/setup/fake-ses.js';
 import { mailWith, PROGRAM } from '../../apps/api/test/setup/files.js';
 import { png } from '../../apps/api/test/setup/images.js';
+import { Receiver, verify } from '../../apps/api/test/setup/webhook-receiver.js';
 import { Proxy } from '../../apps/api/test/setup/proxy.js';
 import { clickhouseUrl } from '../../scripts/local-services.mjs';
 import { E2E } from '../env';
@@ -27,7 +28,8 @@ import { harbourMail, type Letter } from '../ui/support-mail-helpers';
 
 /**
  * Customer Support PRD section 12, the criteria of stages A (the application channel, the inbox, keys and MCP, the SDK), B (the
- * context panel, crash groups) and C (email, submissions), each as one test named with its words, against the running server and its workers.
+ * context panel, crash groups), C (email, submissions) and D (ratings, the reply target, webhooks), each as one test named with its words, against the running
+ * server and its workers.
  *
  * What a criterion says of an application is played by the SDK as npm would publish it: `npm pack`, its tarball unpacked, its
  * browser entry in Chromium, on a site of its own origin whose backend gives user tokens, as an integrator's does.
@@ -35,7 +37,7 @@ import { harbourMail, type Letter } from '../ui/support-mail-helpers';
  * Email goes through local fakes of Amazon SES and of the DNS, which speak the protocols of both: what a person receives is what SES was
  * given, and what they write is an original in the bucket and a notice in the queue. How Gmail, Outlook and Apple Mail thread is a person's to see.
  *
- * Not here, because they are not built: figures, ratings, Late and webhooks (D). The budgets of section 9.4 are measured apart.
+ * The budgets of section 9.4 are measured apart.
  */
 
 // Chrome asks a person before a page may reach the loopback; in a deployment both sites are public. As in `sdk-browser.spec.ts`.
@@ -238,6 +240,10 @@ let siteOrigin = '';
 let slack: FakeSlack;
 let ses: FakeSes;
 const dns = new FakeDns();
+/** What a webhook is sent to, on the origin that the server allows. */
+const program = new Receiver();
+/** What one database sent it: other tests, and other servers, send to the same program. */
+const toldOf = (s: Seeded) => program.received.filter(({ body }) => body.databaseId === s.databaseId);
 /** Whose project the site's backend asks tokens of. */
 let backend: Seeded;
 
@@ -288,12 +294,14 @@ test.beforeAll(async () => {
   // SES receives for a name under a domain that is verified there.
   ses.identities.set('example.com', ses.identities.get('mail.example.com')!);
   await dns.start(E2E.dnsPort);
+  await program.start(E2E.webhookPort);
   dns.set('example.com', { SOA: true });
 });
 test.afterAll(async () => {
   await slack.close();
   await ses.close();
   await dns.stop();
+  await program.stop();
   site.closeAllConnections();
   await new Promise((resolve) => site.close(resolve));
   rmSync(packed, { recursive: true, force: true });
@@ -1380,6 +1388,7 @@ test.describe('Keys', () => {
       ['PATCH', '', { keyReplyName: 'BY-KEY' }, 'insufficient_scope'],
       ['PATCH', '', { keyReplies: true }, 'insufficient_scope'],
       ['PATCH', '/members/me', { shownName: 'BY-KEY' }, 'insufficient_scope'],
+      ['POST', '/webhooks', { name: 'BY-KEY', url: `${E2E.webhookOrigin}/key`, events: ['*'] }, 'insufficient_scope'],
     ];
     for (const [method, path, body, refused] of refusals) expect(code(await key(method, path, body)), `${method} ${path} ${JSON.stringify(body)}`).toBe(refused);
 
@@ -1390,10 +1399,19 @@ test.describe('Keys', () => {
     const crashDatabaseId = (await (await request.post(`/v1/projects/${s.projectId}/crash-databases`, { data: { name: 'App' } })).json()).id as string;
     const { groupId } = await ok(ask('POST', `${E2E.baseUrl}/v1/crash-databases/${crashDatabaseId}/reports`, s.secret, { eventId: randomUUID(), timestamp: new Date().toISOString(), sdk: { name: 'inlet-sdk', version: '0.6.0' }, kind: 'exception', release: { version: '1.4.0' }, exception: { type: 'PayError', message: 'boom', handled: false, frames: [] } }));
     const at = { conversationId: id };
+    const endpoint = await webhookOf(team);
+    const webhookId = endpoint.id;
+    for (const [method, path] of [['PATCH', ''], ['POST', '/rotate'], ['POST', '/resume']] as const) expect(code(await key(method, `/webhooks/${webhookId}${path}`, method === 'PATCH' ? { name: 'BY-KEY' } : undefined)), `${method} ${path}`).toBe('insufficient_scope');
+    // Something that was sent, for a key to send again.
+    const { id: deliveryId } = (await ok(team('POST', `/webhooks/${webhookId}/test`))) as { id: string };
     /** Every support tool that is not annotated as reading, with what it is given; `false` where it must fail. */
     const tools: Record<string, [Record<string, unknown>, boolean?]> = {
       create_support_database: [{ projectId: s.projectId, name: 'BY-KEY' }],
-      update_support_database: [{ autoSolveDays: 30 }],
+      update_support_database: [{ autoSolveDays: 30, ratings: true, replyTargetHours: 4 }],
+      pause_support_webhook: [{ webhookId }],
+      test_support_webhook: [{ webhookId }],
+      redeliver_support_webhook: [{ webhookId, deliveryId }],
+      delete_support_webhook: [{ webhookId, confirm: 'Tracker' }],
       update_conversation: [{ ...at, subject: 'BY-KEY' }, false],
       update_conversations: [{ conversationIds: [id], change: { state: 'waiting', tags: { add: ['BY-KEY'] } } }],
       link_conversation: [{ ...at, crashDatabaseId, groupId }],
@@ -1487,7 +1505,115 @@ test.describe('Keys', () => {
 
 // --- Work -------------------------------------------------------------------------------------------------------------------------
 
+/** An endpoint that is told of everything. Only a signed-in Admin makes one, which `team` is. */
+const webhookOf = (team: Team) => ok(team('POST', '/webhooks', { name: 'Tracker', url: `${E2E.webhookOrigin}/support`, events: ['*'] })) as Promise<{ id: string; secret: string }>;
+/** As a person's browser names itself: a headless one says that it is a program. */
+const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+const press = (link: string, answer: 'yes' | 'no', agent = BROWSER) => fetch(link, { method: 'POST', headers: { 'user-agent': agent, 'content-type': 'application/x-www-form-urlencoded' }, body: `answer=${answer}` });
+const ratingLink = (to: string) => written(to).map(({ text }) => /http\S+\/s\/r\/[\w.]+/.exec(text)?.[0]).find(Boolean)!;
+
 test.describe('Work', () => {
+  test('a No to the rating reopens the conversation; opening the rating link with a program records nothing; an automatic solution asks nothing', async ({ request }) => {
+    test.setTimeout(150_000);
+    const s = await seed(request, 'rated');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    await ok(team('PATCH', '', { ratings: true, emailDelayMinutes: 0 }));
+    const ratingOf = async (id: string, proof: Proof) => (await clientOf(s)('GET', `/conversations/${id}`, proof)).body.conversation.rating as { solution: string; canRate: boolean; answer: string | null } | null;
+
+    // In the application.
+    const inApp = await open(s, 'It crashes');
+    await ok(team('PATCH', `/conversations/${inApp.id}`, { state: 'solved' }));
+    const asked = (await ratingOf(inApp.id, { secret: inApp.secret! }))!;
+    expect(asked).toMatchObject({ canRate: true, answer: null });
+    await ok(clientOf(s)('POST', `/conversations/${inApp.id}/rating`, { secret: inApp.secret! }, { solution: asked.solution, answer: 'no' }));
+    expect((await view(team, inApp.id)).state).toBe('open');
+
+    // By the link of the email that solved.
+    mail.arrive({ subject: 'The lift', from: 'Ana <ana@rated.example>' });
+    const [{ id }] = await about(team, 'The lift');
+    await ok(reply(team, id, 'It is repaired.', { then: 'solve' }));
+    await receives('ana@rated.example');
+    const link = ratingLink('ana@rated.example');
+    expect(link).toContain(`${E2E.baseUrl}/s/r/`);
+    const untouched = async () => {
+      const { state, ratings } = await view(team, id);
+      expect([state, ratings]).toEqual(['solved', []]);
+    };
+    for (const agent of ['curl/8.7.1', 'Mozilla/5.0 (compatible; MailScanner/1.0; +bot)', BROWSER]) {
+      const opened = await fetch(link, { headers: { 'user-agent': agent } });
+      expect([opened.status, (await opened.text()).includes('name="answer"')]).toEqual([200, true]);
+    }
+    await untouched();
+    // A program that presses, and says what it is, records nothing either.
+    expect((await press(link, 'no', 'curl/8.7.1')).status).toBe(200);
+    await untouched();
+    // A person does, so the link would have recorded.
+    expect((await press(link, 'no')).status).toBe(200);
+    expect(await view(team, id)).toMatchObject({ state: 'open', ratings: [{ answer: 'no', by: 'email' }] });
+
+    // Solved by Inlet after silence, in a server that starts, whose pass runs at once.
+    const silent = await open(s, 'Never mind');
+    const sent = await ok(reply(team, silent.id, 'Is it better?'));
+    await released(team, silent.id, sent.id);
+    await ok(team('PATCH', '', { autoSolveDays: 1 }));
+    await sql("update support_conversations set state_since = now() - interval '2 days', last_replied_at = now() - interval '2 days' where id = $1", [silent.id]);
+    await beside({}, async () => {
+      await expect.poll(async () => (await view(team, silent.id)).state, { timeout: 20_000 }).toBe('solved');
+    });
+    expect(await ratingOf(silent.id, { secret: silent.secret! })).toBeNull();
+    const unasked = await clientOf(s)('POST', `/conversations/${silent.id}/rating`, { secret: silent.secret! }, { solution: new Date().toISOString(), answer: 'no' });
+    expect([unasked.status, code(unasked)]).toEqual([409, 'rating_closed']);
+    expect((await view(team, silent.id)).state).toBe('solved');
+  });
+
+  test('with a reply target of four hours, a conversation answered after three is never Late; one left for five is announced once', async ({ request }) => {
+    test.setTimeout(180_000);
+    const s = await seed(request, 'late');
+    const team = by(request, s);
+    const webhook = slack.webhook();
+    const [soon, long] = [await open(s, 'Three hours'), await open(s, 'Five hours')];
+    await ok(team('PATCH', '/slack-notifications', { webhookUrl: webhook, enabled: true }));
+    await ok(team('PATCH', '', { replyTargetHours: 4 }));
+    // The waits are put back in time: nobody waits five hours in a test.
+    for (const [id, hours] of [[soon.id, 3], [long.id, 5]] as const) await sql('update support_conversations set awaiting_since = now() - make_interval(hours => $2) where id = $1', [id, hours]);
+    const late = () => slack.messagesTo(webhook).filter(({ raw }) => raw.includes('*Late*'));
+    // The pass of the reply target runs each half minute.
+    await expect.poll(() => late().length, { timeout: 60_000 }).toBe(1);
+    expect(late()[0]!.raw).toContain(`conversation ${long.number}`);
+    expect([(await view(team, long.id)).isLate, (await view(team, soon.id)).isLate]).toEqual([true, false]);
+    const sent = await ok(reply(team, soon.id, 'Here we are'));
+    await released(team, soon.id, sent.id);
+    // Another pass, and a message that would have left by then.
+    await pause(40_000);
+    expect((await view(team, soon.id)).isLate).toBe(false);
+    expect(late()).toHaveLength(1);
+  });
+
+  test('a webhook delivery carries the text and whether the sender is verified, and no note', async ({ request }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'told');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const { secret } = await webhookOf(team);
+    mail.arrive({ subject: 'Proven', from: 'Ana <ana@told.example>', text: 'zq-proven-text' });
+    mail.arrive({ subject: 'Forged', from: 'Ben <ben@told.example>', text: 'zq-forged-text', verdicts: { spf: 'FAIL', dkim: 'FAIL', dmarc: 'FAIL' }, returnPath: 'thief@example.net' });
+    const [{ id }] = await about(team, 'Proven');
+    await about(team, 'Forged');
+    await ok(team('POST', `/conversations/${id}/notes`, { markdown: 'zq-note-of-the-team' }));
+    await ok(reply(team, id, 'zq-reply-text'));
+    // The reply is told when it leaves, after the note was written.
+    const of = (event: string) => toldOf(s).filter(({ body }) => body.event === event);
+    await expect.poll(() => of('reply.sent').length, SOON).toBe(1);
+    await expect.poll(() => of('conversation.opened').length, SOON).toBe(2);
+    expect(of('conversation.opened').map(({ body }) => [body.data.text, body.data.senderVerified]).toSorted()).toEqual([['zq-forged-text', false], ['zq-proven-text', true]]);
+    expect(of('reply.sent')[0]!.body.data).toMatchObject({ text: 'zq-reply-text' });
+    for (const one of toldOf(s)) {
+      expect(verify(secret, one.headers, one.raw)).toBe(true);
+      expect(one.raw).not.toContain('zq-note-of-the-team');
+    }
+  });
+
   test('a blocked device participant is refused and can still read', async ({ request, browser }) => {
     const s = await seed(request, 'blocked');
     const team = by(request, s);
@@ -1615,7 +1741,7 @@ test.describe('Work', () => {
 
 test.describe('Life of the data', () => {
   /** Whose each table is, merges, installations, devices, claims: `support-erasure.test.ts`, which plants a value in every column. */
-  test('after erasing a user ID, no table, export, file, Slack log or queued message holds the person’s text or address, and the counters are unchanged', async ({ request }) => {
+  test('after erasing a user ID, no table, export, file, webhook log, Slack log or queued message holds the person’s text or address, and the counters are unchanged', async ({ request }) => {
     test.setTimeout(120_000);
     const s = await seed(request, 'erasure');
     const team = by(request, s);
@@ -1626,6 +1752,9 @@ test.describe('Life of the data', () => {
     const webhook = slack.webhook();
     slack.reply = () => ({ status: 500, body: 'error' });
     await ok(team('PATCH', '/slack-notifications', { webhookUrl: webhook, enabled: true, contentLevel: 'answers' }));
+    // The program is down too, so what it would be told stays in the log.
+    await webhookOf(team);
+    program.answer = (response) => void response.writeHead(500).end();
 
     const upload = await ok(clientOf(s)('POST', '/uploads', proof, await image()));
     const { id, number } = await open(s, `My secret is ${mark}`, proof, { attachmentIds: [upload.attachment.id], attributes: { plan: mark } });
@@ -1642,7 +1771,7 @@ test.describe('Life of the data', () => {
     expect(await isStored(key!)).toBe(true);
 
     const holding = () => tablesHolding(mark);
-    expect(await holding()).toEqual(expect.arrayContaining(['support_conversations', 'support_drafts', 'support_entries', 'support_participants', 'support_proposals']));
+    expect(await holding()).toEqual(expect.arrayContaining(['support_conversations', 'support_drafts', 'support_entries', 'support_participants', 'support_proposals', 'support_webhook_deliveries']));
 
     const body = { kind: 'user', id: userId, confirm: userId, databases: [s.databaseId] };
     const erased = await request.post(`/v1/projects/${s.projectId}/erasures`, { data: body });
@@ -1656,6 +1785,7 @@ test.describe('Life of the data', () => {
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, new Date(leaving.leavesAt).getTime() + 2_000 - Date.now())));
     expect(slack.messagesTo(webhook).filter(({ raw }) => raw.includes(mark))).toEqual([]);
     expect(await holding()).toEqual([]);
+    program.reset();
     // Somebody else is untouched, and the numbers go on from where they were.
     expect(await textsOf(s, bystander.id, { secret: bystander.secret! })).toEqual(['Somebody else']);
     expect((await open(s, 'The next one')).number).toBe(number + 3);
@@ -1716,8 +1846,7 @@ test.describe('Life of the data', () => {
     expect((await about(team, 'The next one'))[0].number).toBe(number + 2);
   });
 
-  /** The webhooks of support, of which the criterion speaks too, come with stage D. */
-  test('a backup restored under the hold sends no reply until it is released, and then asks a person about each reply that was waiting', async ({ playwright }) => {
+  test('a backup restored under the hold sends no reply and no webhook until it is released, and then asks a person about each reply that was waiting', async ({ playwright }) => {
     test.setTimeout(300_000);
     await apart('restored', async (start, database) => {
       const original = `${database}_original`;
@@ -1734,6 +1863,9 @@ test.describe('Life of the data', () => {
           s = await seed(admin, 'restored');
           mail = await byEmail(admin, s);
           const team = by(admin, s);
+          await webhookOf(team);
+          // Down, so that what it is to be told is still waiting when the backup is taken.
+          program.answer = (response) => void response.writeHead(500).end();
           for (const name of ['ana', 'ben']) {
             mail.arrive({ subject: `Of ${name}`, from: `${name} <${name}@backup.example>` });
             const [{ id }] = await about(team, `Of ${name}`);
@@ -1741,16 +1873,23 @@ test.describe('Life of the data', () => {
           }
           // In their ten seconds when the server stops, and the backup is taken.
           for (const { id } of waiting) await ok(reply(team, id, 'It waits in the backup'));
+          await expect.poll(() => toldOf(s).length, SOON).toBeGreaterThan(0);
           await admin.dispose();
         });
         for (const { address } of waiting) expect(written(address)).toEqual([]);
         await sql(`drop database ${database} with (force)`, [], 'inlet');
         await sql(`create database ${database} template ${original}`, [], 'inlet');
+        program.reset();
+        // Due now, or its next attempt would be minutes away and nothing would be proven of the hold.
+        await sql('update support_webhook_deliveries set next_attempt_at = now() where status = $1', ['pending'], database);
+        const [{ pending }] = await sql<{ pending: number }>("select count(*)::int as pending from support_webhook_deliveries where status = 'pending'", [], database);
+        expect(pending).toBeGreaterThan(0);
         // The one that the backup was taken of goes on, and both leave: what the restored one must not do again.
         await start(at, async () => {
           for (const { address } of waiting) await receives(address);
         });
 
+        program.reset();
         const letter = mail.arrive({ subject: 'Written meanwhile', from: 'Cid <cid@backup.example>' });
         const label = 'restored-today';
         await start({ INLET_EMAIL_HOLD: label }, async (origin) => {
@@ -1765,15 +1904,20 @@ test.describe('Life of the data', () => {
           await pause(20_000);
           expect(waiting.map(({ address }) => written(address).length)).toEqual([1, 1]);
           expect(written('dan@backup.example')).toEqual([]);
+          expect(toldOf(s)).toEqual([]);
+          expect((await ok(team('GET', '/hold'))).waiting.webhooks).toBeGreaterThan(0);
           expect([letter.isWaiting(), letter.isAtProvider()]).toEqual([true, true]);
 
           await ok(team('POST', '/hold/release', { label }));
           await pause(5_000);
           expect(written('dan@backup.example')).toEqual([]);
+          // Section 11: both databases.
+          expect(toldOf(s)).toEqual([]);
           const freed = await admin.post(`/v1/email-databases/${mail.emailId}/hold/release`, { data: { label } });
           expect(freed.status(), await freed.text()).toBeLessThan(300);
           await receives('dan@backup.example');
           await about(team, 'Written meanwhile');
+          await expect.poll(() => toldOf(s).map(({ body }) => body.data.text), SOON).toEqual(expect.arrayContaining(['From the forum', 'Written since']));
 
           const asked = await ok(team('GET', '/hold'));
           expect(asked).toMatchObject({ held: false, toDecide: { replies: 2 } });
@@ -1799,17 +1943,27 @@ test.describe('Life of the data', () => {
     });
   });
 
-  /** A rating link: stage D. */
-  test('deleting the support database makes a reply address answer as unknown at once', async ({ request }) => {
+  test('deleting the support database makes a reply address and a rating link answer as unknown at once', async ({ request }) => {
     const s = await seed(request, 'deleted channel');
     const team = by(request, s);
     const mail = await byEmail(request, s);
     mail.arrive({ subject: 'Hello', from: 'Ana <ana@gone.example>' });
     const [{ id }] = await about(team, 'Hello');
-    await ok(reply(team, id, 'Hello to you'));
+    await ok(team('PATCH', '', { ratings: true }));
+    await ok(reply(team, id, 'Hello to you', { then: 'solve' }));
     await receives('ana@gone.example');
     const { replyTo } = written('ana@gone.example')[0]!;
+    const link = ratingLink('ana@gone.example');
+    expect((await fetch(link)).status).toBe(200);
     await ok(team('DELETE', '', { confirm: 'Mobile support' }));
+    // As a link that never was, opened or pressed.
+    const never = `${E2E.baseUrl}/s/r/cnv_000000000000.0.r${'a'.repeat(26)}`;
+    const seen = async (answer: Promise<Response>) => answer.then(async (response) => [response.status, await response.text()]);
+    for (const ask of [fetch, (url: string) => press(url, 'no')]) {
+      const [status, body] = await seen(ask(link));
+      expect(status).toBe(404);
+      expect([status, body]).toEqual(await seen(ask(never)));
+    }
     const domain = async () => mail.api(`/receiving-domains/${mail.help.id}`);
     expect((await domain()).unknownMail).toBe(0);
     const read = () => ses.calls.filter((call) => call === 's3:GetObject').length;
