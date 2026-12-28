@@ -93,6 +93,7 @@ export function emailReceivingDomainRoutes(ctx: AppContext): FastifyPluginAsyncZ
             keptAtProvider: z.array(resourceSchema).describe('What the receiving domains of a connection share there, which is never deleted: mail may wait in it.'),
             keptFor: z.array(z.string()).describe('The receiving domains of the connection that go on using that. Empty: none does.'),
             setUpBy: z.enum(['inlet', 'hand']).nullable().describe('`hand`: by a person, with the template or without. Null: not by Inlet, which cannot tell whether somebody did.'),
+            note: z.string().nullable().describe('What goes on at the provider all the same, for a person to read.'),
             problem: z.string().nullable(),
           }), ...errorsFor(401, 403, 404, 409) },
         },

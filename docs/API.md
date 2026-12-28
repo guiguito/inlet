@@ -3410,7 +3410,7 @@ PUT    …/domains/{domainId}/return-path   {host | null}
 GET    …/connections/{connectionId}/domains              what the provider account has → {domains, howToVerify}
 GET    …/receiving-domains                → {domains}, each with the MX record to create, what is there now, and what stands in the way
 POST   …/receiving-domains                {connectionId, domain} → 201; a signed-in Admin
-GET|DELETE …/receiving-domains/{receivingDomainId}   deleting answers {deleted, remainsAtProvider, keptAtProvider, keptFor, setUpBy, problem}; a signed-in Admin
+GET|DELETE …/receiving-domains/{receivingDomainId}   deleting answers {deleted, remainsAtProvider, keptAtProvider, keptFor, setUpBy, note, problem}; a signed-in Admin
 POST   …/receiving-domains/{receivingDomainId}/check    the domain, and `looked`: false when it was looked at within five seconds
 POST   …/receiving-domains/{receivingDomainId}/setup    {create?} → {resources, template, templateSteps, warnings, created, domain}; a signed-in Admin
 POST   …/connections/{connectionId}/import-suppressions  → 202, read whole within half a minute

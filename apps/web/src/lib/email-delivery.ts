@@ -132,6 +132,8 @@ export type ReceivingEnd = {
   keptFor: string[];
   /** Null: not by Inlet, which cannot tell whether somebody did. */
   setUpBy: 'inlet' | 'hand' | null;
+  /** What goes on there all the same. */
+  note: string | null;
   problem: string | null;
 };
 export type ReceivingSetUp = EventSetUp & { warnings: Reason[]; domain: ReceivingDomain };

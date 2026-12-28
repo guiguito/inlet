@@ -214,6 +214,8 @@ export type ReceivingTearDown = {
   /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does, or may not look for, as its `kind` then says; empty when it is over. */
   /** `settings`: to be merged into those of the connection, as those of `setUp`; absent when none changes. */
   run: (signal: AbortSignal) => Promise<{ settings?: Record<string, unknown>; resources: Resource[]; left: Resource[] }>;
+  /** What goes on there all the same, in a sentence for a person, when there is something. */
+  note?: string;
 };
 
 /** The original is lost if it is forgotten before it is stored: `done` and `forget` are for after that, and each alone. */

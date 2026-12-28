@@ -135,7 +135,11 @@ function words({ kind, subject, figures }: EmailSlackMessageInput['incident'], k
         ? { opened: `mail for ${said(figures.domain)} may not arrive. ${why}`, over: `nothing at the mail provider keeps the mail for ${said(figures.domain)} away any more.`, at: 'tab=delivery&panel=domains' }
         : { opened: `mail for ${said(figures.domain)} no longer arrives. ${why}`, over: `mail for ${said(figures.domain)} arrives again.`, at: 'tab=delivery&panel=domains' };
     case 'receiving':
-      return { opened: `mail received through ${said(figures.connection)} is not read, or not all of it. ${why}`, over: `mail received through ${said(figures.connection)} is read again.`, at: 'tab=delivery&panel=connections' };
+      switch (figures.about) {
+        case 'lost': return { opened: `some mail received through ${said(figures.connection)} could not be taken in. ${why}`, over: `no more mail received through ${said(figures.connection)} was given up.`, at: 'tab=delivery&panel=connections' };
+        case 'hanging': return { opened: `mail received through ${said(figures.connection)} is late. ${why}`, over: `mail received through ${said(figures.connection)} arrives without delay again.`, at: 'tab=delivery&panel=connections' };
+        default: return { opened: `mail received through ${said(figures.connection)} is not read. ${why}`, over: `mail received through ${said(figures.connection)} is read again.`, at: 'tab=delivery&panel=connections' };
+      }
     default:
       return {
         opened: `the webhook ${said(figures.webhook)} has failed since ${time(figures.since)}${figures.status ? `, last with HTTP ${Number(figures.status)}` : ''}, and is disabled. Its events wait, 30 days at most, until an Admin resumes it.`,

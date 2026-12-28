@@ -496,7 +496,7 @@ function SetUp({ domain, connection, provider }: { domain: ReceivingDomain; conn
           {!right ? `${setUpAt ? 'Have' : 'First, have'} ${provider} take its mail${setUpAt ? ' again' : ''}` : untold ? `Waiting for ${provider} to answer` : missing ? `Something is missing at ${provider}` : `${sentence(provider)} takes its mail`}
         </CardTitle>
         <CardDescription>
-          {sentence(provider)} receives the messages for {name} and hands them to Inlet. {right || setUpAt ? '' : 'Do this before you create the MX record: mail that comes in between is refused.'}
+          {sentence(provider)} receives the messages for {name} and hands them to Inlet. {setUpAt || (right && !untold) ? '' : 'Do this before you create the MX record: mail that comes in between is refused.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -718,7 +718,7 @@ function DeleteReceiving({ domain, test, onDeleted }: { domain: ReceivingDomain;
 
 function Deleted({ domain, end, test, next }: Ended) {
   const { name, record } = domain;
-  const { remainsAtProvider: remains, keptAtProvider: kept, keptFor, setUpBy, problem } = end;
+  const { remainsAtProvider: remains, keptAtProvider: kept, keptFor, setUpBy, note, problem } = end;
   const mx = isThere(domain) ? record : null;
   return (
     <div className="space-y-4" data-testid="receiving-deleted">
@@ -761,6 +761,7 @@ function Deleted({ domain, end, test, next }: Ended) {
                   <Remains remains={kept} />
                 </div>
               ) : null}
+              {note ? <p className="max-w-[84ch]">{note}</p> : null}
             </>
           )}
           {mx ? (

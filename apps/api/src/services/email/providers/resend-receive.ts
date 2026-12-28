@@ -272,6 +272,7 @@ function receivingTearDown(api: ResendApi, name: string, domains: string[]): Rec
   // Whatever Resend goes on doing: a post about it is then told apart from ours.
   const settings = { receivingDomains: domains.filter((one) => one !== name) };
   return {
+    ...(settings.receivingDomains.length === 0 ? { note: `The webhook of this connection in Resend goes on asking for ${RECEIVED_EVENT}, if it did. Inlet keeps nothing of what that brings. Leave the webhook, which also tells of the messages you send; you can take that one event out of it.` } : {}),
     preview: async () => ({ resources: [switchOf(name)] }),
     run: (signal) => refusals(async () => {
       let domain: Record<string, unknown> | null;

@@ -256,6 +256,7 @@ test('Resend: the domain it needs, no record before the set-up, what it still wa
   const gone = page.getByTestId('receiving-deleted');
   await expect(gone.getByRole('heading', { name: `${name} is deleted` })).toBeFocused();
   await expect(gone).toContainText(`domain that only receives ${name}`);
+  await expect(gone).toContainText('goes on asking for email.received');
   await expect(gone).toContainText(`${name} MX 10 inbound-smtp.us-east-1.amazonaws.com`);
 });
 
@@ -388,6 +389,14 @@ test('two domains of one connection: setting up one sets up the other, whose pag
   await page.getByRole('button', { name: 'Check now' }).click();
   await expect(page.getByText('Not everything is there yet')).toBeVisible();
   await expect(setUp).toContainText('did not say yet');
+
+  // One that is added meanwhile was never heard of: the order still stands.
+  const { id: added } = await s.api('/receiving-domains', { connectionId, domain: s.name('c') });
+  await page.goto(s.at(`domains&open=${added}`));
+  await expect(setUp.getByRole('heading', { name: 'Waiting for Amazon SES to answer' })).toBeVisible();
+  await expect(setUp).toContainText('Do this before you create the MX record');
+  await s.api(`/receiving-domains/${added}`, undefined, 'DELETE');
+  await page.goto(s.at(`domains&open=${b.id}`));
 
   // By itself, a minute later at most.
   ses.onAny = () => undefined;
