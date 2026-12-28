@@ -32,7 +32,7 @@ Inlet's users already have a project, keys, an SDK and an agent connected to the
 - Offer percentage rollouts that stay stable for each installation or user as the percentage grows, and splits that assign each unit one of up to five named variants.
 - Publish immutable, numbered versions from an autosaved draft after reviewing the difference, with a linear history, rollback and unpublish.
 - Validate JSON values against an optional JSON Schema before anything is published.
-- Deliver resolved values to any JavaScript runtime — browsers, Electron, React Native, Node — through one SDK module or one HTTP call, with typed reads that never throw and in-app defaults that always apply.
+- Deliver resolved values to any JavaScript runtime — browsers, Electron, React Native, Node — and to games made with Godot (Godot SDK PRD), through one SDK module or one HTTP call, with typed reads that never throw and in-app defaults that always apply.
 - Keep targeting rules and user-ID lists on the server.
 - Serve a fleet from one API instance without a database read or write per fetch.
 - Let a team preview what any context receives before and after it publishes, and see how many fetches each version and condition serves.

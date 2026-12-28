@@ -24,7 +24,7 @@ The first consumer, the HappyVibe desktop application, measured the gap directly
 
 ## 3. Goals and Non-Goals
 ### 3.1 Goals
-- Accept a content-free crash envelope from any JavaScript or TypeScript application through one SDK or one HTTP call.
+- Accept a content-free crash envelope from any JavaScript or TypeScript application, and from any game made with Godot (Godot SDK PRD), through one SDK or one HTTP call.
 - Group reports server-side so that volume never reaches a person or a Slack channel.
 - Answer the triage questions: is this new, how many, since when, which versions, which systems, how many users, did the fix work.
 - Filter and aggregate by release, operating system, architecture, kind, state and user.
