@@ -25,10 +25,8 @@ const FORWARDED = /^(?:-{2,} ?)?(?:(?:Begin )?forwarded message|(?:Début du )?m
 const DEVICE =
   /^(?:Sent from my .{1,40}|Envoyé (?:de|depuis) mon .{1,40}|Von meinem .{1,40} gesendet|Enviado desde mi .{1,40}|(?:Sent (?:from|with)|Envoyé (?:avec|depuis|à partir de)|Gesendet (?:mit|von)|Enviado (?:con|desde)) .{0,40}(?:Outlook|Proton ?Mail|Yahoo ?Mail).{0,40}|(?:Get|Obtenir|Téléchargez|Holen Sie sich|Obtener|Descargar) Outlook (?:for|pour|für|para) (?:iOS|Android))$/i;
 
-export function foldAt(text: string): { shown: string; folded: string } {
-  const whole = { shown: text, folded: '' };
-  if (text.length > TEXT_MAX) return whole;
-  const raw = text.split('\n');
+/** `isFolded`: a text that was folded already, in which nothing is of whoever answers between the lines. */
+function reader(raw: readonly string[], isFolded = false) {
   /** A line as the patterns read it: one kind of space, none around it, and no address of a link. */
   const line = (i: number): string => {
     const one = raw[i] ?? '';
@@ -56,7 +54,7 @@ export function foldAt(text: string): { shown: string; folded: string } {
     while (start < end && isBlank(start)) start++;
     if (start === end) return null;
     // Quoted lines further up: the person answered between them.
-    for (let i = 0; i < start; i++) if (isQuoted(i)) return null;
+    if (!isFolded) for (let i = 0; i < start; i++) if (isQuoted(i)) return null;
     const last = above(start);
     if (FORWARDED.test(line(last))) return null;
     // A long attribution is broken over two or three lines. One without a date may be a sentence of the person's.
@@ -76,6 +74,14 @@ export function foldAt(text: string): { shown: string; folded: string } {
     }
     return last >= 0 && DEVICE.test(line(last).replace(/\.$/, '')) ? last : null;
   };
+  return { quoteBefore, signatureBefore };
+}
+
+export function foldAt(text: string): { shown: string; folded: string } {
+  const whole = { shown: text, folded: '' };
+  if (text.length > TEXT_MAX) return whole;
+  const raw = text.split('\n');
+  const { quoteBefore, signatureBefore } = reader(raw);
 
   let at = quoteBefore(raw.length);
   if (at === null) {
@@ -87,4 +93,17 @@ export function foldAt(text: string): { shown: string; folded: string } {
 
   const shown = raw.slice(0, at).map((each) => `${each}\n`).join('');
   return shown.trim() === '' ? whole : { shown, folded: text.slice(shown.length) };
+}
+
+/** What `foldAt` folded, apart: what is quoted, with the line that names its author, and what stands around it, which is the signature. Null: nothing is quoted. */
+export function quoteIn(folded: string): { before: string; quote: string; after: string } | null {
+  const raw = folded.split('\n');
+  const { quoteBefore, signatureBefore } = reader(raw, true);
+  let end = raw.length;
+  let at = quoteBefore(end);
+  if (at === null) {
+    end = signatureBefore(raw.length) ?? end;
+    at = quoteBefore(end);
+  }
+  return at === null ? null : { before: raw.slice(0, at).join('\n'), quote: raw.slice(at, end).join('\n'), after: raw.slice(end).join('\n') };
 }

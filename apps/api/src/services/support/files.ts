@@ -10,7 +10,7 @@ import { ApiError, apiError } from '../../lib/errors.js';
 import { processScreenshot, type ProcessedImage } from '../../lib/images.js';
 import { Storage } from '../../lib/storage.js';
 import { cleanName, isExecutable } from '../email/attachments.js';
-import { deleteOriginals, dropInfected, mailTimings, within, type InboundMail } from '../email/inbound/mail.js';
+import { deleteOriginals, dropInfected, forgetReplyAddresses, mailTimings, within, type InboundMail } from '../email/inbound/mail.js';
 import type { MailFile } from '../email/inbound/read.js';
 import { readObject } from '../email/outgoing.js';
 import { enqueuePurge } from '../purge.js';
@@ -371,10 +371,11 @@ export const mailRows = (entries: SQL, databaseIds: SQL | string): SQL => {
      where mine.id in (${theirs}) and not exists (select 1 from support_entries e where e.inbound_id = same.id)`;
 };
 
-/** SU-004, SU-018: the HTML of the entries that `entries` yields and the originals they were made of, queued before the rows go (FD-005). */
-export async function purgeMail(tx: Db, entries: SQL, databaseIds: SQL | string): Promise<void> {
+/** SU-004, SU-018: the HTML of the entries that `entries` yields and the originals they were made of, queued before the rows go (FD-005). `participants`: who goes, by a condition over their rows. */
+export async function purgeMail(tx: Db, entries: SQL, databaseIds: SQL | string, participants: SQL): Promise<void> {
   await tx.execute(sql`insert into storage_purge_queue (storage_key) select html_key from support_entries where id in (${entries}) and html_key is not null`);
   await deleteOriginals(tx, mailRows(entries, databaseIds));
+  await forgetReplyAddresses(tx, mailRows(entries, databaseIds), participants);
 }
 
 // --- What is handed out -----------------------------------------------------------------------------------

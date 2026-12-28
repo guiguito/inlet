@@ -11,7 +11,7 @@ import { removeContact } from './contacts.js';
 import { afterCommit, lockAddress } from './contacts-transaction.js';
 import { lockEmailDatabase } from './databases.js';
 import { forgetInEventStore } from './event-store.js';
-import { deleteOriginals, eraseMail, mailWrittenBy } from './inbound/mail.js';
+import { deleteOriginals, eraseMail, forgetReplyAddresses, isFor, mailWrittenBy, withSiblings } from './inbound/mail.js';
 import { readCsv, readUtf8 } from './import-csv.js';
 import { firstFree } from './issue-pages.js';
 import { forgetContentVersions } from './outgoing.js';
@@ -195,15 +195,16 @@ export async function prepareEmailErasure(ctx: AppContext, database: EmailDataba
   return { database, subject, read: files.map(({ id }) => id), naming };
 }
 
-/** Rows of the ledger that support gives beside those of the plans: `erased`, of the person; `without`, of somebody else, whose original quotes them. */
-export type ReceivedMail = { erased: readonly string[]; without: readonly string[] };
+/** Rows of the ledger that support gives beside those of the plans: `erased`, of the person; `without`, of somebody else, whose original quotes them. `participantIds`: whoever goes, and their reply addresses with them, whoever wrote there. */
+export type ReceivedMail = { erased: readonly string[]; without: readonly string[]; participantIds: readonly string[] };
+const among = (participantIds: readonly string[]) => sql`id = any(${texts(participantIds)})`;
 
 /**
  * What the ledger holds of the person, before anything else of the email databases: whoever deals with a mail holds its row, and then asks for messages and counters
  * (services/support/inbound.ts). All of the rows are held in one statement and one order. Answers how many messages went of each plan, and whether any row did: what was made of it
  * while this waited is there now, so support looks again.
  */
-export async function eraseReceivedMail(tx: Db, plans: readonly EmailErasurePlan[], { erased, without }: ReceivedMail): Promise<{ found: boolean; messages: Map<string, number> }> {
+export async function eraseReceivedMail(tx: Db, plans: readonly EmailErasurePlan[], { erased, without, participantIds }: ReceivedMail): Promise<{ found: boolean; messages: Map<string, number> }> {
   const theirs = new Set(erased);
   const named = new Set(without);
   const messages = new Map<string, number>();
@@ -219,12 +220,17 @@ export async function eraseReceivedMail(tx: Db, plans: readonly EmailErasurePlan
     cleaned.push({ databaseId, keys });
     for (const { id } of (await tx.execute<{ id: string }>(sql`select id from email_inbound_mail where email_database_id = ${databaseId} and ${namesSql(sql`concat_ws(' ', notice::text, problem)`, keys)}`)).rows) named.add(id);
   }
+  // What waits for one of them is dealt with, and finds nobody.
+  if (participantIds.length > 0) for (const { id } of (await tx.execute<{ id: string }>(sql`
+    select id from email_inbound_mail where email_database_id in (select e.id from email_databases e where e.project_id in (select s.project_id from support_databases s where s.id in (select support_database_id from support_participants where ${among(participantIds)})))
+       and state in ('done', 'failed') and ${isFor(among(participantIds))}`)).rows) named.add(id);
   const all = [...new Set([...theirs, ...named])];
   if (all.length === 0) return { found: false, messages };
-  await tx.execute(sql`select id from email_inbound_mail where id = any(${texts(all)}) order by id for update`);
+  await tx.execute(sql`select id from email_inbound_mail where id in (${withSiblings(all)}) order by id for update`);
   await eraseMail(tx, [...theirs]);
   const others = without.filter((id) => !theirs.has(id));
   if (others.length > 0) await deleteOriginals(tx, sql`select unnest(${texts(others)})`);
+  if (participantIds.length > 0) await forgetReplyAddresses(tx, sql`select unnest(${texts(all)})`, among(participantIds));
   // Of the mail of others: its subject, and why it could not be had.
   for (const { databaseId, keys } of cleaned) {
     await forgetIn(tx, databaseId, keys)('email_inbound_mail', 'notice', true);
@@ -234,7 +240,7 @@ export async function eraseReceivedMail(tx: Db, plans: readonly EmailErasurePlan
 }
 
 /** In a `contactTransaction`, with the record of the erasure, after `eraseReceivedMail`, whose figure is `receivedMail`. `contactsRemoved` once it has committed. `support`: the messages of conversations that go, of any email database. */
-export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Principal, { database, subject, read, naming }: EmailErasurePlan, receivedMail: number, support: { ids: readonly string[]; reason: string }): Promise<EmailErasureCounts> {
+export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Principal, { database, subject, read, naming }: EmailErasurePlan, receivedMail: number, support: { ids: readonly string[]; reason: string; participantIds: readonly string[] }): Promise<EmailErasureCounts> {
   const databaseId = database.id;
   await lockEmailDatabase(tx, databaseId);
   // The addresses first, as every write about people: an import or a page that is making them a contact again ends before, or begins after.
@@ -283,7 +289,9 @@ export async function eraseFromEmail(ctx: AppContext, tx: Db, principal: Princip
       exists (select 1 from unnest(${texts([...keys.flatMap(formsOf), ...ids])}) as named (part) where position(lower(named.part) in lower(k.key)) > 0)
       or exists (select 1 from unnest(${texts(person.userIds)}) as named (part) join email_messages m on m.id = k.message_id where m.address_removed and position(named.part in k.key) > 0))`);
   // What was told of since. One that somebody deals with at this moment came after the erasure had begun.
-  await eraseMail(tx, (await mailOf(tx, databaseId, person)).ids, true);
+  const later = (await mailOf(tx, databaseId, person)).ids;
+  await eraseMail(tx, later, true);
+  if (later.length > 0 && support.participantIds.length > 0) await forgetReplyAddresses(tx, sql`select id from (select id from email_inbound_mail where id = any(${texts(later)}) order by id for update skip locked) free`, among(support.participantIds));
   if (keys.length > 0) await forgetInTexts(tx, databaseId, keys);
   if (contacts.length > 0) await recordEmailActivity(tx, { databaseId, kind: 'contact_deleted', principal, details: { contacts: contacts.length, erased: true } });
   return { contacts: contacts.length, messages, suppressions, webhookDeliveries, importFiles: files.length, customEvents, receivedMail };

@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { emailInboundMail, emailMessages, supportAttachments, supportBlocks, supportConversations, supportDeliveries, supportEmails, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { eraseEvents, EventStoreCopy, forgetErased } from '../../src/services/email/event-store.js';
-import { takeMail } from '../../src/services/email/inbound/mail.js';
+import { eraseMail, takeMail } from '../../src/services/email/inbound/mail.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { carryNews, missedNews } from '../../src/services/support/delivery-news.js';
@@ -269,7 +269,113 @@ describe('forgetting mail', () => {
       await missedNews(h.ctx);
       expect((await messages())[1]).toMatchObject({ state: 'accepted' });
     });
+
+    describe('in what the mail of others quotes', () => {
+      const LONG = 'The window of the kitchen has not opened since the storm of last Tuesday, and I would like to know who can come and see it.';
+      const HTML = ['MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary=q', ''];
+      const part = (type: string, text: string) => ['--q', `Content-Type: text/${type}; charset=utf-8`, '', text, ''];
+      /** One with HTML, from an address. */
+      const mail = (address: string, name: string, text: string) =>
+        Buffer.from([`From: ${name} <${address}>`, 'Subject: Re: It does not start', ...HTML, ...part('plain', text), ...part('html', `<div>${text.replaceAll('\n', '<br>')}</div>`), '--q--', ''].join('\r\n'));
+      /** A conversation of Bo in which Ada wrote `theirs`, and Bo answers `answer` below it. */
+      const quoted = async (theirs: string, answer: string, first = 'The words of Bo') => {
+        const { id, reply: bos } = await m.begun(from(BO, { from: `Bo Diddley <${BO}>`, text: first }));
+        const ada = await add(id, ADA);
+        await h.ctx.db.update(supportParticipants).set({ name: 'Ada Lovelace' }).where(eq(supportParticipants.id, ada));
+        await m.arrive(from(ADA, { to: await m.replyTo(ada), original: mail(ADA, 'Ada Lovelace', theirs) }));
+        const { id: mailId } = await m.arrive(from(BO, { to: bos, original: mail(BO, 'Bo Diddley', answer) }));
+        await erase('address', ADA);
+        const left = (await m.messages(id)).find(({ inboundId }) => inboundId === mailId)!;
+        const [row] = await h.ctx.db.select().from(emailInboundMail).where(eq(emailInboundMail.id, mailId));
+        return { id, text: left.text, foldedText: left.foldedText, isWhole: left.htmlKey !== null && row!.storageKey !== null, leftOut: left.leftOut };
+      };
+      const GONE = { isWhole: false, leftOut: [{ name: 'What it quotes', reason: 'erased' }] };
+      const WHOLE = { isWhole: true, leftOut: null };
+      const wrote = 'On Mon, Dec 28, 2026 at 9:00 AM Somebody wrote:';
+
+      it('finds words that were wrapped at another width, and keeps the signature of who quotes them', async () => {
+        const answer = `I can come.\n-- \nBo Diddley\nThe Harbour Company\n\n${wrote}\n> The window of the kitchen has not opened since\n> the storm of last Tuesday, and I would like to\n> know who can come and see it.`;
+        expect(await quoted(LONG, answer)).toMatchObject({ ...GONE, text: 'I can come.', foldedText: '-- \nBo Diddley\nThe Harbour Company' });
+        expect(await find(['kitchen', 'storm of'])).toEqual([]);
+      });
+
+      it.each([
+        ['one', 'Yes please', '> Yes please'],
+        ['one of two paragraphs, quoted twice', 'Hello Bo,\n\nyes please', '> See below.\n>\n> On Sun, Dec 27, 2026 at 9:00 AM Somebody wrote:\n>> Hello Bo,\n>>\n>> yes please'],
+        ['one above what a program signs with', 'Yes please\n\nSent from my iPhone', '> Yes please\n> Sent from my iPhone'],
+      ])('finds a short message where it is a whole block: %s', async (_what, theirs, quote) => {
+        expect(await quoted(theirs, `Then I come.\n\n${wrote}\n${quote}`)).toMatchObject({ ...GONE, text: 'Then I come.', foldedText: null });
+      });
+
+      it('takes the line that names the person above a quote, where the program of the sender is not known', async () => {
+        expect(await quoted(LONG, `I can come.\n\nAda Lovelace wrote:\n> ${LONG}`)).toMatchObject({ ...GONE, text: 'I can come.', foldedText: null });
+        expect(await find(['Lovelace'])).toEqual([]);
+      });
+
+      it('goes by the name alone too, where what it quotes was never here', async () => {
+        expect(await quoted(LONG, `I can come.\n\nOn Mon, Dec 28, 2026 at 9:00 AM Ada Lovelace wrote:\n> Something from another thread`)).toMatchObject({ ...GONE, foldedText: null });
+      });
+
+      it.each([
+        ['the footer of a company that both sign with', `${LONG}\n\nThe Harbour Company, 12 Quay Street, Rotterdam, The Netherlands`, `I can come.\n-- \nThe Harbour Company, 12 Quay Street, Rotterdam, The Netherlands\n\n${wrote}\n> The team is on its way\n> The Harbour Company, 12 Quay Street, Rotterdam, The Netherlands`],
+        ['a signature alone', `${LONG}\n\nThe Harbour Company, 12 Quay Street, Rotterdam, The Netherlands`, 'I can come.\n-- \nThe Harbour Company, 12 Quay Street, Rotterdam, The Netherlands'],
+        ['a short word inside another sentence', 'Yes please', `Then I come.\n\n${wrote}\n> She said yes please and left`],
+        ['a short word that Bo wrote too', 'Thank you', `Good.\n\nThank you\n\n${wrote}\n> Thank you`],
+      ])('leaves %s', async (_what, theirs, answer) => {
+        const { foldedText, ...left } = await quoted(theirs, answer);
+        expect(left).toMatchObject(WHOLE);
+        expect(foldedText).toBeTruthy();
+      });
+    });
+
+    it('leaves the subject of a conversation that somebody else began, whoever wrote the same (SU-142)', async () => {
+      const greeting = 'Hello, I have a question';
+      const { id, reply: bos } = await m.begun(from(BO, { subject: greeting, text: `${greeting}, says Bo` }));
+      const ada = await add(id, ADA);
+      await m.arrive(from(ADA, { to: await m.replyTo(ada), subject: greeting, text: `${greeting}, says Ada` }));
+      const eve = 'eve@example.com';
+      await m.arrive(from(eve, { to: bos, subject: greeting, text: `${greeting}, says Eve` }));
+      await reply(id);
+      await leave();
+      const subjects = async () => (await h.ctx.db.select({ subject: supportEmails.subject }).from(supportEmails).where(eq(supportEmails.conversationId, id))).map(({ subject }) => subject);
+      const before = new Set(await subjects());
+      for (const address of [ADA, eve]) {
+        await erase('address', address);
+        expect(await row(id)).toMatchObject({ subject: greeting });
+        expect(new Set(await subjects())).toEqual(before);
+      }
+      expect((await m.messages(id)).map(({ text }) => text)).toEqual([`${greeting}, says Bo`]);
+    });
+
+    it('leaves the reply address of who stays in the ledger, so that the same mail told again is known', async () => {
+      const { id, reply: bos } = await m.begun(from(BO));
+      const ada = await add(id, ADA);
+      const hers = await m.replyTo(ada);
+      const stranger = await m.arrive(from(ADA, { to: bos, text: 'By the address of Bo' }));
+      const copy = await m.arrive(from(BO, { to: bos, headers: [`Cc: ${ADA}`] }));
+      const byHers = await m.arrive(from(BO, { to: hers, text: 'Bo, by the address of Ada' }));
+      const recipients = async () => Object.fromEntries((await h.ctx.db.select().from(emailInboundMail)).map((one) => [one.id, one.recipient]));
+      for (const databases of [[m.emailId], [s.databaseId, m.emailId]]) {
+        await erase('address', ADA, databases);
+        expect(await recipients()).toMatchObject({ [stranger.id]: bos, [copy.id]: bos, ...(databases.length === 1 && { [byHers.id]: hers }) });
+      }
+      expect((await recipients())[byHers.id]).toMatch(/^gone-/);
+      // The original of Bo's mail has it in its `To`, where it leads to nobody.
+      expect([...(await tables([hers.split('@')[0]!]))]).toEqual(['object']);
+    });
   });
+
+  it('erases twenty thousand received messages at once', async () => {
+    await h.ctx.db.execute(sql`
+      insert into email_inbound_mail (id, email_database_id, connection_id, provider_message_id, recipient, notice, storage_key, bytes, state, received_at)
+      select 'eim_many' || n, ${m.emailId}, ${m.connectionId}, 'many' || n, ${HELLO}, '{"from":"x","locator":{}}'::jsonb, 'many/' || least(n, 20000), 1, 'done', now() from generate_series(0, 20001) n`);
+    const some = Array.from({ length: 20_001 }, (_, n) => `eim_many${n}`);
+    await h.ctx.db.transaction((tx) => eraseMail(tx, some));
+    const { rows } = await h.ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from storage_purge_queue where storage_key like 'many/%'`);
+    // The last original has another row, which stays.
+    expect(rows[0]!.n).toBe(20_000);
+    await h.ctx.db.execute(sql`delete from storage_purge_queue`);
+  }, 30_000);
 
   it('a block on the address becomes a hash without its note, and still holds', async () => {
     ok(await ana.call('POST', '/blocks', { kind: 'address', value: ADA, note: `Ada, ${ADA}` }));

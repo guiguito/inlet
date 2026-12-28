@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldAt } from '../../src/services/email/inbound/quoted.js';
+import { foldAt, quoteIn } from '../../src/services/email/inbound/quoted.js';
 
 /** Folding what is quoted and the signature (SU-059): never discarded, and in doubt left as it is. */
 
@@ -106,5 +106,21 @@ describe('foldAt', () => {
       expect(shown + folded === text).toBe(true);
       expect(performance.now() - start).toBeLessThan(1_000);
     }
+  });
+});
+
+describe('what is quoted, apart from the signature, in what was folded', () => {
+  const signature = '-- \nAna Example\nThe Harbour Company';
+  it.each(Object.entries(CLIENTS).flatMap(([client, quotes]) => quotes.map((quote, i) => [`${client} ${i}`, quote] as const)))('%s, with a signature above it or none', (_client, quote) => {
+    for (const above of ['', `${signature}\n\n`]) {
+      const { folded } = foldAt(`It opens now.\n\n${above}${quote}`);
+      const parts = quoteIn(folded.trim())!;
+      expect(parts.before.trim()).toBe(above.trim());
+      expect(`${parts.quote}\n${parts.after}`.trim()).toBe(quote.trim());
+    }
+  });
+  it('a signature below the quote, and one alone', () => {
+    expect(quoteIn(`${QUOTE}\n${signature}`)).toMatchObject({ before: '', after: signature });
+    expect(quoteIn(signature)).toBeNull();
   });
 });

@@ -243,7 +243,7 @@ export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Pro
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
     select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, ids)} returning storage_key`);
-  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, ids)}`, databaseId);
+  await purgeMail(tx, sql`select id from support_entries where ${inArray(sql`conversation_id`, ids)}`, databaseId, inArray(sql`conversation_id`, ids));
   return { owners, storageKeys: rows.map((row) => row.storage_key) };
 }
 

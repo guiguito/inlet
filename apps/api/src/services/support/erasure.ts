@@ -263,7 +263,7 @@ export async function holdForErasure(tx: Db, asked: readonly Asked[], received: 
       more = false;
       for (const held of helds) if (await holdMore(tx, held)) more = true;
       for (const id of databaseIds) await holdEmailDatabases(tx, id);
-      const mail = { erased: [] as string[], without: [] as string[] };
+      const mail = { erased: [] as string[], without: [] as string[], participantIds: await participantsOfErasure(tx, helds) };
       for (const { database, subject, wholeIds, beside } of helds) {
         const { erased, without } = await mailToForget(tx, database.id, addressOf(subject), wholeIds, [...beside.values()]);
         mail.erased.push(...erased);
@@ -284,6 +284,13 @@ export async function holdForErasure(tx: Db, asked: readonly Asked[], received: 
   // With those rows in hand, and before the submissions go: what a rule wants for them would be opened a moment later.
   for (const { database, subject } of helds) await forgetWishesOf(tx, database.id, subject);
   return helds;
+}
+
+/** Who goes: everybody in the conversations that go whole, and whom a member had added to another by the address. */
+export async function participantsOfErasure(tx: Db, helds: readonly HeldErasure[]): Promise<string[]> {
+  const added = helds.flatMap(({ beside }) => [...beside.values()].flatMap(({ participantIds }) => participantIds));
+  const { rows } = await tx.execute<{ id: string }>(sql`select id from support_participants where conversation_id = any(${texts(helds.flatMap(({ wholeIds }) => wholeIds))})`);
+  return [...added, ...rows.map(({ id }) => id)];
 }
 
 /** The messages that were sent for what is held: of all the databases at once, since they share the counters of an email database. */

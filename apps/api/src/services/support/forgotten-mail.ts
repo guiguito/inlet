@@ -6,6 +6,7 @@ import { mailWrittenBy } from '../email/inbound/mail.js';
 import { forgetRecipient } from '../email/states.js';
 import { mailRows, purgeMail } from './files.js';
 import { placeOf } from './inbound.js';
+import { quotesOf } from './quoting.js';
 import { countsSql } from './timeline.js';
 
 /**
@@ -66,8 +67,8 @@ export type Trace = {
   participantIds: string[];
   /** What came from the address, whoever it was taken for. */
   entryIds: string[];
-  /** What others wrote below which their mail program quotes it. */
-  quotingIds: string[];
+  /** What others wrote below which their mail program quotes it, with what stays of each: their own words and their signature. */
+  quoting: { id: string; text: string; foldedText: string | null }[];
   /** What others sent it a copy of: its original names it, and nothing else does once `cc` is written again. */
   copiedIds: string[];
 };
@@ -88,22 +89,33 @@ export async function conversationsBeside(db: Db, databaseId: string, key: strin
   return rows.map(({ id }) => id);
 }
 
-/** Shorter lines are in many a letter, such as a greeting. */
-const LINE_MIN = 20;
-const LINES_MAX = 200;
+type EntryRow = { id: string; kind: string; text: string | null; folded_text: string | null; signature: string | null; is_theirs: boolean; is_cut: boolean; is_inlets: boolean };
 
+/** Read under the lock of the conversation, or for a preview. */
 export async function traceIn(db: Db, conversationId: string, key: string): Promise<Trace> {
   const { rows: participants } = await db.execute<{ id: string }>(sql`select id from support_participants where conversation_id = ${conversationId} and lower(email) = ${key} and added_at is not null`);
   const participantIds = participants.map(({ id }) => id);
-  const { rows: entries } = await db.execute<{ id: string; text: string }>(sql`
-    select id, text from support_entries where conversation_id = ${conversationId} and kind = 'message' and (sender_address = ${key} or participant_id = any(${texts(participantIds)}))`);
-  const entryIds = entries.map(({ id }) => id);
-  const lines = [...new Set(entries.flatMap(({ text }) => text.split('\n').map((line) => line.trim())).filter((line) => line.length >= LINE_MIN))].slice(0, LINES_MAX);
-  const { rows: quoting } = await db.execute<{ id: string }>(sql`
-    select id from support_entries where conversation_id = ${conversationId} and folded_text is not null and id <> all(${texts(entryIds)})
-       and (${namesSql(sql`folded_text`, [key])} or exists (select 1 from unnest(${texts(lines)}) as l (line) where position(l.line in folded_text) > 0))`);
+  // A note of the team was sent to nobody, and may hold a copy of their words.
+  const { rows } = await db.execute<EntryRow>(sql`
+    select id, kind, text, folded_text, signature, kind = 'message' and (sender_address is not distinct from ${key} or participant_id = any(${texts(participantIds)})) is true as is_theirs,
+           coalesce(left_out @> '[{"reason": "too_long"}]', false) as is_cut, mail_fault is not null as is_inlets
+      from support_entries where conversation_id = ${conversationId} and kind in ('message', 'reply') order by position`);
+  const theirs = rows.filter((row) => row.is_theirs);
+  const others = rows.filter((row) => !row.is_theirs);
+  const entryIds = theirs.map(({ id }) => id);
+  // By their rows, and by that of the person who had this address before a member gave another one.
+  const { rows: people } = await db.execute<{ name: string; is_theirs: boolean }>(sql`
+    select name, id = any(${texts(participantIds)}) or id in (select participant_id from support_entries where id = any(${texts(entryIds)})) as is_theirs from support_participants where conversation_id = ${conversationId} and name is not null`);
+  const written = (row: EntryRow) => ({ text: row.text ?? '', foldedText: row.kind === 'reply' ? row.signature : row.folded_text });
+  const namesOf = (which: boolean) => people.flatMap(({ name, is_theirs: is }) => (is === which ? [name] : []));
+  const without = await quotesOf(theirs.filter((row) => !row.is_inlets).map(written), others.filter((row) => !row.is_inlets).map(written), key, namesOf(true), namesOf(false));
+  const quoting: Trace['quoting'] = [];
+  for (const row of others) {
+    const left = row.kind === 'message' ? await without({ ...written(row), isCut: row.is_cut }) : null;
+    if (left) quoting.push({ id: row.id, ...left });
+  }
   const { rows: copied } = await db.execute<{ id: string }>(sql`select id from support_entries where conversation_id = ${conversationId} and cc @> ${texts([key])} and id <> all(${texts(entryIds)})`);
-  return { conversationId, participantIds, entryIds, quotingIds: quoting.map(({ id }) => id), copiedIds: copied.map(({ id }) => id) };
+  return { conversationId, participantIds, entryIds, quoting, copiedIds: copied.map(({ id }) => id) };
 }
 
 /**
@@ -119,7 +131,7 @@ export async function mailToForget(db: Db, databaseId: string, key: string | nul
     ...(await rowsOf(isLeft(mailRows(entries(traces.flatMap(({ entryIds }) => entryIds)), databaseId)))),
     ...(key === null ? [] : await writtenTo(db, databaseId, key)),
   ];
-  const without = await rowsOf(mailRows(entries(traces.flatMap(({ quotingIds, copiedIds }) => [...quotingIds, ...copiedIds])), databaseId));
+  const without = await rowsOf(mailRows(entries(traces.flatMap(({ quoting, copiedIds }) => [...quoting.map(({ id }) => id), ...copiedIds])), databaseId));
   return { erased: [...new Set(erased)], without };
 }
 
@@ -157,16 +169,25 @@ const NO_SUBJECT = 'No subject';
  * Under the lock of the conversation, once its mail and `emailIds`, those that went to the address, are forgotten. The conversation keeps its state: it is the team's to say whose turn it is.
  * Answers the files that went, and whether the application of the person shows it otherwise now.
  */
-export async function takeOut(tx: Db, databaseId: string, key: string, { conversationId, participantIds, entryIds, quotingIds }: Trace, emailIds: readonly string[]): Promise<{ storageKeys: string[]; shown: boolean }> {
+export async function takeOut(tx: Db, databaseId: string, key: string, { conversationId, participantIds, entryIds, quoting }: Trace, emailIds: readonly string[]): Promise<{ storageKeys: string[]; shown: boolean }> {
   const ids = texts(entryIds);
   const { rows: files } = await tx.execute<{ storage_key: string }>(sql`insert into storage_purge_queue (storage_key) select storage_key from support_attachments where entry_id = any(${ids}) returning storage_key`);
-  await purgeMail(tx, sql`select unnest(${texts([...entryIds, ...quotingIds])})`, databaseId);
-  await tx.execute(sql`update support_entries set folded_text = null, html_key = null, left_out = coalesce(left_out, '[]'::jsonb) || ${QUOTED}::jsonb where id = any(${texts(quotingIds)})`);
+  await purgeMail(tx, sql`select unnest(${texts([...entryIds, ...quoting.map(({ id }) => id)])})`, databaseId, sql`id = any(${texts(participantIds)})`);
+  let shown = false;
+  for (const { id, text, foldedText } of quoting) {
+    const { rows } = await tx.execute<{ shown: boolean }>(sql`
+      update support_entries e set text = ${text}, folded_text = ${foldedText}, html_key = null, left_out = coalesce(e.left_out, '[]'::jsonb) || ${QUOTED}::jsonb
+        from support_entries was where was.id = e.id and e.id = ${id} returning e.client_position is not null and was.text <> e.text as shown`);
+    shown ||= rows[0]!.shown;
+  }
   await tx.execute(sql`update support_entries set cc = array_remove(cc, ${key}) where conversation_id = ${conversationId} and cc @> ${texts([key])}`);
-  // Where a member has given the person another address since, they had begun it from this one: its subject and their name are of what goes.
+  // Where a member has given the person another address since, they had begun it from this one: its subject and their name are of what goes. Of the entry that opened it alone:
+  // whoever was added, or a stranger, may have written under the same subject. After a merge there are earlier ones, of the other conversation.
   const { rows: begun } = await tx.execute<{ subject: string }>(sql`
     update support_conversations c set subject = ${NO_SUBJECT} from support_conversations was where was.id = c.id and c.id = ${conversationId} and c.source = 'email' and c.subject <> ${NO_SUBJECT}
-       and exists (select 1 from support_entries e where e.id = any(${ids}) and (e.details ->> 'subject' = c.subject or starts_with(e.text, c.subject))) returning was.subject`);
+       and exists (
+         select 1 from (select * from support_entries o where o.conversation_id = c.id and o.kind = 'message' and o.created_at >= c.created_at order by o.position limit 1) e
+          where e.id = any(${ids}) and (e.details ->> 'subject' = c.subject or starts_with(e.text, c.subject))) returning was.subject`);
   for (const { subject } of begun) {
     await tx.execute(sql`update support_emails set subject = replace(subject, ${subject}, ${NO_SUBJECT}) where conversation_id = ${conversationId}`);
     for (const end of ['from', 'to']) await tx.execute(sql`update support_entries set details = jsonb_set(details, array[${end}], to_jsonb(${NO_SUBJECT}::text)) where conversation_id = ${conversationId} and activity_kind = 'subject_changed' and details ->> ${end} = ${subject}`);
@@ -177,8 +198,8 @@ export async function takeOut(tx: Db, databaseId: string, key: string, { convers
   await tx.execute(sql`delete from support_emails where participant_id = any(${texts(participantIds)})`);
   await tx.execute(sql`update support_emails set headers = '[]' where message_id = any(${texts(emailIds)})`);
   await tx.execute(sql`delete from support_participants where id = any(${texts(participantIds)})`);
-  const shown = gone.some(({ client_position: at }) => at !== null);
-  if (gone.length > 0) {
+  shown ||= gone.some(({ client_position: at }) => at !== null);
+  if (gone.length > 0 || shown) {
     const counted = (which: SQL) => sql`(select ${which}(m.created_at) from support_entries m where m.conversation_id = c.id and m.kind = 'message' and ${countsSql('m')}`;
     await tx.execute(sql`
       update support_conversations c set last_person_at = ${counted(sql`max`)}), awaiting_since = case when c.awaiting_since is not null then ${counted(sql`min`)} and m.created_at >= c.awaiting_since) end,

@@ -46,7 +46,7 @@ import { contactsRemoved } from './email/contacts.js';
 import { eraseFromEmail, eraseReceivedMail, prepareEmailErasure, previewEmailErasure, type EmailErasurePlan, type EmailErasureSubject } from './email/erasure.js';
 import { readAddress } from './email/suppressions.js';
 import { carrying, eraseCrashReports, eraseSubmissions, idsTaken } from './erasure-deletes.js';
-import { countForErasure, emailsOfErasure, eraseFromSupport, forgetPerson, holdForErasure, recordErasure, type SupportErasure } from './support/erasure.js';
+import { countForErasure, emailsOfErasure, eraseFromSupport, forgetPerson, holdForErasure, participantsOfErasure, recordErasure, type SupportErasure } from './support/erasure.js';
 import { forgetEmails } from './support/forgotten-mail.js';
 import type { Owner } from './support/live.js';
 
@@ -93,7 +93,7 @@ export const EMAIL_LIMITS_NOTE =
 
 /** SU-142: the same of a support database. */
 export const SUPPORT_LIMITS_NOTE =
-  'In a support database, whole conversations go, with their files, which leave the storage within minutes, and the messages sent for them stay in the counts of the email database without naming anybody. An address that took part in the conversation of somebody else is taken out of it, with what came from it. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, the To line of their emails included, which only the original has, for 30 days at most; nor tags, saved replies and what else the notes of other blocks say; nor what an address of theirs wrote to the conversations of others, when you erase by a user ID or an installation: erase the address too. An address that refused mail stays in the suppressions of the email database until you erase it there. It does not reach your mail provider’s copies, nor the mailboxes that mail came from, through or to; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
+  'In a support database, whole conversations go, with their files, which leave the storage within minutes, and the messages sent for them stay in the counts of the email database without naming anybody. An address that took part in the conversation of somebody else is taken out of it, with what came from it. A user token issued before stays valid for its time, 24 hours at most: whoever sends it is a new person with an empty list, and you can end the tokens of the project. A message whose answer was lost comes back, as a new conversation, when the application sends it again after its conversation was erased or deleted. It does not reach what other people wrote about the person in their own conversations, the To line of their emails included, which only the original has, for 30 days at most; nor tags, saved replies and what else the notes of other blocks say. By a user ID or an installation, it does not reach what the person wrote from an address by email, neither the conversations that it began by email nor what it wrote in those of others: erase the address too. In what the mail of others quotes, it looks for the address, a name of two words or more, and six words in a row that came from the address in the same conversation and that nobody else wrote there; a shorter message is found where it is quoted alone. It does not find what somebody quoted between their own lines, forwarded or typed again, which is in the text of their message, nor a quote in a conversation where the address neither wrote, took part, stood in copy nor was written to. An address that refused mail stays in the suppressions of the email database until you erase it there. It does not reach your mail provider’s copies, nor the mailboxes that mail came from, through or to; nor messages already sent to Slack, past exports, or backups: after a restore, erase again.';
 
 /** SU-142: what is left of a block, which depends on what was asked for. */
 const BLOCK_NOTES: Record<ErasureKind, string> = {
@@ -386,7 +386,7 @@ export async function eraseIdentity(ctx: AppContext, principal: Principal, proje
       for (const [id, n] of messages) received.set(id, (received.get(id) ?? 0) + n);
       return found;
     });
-    const emails = { ids: await emailsOfErasure(tx, held), reason: 'conversation_deleted' };
+    const emails = { ids: await emailsOfErasure(tx, held), reason: 'conversation_deleted', participantIds: await participantsOfErasure(tx, held) };
     for (const database of scoped) {
       if (!selected.includes(database.id)) continue;
       const base = { type: database.type, id: database.id, name: database.name };

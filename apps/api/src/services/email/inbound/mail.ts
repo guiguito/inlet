@@ -7,7 +7,7 @@ import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../../context.js';
 import type { Db } from '../../../db/index.js';
 import { emailConnections, emailInboundMail, emailIncidents, emailReceivingDomains, type EmailConnectionRow } from '../../../db/schema.js';
-import { enqueuePurge } from '../../purge.js';
+import { enqueuePurge, UPLOADS_OVER } from '../../purge.js';
 import { lockEmailDatabase } from '../databases.js';
 import { releasedSql } from '../hold.js';
 import { receivingProblem, receivingRecovered, receivingSubject, type ReceivingTrouble } from '../notices.js';
@@ -415,7 +415,10 @@ async function handOver(ctx: AppContext, connection: EmailConnectionRow | undefi
   await ctx.db.transaction(async (tx) => {
     const { rowCount } = await tx.update(emailInboundMail).set({ state: 'done', outcome: outcome.slice(0, 100), consumerDatabaseId: databaseId, attempts: 0, problem: null }).where(and(eq(emailInboundMail.id, id), eq(emailInboundMail.state, 'fetched')));
     // Of no database, as when whoever it was for is gone since it was claimed: nobody could ever open it.
-    if (rowCount && databaseId === null) await deleteOriginals(tx, sql`select ${id}::text`);
+    if (rowCount && databaseId === null) {
+      await deleteOriginals(tx, sql`select ${id}::text`);
+      await forgetReplyAddresses(tx, sql`select ${id}::text`);
+    }
   });
 }
 
@@ -565,8 +568,18 @@ export async function dropInfected(tx: Db, id: string, made?: { outcome: string;
   await releaseOriginals(tx, [mail.key]);
 }
 
-/** SU-067, SU-142: whoever it was the reply address of is gone. One of a support address stays, which names nobody and tells a notice that comes again. */
-const RECIPIENT = sql`case when ${emailInboundMail.recipient} ~ '^r[a-z2-7]{26}@' then 'gone-' || ${emailInboundMail.id} || substring(${emailInboundMail.recipient} from '@.*$') else ${emailInboundMail.recipient} end`;
+const IS_REPLY_ADDRESS = sql`recipient ~ '^r[a-z2-7]{26}@'`;
+/** Whether mail was for the reply address of one of these rows of `support_participants` (SU-067), which has a hash of it alone. */
+export const isFor = (participants: SQL) =>
+  sql`(${IS_REPLY_ADDRESS} and encode(sha256(convert_to(split_part(recipient, '@', 1), 'UTF8')), 'hex') in (select reply_hash from support_participants where ${participants} and reply_hash is not null))`;
+
+/**
+ * SU-067, SU-142: the reply addresses of whoever goes, written over in the rows that `ids` yields. That of somebody who stays, and a support address, are what a notice that is
+ * told again is known by. `participants`: those who go; without them, all: nobody has these addresses any more. Before their rows go, and with those of `ids` held.
+ */
+export async function forgetReplyAddresses(tx: Db, ids: SQL, participants?: SQL): Promise<void> {
+  await tx.execute(sql`update email_inbound_mail set recipient = 'gone-' || id || substring(recipient from '@.*$') where id in (${ids}) and ${participants ? isFor(participants) : IS_REPLY_ADDRESS}`);
+}
 
 /**
  * With what was made of them (SU-004, SU-018): the originals of the rows that `ids` yields, each unless another row names it. In statements for all
@@ -580,7 +593,7 @@ export async function deleteOriginals(tx: Db, ids: SQL): Promise<void> {
     insert into storage_purge_queue (storage_key)
     select distinct mine.storage_key from email_inbound_mail mine where mine.id in (${ids}) and mine.storage_key is not null
        and not exists (select 1 from email_inbound_mail other where other.storage_key = mine.storage_key and other.id not in (${ids}))`);
-  await tx.update(emailInboundMail).set({ ...WITHOUT_ORIGINAL(), recipient: RECIPIENT }).where(sql`${emailInboundMail.id} in (${ids})`);
+  await tx.update(emailInboundMail).set(WITHOUT_ORIGINAL()).where(sql`${emailInboundMail.id} in (${ids})`);
 }
 
 /** What is not dealt with stays, however old: an email database may be held for longer. */
@@ -613,16 +626,35 @@ export async function mailWrittenBy(db: Db, keys: readonly string[], naming: Ret
   return { ids: idsOf(theirs), messages: new Set(theirs.map(({ connectionId, providerMessageId }) => `${connectionId} ${providerMessageId}`)).size };
 }
 
+/** With the rows that share an original with one of these, which whoever lets go of originals holds too, all in one order. */
+export const withSiblings = (ids: readonly string[]) => sql`
+  select id from email_inbound_mail where id = any(${sql.param([...ids])}::text[])
+  union select id from email_inbound_mail where storage_key in (select storage_key from email_inbound_mail where id = any(${sql.param([...ids])}::text[]) and storage_key is not null)`;
+
 /**
  * EM-146: neither handed over any more nor kept. The rows stay, without a name, so that the provider's copy goes too and nothing told again brings it back.
- * `skipLocked`: for a caller who has messages or counters in hand already, which whoever deals with one of these may be waiting for.
+ * Every row that names one of the originals is locked, as in `deleteOriginals`, and there is no lock for each key: a person may have written twenty thousand.
+ * `skipLocked`: for a caller who has messages or counters in hand already, which whoever deals with one of these may be waiting for. A message is then passed over whole.
  */
 export async function eraseMail(tx: Db, ids: readonly string[], skipLocked = false): Promise<void> {
   if (ids.length === 0) return;
-  const held = await tx.select().from(emailInboundMail).where(inArray(emailInboundMail.id, [...ids])).orderBy(asc(emailInboundMail.id)).for('update', skipLocked ? { skipLocked } : {});
+  const { rows: all } = skipLocked ? await tx.execute<{ id: string; storage_key: string | null }>(sql`select id, storage_key from email_inbound_mail where id in (${withSiblings(ids)})`) : { rows: [] };
+  const { rows: held } = await tx.execute<{ id: string; state: string; storage_key: string | null }>(sql`select id, state, storage_key from email_inbound_mail where id in (${withSiblings(ids)}) order by id for update ${skipLocked ? sql`skip locked` : sql``}`);
+  const inHand = new Set(held.map(({ id }) => id));
+  const elsewhere = new Set(all.flatMap(({ id, storage_key: key }) => (key === null || inHand.has(id) ? [] : [key])));
+  const asked = new Set(ids);
+  const mine = held.filter(({ id, storage_key: key }) => asked.has(id) && (key === null || !elsewhere.has(key)));
   await tx
     .update(emailInboundMail)
-    .set({ state: 'done', outcome: ERASED, recipient: RECIPIENT, storageKey: null, verdicts: null, problem: null, attempts: 0, nextAttemptAt: new Date(), notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` })
-    .where(inArray(emailInboundMail.id, idsOf(held)));
-  await releaseOriginals(tx, held.map(({ storageKey }) => storageKey), held.some(({ state }) => state === 'stored'));
+    .set({ state: 'done', outcome: ERASED, storageKey: null, verdicts: null, problem: null, attempts: 0, nextAttemptAt: new Date(), notice: sql`case when ${emailInboundMail.forgottenAt} is null then ${WITHOUT_NAMES} end` })
+    .where(sql`${emailInboundMail.id} = any(${sql.param(mine.map(({ id }) => id))}::text[])`);
+  const purge = async (rows: typeof mine, at: SQL) => {
+    const keys = [...new Set(rows.flatMap(({ storage_key: key }) => key ?? []))];
+    if (keys.length > 0) await tx.execute(sql`
+      insert into storage_purge_queue (storage_key, next_attempt_at)
+      select key, ${at} from unnest(${sql.param(keys)}::text[]) as gone (key) where not exists (select 1 from email_inbound_mail m where m.storage_key = gone.key)`);
+  };
+  await purge(mine, sql`now()`);
+  // Its upload may be under way (`enqueuePurge`).
+  await purge(mine.filter(({ state }) => state === 'stored'), UPLOADS_OVER);
 }

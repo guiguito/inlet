@@ -142,6 +142,7 @@ describe('erasing a person from support databases', () => {
     };
     const looked = await ofSupport();
     expect(looked.limits).toContain('new person with an empty list');
+    if (kind !== 'address') expect(looked.limits).toContain('the conversations that it began by email');
     const counts = {
       user: { conversations: 2, claimedConversations: 1, installationConversations: 0, images: 4, devices: 2, blocks: 1 },
       address: { conversations: 2, otherConversations: 0, images: 3, devices: 1, blocks: 1 },
