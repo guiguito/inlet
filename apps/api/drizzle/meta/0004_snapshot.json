@@ -1,5 +1,5 @@
 {
-  "id": "97383631-f828-4dd1-a358-9ced3954edd7",
+  "id": "98c1ba51-261b-42ff-8922-a5291500ab0c",
   "prevId": "0e5df065-8969-4a78-821a-99d65a4983a0",
   "version": "7",
   "dialect": "postgresql",
@@ -16740,6 +16740,28 @@
           "method": "btree",
           "with": {}
         },
+        "support_deliveries_unsettled_idx": {
+          "name": "support_deliveries_unsettled_idx",
+          "columns": [
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"support_deliveries\".\"state\" = 'sent' or (\"support_deliveries\".\"state\" in ('bounced', 'failed') and \"support_deliveries\".\"failure_told_at\" is null)",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "support_deliveries_db_idx": {
           "name": "support_deliveries_db_idx",
           "columns": [
@@ -17046,12 +17068,6 @@
         },
         "reply_domain": {
           "name": "reply_domain",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "signature": {
-          "name": "signature",
           "type": "text",
           "primaryKey": false,
           "notNull": false

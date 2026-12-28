@@ -640,7 +640,7 @@ export const supportAddresses = pgTable(
 /**
  * SU-066, SU-069: what a message of the kind `support` says, beside the replies, which are read from the timeline when it leaves.
  * Written when it is queued (services/support/deliveries.ts), and not changed once the message was attempted, so that a batch in doubt is
- * sent again with the same bytes. The email side writes `moved_at` alone. No foreign key to `email_messages`, whose log forgets its messages first.
+ * sent again with the same bytes. The email side writes `moved_at`, and the `Message-ID` where a provider tells it, alone. No foreign key to `email_messages`, whose log forgets its messages first.
  */
 export const supportEmails = pgTable(
   'support_emails',
@@ -661,13 +661,11 @@ export const supportEmails = pgTable(
     /** Those that thread it, and that say what is automatic. Never the reply address (SU-067), which is computed with this domain. */
     headers: jsonb('headers').$type<{ name: string; value: string }[]>().notNull().default([]),
     replyDomain: text('reply_domain'),
-    /** Not written: each reply keeps its author's, and an email may join those of several (`signed` of support-mail.ts). */
-    signature: text('signature'),
     /** SU-066: the first about a conversation that did not begin by email: it says in one line where it comes from. */
     introduces: boolean('introduces').notNull().default(false),
     /** Words that are in no entry: of an acknowledgement or a test, all of them; of a reply that `introduces`, its first line. */
     text: text('text'),
-    /** SU-056: the provider's ID, which its `Message-ID` is made of, copied by the pass since the log forgets its own. */
+    /** SU-056: the `Message-ID` between its brackets, where an event of the provider told it; else the provider's ID, which it begins with at Amazon SES, copied by the pass since the log forgets its own. */
     providerMessageId: text('provider_message_id'),
     /** When the message last changed state, until the pass has carried the news to `support_deliveries`. Null: nothing new. */
     movedAt: timestamp('moved_at', { withTimezone: true }),
@@ -715,6 +713,8 @@ export const supportDeliveries = pgTable(
     index('support_deliveries_participant_idx').on(table.participantId),
     index('support_deliveries_message_idx').on(table.messageId).where(sql`${table.messageId} is not null`),
     index('support_deliveries_waiting_idx').on(table.dueAt).where(sql`${table.state} = 'waiting'`),
+    // With the one above, what `missedNews` compares each minute. A delivery leaves it once it is settled and told.
+    index('support_deliveries_unsettled_idx').on(table.state, table.stateAt).where(sql`${table.state} = 'sent' or (${table.state} in ('bounced', 'failed') and ${table.failureToldAt} is null)`),
     index('support_deliveries_db_idx').on(table.supportDatabaseId),
   ],
 );

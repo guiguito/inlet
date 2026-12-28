@@ -49,13 +49,18 @@ export function standingOf({ state, stateReason, bounceClass }: Pick<MessageFact
   }
 }
 
-/** Who takes part. After a merge the requester is one person with several rows (SU-017), whose addresses are all theirs. */
+/** Who takes part. After a merge the requester is one person with several rows (SU-017), whose addresses are all theirs; and somebody who was added to both has one that was left aside (`joinAdded` of merge.ts). */
 async function peopleOf(tx: Db, conversationId: string) {
-  const rows = await tx.select({ id: p.id, email: p.email, isRequester: p.isRequester, addedAt: p.addedAt, read: p.readClientPosition }).from(p).where(eq(p.conversationId, conversationId));
+  const rows = await tx.select({ id: p.id, email: p.email, isRequester: p.isRequester, addedAt: p.addedAt, removedAt: p.removedAt, mergedFrom: p.mergedFrom, read: p.readClientPosition }).from(p).where(eq(p.conversationId, conversationId));
   const requester = rows.find(({ isRequester }) => isRequester)!;
   const own = new Set(rows.filter(({ addedAt, isRequester }) => isRequester || addedAt === null).map(({ id }) => id));
-  const personOf = (id: string): string => (own.has(id) ? requester.id : id);
-  const addresses = new Set(rows.flatMap(({ id, email }) => (email === null ? [] : [`${personOf(id)} ${normalizeAddress(email)?.key}`])));
+  const keyOf = (email: string | null) => (email === null ? null : normalizeAddress(email)?.key);
+  const aside = new Map(rows.flatMap(({ id, email, addedAt, removedAt, mergedFrom }) => {
+    const stays = addedAt !== null && removedAt !== null && mergedFrom !== null ? rows.find((one) => one.addedAt !== null && one.removedAt === null && keyOf(one.email) === keyOf(email)) : undefined;
+    return stays ? [[id, stays.id] as const] : [];
+  }));
+  const personOf = (id: string): string => (own.has(id) ? requester.id : (aside.get(id) ?? id));
+  const addresses = new Set(rows.flatMap(({ id, email }) => (email === null ? [] : [`${personOf(id)} ${keyOf(email)}`])));
   return {
     personOf, requesterId: requester.id, read: requester.read,
     /** Whether what was sent to `address` was sent to them as they are now. Null: it was erased, and nobody can say. */
@@ -77,7 +82,7 @@ async function follow(tx: Db, conversation: SupportConversationRow, messageIds: 
   const messages = await holdMessages(tx, ids);
   await tx
     .update(m)
-    .set({ movedAt: null, providerMessageId: sql`coalesce((select g.provider_message_id from email_messages g where g.id = ${m.messageId}), ${m.providerMessageId})` })
+    .set({ movedAt: null, providerMessageId: sql`case when ${m.providerMessageId} like '<%' then ${m.providerMessageId} else coalesce((select g.provider_message_id from email_messages g where g.id = ${m.messageId}), ${m.providerMessageId}) end` })
     .where(inArray(m.messageId, ids));
   if (entryIds.length === 0) return;
 
@@ -91,11 +96,16 @@ async function follow(tx: Db, conversation: SupportConversationRow, messageIds: 
     const theirs = emails.flatMap((one) => (one.participantId !== null && people.personOf(one.participantId) === people.personOf(row.participantId) && one.entryIds.includes(row.entryId) ? (facts.get(one.id) ?? []) : []));
     const current = theirs.find(({ id }) => id === row.messageId);
     // Whichever of them it was: sent again, the first may have arrived all the same.
-    const there = theirs.find(({ state, addressNormalized }) => state === 'delivered' && people.has(row.participantId, addressNormalized));
+    const isThere = ({ state, addressNormalized }: MessageFacts) => state === 'delivered' && people.has(row.participantId, addressNormalized);
+    const there = current && isThere(current) ? current : theirs.find(isThere);
+    // It had arrived, and is refused after all: one sent after it, that no longer could be withdrawn, may still arrive.
+    const after = current?.state === 'bounced' ? theirs.find(({ state, createdAt }) => createdAt > current.createdAt && (standingOf({ state, stateReason: null, bounceClass: null }).state === 'waiting' || state === 'accepted' || state === 'unknown')) : undefined;
+    // The one that says how it stands is the one the delivery names from now on: what becomes of that one is told, and not of another that was withdrawn for it.
+    const one = there ?? after ?? current;
     if (there && there !== current) arrived.push(row);
-    const next: Standing | null = there ? { state: 'delivered', reason: null } : current ? standingOf(current) : row.state === 'waiting' && row.messageId !== null && !facts.has(row.messageId) ? { state: 'unknown', reason: 'message_forgotten' } : null;
+    const next: Standing | null = one ? standingOf(one) : row.state === 'waiting' && row.messageId !== null && !facts.has(row.messageId) ? { state: 'unknown', reason: 'message_forgotten' } : null;
     // The same state keeps its reason: that of a suppression, known when it was queued, says more than its message.
-    if (next && next.state !== row.state) await settle(tx, [row.entryId], [row.participantId], { ...next, stateAt: (there ?? current)?.stateAt ?? new Date(),
+    if (next && (next.state !== row.state || (one && one.id !== row.messageId))) await settle(tx, [row.entryId], [row.participantId], { ...next, ...(one && { messageId: one.id }), stateAt: one?.stateAt ?? new Date(),
       // After a restore: a person is asked about it, whichever way it came to be in doubt (hold.ts).
       ...(next.state === 'unknown' && row.reason === RESTORED && { reason: RESTORED, stateAt: row.stateAt }) });
   }
@@ -169,46 +179,66 @@ async function settleNews(tx: Db, conversation: SupportConversationRow, messageI
 const PASS_BATCH = 500;
 type Found = { databaseId: string; conversationId: string; messageIds: string[] };
 
-async function each(ctx: AppContext, found: readonly Found[], work: (tx: Db, conversation: SupportConversationRow, messageIds: string[]) => Promise<void>): Promise<void> {
-  for (const { databaseId, conversationId, messageIds } of found) {
+/** Those that failed, and when to look again: they neither fill the next passes nor the log. Of both passes, whose work is the same. */
+const later = new Map<string, number>();
+const AGAIN_MS = 30_000;
+const room = (): number => PASS_BATCH + later.size;
+
+async function each(ctx: AppContext, now: number, found: readonly Found[], work: (tx: Db, conversation: SupportConversationRow, messageIds: string[]) => Promise<void>): Promise<void> {
+  if (later.size > 10_000) later.clear();
+  for (const { databaseId, conversationId, messageIds } of found.filter((one) => (later.get(one.conversationId) ?? 0) <= now).slice(0, PASS_BATCH)) {
+    later.delete(conversationId);
     try {
       await changing(ctx, databaseId, conversationId, (tx, conversation) => work(tx, conversation, messageIds));
     } catch (error) {
       if (error instanceof ApiError && error.code === 'conversation_not_found') continue;
+      later.set(conversationId, now + AGAIN_MS);
       ctx.log.error({ err: error, conversationId }, 'what became of the emails of a conversation could not be written, it is tried again');
     }
   }
 }
 
 /** What the email side has marked since. */
-export async function carryNews(ctx: AppContext): Promise<void> {
+export async function carryNews(ctx: AppContext, now: number = ctx.now()): Promise<void> {
   const { rows } = await ctx.db.execute<Found>(sql`
     select support_database_id as "databaseId", conversation_id as "conversationId", array_agg(message_id) as "messageIds" from support_emails
      where moved_at is not null and conversation_id is not null
-     group by support_database_id, conversation_id order by min(moved_at) limit ${PASS_BATCH}`);
-  await each(ctx, rows, settleNews);
+     group by support_database_id, conversation_id order by min(moved_at) limit ${room()}`);
+  await each(ctx, now, rows, settleNews);
 }
 
-/** How long after it was sent an email is still compared: a provider says nothing new of an older one. */
+/**
+ * How long after an email was sent it is still compared. Mail servers try for five days at most (RFC 5321, 4.5.4.1), and an event that finds no message is tried for seven
+ * (EM-233): nothing new comes after twelve. One that waits needs no bound, since it is given up after a day.
+ */
 const COMPARED_DAYS = 14;
+
+/**
+ * From the side of the few deliveries that are not settled, by their partial index, and the message of each by its ID: neither table is read whole, however many
+ * replies were ever sent or newsletters are in the log. Exported for the test of its plan.
+ */
+export const missedSql = (limit: number): SQL => {
+  const wait = sql`d.state = 'waiting'`;
+  const columns = sql`d.entry_id, d.support_database_id, d.message_id, d.state_at`;
+  const message = sql`left join lateral (select g.state from email_messages g where g.id = d.message_id offset 0) g on true`;
+  return sql`
+    select "databaseId", "conversationId", coalesce(array_agg(distinct message_id) filter (where message_id is not null), '{}') as "messageIds" from (
+      select u.support_database_id as "databaseId", (select e.conversation_id from support_entries e where e.id = u.entry_id) as "conversationId", u.message_id, u.state_at from (
+        select ${columns} from support_deliveries d where d.state in ('bounced', 'failed') and d.failure_told_at is null
+        union all select ${columns} from support_deliveries d where ${wait} and d.message_id is null and ${isGivenUp(sql`d.due_at`)}
+        union all select ${columns} from support_deliveries d ${message} where ${wait} and d.message_id is not null and (g.state is null or g.state not in ('pending', 'queued', 'sending'))
+        union all select ${columns} from support_deliveries d ${message} where d.state = 'sent' and d.state_at > now() - make_interval(days => ${COMPARED_DAYS}) and g.state <> 'accepted'
+      ) u
+    ) found group by "databaseId", "conversationId" order by min(state_at) limit ${limit}`;
+};
 
 /**
  * What no mark tells: news whose mark was lost, a failure that never was a message or whose channel was closed, and a reply that nothing could put in the queue for a
  * day, whatever held it (SU-050). One that is in the queue is given up there after the same day (`forgetSecretContent`).
- *
- * ponytail: reads every delivery once a minute, some hundred milliseconds for a million. A partial index on those that are untold or `sent` when that is felt.
  */
-export async function missedNews(ctx: AppContext): Promise<void> {
-  const { rows } = await ctx.db.execute<Found>(sql`
-    select d.support_database_id as "databaseId", e.conversation_id as "conversationId", coalesce(array_agg(distinct d.message_id) filter (where d.message_id is not null), '{}') as "messageIds"
-      from support_deliveries d join support_entries e on e.id = d.entry_id left join email_messages g on g.id = d.message_id
-     where d.channel = 'email' and (
-       (d.state in ('bounced', 'failed') and d.failure_told_at is null)
-       or (d.state = 'waiting' and d.message_id is null and ${isGivenUp(sql`d.due_at`)})
-       or (d.state = 'waiting' and d.message_id is not null and (g.id is null or g.state not in ('pending', 'queued', 'sending')))
-       or (d.state = 'sent' and g.state <> 'accepted' and d.state_at > now() - make_interval(days => ${COMPARED_DAYS})))
-     group by d.support_database_id, e.conversation_id limit ${PASS_BATCH}`);
-  await each(ctx, rows, async (tx, conversation, messageIds) => {
+export async function missedNews(ctx: AppContext, now: number = ctx.now()): Promise<void> {
+  const { rows } = await ctx.db.execute<Found>(missedSql(room()));
+  await each(ctx, now, rows, async (tx, conversation, messageIds) => {
     const entries = tx.select({ id: e.id }).from(e).where(and(eq(e.conversationId, conversation.id), isNotNull(e.releasedAt)));
     await tx.update(d).set({ state: 'failed', reason: 'expired', stateAt: new Date() }).where(and(inArray(d.entryId, entries), eq(d.channel, 'email'), eq(d.state, 'waiting'), isNull(d.messageId), isGivenUp(sql`${d.dueAt}`)));
     await settleNews(tx, conversation, messageIds);
@@ -249,7 +279,10 @@ export async function sendAgain(ctx: AppContext, database: SupportDatabaseRow, p
     if (wanted.every(({ email }) => email === null)) throw apiError('recipient_unreachable', 'This reply cannot be sent again: no address is known, or no email database is linked.');
     assertReached({ channel, participants: wanted });
     const to = new Set(wanted.flatMap(({ participantId, email }) => (email && email.suppressed === null ? [participantId] : [])));
-    await settle(tx, [entryId], concerned.flatMap(({ person, participantId }) => (to.has(person) ? [participantId] : [])), { state: 'waiting', reason: null, messageId: null, dueAt: new Date(), readAt: null, failureToldAt: null });
+    for (const { person, participantId } of concerned.filter((one) => to.has(one.person))) {
+      // By the row they have now: the queue knows no other.
+      await settle(tx, [entryId], [participantId], { participantId: person, state: 'waiting', reason: null, messageId: null, dueAt: new Date(), readAt: null, failureToldAt: null });
+    }
     await appendActivity(tx, conversation, conversationActor(principal), 'sent_again', { replyId: entryId, participantIds: [...to] });
   });
   return replyView(ctx.db, entryId);

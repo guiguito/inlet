@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { emailConnections, supportConversations, supportDatabases, supportDeliveries, supportEmails, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { forgetSecretContent } from '../../src/services/email/secret-content.js';
-import { carryNews, missedNews } from '../../src/services/support/delivery-news.js';
+import { carryNews, missedNews, missedSql } from '../../src/services/support/delivery-news.js';
 import { followAddresses } from '../../src/services/support/deliveries.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
 import { supportSource } from '../../src/services/support/support-mail.js';
@@ -337,9 +337,48 @@ describe('what became of a reply', () => {
       } finally {
         await h.ctx.db.execute(sql`drop trigger refuse_one on support_deliveries`);
       }
-      await carryNews(h.ctx);
+      await carryNews(h.ctx, Date.now() + 31 * SECOND);
       expect(await h.ctx.db.$count(supportDeliveries, eq(supportDeliveries.state, 'sent'))).toBe(2);
     });
+  });
+
+  it.each([['carried', carryNews], ['compared', missedNews]] as const)('five hundred conversations that always fail are left aside for a while, and hold no other back: %s', { timeout: 60_000 }, async (name, pass) => {
+    const { id } = await m.begun();
+    const entry = await replied(id);
+    await deliver(h.ctx);
+    // Without a requester, nothing can be said of whom a reply reached.
+    await h.ctx.db.execute(sql`insert into support_conversations (id, support_database_id, number, source, subject) select ${`cnv_${name}`}::text || n, ${s.databaseId}, 1000 + n, 'email', 'x' from generate_series(1, 510) n`);
+    await h.ctx.db.execute(sql`insert into support_emails (message_id, support_database_id, kind, conversation_id, entry_ids, sender, subject, moved_at) select 'msg_bad' || n, ${s.databaseId}, 'reply', ${`cnv_${name}`}::text || n, '{}', '{}', 'x', now() - interval '1 day' from generate_series(1, 510) n`);
+    await h.ctx.db.execute(sql`insert into support_entries (id, support_database_id, conversation_id, position, kind, text, markdown, leaves_at) select 'ent_bad' || n, ${s.databaseId}, ${`cnv_${name}`}::text || n, 1, 'reply', 'x', 'x', now() from generate_series(1, 510) n`);
+    await h.ctx.db.execute(sql`insert into support_deliveries (entry_id, participant_id, channel, support_database_id, state, state_at) select 'ent_bad' || n, ${(await m.requester(id)).id}, 'email', ${s.databaseId}, 'failed', now() - interval '1 day' from generate_series(1, 510) n`);
+    let errors = 0;
+    const { error } = h.ctx.log;
+    h.ctx.log.error = (() => void (errors += 1)) as typeof error;
+    try {
+      const now = Date.now();
+      await pass(h.ctx, now);
+      expect(errors).toBe(500);
+      await pass(h.ctx, now + 2 * SECOND);
+      expect(errors).toBe(510);
+      expect(await states(id, entry)).toEqual(['sent']);
+      await pass(h.ctx, now + 4 * SECOND);
+      expect(errors).toBe(510);
+      await pass(h.ctx, now + 31 * SECOND);
+      expect(errors).toBe(1010);
+    } finally {
+      h.ctx.log.error = error;
+    }
+  });
+
+  it('the comparison reads neither the deliveries nor the messages whole', async () => {
+    const { rows } = await h.ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`set local enable_seqscan = off`);
+      return tx.execute<{ 'QUERY PLAN': string }>(sql`explain ${missedSql(500)}`);
+    });
+    const plan = rows.map((one) => one['QUERY PLAN']).join('\n');
+    expect(plan).not.toMatch(/Seq Scan on (support_deliveries|email_messages)/);
+    expect(plan.match(/support_deliveries_unsettled_idx/g)?.length, plan).toBe(2);
+    expect(plan).toContain('support_deliveries_waiting_idx');
   });
 
   describe('an address that is no longer theirs', () => {
@@ -464,6 +503,79 @@ describe('what became of a reply', () => {
       expect(errorCode(await again(id, entry, { mayReceiveTwice: true }))).toBe('sending_state_conflict');
     });
 
+    /** Sent again while in doubt, and the first arrives before the second has left. `also`: with another reply in the second. */
+    const withdrawn = async (also = false) => {
+      const { id } = await m.begun();
+      m.fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'hang up' });
+      const entry = await replied(id);
+      await leave();
+      const first = await last();
+      m.fake.answer = () => undefined;
+      expect((await again(id, entry, { mayReceiveTwice: true })).statusCode).toBe(200);
+      const other = also ? await sent(id, 'Another') : null;
+      await release();
+      await h.ctx.db.execute(sql`update email_messages set not_before = now() + interval '1 hour' where state = 'queued'`);
+      await delivered(first);
+      // The news of the one that was withdrawn.
+      await carryNews(h.ctx);
+      expect(await states(id, entry)).toEqual(['delivered']);
+      return { id, entry, first, other };
+    };
+
+    it.each([false, true])('a bounce of the first, once the second was withdrawn, is a bounce, and is told (another reply in it: %s)', async (also) => {
+      const { id, entry, first, other } = await withdrawn(also);
+      expect((await row(id)).state).toBe('waiting');
+      await bounce(first, 'hard');
+      expect(await how(id, entry)).toMatchObject([{ state: 'bounced', reason: 'hard_bounce' }]);
+      expect((await row(id)).state).toBe('open');
+      if (other) expect(await states(id, other)).toEqual(['waiting']);
+    });
+
+    it.each([false, true])('what the first brought stays delivered when their address changes, and is not sent again (another reply in it: %s)', async (also) => {
+      const { id, entry } = await withdrawn(also);
+      await moveTo(id, 'new@example.org');
+      await carryNews(h.ctx);
+      await missedNews(h.ctx);
+      expect(errorCode(await again(id, entry, { mayReceiveTwice: true }))).toBe('sending_state_conflict');
+      await h.ctx.db.update(supportEmails).set({ movedAt: new Date() });
+      await carryNews(h.ctx);
+      expect(await how(id, entry)).toMatchObject([{ state: 'delivered', reason: null }]);
+      expect((await row(id)).state).toBe('waiting');
+    });
+
+    it('a bounce of the first while the second is on its way leaves the second to say', async () => {
+      const { id } = await m.begun();
+      m.fake.answer = ({ messages }) => every(messages, { outcome: 'unknown', diagnostic: 'hang up' });
+      const entry = await replied(id);
+      await leave();
+      const first = await last();
+      m.fake.answer = () => undefined;
+      await again(id, entry, { mayReceiveTwice: true });
+      await release();
+      await leave();
+      await delivered(first);
+      expect(await states(id, entry)).toEqual(['delivered']);
+      await bounce(first, 'hard');
+      expect(await states(id, entry)).toEqual(['sent']);
+      expect((await row(id)).state).toBe('waiting');
+      await bounce(await last());
+      expect((await row(id)).state).toBe('open');
+    });
+
+    it('does not join an email older than itself, whose day would be over before its own', async () => {
+      const { id } = await m.begun();
+      const entry = await failed(id);
+      const waits = await replied(id, 'Waits');
+      await h.ctx.db.execute(sql`update email_messages set scheduled_at = now() - interval '23 hours', not_before = now() - interval '23 hours' where state = 'queued'`);
+      expect((await again(id, entry)).statusCode).toBe(200);
+      await release();
+      await h.ctx.db.execute(sql`update email_messages set scheduled_at = coalesce(scheduled_at, created_at) - interval '2 hours', created_at = created_at - interval '2 hours'`);
+      await forgetSecretContent(h.ctx);
+      await carryNews(h.ctx);
+      expect(await how(id, waits)).toMatchObject([{ state: 'failed', reason: 'expired' }]);
+      expect(await states(id, entry)).toEqual(['waiting']);
+    });
+
     it('reads the news that no pass has carried yet', async () => {
       const { id } = await m.begun();
       const entry = await failed(id);
@@ -489,6 +601,30 @@ describe('what became of a reply', () => {
       expect((await mail()).at(-1)).toMatchObject({ state: 'queued', causedByUserId: ana.id, causedByCredentialId: null });
       await leave();
       expect(await states(id, byKey.json().id)).toEqual(['sent']);
+    });
+
+    it('reaches somebody who was added to both of two conversations that were merged since', async () => {
+      const [from, into] = [await m.begun({ text: 'One' }), await m.begun({ text: 'Two' })];
+      const entry = await replied(from.id);
+      for (const { id } of [from, into]) await m.admin('POST', `${s.base}/conversations/${id}/participants`, { email: 'lea@example.com' });
+      const second = await replied(from.id, 'For both');
+      await leave();
+      const messageId = await messageTo('lea@example.com');
+      expect((await ana.call('POST', `/conversations/${from.id}/merge`, { into: into.id })).statusCode).toBe(204);
+      await bounce(messageId);
+      const lea = (await h.ctx.db.select().from(supportParticipants).where(and(eq(supportParticipants.email, 'lea@example.com'), sql`removed_at is null`)))[0]!.id;
+      expect(await activities(into.id, 'email_outcome')).toMatchObject([{ details: { participantId: lea, replyIds: [second], outcome: 'bounced', oldAddress: false } }]);
+      expect(errorCode(await again(into.id, entry, { participantIds: [lea] }))).toBe('sending_state_conflict');
+      const answer = await again(into.id, second, { participantIds: [lea] });
+      expect(answer.statusCode, answer.body).toBe(200);
+      await release();
+      await leave();
+      expect(m.fake.accepted.filter(({ to }) => to.address === 'lea@example.com')).toHaveLength(2);
+      expect((await how(into.id, second)).find(({ participantId }) => participantId === lea)).toMatchObject({ state: 'sent' });
+      // What the first one says yet is of the same person.
+      await delivered(messageId);
+      expect((await how(into.id, second)).find(({ participantId }) => participantId === lea)).toMatchObject({ state: 'sent' });
+      expect(await activities(into.id, 'email_outcome')).toHaveLength(1);
     });
 
     it('goes to the address they have now, and is refused where nothing can be sent', async () => {
@@ -543,6 +679,18 @@ describe('what became of a reply', () => {
     await h.ctx.db.execute(sql`update email_messages set provider_message_id = null`);
     await event((await mail())[0]!.id, 'accepted', { providerMessageId: 'pm-later' });
     expect((await h.ctx.db.select().from(supportEmails))[0]!.providerMessageId).toBe('pm-later');
+  });
+
+  it('takes the Message-ID that a provider tells of, before the ID it answered with', async () => {
+    const { id } = await m.begun();
+    await replied(id);
+    await deliver(h.ctx);
+    // It says nothing new of the state.
+    await event(await last(), 'accepted', { messageIdHeader: '<111-222-333@email.example.com>' });
+    await delivered(await last());
+    expect((await h.ctx.db.select().from(supportEmails))[0]!.providerMessageId).toBe('<111-222-333@email.example.com>');
+    expect(await m.arrive({ headers: ['References: <111-222-333@email.example.com>'] })).toMatchObject({ outcome: 'added' });
+    expect(await m.messages(id)).toHaveLength(2);
   });
 
   it('the log shows the states, the label and a link that a reader of the email database alone cannot follow (SU-069)', async () => {

@@ -249,7 +249,7 @@ async function queueFor(ctx: AppContext, tx: Db, conversation: SupportConversati
   const inMessage = async (messageId: string, set: Partial<typeof d.$inferInsert> = {}) => {
     for (const { id, at } of due) await settle(tx, [id], ids, { messageId, participantId: to.participantId, dueAt: at, ...set });
   };
-  const joined = await join(tx, conversation, ids, address.key, due);
+  const joined = await join(tx, conversation, ids, address.key, due, replies.flatMap(({ since, isAgain }) => (isAgain ? [since] : [])));
   if (joined !== null) return inMessage(joined).then(() => true);
 
   const { sender, domain } = channel;
@@ -313,7 +313,7 @@ async function frozenFor(tx: Db, conversation: SupportConversationRow, key: stri
 const isUntouched = ({ state, attempts, firstAttemptAt }: MessageFacts): boolean => state === 'queued' && attempts === 0 && firstAttemptAt === null;
 
 /** SU-065: replies that wait together leave in one email, when the first of them is to. Null: none of theirs waits, or it is on its way. */
-async function join(tx: Db, conversation: SupportConversationRow, ids: string[], key: string, due: { id: string; at: Date }[]): Promise<string | null> {
+async function join(tx: Db, conversation: SupportConversationRow, ids: string[], key: string, due: { id: string; at: Date }[], sentAgain: readonly Date[]): Promise<string | null> {
   const { rows } = await tx.execute<{ id: string }>(sql`
     select x.message_id as id from support_emails x join email_messages g on g.id = x.message_id
      where x.conversation_id = ${conversation.id} and x.kind = 'reply' and x.participant_id = any(${sql.param(ids)}::text[]) and g.state = 'queued' and g.attempts = 0 and g.address_normalized = ${key}
@@ -322,6 +322,8 @@ async function join(tx: Db, conversation: SupportConversationRow, ids: string[],
   // Asked again under its lock: a claim that came first has it, and this one waited for it.
   const [message] = await lockMessages(tx, [rows[0].id]);
   if (!message || !isUntouched(message)) return null;
+  // SU-069: its day is that of its first reply, and may be nearly over. One sent again has a whole day.
+  if (sentAgain.some((at) => (message.scheduledAt ?? message.createdAt) < at)) return null;
   const [email] = await tx.select({ entryIds: m.entryIds }).from(m).where(eq(m.messageId, message.id));
   const entryIds = [...email!.entryIds, ...due.map(({ id }) => id)];
   const [files] = await tx.select({ bytes: sql<number>`coalesce(sum(${supportAttachments.bytes}), 0)::float8` }).from(supportAttachments).where(inArray(supportAttachments.entryId, entryIds));

@@ -264,8 +264,15 @@ describe('the messages of other applications of the account', () => {
     for (const payload of [{ type: 'contact.created', created_at: 'x', data: { email: 'cy@client.example', first_name: 'Cy' } }, resendEvent('email.received', null, { to: ['cy@client.example'] })]) expect(JSON.stringify(stored(payload))).not.toMatch(/cy|client\.example/i);
   });
 
+  it('of ours, the Message-ID is kept, and of others it is not (SU-056)', () => {
+    const header = '<111-222-333@email.example.com>';
+    expect(client.interpretEvent(stored(resendEvent('email.delivered', 'msg_1', { message_id: header })))).toMatchObject({ messageIdHeader: header });
+    expect(JSON.stringify(stored(resendEvent('email.delivered', null, { message_id: header })))).not.toContain('111-222');
+    for (const message_id of [undefined, 7, 'none', '<two words@x>', `<${'a'.repeat(1_000)}@x>`]) expect(client.interpretEvent(stored(resendEvent('email.delivered', 'msg_1', { message_id })))).not.toHaveProperty('messageIdHeader');
+  });
+
   it('of ours, the tags of others are not kept either', () => {
-    expect(stored(resendEvent('email.delivered', 'msg_1'))).toEqual({ type: 'email.delivered', created_at: '2026-11-22T23:41:12.126Z', data: { email_id: '56761188-7520-42d8-8898-ff6fc54ce618', to: ['delivered@resend.dev'], tags: { inlet_message: 'msg_1' } } });
+    expect(stored(resendEvent('email.delivered', 'msg_1'))).toEqual({ type: 'email.delivered', created_at: '2026-11-22T23:41:12.126Z', data: { email_id: '56761188-7520-42d8-8898-ff6fc54ce618', message_id: '<111-222-333@email.example.com>', to: ['delivered@resend.dev'], tags: { inlet_message: 'msg_1' } } });
   });
 });
 

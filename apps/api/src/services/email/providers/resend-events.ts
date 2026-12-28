@@ -62,10 +62,10 @@ export function readPost({ signingSecret, settings }: Pick<ProviderAccount, 'sig
  */
 function kept(payload: unknown): Record<string, unknown> {
   const { type, created_at, data } = fieldsOf(payload);
-  const { email_id, to, tags, bounce, failed, suppressed } = fieldsOf(data);
+  const { email_id, message_id, to, tags, bounce, failed, suppressed } = fieldsOf(data);
   const reference = referenceOf(tags);
   if (reference === null) return { type, created_at, data: { email_id, bounce: { type: fieldsOf(bounce).type, subType: fieldsOf(bounce).subType } } };
-  return { type, created_at, data: { email_id, to, tags: { [REFERENCE_TAG]: reference }, bounce, failed, suppressed } };
+  return { type, created_at, data: { email_id, message_id, to, tags: { [REFERENCE_TAG]: reference }, bounce, failed, suppressed } };
 }
 
 /** Of an ID that goes in the address of a call. */
@@ -104,13 +104,17 @@ export function noticeOf(told: Record<string, unknown>, domains: readonly string
 const bare = (value: unknown): string | null => textOf(value)?.replace(/^.*<([^<>]+)>\s*$/, '$1') ?? null;
 const words = (...parts: unknown[]): string | null => parts.flat().filter((part) => typeof part === 'string' && part !== '').join(' ') || null;
 
+/** RFC 5322, 3.6.4, in ASCII, and no longer than a line. */
+const MESSAGE_ID = /^<[!-;=?-~]{1,990}>$/;
+
 export function interpretResendEvent(payload: unknown): ProviderEvent {
   const { type, created_at, data } = fieldsOf(payload);
-  const { email_id, to, tags, bounce, failed, suppressed } = fieldsOf(data);
+  const { email_id, message_id, to, tags, bounce, failed, suppressed } = fieldsOf(data);
   const event = {
     occurredAt: dateOf(created_at) ?? new Date(),
     reference: referenceOf(tags),
     providerMessageId: textOf(email_id),
+    ...(typeof message_id === 'string' && MESSAGE_ID.test(message_id) ? { messageIdHeader: message_id } : {}),
     recipient: bare(Array.isArray(to) ? to[0] : to),
     diagnostic: null,
   };
@@ -284,6 +288,6 @@ async function lastEventOf(email: Record<string, unknown>, read: (path: string) 
   const type = `email.${last === 'opened' || last === 'clicked' ? 'delivered' : last}`;
   if (!RESEND_EVENTS.includes(type)) return null;
   // Whether it is a hard bounce is in the message alone.
-  const { to, tags, bounce } = last === 'bounced' ? await read(`/emails/${encodeURIComponent(id)}`) : email;
-  return { eventId: `${id} ${type}`, payload: kept({ type, created_at, data: { email_id: id, to, tags, bounce } }) };
+  const { message_id, to, tags, bounce } = last === 'bounced' ? await read(`/emails/${encodeURIComponent(id)}`) : email;
+  return { eventId: `${id} ${type}`, payload: kept({ type, created_at, data: { email_id: id, message_id, to, tags, bounce } }) };
 }

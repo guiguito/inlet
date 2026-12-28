@@ -95,7 +95,6 @@ CREATE TABLE "support_emails" (
 	"subject" text NOT NULL,
 	"headers" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"reply_domain" text,
-	"signature" text,
 	"introduces" boolean DEFAULT false NOT NULL,
 	"text" text,
 	"provider_message_id" text,
@@ -190,6 +189,7 @@ CREATE INDEX "support_addresses_domain_idx" ON "support_addresses" USING btree (
 CREATE INDEX "support_deliveries_participant_idx" ON "support_deliveries" USING btree ("participant_id");--> statement-breakpoint
 CREATE INDEX "support_deliveries_message_idx" ON "support_deliveries" USING btree ("message_id") WHERE "support_deliveries"."message_id" is not null;--> statement-breakpoint
 CREATE INDEX "support_deliveries_waiting_idx" ON "support_deliveries" USING btree ("due_at") WHERE "support_deliveries"."state" = 'waiting';--> statement-breakpoint
+CREATE INDEX "support_deliveries_unsettled_idx" ON "support_deliveries" USING btree ("state","state_at") WHERE "support_deliveries"."state" = 'sent' or ("support_deliveries"."state" in ('bounced', 'failed') and "support_deliveries"."failure_told_at" is null);--> statement-breakpoint
 CREATE INDEX "support_deliveries_db_idx" ON "support_deliveries" USING btree ("support_database_id");--> statement-breakpoint
 CREATE INDEX "support_emails_db_idx" ON "support_emails" USING btree ("support_database_id","created_at");--> statement-breakpoint
 CREATE INDEX "support_emails_conversation_idx" ON "support_emails" USING btree ("conversation_id");--> statement-breakpoint

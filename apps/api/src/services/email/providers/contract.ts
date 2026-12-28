@@ -138,6 +138,8 @@ export type ProviderEvent = {
   /** `OutgoingMessage.reference`, when the event carries it. */
   reference: string | null;
   providerMessageId: string | null;
+  /** The `Message-ID` that the message left with, between its brackets, where the provider tells it and it is not made of `providerMessageId`. */
+  messageIdHeader?: string;
   /** The address it is about, when the event names it. */
   recipient: string | null;
   /** For `bounced`. Undetermined counts as soft; without an SMTP status in `diagnostic`, a delivery outranks it. */

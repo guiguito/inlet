@@ -279,7 +279,16 @@ async function applyToMessages(tx: Db, databaseId: string, events: readonly Matc
   if (erased.length > 0) await tx.update(emailProviderEvents).set({ payload: null }).where(isOneOf(erased));
   await recordMessageEvents(tx, history);
   await writeMessages(tx, [...held.values()].map(({ before, patch }) => ({ before, patch })));
+  await nameSupportMessages(tx, events.flatMap(({ event: { messageIdHeader }, message: { id } }) => (messageIdHeader !== undefined && held.get(id)?.before.sendingKind === 'support' ? [{ id, header: messageIdHeader }] : [])));
   return { added, now: new Map([...held].map(([id, message]) => [id, message.now])) };
+}
+
+/** SU-056: what an answer will name. Its row is waited for no more than in `writeMessages`; the next event of the message says it again. */
+async function nameSupportMessages(tx: Db, named: readonly { id: string; header: string }[]): Promise<void> {
+  if (named.length === 0) return;
+  await tx.execute(sql`
+    with held as (select message_id from support_emails where message_id = any(${sql.param(named.map(({ id }) => id))}::text[]) for update skip locked)
+    update support_emails x set provider_message_id = ${sql.param(JSON.stringify(Object.fromEntries(named.map(({ id, header }) => [id, header]))))}::jsonb ->> x.message_id from held where held.message_id = x.message_id`);
 }
 
 async function apply(tx: Db, databaseId: string, events: readonly Matched[]): Promise<void> {
