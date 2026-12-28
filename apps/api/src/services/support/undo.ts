@@ -28,7 +28,7 @@ export const situationColumns = (of: ReplySituation) => ({
 });
 
 type Moment = Pick<ReplySituation, 'state' | 'stateSince'>;
-type Step = { at?: string; before: Moment & Partial<Pick<ReplySituation, 'solvedAt'>>; after: Moment };
+type Step = { unseen?: Unseen; before: Moment & Partial<Pick<ReplySituation, 'solvedAt'>>; after: Moment };
 
 /** The `details` of a `state_changed` that a message made which the person's application does not show: the state from before it, since when, and when it was changed. */
 export type Unseen = { from: SupportState; at: string; since: string };
@@ -104,18 +104,18 @@ export function unsnoozed(undo: ReplyUndo): ReplyUndo | null {
 
 /**
  * SU-039: the state as the person may know it, without the replies on their way, nor the messages they are not shown. A
- * state that says `answered` would announce a reply they cannot read, and one that may be taken back. `hidden`: which of `unseen` stand between.
+ * state that says `answered` would announce a reply they cannot read, and one that may be taken back. `hidden`: which of `unseen` stand between, the latest first.
  */
-export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[], unseen: Unseen[] = []): Pick<SupportConversationRow, 'state' | 'solvedAt'> & { hidden: string[] } {
+export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[], unseen: Unseen[] = []): Pick<SupportConversationRow, 'state' | 'solvedAt'> & { hidden: Unseen[] } {
   let told: Pick<ReplySituation, 'state' | 'stateSince' | 'solvedAt'> = { state: row.state, stateSince: row.stateSince.toISOString(), solvedAt: iso(row.solvedAt) };
   // Each leads to a state from before it, so in whatever order they come, each is used once.
-  const steps: Step[] = [...leaving, ...unseen.map(({ from, at, since }) => ({ at, before: { state: from, stateSince: since }, after: { state: 'open' as const, stateSince: at } }))];
-  const hidden: string[] = [];
+  const steps: Step[] = [...leaving, ...unseen.map((one) => ({ unseen: one, before: { state: one.from, stateSince: one.since }, after: { state: 'open' as const, stateSince: one.at } }))];
+  const hidden: Unseen[] = [];
   for (;;) {
     const next = steps.findIndex(({ before, after }) => sameState(told, after) && !sameState(before, after));
     if (next < 0) return { state: told.state, solvedAt: date(told.solvedAt), hidden };
-    const { at, before } = steps.splice(next, 1)[0]!;
-    if (at) hidden.push(at);
+    const { unseen: mail, before } = steps.splice(next, 1)[0]!;
+    if (mail) hidden.push(mail);
     told = { ...told, ...before };
   }
 }

@@ -106,7 +106,8 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
 
       // By what the person knows: a reply on its way may still be taken back, and `answered` would announce it.
       const waits = waitsForTeam(stateToTell(from, await leavingOf(tx, from.id))) || waitsForTeam(into);
-      const told = waitsForTeam(await toldState(tx, from)) || waitsForTeam(await toldState(tx, into));
+      // Of the target without its own replies on their way, whose state it has once they have left.
+      const told = waitsForTeam(await toldState(tx, from)) || waitsForTeam(await toldState(tx, into, []));
       const { read, ...positions } = await joinEntries(tx, from, into, ctx.env.limits.supportEntriesMax);
 
       const p = supportParticipants;

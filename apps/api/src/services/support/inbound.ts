@@ -17,9 +17,8 @@ import { personSees } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { deviceOwner, holdDeviceOf, userOwner } from './proof.js';
 import { isReplyLocal, withoutReplyAddresses } from './reply-address.js';
-import { appendActivity, appendEntry, applyCause, createConversation, endOf, isFull, leavingOf, lockConversation, shareDatabase, type MailEntry } from './timeline.js';
+import { appendActivity, appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, type MailEntry } from './timeline.js';
 import { isBlocked, readersOf, type FilteredReason } from './triage.js';
-import { stateToTell } from './undo.js';
 
 /**
  * What arrives by email becomes an entry (SU-054 to SU-064): whose conversation it is, what of it is shown to whom, and what it changes.
@@ -329,7 +328,8 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
   const { supportEntriesMax } = ctx.env.limits;
   const limit = isShown(said, author) ? supportEntriesMax : Math.ceil(supportEntriesMax / 2);
   const full = await isFull(tx, conversation, limit);
-  if (full || (counts && isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), ctx.now()))) {
+  // As the person knows it: a stranger's mail that opened it changes nothing of where theirs goes.
+  if (full || (counts && isClosed(await toldState(tx, conversation), ctx.now()))) {
     // What opens no conversation by itself goes in Filtered when there is no room for it, rather than nowhere.
     const next = await successorOf(tx, conversation, !counts);
     if (next !== null) throw new Elsewhere(next);

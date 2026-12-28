@@ -2,13 +2,15 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { notificationDeliveries, supportConversations, supportEntries, supportParticipants } from '../../src/db/schema.js';
 import { takeMail } from '../../src/services/email/inbound/mail.js';
-import { wakeSnoozed } from '../../src/services/support/changes.js';
+import { changeConversation, wakeSnoozed } from '../../src/services/support/changes.js';
 import { supportConsumer } from '../../src/services/support/inbound.js';
-import { releaseDueReplies } from '../../src/services/support/replies.js';
+import { mergeConversation } from '../../src/services/support/merge.js';
+import { releaseDueReplies, sendReply, undoReply } from '../../src/services/support/replies.js';
 import { asAdmin } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
+import { requireSupportDatabase } from '../../src/services/access.js';
 import { createHarness, type Harness } from '../setup/harness.js';
-import { everyClientAnswer, message, setupSupport, type SupportSetup } from '../setup/support.js';
+import { addMember, everyClientAnswer, message, setupSupport, type SupportSetup } from '../setup/support.js';
 import { HELLO, IN, setupMail, type Letter, type MailSetup } from '../setup/support-mail.js';
 
 /** Whose conversation a mail belongs to, and who is told of it (SU-054 to SU-058, SU-067). The rules that filter are in support-inbound-rules.test.ts. */
@@ -33,6 +35,7 @@ describe('what arrives by email', () => {
   const one = async (id: string) => (await h.ctx.db.select().from(supportConversations).where(eq(supportConversations.id, id)))[0]!;
   const ago = (id: string, days: number) => h.ctx.db.execute(sql`update support_conversations set solved_at = now() - make_interval(days => ${days}) where id = ${id}`);
   const client = async (path: string, secret: string) => (await s.client('GET', path, undefined, { secret })).json();
+  const release = () => releaseDueReplies(h.ctx, Date.now() + 60_000);
   /** A conversation of the application whose person gave an address, answered once, and the address their email would go to. */
   const fromTheApp = async (email = 'ana@example.org') => {
     const { conversation, participantSecret } = await s.openAs({}, message('It crashes', { email }));
@@ -266,8 +269,16 @@ describe('what arrives by email', () => {
       const typed = await fromTheApp();
       await m.arrive({ to: typed.reply });
       expect(await m.requester(typed.id)).toMatchObject({ emailCertainty: 'claimed' });
+      // Nor in the conversation that goes on, where it is of whom a merge left beside the person.
+      const into = (await s.openAs({ secret: typed.secret }, message('Another', { email: 'other@example.org' }))).conversation.id;
+      await m.admin('POST', `${s.base}/conversations/${typed.id}/merge`, { into });
+      await m.set(into, 'solved');
+      await ago(into, 31);
+      expect(await m.arrive({ to: typed.reply })).toMatchObject({ outcome: 'opened' });
+      expect(await m.arrive({ to: typed.reply })).toMatchObject({ outcome: 'added' });
+      expect(await h.ctx.db.$count(supportParticipants, sql`email = 'ana@example.org' and email_certainty = 'verified' and conversation_id <> ${mailed.id}`)).toBe(0);
       // It would show what Ana wrote to whoever typed her address.
-      const refused = await asAdmin(h, 'POST', `${s.base}/conversations/${mailed.id}/merge`, { into: typed.id });
+      const refused = await asAdmin(h, 'POST', `${s.base}/conversations/${mailed.id}/merge`, { into });
       expect(refused.json().error.code).toBe('merge_refused');
       expect((await m.arrive({ to: mailed.reply, from: LEA })).outcome).toBe('added');
       expect((await m.requester(mailed.id)).email).toBe('ana@example.org');
@@ -333,7 +344,6 @@ describe('what arrives by email', () => {
       const told = async ({ id, secret }: Pick<Talk, 'id' | 'secret'>) => (await client(`/conversations/${id}`, secret)).conversation.state as string;
       const send = async (id: string, then: 'wait' | 'solve' | 'open') => m.admin('POST', `${s.base}/conversations/${id}/replies`, { markdown: 'Yes', then, lastSeen: (await m.read(id)).entries.at(-1).position });
       const undo = (id: string, entryId: string) => m.admin('POST', `${s.base}/conversations/${id}/replies/${entryId}/undo`);
-      const release = () => releaseDueReplies(h.ctx, Date.now() + 60_000);
 
       it('beside a reply that opens it', async () => {
         for (const back of [true, false]) {
@@ -377,6 +387,39 @@ describe('what arrives by email', () => {
         expect(await told(talk)).toBe('solved');
       });
 
+      it('in a new one, before a reply on its way has left', async () => {
+        const mid = async (then: 'wait' | 'solve', act: (talk: Talk) => Promise<unknown>) => {
+          const talk = await fromTheApp();
+          await send(talk.id, then);
+          await m.arrive({ ...letter, to: talk.reply });
+          await act(talk);
+          await release();
+          return told(talk);
+        };
+        expect(await mid('solve', ({ id, secret }) => s.client('POST', `/conversations/${id}/messages`, message('Wait'), { secret }))).toBe('open');
+        const [{ id: admin }] = (await h.ctx.db.execute<{ id: string }>(sql`select id from users limit 1`)).rows as [{ id: string }];
+        expect(await mid('wait', ({ id }) => m.admin('PATCH', `${s.base}/conversations/${id}`, { assigneeId: admin }))).toBe('answered');
+        expect(await mid('wait', async ({ id, secret }) => {
+          const other = (await s.openAs({ secret }, message('Another'))).conversation.id;
+          await m.set(other, 'solved');
+          await m.admin('POST', `${s.base}/conversations/${other}/merge`, { into: id });
+        })).toBe('answered');
+      });
+
+      it('nor where the person’s own next mail goes, once it is closed', async () => {
+        for (const goesOn of [false, true]) {
+          const { id, reply } = await m.begun();
+          await m.set(id, 'solved');
+          await ago(id, 31);
+          if (goesOn) expect(await m.arrive({ to: reply })).toMatchObject({ outcome: 'opened' });
+          await m.arrive({ ...letter, to: reply, from: LEA });
+          expect((await one(id)).state).toBe('open');
+          expect(await m.arrive({ to: reply })).toMatchObject({ outcome: goesOn ? 'added' : 'opened' });
+          expect(await m.messages(id)).toHaveLength(2);
+          expect(await m.messages((await m.conversations()).at(-1)!.id)).toHaveLength(goesOn ? 2 : 1);
+        }
+      });
+
       it('once a snooze of the team is over', async () => {
         const talk = await fromTheApp();
         await m.set(talk.id, 'solved');
@@ -400,6 +443,70 @@ describe('what arrives by email', () => {
         }
       });
     });
+
+    // Found what reading did not: of two conversations that live the same, one also receives what the person did not send.
+    it('is told the same with and without them, whatever else happens', async () => {
+      let seed = 20261228;
+      const random = (n: number) => (seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0 && ((seed ^ (seed >>> 13)) >>> 0) % n;
+      const team = await addMember(h, s, 'ana', 'admin');
+      const access = await requireSupportDatabase(h.ctx.db, team.principal, s.databaseId, 'creator');
+      const change = (id: string, patch: Parameters<typeof changeConversation>[4]) => changeConversation(h.ctx, access, team.principal, id, patch);
+      for (let n = 0; n < 60; n += 1) {
+        const { id: plain, secret } = await fromTheApp();
+        const other = (await s.openAs({ secret }, message('It crashes'))).conversation.id;
+        const reply = await m.replyTo((await m.requester(other)).id);
+        const both = [plain, other];
+        const each = async (work: (id: string) => Promise<unknown>) => { for (const id of both) await work(id); };
+        const last = async (id: string) => (await m.entries(id)).at(-1)!.position;
+        const sent: string[][] = [];
+        const done: string[] = [];
+        for (let step = 0; step < 5; step += 1) {
+          const what = random(8);
+          if (what <= 1) {
+            const then = (['wait', 'solve', 'open'] as const)[random(3)]!;
+            const pair: string[] = [];
+            await each(async (id) => pair.push((await sendReply(h.ctx, access, team.principal, id, { markdown: 'Yes', attachmentIds: [], then, assign: true, lastSeen: await last(id) })).id));
+            sent.push(pair);
+            done.push(`reply and ${then}`);
+          } else if (what === 2 && sent.length > 0) {
+            const [pair] = sent.splice(random(sent.length), 1);
+            for (const [i, id] of both.entries()) await undoReply(h.ctx, access, team.principal, id, pair![i]!);
+            done.push('taken back');
+          } else if (what === 3) {
+            await release();
+            sent.length = 0;
+            done.push('left');
+          } else if (what === 4) {
+            const state = (['open', 'waiting', 'solved'] as const)[random(3)]!;
+            await each((id) => change(id, { state }));
+            done.push(state);
+          } else if (what === 5) {
+            await each((id) => change(id, { assigneeId: team.id }));
+            done.push('assigned');
+          } else if (what === 6) {
+            await each((id) => s.client('POST', `/conversations/${id}/messages`, message('More'), { secret }));
+            done.push('they wrote');
+          } else if (what === 7) {
+            const state = (['waiting', 'solved'] as const)[random(2)]!;
+            await each(async (id) => {
+              const from = (await s.openAs({ secret }, message('Another'))).conversation.id;
+              await change(from, { state });
+              await mergeConversation(h.ctx, access, team.principal, from, id);
+            });
+            done.push(`merged, ${state}`);
+          }
+          if (random(2) === 0) {
+            const stranger = random(2) === 0;
+            await m.arrive({ to: reply, ...(stranger ? { from: LEA } : { verified: false }) });
+            done.push(stranger ? '(a stranger)' : '(a forger)');
+          }
+          const { conversations } = await client('/conversations', secret);
+          const states = both.map((id) => conversations.find((row: { id: string }) => row.id === id).state);
+          expect(states[1], `${n}: ${done.join(', ')}`).toBe(states[0]);
+        }
+        await release();
+      }
+    }, 60_000);
 
     it('shows no empty message for a mail without text', async () => {
       const { id, secret, reply } = await fromTheApp();

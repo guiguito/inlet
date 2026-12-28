@@ -418,6 +418,21 @@ describe('replies by email', () => {
       expect(accepted().map(({ to }) => to.address)).toEqual(['vouched@example.org']);
     });
 
+    it('follows the address that one person proves by writing from it', async () => {
+      const { id } = await inApp({ email: 'typed@example.org' });
+      const person = await m.requester(id);
+      // As a merge leaves them.
+      await h.ctx.db.insert(supportParticipants).values({ id: 'prt_merged', supportDatabaseId: s.databaseId, conversationId: id, isRequester: false, email: 'mine@example.org', emailCertainty: 'claimed', mergedFrom: 'cnv_x' });
+      await replied(id, 'reply-1');
+      expect((await mail()).map(({ address, state }) => [address, state])).toEqual([['typed@example.org', 'queued']]);
+      expect(await m.arrive({ to: await m.replyTo(person.id), from: 'Ana <mine@example.org>' })).toMatchObject({ outcome: 'added' });
+      expect((await mail()).at(-1)).toMatchObject({ address: 'typed@example.org', state: 'canceled', stateReason: 'address_changed' });
+      await release();
+      await later();
+      await deliver(h.ctx);
+      expect(accepted().map(({ to }) => to.address)).toEqual(['mine@example.org']);
+    });
+
     it('says it again when the first one never left', async () => {
       const { id, proof } = await inApp();
       const entry = await replied(id);
