@@ -12,20 +12,24 @@ const refusedFor = (error: unknown) => (error instanceof ApiError && error.code 
  */
 export function useLosingReplies(failed: unknown, waiting: number, act: 'Unlink' | 'Delete') {
   const id = useId();
-  const [accepted, setAccepted] = useState(false);
   const refused = refusedFor(failed);
   // The next try clears the refusal, and what was answered to it stays on screen.
   const last = useRef<string | null>(null);
   if (refused) last.current = refused;
-  const words = last.current ?? (waiting > 0 ? `${pluralize(waiting, 'reply', 'replies')} ${waiting === 1 ? 'waits' : 'wait'} to leave by email` : null);
+  // What the caller reads goes on being read, and a refusal is of one moment.
+  const words = waiting > 0 ? `${pluralize(waiting, 'reply', 'replies')} ${waiting === 1 ? 'waits' : 'wait'} to leave by email` : last.current;
+  const count = waiting > 0 ? waiting : Number(last.current?.replace(/\D/g, '') ?? 0);
+  /** How many were accepted: to lose more is another question. */
+  const [upTo, setUpTo] = useState(0);
+  const accepted = count > 0 && count <= upTo;
   return {
-    accepted: words !== null && accepted,
+    accepted,
     blocked: words !== null && !accepted,
     error: refused ? null : failed,
     /** As the dialog closes: another time, it is asked again. */
     forget: () => {
       last.current = null;
-      setAccepted(false);
+      setUpTo(0);
     },
     ask:
       words === null ? null : (
@@ -34,7 +38,7 @@ export function useLosingReplies(failed: unknown, waiting: number, act: 'Unlink'
             {words}.
           </p>
           <div className="flex items-start gap-2">
-            <Checkbox id={id} className="mt-0.5" checked={accepted} onCheckedChange={(on) => setAccepted(on === true)} />
+            <Checkbox id={id} className="mt-0.5" checked={accepted} onCheckedChange={(on) => setUpTo(on === true ? count : 0)} />
             <Label htmlFor={id} className="font-normal leading-snug">
               What waits will never be sent. {act} all the same.
             </Label>

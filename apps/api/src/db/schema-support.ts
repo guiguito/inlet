@@ -626,12 +626,14 @@ export const supportAddresses = pgTable(
     tagIds: text('tag_ids').array().notNull().default([]),
     /** SU-062: when it was made, or its page last opened to set up forwarding: automatic mail opens conversations for 24 hours after. */
     forwardingOpenedAt: timestamp('forwarding_opened_at', { withTimezone: true }).notNull().defaultNow(),
-    /** SU-053. Written by services/support/inbound.ts. */
+    /** SU-053: the last message, a test apart. Written by services/support/channel.ts, as the times of a test. */
     lastMailAt: timestamp('last_mail_at', { withTimezone: true }),
     /** SU-053: the last test: what its message carries to be known by, when it was sent, and when it came back. */
     testToken: text('test_token'),
     testSentAt: timestamp('test_sent_at', { withTimezone: true }),
     testReceivedAt: timestamp('test_received_at', { withTimezone: true }),
+    /** When a test came back for the last time, whichever: another one that is sent does not take it away. */
+    testBackAt: timestamp('test_back_at', { withTimezone: true }),
     createdAt,
   },
   (table) => [uniqueIndex('support_addresses_address_idx').on(table.address), index('support_addresses_db_idx').on(table.supportDatabaseId), index('support_addresses_domain_idx').on(table.receivingDomainId)],

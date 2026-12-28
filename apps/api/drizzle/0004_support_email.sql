@@ -65,6 +65,7 @@ CREATE TABLE "support_addresses" (
 	"test_token" text,
 	"test_sent_at" timestamp with time zone,
 	"test_received_at" timestamp with time zone,
+	"test_back_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint

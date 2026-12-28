@@ -9,7 +9,7 @@ import { deliveryApi } from '@/lib/email-delivery';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { channelApi, type LinkedChannel, type SupportAddress } from '@/lib/support-channel';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { ActProblem, CopyLine, State } from '@/components/email/delivery-parts';
+import { ActProblem, CopyLine, Note, State } from '@/components/email/delivery-parts';
 import { Failed, Field, focusNext, peopleKey, useAct, useEdits, usePlace, ViewHeader } from '@/components/email/parts';
 import { EmptyState } from '@/components/empty-state';
 import { AskBeforeLeaving } from '@/components/unsaved';
@@ -18,7 +18,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { addressesKey, EmailLink, onceDrawn, onDomain, useAddresses, useClock } from './channel-parts';
+import { addressesKey, EmailLink, onceDrawn, onDomain, receives, useAddresses, useClock, wasSeen } from './channel-parts';
+import { useHold } from './hold';
 import { canEdit, type SupportPanelProps } from './parts';
 import { sameTags, TagChoice } from './tag-choice';
 
@@ -42,9 +43,6 @@ function useKept(databaseId: string) {
   };
 }
 const useTags = (databaseId: string) => useQuery({ queryKey: ['support-tags', databaseId], queryFn: () => api.listSupportTags(databaseId) });
-
-/** Whether a message of a person came, as far as is known: that of a test is the last one when nothing came after it. */
-const heardOf = ({ lastMailAt, test }: SupportAddress) => lastMailAt !== null && (test?.receivedAt == null || Date.parse(lastMailAt) > Date.parse(test.receivedAt));
 
 // --- The list ------------------------------------------------------------------------------------------
 
@@ -84,7 +82,7 @@ export function AddressesCard({ database, role, linked, addresses, isNext }: { d
                 <p className="break-words text-[13px] text-muted-foreground">{one.name}</p>
               </div>
               <Standing one={one} linked={linked} />
-              <p className="text-muted-foreground">{heardOf(one) ? <span title={formatDateTime(one.lastMailAt!)}>Last message {formatRelative(one.lastMailAt!)}</span> : one.lastMailAt ? 'Nobody has written yet' : 'No message yet'}</p>
+              <p className="text-muted-foreground">{one.lastMailAt ? <span title={formatDateTime(one.lastMailAt)}>Last message {formatRelative(one.lastMailAt)}</span> : one.lastTestBackAt ? 'Nobody has written yet' : 'No message yet'}</p>
             </li>
           ))}
         </ul>
@@ -94,14 +92,16 @@ export function AddressesCard({ database, role, linked, addresses, isNext }: { d
   );
 }
 
+const isUnreadable = ({ problems }: LinkedChannel) => problems.some(({ code }) => code === 'mail_unreadable');
+
 /** What is known of whether mail arrives: a test proves the moment it came back, and what fails since goes before it. */
 function Standing({ one, linked }: { one: SupportAddress; linked: LinkedChannel }) {
   const { receivingDomain: domain, test } = one;
   if (domain.state === 'lost') return <State tone="bad">Its mail no longer arrives</State>;
   if (domain.state === 'pending') return <State tone="waiting">Waiting for the MX record of {domain.name}</State>;
+  if (domain.providerTakes === false) return <State tone="bad">The mail provider does not take its mail</State>;
   if (test?.receivedAt) {
-    const fails = linked.problems.some(({ code }) => code === 'receiving_domain' || code === 'mail_unreadable');
-    return <State tone={fails ? 'waiting' : 'good'}>The last test came back {formatRelative(test.receivedAt)}</State>;
+    return <State tone={isUnreadable(linked) ? 'waiting' : 'good'}>The last test came back {formatRelative(test.receivedAt)}</State>;
   }
   if (linked.testConnection) return <State tone="waiting">Cannot be tested through the test connection</State>;
   if (test) return <State tone={Date.now() - Date.parse(test.sentAt) > LATE_MS ? 'warn' : 'waiting'}>A test is not back yet</State>;
@@ -222,7 +222,9 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
   });
   const waits = test !== null && test.receivedAt === null;
   const late = waits && now - Date.parse(test.sentAt) > LATE_MS;
-  const arrives = domain.state === 'found';
+  const arrives = domain.state === 'found' && domain.providerTakes !== false;
+  // Refused while a restore is held, here or in the email database.
+  const hold = useHold(database.id).data;
   const seconds = test?.receivedAt ? Math.max(1, Math.round((Date.parse(test.receivedAt) - Date.parse(test.sentAt)) / 1_000)) : 0;
   return (
     <Card data-testid="address-test">
@@ -232,12 +234,13 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {/* Without its ages, which change with the clock. */}
-        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone="good">The test came back.</State>}</div>
+        <div role="status">{test === null ? <State tone="waiting">Not tested yet</State> : waits ? <State tone={late ? 'warn' : 'waiting'}>{late ? 'Sent, and still not back.' : 'Sent, and not back yet.'}</State> : <State tone={arrives && !isUnreadable(linked) ? 'good' : 'waiting'}>The test came back.</State>}</div>
         {test ? (
           <p className="text-[13px] text-muted-foreground">
             {waits ? `Sent ${formatRelative(test.sentAt)}. This page looks for it by itself.` : `Sent on ${formatDateTime(test.sentAt)}, and back ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.round(seconds / 60)} minutes`} later. It says how it was then, and not how it is now.`}
           </p>
         ) : null}
+        {waits && one.lastTestBackAt ? <p className="text-[13px] text-muted-foreground">The one before came back on {formatDateTime(one.lastTestBackAt)}.</p> : null}
         {late ? (
           <div className="space-y-1.5">
             <p>It may still come. Meanwhile, look at these:</p>
@@ -251,15 +254,19 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
           <p className="text-[13px] text-muted-foreground">A Creator or an Admin sends a test.</p>
         ) : linked.testConnection ? (
           <p>Replies leave through the test connection, which delivers nothing, so a test cannot come back.</p>
+        ) : hold?.held || hold?.emailDatabaseHeld ? (
+          <p>
+            {hold.held && hold.emailDatabaseHeld ? 'This support database and its email database were' : hold.held ? 'This support database was' : 'The email database it is linked to was'} restored from a backup, and nothing leaves by email until an Admin releases {hold.held && hold.emailDatabaseHeld ? 'both' : 'it'}. Test the address after that.
+          </p>
         ) : !arrives ? (
-          <p>{domain.state === 'lost' ? `The MX record of ${domain.name} is not found any more, so a test would not come back.` : `The MX record of ${domain.name} is not found yet. Test the address once it is.`}</p>
+          <p>{domain.state === 'found' ? `The mail provider does not take the mail of ${domain.name}, so a test would not come back.` : domain.state === 'lost' ? `The MX record of ${domain.name} is not found any more, so a test would not come back.` : `The MX record of ${domain.name} is not found yet. Test the address once it is.`}</p>
         ) : (
           <Button variant={test?.receivedAt ? 'outline' : 'default'} size="sm" disabled={send.isPending} onClick={() => send.mutate()}>
             {send.isPending ? 'Sending' : test ? 'Send another test' : 'Send a test'}
           </Button>
         )}
         <ActProblem error={send.context === (test?.sentAt ?? null) ? send.error : null} lost="No answer came. If it was sent, this page shows it in a moment." />
-        <p className="border-t pt-3 text-[13px] text-muted-foreground">{heardOf(one) ? `Last message: ${formatDateTime(one.lastMailAt!)}.` : one.lastMailAt ? `Nobody has written to ${address} yet: only the test came.` : 'No message came to it yet.'}</p>
+        <p className="border-t pt-3 text-[13px] text-muted-foreground">{one.lastMailAt ? `Last message: ${formatDateTime(one.lastMailAt)}.` : one.lastTestBackAt ? `Nobody has written to ${address} yet: only a test came.` : 'No message came to it yet.'}</p>
       </CardContent>
     </Card>
   );
@@ -269,6 +276,11 @@ function Test({ database, one, linked, mayTest }: { database: SupportDatabase; o
 function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatabase; one: SupportAddress; linked: LinkedChannel; isAdmin: boolean }) {
   const now = useClock();
   const { keep, look } = useKept(database.id);
+  const { receivingDomain: domain } = one;
+  const unreadable = isUnreadable(linked);
+  const stands = receives(domain, wasSeen(one));
+  // What is forwarded to an address that does not receive is lost: until it does, nothing here says how.
+  const waits = unreadable || stands !== 'yes';
   const isOpen = Date.parse(one.automaticMailUntil) > now;
   const open = useAct({
     mutationFn: () => channelApi.changeAddress(database.id, one.id, { forwarding: true }),
@@ -283,44 +295,79 @@ function Forwarding({ database, one, linked, isAdmin }: { database: SupportDatab
     <Card data-testid="address-forwarding">
       <CardHeader>
         <CardTitle>Forward your mailbox to it</CardTitle>
-        <CardDescription>People then go on writing to the address they know, such as support@example.com, and nothing changes for them. Without a mailbox, give them this address instead.</CardDescription>
+        <CardDescription>People then go on writing to the address they know, such as support@example.com, and nothing changes for them.{waits ? '' : ' Without a mailbox, give them this address instead.'}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
-        <ol className="list-decimal space-y-3 pl-5 marker:text-muted-foreground">
-          <li>
-            <div className="space-y-1.5">
-              <p>In the settings of your mailbox, look for Forwarding, and give it this address:</p>
-              <CopyLine value={one.address} label="the support address" />
-            </div>
-          </li>
-          <li>
-            <div className="space-y-2">
-              <p>Many mailbox providers send a confirmation to it first, with a code or a link.</p>
-              <div data-testid="confirmation-window" role="status">
-                {isOpen ? (
-                  <State tone="good">
-                    It opens a conversation in the Inbox. <Link className="font-medium underline underline-offset-4" to="?tab=inbox">Open the Inbox</Link>
-                  </State>
-                ) : (
-                  <State tone="warn">
-                    It is an automatic message, and goes to Filtered now. <Link className="font-medium underline underline-offset-4" to="?tab=inbox&view=filtered">Open Filtered</Link>
-                  </State>
-                )}
+        {/* Always there, so that its end is read aloud too. */}
+        <div role="status" data-testid="forwarding-waits" className={waits ? undefined : 'sr-only'}>
+          {waits ? (
+            <Note
+              {...(linked.name === null
+                ? {}
+                : {
+                    action: (
+                      <Button variant="outline" size="sm" className="max-w-full" asChild>
+                        <EmailLink to={linked.emailDatabaseId} search={unreadable ? 'tab=delivery&panel=health' : onDomain(domain.id)} className="">
+                          <span className="truncate">{unreadable ? 'See what the provider says' : `Open ${domain.name}`}</span>
+                        </EmailLink>
+                      </Button>
+                    ),
+                  })}
+            >
+              <p className="font-medium">{stands === 'unknown' ? 'Wait: it is not known yet whether mail to it arrives.' : `Wait: mail to it does not arrive ${stands === 'yes' || domain.state === 'lost' ? 'now' : 'yet'}.`}</p>
+              <p>
+                {stands === 'yes'
+                  ? 'What people write by email cannot be read at the mail provider.'
+                  : domain.state === 'lost'
+                    ? `The MX record of ${domain.name} is not as it was any more.`
+                    : domain.state === 'pending'
+                      ? `The MX record of ${domain.name} is not found yet.${domain.providerTakes === false ? ' The mail provider does not take its mail either, and that comes first.' : ''}`
+                      : domain.providerTakes === false
+                        ? `The mail provider does not take the mail of ${domain.name}.`
+                        : `The MX record of ${domain.name} is found, and the mail provider has not said whether it takes its mail.${linked.testConnection ? '' : ' A test of the address tells.'}`}
+                {linked.name === null ? ' You cannot open the email database, where it is seen to. Ask an Admin of the project.' : ''}
+              </p>
+              <p>How to forward your mailbox shows here once mail to this address arrives. What is forwarded before that may be lost.</p>
+            </Note>
+          ) : null}
+        </div>
+        {waits ? null : (
+          <ol className="list-decimal space-y-3 pl-5 marker:text-muted-foreground">
+            <li>
+              <div className="space-y-1.5">
+                <p>In the settings of your mailbox, look for Forwarding, and give it this address:</p>
+                <CopyLine value={one.address} label="the support address" />
               </div>
-              {isOpen ? <p className="text-[13px] text-muted-foreground">Until {formatDateTime(one.automaticMailUntil)}. Automatic messages go to Filtered after that.</p> : null}
-              {!isOpen && isAdmin ? (
-                <div className="space-y-1.5">
-                  <Button size="sm" variant="outline" disabled={open.isPending} onClick={() => open.mutate()}>
-                    {open.isPending ? 'One moment' : 'Set up forwarding'}
-                  </Button>
-                  <p className="text-[13px] text-muted-foreground">For 24 hours, automatic messages to this address then open conversations, so that you see the confirmation.</p>
+            </li>
+            <li>
+              <div className="space-y-2">
+                <p>Many mailbox providers send a confirmation to it first, with a code or a link.</p>
+                <div data-testid="confirmation-window" role="status">
+                  {isOpen ? (
+                    <State tone="good">
+                      It opens a conversation in the Inbox. <Link className="font-medium underline underline-offset-4" to="?tab=inbox">Open the Inbox</Link>
+                    </State>
+                  ) : (
+                    <State tone="warn">
+                      It is an automatic message, and goes to Filtered now. <Link className="font-medium underline underline-offset-4" to="?tab=inbox&view=filtered">Open Filtered</Link>
+                    </State>
+                  )}
                 </div>
-              ) : null}
-              <ActProblem error={isOpen ? null : open.error} lost="No answer came. If it was done, this page shows it in a moment. Otherwise, press again." />
-            </div>
-          </li>
-          <li>Write to your mailbox from another address of yours, and see that a conversation opens. The test on this page proves the address, and not the forwarding.</li>
-        </ol>
+                {isOpen ? <p className="text-[13px] text-muted-foreground">Until {formatDateTime(one.automaticMailUntil)}. Automatic messages go to Filtered after that.</p> : null}
+                {!isOpen && isAdmin ? (
+                  <div className="space-y-1.5">
+                    <Button size="sm" variant="outline" disabled={open.isPending} onClick={() => open.mutate()}>
+                      {open.isPending ? 'One moment' : 'Set up forwarding'}
+                    </Button>
+                    <p className="text-[13px] text-muted-foreground">For 24 hours, automatic messages to this address then open conversations, so that you see the confirmation.</p>
+                  </div>
+                ) : null}
+                <ActProblem error={isOpen ? null : open.error} lost="No answer came. If it was done, this page shows it in a moment. Otherwise, press again." />
+              </div>
+            </li>
+            <li>Write to your mailbox from another address of yours, and see that a conversation opens. The test on this page proves the address, and not the forwarding.</li>
+          </ol>
+        )}
         <p className="border-t pt-3 text-[13px] text-muted-foreground">Your replies come from {linked.sender.fromAddress}, and not from the mailbox that forwards.</p>
       </CardContent>
     </Card>

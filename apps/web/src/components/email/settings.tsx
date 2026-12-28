@@ -550,7 +550,7 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const impact = useQuery({ queryKey: ['email-deletion-impact', database.id], queryFn: () => api.emailDeletionImpact(database.id), enabled: open });
+  const impact = useQuery({ queryKey: ['email-deletion-impact', database.id], queryFn: () => api.emailDeletionImpact(database.id), enabled: open, refetchInterval: 20_000 });
   const remove = useAct({
     mutationFn: (accepted: boolean) => api.deleteEmailDatabase(database.id, accepted),
     onSuccess: async () => {

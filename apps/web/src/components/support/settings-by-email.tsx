@@ -35,6 +35,18 @@ function Preview({ markdown, label }: { markdown: string; label: string }) {
   );
 }
 
+function Unlinked({ database, children }: { database: SupportDatabase; children: string }) {
+  const channel = useChannel(database.id);
+  return channel.data && !channel.data.linked ? (
+    <p className="text-sm">
+      Nothing is linked to email yet, so {children}.{' '}
+      <Link className="font-medium underline underline-offset-4" to="?tab=channels&panel=email">
+        Open Channels, Email
+      </Link>
+    </p>
+  ) : null;
+}
+
 export function OwnSignature({ database, stored, unsaved }: { database: SupportDatabase; stored: string; unsaved: Unsaved }) {
   const queryClient = useQueryClient();
   const { draft, edit, sending, reset } = useEdits({ signature: stored });
@@ -50,7 +62,7 @@ export function OwnSignature({ database, stored, unsaved }: { database: SupportD
     },
   });
   return (
-    <Card>
+    <Card data-testid="own-signature">
       <CardHeader>
         <CardTitle>Your signature</CardTitle>
         <CardDescription>Under the replies you send by email. People who read them in your app do not see it.</CardDescription>
@@ -63,6 +75,7 @@ export function OwnSignature({ database, stored, unsaved }: { database: SupportD
             save.mutate();
           }}
         >
+          <Unlinked database={database}>it is not used</Unlinked>
           {database.commonSignature ? <p className="text-sm">The common signature stands in its place.</p> : null}
           <Field label="Your signature" hint="Bold, italic and links are written as in Markdown. Replies you have sent keep the one they had.">
             {(id, hint) => <Textarea id={id} rows={3} value={draft.signature} maxLength={SIGNATURE_MAX} aria-describedby={hint} onChange={(event) => edit({ signature: event.target.value })} />}
@@ -85,7 +98,7 @@ export function CommonSignature({ database, isAdmin, unsaved }: Of) {
   const signature = draft.signature.trim();
   useDirty(unsaved, 'common', signature !== stored);
   return (
-    <Card>
+    <Card data-testid="common-signature">
       <CardHeader>
         <CardTitle>Common signature</CardTitle>
         <CardDescription>One for the whole team, under every reply by email, in place of the members’ own. Leave it empty for each to use theirs.</CardDescription>
@@ -98,6 +111,7 @@ export function CommonSignature({ database, isAdmin, unsaved }: Of) {
             save.mutate({ commonSignature: signature || null });
           }}
         >
+          <Unlinked database={database}>it is not used</Unlinked>
           <Field label="Common signature">{(id) => <Textarea id={id} rows={3} value={draft.signature} maxLength={SIGNATURE_MAX} disabled={!isAdmin} onChange={(event) => edit({ signature: event.target.value })} />}</Field>
           <Preview markdown={draft.signature} label="As people read it" />
           <Problem>{save.problem}</Problem>
@@ -116,7 +130,7 @@ export function Delay({ database, isAdmin, unsaved }: Of) {
   const isChanged = draft.text.trim() !== '' && Number(draft.text) !== database.emailDelayMinutes;
   useDirty(unsaved, 'delay', isChanged);
   return (
-    <Card>
+    <Card data-testid="email-delay">
       <CardHeader>
         <CardTitle>When a reply is emailed</CardTitle>
         <CardDescription>To somebody who uses your app, a reply is emailed when they have not read it there after this time, if their address is known. To somebody who wrote by email, it leaves at once.</CardDescription>
@@ -129,6 +143,7 @@ export function Delay({ database, isAdmin, unsaved }: Of) {
             save.mutate({ emailDelayMinutes: Number(draft.text) });
           }}
         >
+          <Unlinked database={database}>no reply is emailed</Unlinked>
           <Field label="Minutes before a reply is emailed" hint={`0 to ${DELAY_MAX.toLocaleString()}, a day. A reply that waits already keeps the time it had.`} className="max-w-md">
             {(id, hint) => <Input id={id} type="number" inputMode="numeric" min={0} max={DELAY_MAX} step={1} className="w-32" value={draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => edit({ text: event.target.value })} />}
           </Field>
@@ -144,7 +159,6 @@ export function Delay({ database, isAdmin, unsaved }: Of) {
 
 export function Acknowledgement({ database, isAdmin, unsaved }: Of) {
   const queryClient = useQueryClient();
-  const channel = useChannel(database.id);
   const { defaultLanguage } = database;
   const on = useEdits({ acknowledges: database.acknowledges });
   /** Language by language, undefined for one that is removed. That of the default language is always there to write. */
@@ -173,7 +187,7 @@ export function Acknowledgement({ database, isAdmin, unsaved }: Of) {
   });
   const lacks = acknowledges && (texts[defaultLanguage] ?? '').trim() === '';
   // An empty text of another language is one that was begun: it is written, or removed.
-  const isBegun = Object.entries(texts).some(([code, text]) => code !== defaultLanguage && text.trim() === '');
+  const begun = Object.keys(texts).filter((code) => code !== defaultLanguage && texts[code]!.trim() === '');
   return (
     <Card data-testid="acknowledgement">
       <CardHeader>
@@ -194,14 +208,7 @@ export function Acknowledgement({ database, isAdmin, unsaved }: Of) {
             <Switch id="acknowledges" checked={acknowledges} disabled={!isAdmin} onCheckedChange={(next) => on.edit({ acknowledges: next })} />
             <Label htmlFor="acknowledges">Send an acknowledgement</Label>
           </div>
-          {channel.data && !channel.data.linked && acknowledges ? (
-            <p className="text-sm">
-              Nothing is linked to email yet, so none is sent.{' '}
-              <Link className="font-medium underline underline-offset-4" to="?tab=channels&panel=email">
-                Open Channels, Email
-              </Link>
-            </p>
-          ) : null}
+          {acknowledges ? <Unlinked database={database}>none is sent</Unlinked> : null}
           {acknowledges || Object.keys(database.acknowledgements).length > 0 || Object.keys(changed).length > 0 ? (
             <>
               <TextsByLanguage texts={texts} max={ACKNOWLEDGEMENT_MAX} rows={3} editable={isAdmin} kept={defaultLanguage} onChange={(code, text) => written.edit({ [code]: text })} />
@@ -209,8 +216,9 @@ export function Acknowledgement({ database, isAdmin, unsaved }: Of) {
             </>
           ) : null}
           {lacks ? <p className="text-[13px]">Write it in {languageWords(defaultLanguage)}, the default language, to switch it on.</p> : null}
+          {isAdmin && begun.length > 0 ? <p className="text-[13px]">Write the text in {new Intl.ListFormat('en').format(begun.map(languageWords))}, or remove it.</p> : null}
           <Problem>{save.error ? errorText(save.error, 'The change did not complete. Try again.') : null}</Problem>
-          <Button type="submit" aria-label="Save the acknowledgement" disabled={!isAdmin || save.isPending || !isChanged || lacks || isBegun}>
+          <Button type="submit" aria-label="Save the acknowledgement" disabled={!isAdmin || save.isPending || !isChanged || lacks || begun.length > 0}>
             Save
           </Button>
         </form>

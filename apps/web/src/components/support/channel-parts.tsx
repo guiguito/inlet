@@ -37,6 +37,11 @@ export function useReceivingDomain(linked: Pick<LinkedChannel, 'emailDatabaseId'
   });
 }
 
+/** Whether mail to it arrives, as far as is known: the record brings it, and the provider takes it, or something was seen to arrive. */
+export const receives = ({ state, providerTakes }: Pick<SupportAddress['receivingDomain'], 'state' | 'providerTakes'>, wasSeen: boolean): 'yes' | 'no' | 'unknown' =>
+  state !== 'found' || providerTakes === false ? 'no' : providerTakes || wasSeen ? 'yes' : 'unknown';
+export const wasSeen = ({ lastMailAt, lastTestBackAt }: SupportAddress) => lastMailAt !== null || lastTestBackAt !== null;
+
 export const names = (some: string[]) => new Intl.ListFormat('en').format(some);
 
 export function EmailLink({ to, search, className, children }: { /** The email database. */ to: string; search: string; className?: string; children: ReactNode }) {

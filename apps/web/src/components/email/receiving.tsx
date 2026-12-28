@@ -40,6 +40,9 @@ const REPAIRED = new Set(['receiving_settings', 'receiving_not_set_up', 'receivi
 export const toSetUp = ({ setUpAt, problems }: ReceivingDomain) => problems.some(({ code }) => REPAIRED.has(code) || (setUpAt === null && code === 'receiving_permission')) ;
 /** The provider has not answered since the last set-up, or at all. */
 const isUntold = ({ problemsReadAt }: ReceivingDomain) => problemsReadAt === null;
+/** What the provider needs comes before the record: mail that is brought to it before that is refused. Resend finds the record itself, so that one is no fault. */
+export const providerFirst = (domain: ReceivingDomain) => toSetUp(domain) || domain.record === null || (domain.setUpAt === null && isUntold(domain)) || faultsOf(domain).length > 0;
+export const faultsOf = ({ problems }: ReceivingDomain) => problems.filter(({ code }) => code !== 'receiving_not_verified');
 export const arrives = ({ state, problems, problemsReadAt }: ReceivingDomain) => state === 'found' && problems.length === 0 && problemsReadAt !== null;
 
 function stateOf(domain: ReceivingDomain): { tone: 'good' | 'warn' | 'bad' | 'waiting'; words: string } {

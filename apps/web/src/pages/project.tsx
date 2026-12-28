@@ -17,6 +17,7 @@ import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CopyField } from '@/components/copy-field';
 import { EmptyState } from '@/components/empty-state';
+import { ActProblem } from '@/components/email/delivery-parts';
 import { useAct } from '@/components/email/parts';
 import { ErasePanel } from '@/components/erase-panel';
 import { useLosingReplies } from '@/components/losing-replies';
@@ -984,16 +985,22 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
 
   const remove = useAct({
     mutationFn: (accepted: boolean) => api.deleteProject(projectId, accepted),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
-      toast.success('Project deleted.');
-      await navigate('/', { replace: true });
-    },
-    onError: (error) => {
-      // Replies of support that would be lost are asked about in the dialog.
-      if (!(error instanceof ApiError && error.code === 'support_replies_pending')) toast.error(error instanceof ApiError ? error.message : 'The project could not be deleted.');
+    onSuccess: () => done(),
+    // Without an answer it may have been done, or be under way.
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status !== 404) return;
+      const isGone = await api.getProject(projectId).then(
+        () => false,
+        (reading: unknown) => reading instanceof ApiError && reading.status === 404,
+      );
+      if (isGone) await done();
     },
   });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    toast.success('Project deleted.');
+    await navigate('/', { replace: true });
+  };
   const losing = useLosingReplies(remove.error, 0, 'Delete');
 
   const totalSubmissions = (databases.data ?? []).reduce(
@@ -1075,6 +1082,7 @@ function SettingsTab({ projectId, name }: { projectId: string; name: string }) {
         }
       >
         {losing.ask}
+        <ActProblem error={losing.error} lost="No answer came, so it may be deleted already, or still be under way. Look at your projects before you try again." />
       </ConfirmDialog>
     </div>
   );

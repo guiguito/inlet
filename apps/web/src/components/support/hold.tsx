@@ -12,7 +12,7 @@ import { ActProblem } from '@/components/email/delivery-parts';
 import { Failed, focusNext, useAct } from '@/components/email/parts';
 import { Button } from '@/components/ui/button';
 import { EmailLink, useChannel } from './channel-parts';
-import { subjectOf } from './parts';
+import { canEdit, subjectOf } from './parts';
 
 const holdKey = (databaseId: string) => ['support-hold', databaseId];
 /** Asked once a page, and again only while there is something to follow. */
@@ -39,14 +39,22 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
   const release = useAct({
     mutationFn: () => channelApi.release(database.id, label),
     onSuccess: async (answer) => {
-      setAsking(false);
       queryClient.setQueryData(holdKey(database.id), answer);
-      toast.success(answer.emailDatabaseHeld ? 'Released. Replies leave once the email database is released too.' : 'Released. Replies written since the restore leave now.');
-      focusNext(answer.toDecide.replies > 0 ? title : place);
-      await queryClient.invalidateQueries({ queryKey: ['support-database', database.id] });
+      await done(answer);
     },
-    onError: () => queryClient.invalidateQueries({ queryKey: holdKey(database.id) }),
+    // Without an answer it may have been done, by this press or by somebody else.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: holdKey(database.id) });
+      const answer = queryClient.getQueryData<SupportHold>(holdKey(database.id));
+      if (answer && !answer.held) await done(answer);
+    },
   });
+  const done = async (answer: SupportHold) => {
+    setAsking(false);
+    toast.success(answer.emailDatabaseHeld ? 'Released. Replies leave once the email database is released too.' : 'Released. Replies written since the restore leave now.');
+    focusNext(answer.toDecide.replies > 0 ? title : place);
+    await queryClient.invalidateQueries({ queryKey: ['support-database', database.id] });
+  };
   // The dialog of a release stays for its answer, whoever released it meanwhile.
   if (!held && !undecided && !asking) return <div ref={place} tabIndex={-1} />;
   const other = email?.name ? <EmailLink to={email.emailDatabaseId} search="tab=messages">{email.name}</EmailLink> : 'The email database it is linked to';
@@ -74,7 +82,7 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
           {now?.emailDatabaseHeld ? <p>{other} is held too, and is released apart. A reply leaves when both are.</p> : null}
         </section>
       ) : null}
-      {now && undecided ? <Undecided hold={now} title={title} apart={held} other={!held && now.emailDatabaseHeld ? <p>{other} is still held, so nothing leaves by email yet.</p> : null} /> : null}
+      {now && undecided ? <Undecided hold={now} mayDecide={canEdit(role)} title={title} apart={held} other={!held && now.emailDatabaseHeld ? <p>{other} is still held, so nothing leaves by email yet.</p> : null} /> : null}
       <ConfirmDialog
         open={asking}
         onOpenChange={(open) => release.isBusy() || (release.reset(), setAsking(open))}
@@ -121,7 +129,7 @@ function Facts({ hold: { waiting, lastActivityAt, mailMissing } }: { hold: Suppo
   );
 }
 
-function Undecided({ hold: { toDecide, mailMissing, held }, title, apart, other }: { hold: SupportHold; title: React.RefObject<HTMLHeadingElement | null>; apart: boolean; other: ReactNode }) {
+function Undecided({ hold: { toDecide, mailMissing, held }, mayDecide, title, apart, other }: { hold: SupportHold; mayDecide: boolean; title: React.RefObject<HTMLHeadingElement | null>; apart: boolean; other: ReactNode }) {
   const { replies: count, conversations } = toDecide;
   const shown = conversations.reduce((sum, { entryIds }) => sum + entryIds.length, 0);
   return (
@@ -130,7 +138,10 @@ function Undecided({ hold: { toDecide, mailMissing, held }, title, apart, other 
         Had {count === 1 ? 'it' : 'they'} left? {replies(count)} that the backup brought back
       </h2>
       <p className="max-w-[84ch]">
-        Nothing here can tell, and Inlet sends nothing of it by itself. Open the conversation{held ? ' once this is released' : ''}, and press Send again if the person should have the reply, even twice. To say no, solve the conversation. If it is solved already, open it again first, then solve it.
+        Nothing here can tell, and Inlet sends nothing of it by itself.{' '}
+        {mayDecide
+          ? `Open the conversation${held ? ' once this is released' : ''}, and press Send again if the person should have the reply, even twice. To say no, solve the conversation. If it is solved already, open it again first, then solve it.`
+          : `A Creator or an Admin decides${held ? ' once this is released' : ''}: they send the reply again from its conversation, or solve the conversation.`}
       </p>
       <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
         {conversations.map(({ id, number, subject, entryIds }) => (

@@ -9,14 +9,14 @@ import { channelApi, type ChannelProblem, type LinkedChannel, type SupportChanne
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ActProblem, Note, State } from '@/components/email/delivery-parts';
 import { Failed, Field, PeopleProvider, focusNext, peopleKey, useAct, usePlace, useWayBack } from '@/components/email/parts';
-import { arrives, CheckButton, hasMailAlready, hosts, MxRecord, StateWords, toSetUp } from '@/components/email/receiving';
+import { arrives, CheckButton, faultsOf, hasMailAlready, hosts, MxRecord, providerFirst, StateWords, toSetUp } from '@/components/email/receiving';
 import { StepsCard } from '@/components/email/setup-steps';
 import { useLosingReplies } from '@/components/losing-replies';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AddressesCard, AddressPage } from './channel-addresses';
-import { addressesKey, channelKey, EmailLink, names, onceDrawn, onDomain, useAddresses, useChannel, useEmailRole, useReceivingDomain } from './channel-parts';
+import { addressesKey, channelKey, EmailLink, names, onceDrawn, onDomain, receives, useAddresses, useChannel, useEmailRole, useReceivingDomain, wasSeen } from './channel-parts';
 import type { SupportPanelProps } from './parts';
 import { useHold } from './hold';
 
@@ -34,7 +34,13 @@ export default function ChannelEmail(props: SupportPanelProps) {
   if (!channel.data) return channel.error ? <Failed error={channel.error} retry={channel.refetch} /> : <Skeleton className="h-64" />;
   const { linked, repliesWaiting } = channel.data;
   if (!linked) return <Unlinked {...props} heading={heading} />;
-  if (open?.startsWith('sad_')) return <AddressPage key={open} {...props} linked={linked} addressId={open} />;
+  if (open?.startsWith('sad_'))
+    return (
+      <div className="space-y-5">
+        <Problems linked={linked} domain={undefined} />
+        <AddressPage key={open} {...props} linked={linked} addressId={open} />
+      </div>
+    );
   return <Linked {...props} linked={linked} repliesWaiting={repliesWaiting} heading={heading} />;
 }
 
@@ -282,9 +288,12 @@ function Linked({ database, role, userId, linked, repliesWaiting, heading }: Sup
   const hold = useHold(database.id).data;
   const isAdmin = role === 'admin';
   const { receivingDomain, testConnection } = linked;
-  const works = domain.data ? arrives(domain.data) : receivingDomain.state === 'found' && !linked.problems.some(({ code }) => code === 'receiving_domain');
+  const seen = (addresses.data ?? []).some((one) => one.receivingDomain.id === receivingDomain.id && wasSeen(one));
+  // Its page is read more often than the channel, and says the same.
+  const stands = receives(domain.data ? { state: domain.data.state, providerTakes: domain.data.problemsReadAt === null ? null : domain.data.problems.length === 0 } : receivingDomain, seen);
+  const works = stands === 'yes';
   const [first] = addresses.data ?? [];
-  const arrived = addresses.data?.find(({ lastMailAt }) => lastMailAt !== null);
+  const arrived = addresses.data?.find(wasSeen);
   const doneBy = (admins: string[]) => (linked.name === null ? 'You cannot open the email database. Ask an Admin of the project to do this.' : email.role === 'admin' || !email.read ? null : `An Admin of ${linked.name} does this: ${names(admins)}.`);
   const said = (words: ReactNode, more?: ReactNode) => (
     <div className="space-y-1.5">
@@ -294,7 +303,7 @@ function Linked({ database, role, userId, linked, repliesWaiting, heading }: Sup
   );
   const steps = [
     { title: linked.name ? `Link ${linked.name}` : 'Link an email database', done: true, body: null },
-    { title: `Let ${receivingDomain.name} receive mail`, done: works, found: domain.data ? 'Its MX record is found, and the mail provider takes its mail.' : 'Its MX record is found.', body: <DomainTodo linked={linked} domain={domain.data} who={doneBy(email.admins)} /> },
+    { title: `Let ${receivingDomain.name} receive mail`, done: works, found: receivingDomain.providerTakes || (domain.data && arrives(domain.data)) ? 'Its MX record is found, and the mail provider takes its mail.' : 'Its MX record is found, and a message was seen to arrive.', body: <DomainTodo linked={linked} domain={domain.data} who={doneBy(email.admins)} /> },
     { title: 'Add a support address', done: first !== undefined, found: first?.address, body: said(isAdmin ? `Such as support@${receivingDomain.name}. You then have the mailbox people know forward to it, or give it to them as it is.` : 'An Admin of this support database adds it.') },
     {
       title: 'See a message arrive',
@@ -351,7 +360,7 @@ function Linked({ database, role, userId, linked, repliesWaiting, heading }: Sup
                 <dt className="text-[13px] text-muted-foreground">Answers come to</dt>
                 <dd className="space-y-0.5 break-words">
                   <p>{linked.name === null ? receivingDomain.name : <EmailLink to={linked.emailDatabaseId} search={onDomain(receivingDomain.id)}>{receivingDomain.name}</EmailLink>}</p>
-                  {linked.problems.some(({ code }) => code === 'mail_unreadable' || code === 'receiving_domain') && receivingDomain.state === 'found' ? <State tone="warn">Its mail may not arrive</State> : domain.data ? <StateWords domain={domain.data} /> : <RecordState state={receivingDomain.state} />}
+                  {linked.problems.some(({ code }) => code === 'mail_unreadable' || code === 'receiving_domain') && receivingDomain.state === 'found' ? <State tone="warn">Its mail may not arrive</State> : works ? <State tone="good">Receives mail</State> : domain.data ? <StateWords domain={domain.data} /> : <RecordState domain={receivingDomain} />}
                 </dd>
               </div>
             </dl>
@@ -376,8 +385,9 @@ function Linked({ database, role, userId, linked, repliesWaiting, heading }: Sup
   );
 }
 
-function RecordState({ state }: { state: 'pending' | 'found' | 'lost' }) {
-  const [tone, words] = ({ pending: ['waiting', 'Waiting for its MX record'], found: ['good', 'Its MX record is found'], lost: ['bad', 'Its mail no longer arrives'] } as const)[state];
+/** To who cannot open its page, while mail is not known to arrive. */
+function RecordState({ domain: { state, providerTakes } }: { domain: LinkedChannel['receivingDomain'] }) {
+  const [tone, words] = state === 'lost' ? (['bad', 'Its mail no longer arrives'] as const) : state === 'pending' ? (['waiting', 'Waiting for its MX record'] as const) : providerTakes === false ? (['warn', 'Its mail may not arrive'] as const) : (['waiting', 'Not known yet whether its mail arrives'] as const);
   return <State tone={tone}>{words}</State>;
 }
 
@@ -424,25 +434,34 @@ function Problems({ linked, domain }: { linked: LinkedChannel; domain: Receiving
 
 // --- The receiving domain (SU-052) ------------------------------------------------------------------------
 
-/** The one thing to do now for it: the provider first, since mail that comes before it takes the domain is refused. */
+/** The one thing to do now for it, or what is not known: the provider first, since mail that comes before it takes the domain is refused. */
+function todoOf(domain: ReceivingDomain): string {
+  if (hasMailAlready(domain)) return 'It has mail already. Read the warning below before anything else.';
+  const isFound = domain.state === 'found';
+  if (toSetUp(domain))
+    return isFound
+      ? 'Its MX record is there, and the mail provider does not take its mail yet. The page of the domain does it with one button, and names what it makes there.'
+      : 'First, the mail provider has to take its mail. The page of the domain does it with one button, and names what it makes there. The MX record comes after that: mail that arrives in between is refused.';
+  const faults = faultsOf(domain).map(({ message }) => message).join(' ');
+  if (faults !== '') return isFound ? `Its MX record is there, and the mail provider does not take its mail. ${faults}` : `First, the mail provider has to take its mail. ${faults} The MX record comes after that.`;
+  if (isFound && domain.problemsReadAt === null) return 'Its MX record is there. Whether the mail provider takes its mail is not known yet: the page of the domain says so once the provider has answered. A test of a support address tells too.';
+  if (isFound) return 'Its MX record is there, and something is still missing at the mail provider. The page of the domain says what.';
+  if (providerFirst(domain)) return 'First, the mail provider has to take its mail. The page of the domain says how that stands. The MX record comes after that: mail that arrives in between is refused.';
+  return domain.state === 'lost'
+    ? 'Its MX record is not as it was any more, so its mail does not arrive. Look at it where the DNS of the domain is managed: how it has to be is shown below.'
+    : 'Create its MX record, which brings its mail to the provider. It is shown below, to copy where the DNS of the domain is managed. Inlet looks for it by itself.';
+}
+/** The same for who cannot open the email database, and is told no reasons. */
+function todoUnseen({ state, providerTakes }: LinkedChannel['receivingDomain']): string {
+  if (state !== 'found') return `Its MX record is not found, and without it no mail arrives.${providerTakes === false ? ' And the mail provider does not take its mail, which comes first.' : ''}`;
+  if (providerTakes === false) return 'Its MX record is found, and the mail provider does not take its mail, so none arrives.';
+  return 'Its MX record is found. Whether the mail provider takes its mail is not known yet. Who can open the email database can look. A test of a support address tells too.';
+}
+
 function DomainTodo({ linked, domain, who }: { linked: LinkedChannel; domain: ReceivingDomain | undefined; who: string | null }) {
   const { name, id } = linked.receivingDomain;
-  const provider = domain ? toSetUp(domain) || (domain.setUpAt === null && domain.problemsReadAt === null) : false;
-  const words = !domain
-    ? linked.name === null
-      ? linked.receivingDomain.state === 'found'
-        ? 'Its MX record is there, and its mail does not arrive all the same.'
-        : 'Its MX record is not found, and without it no mail arrives.'
-      : 'Reading how it stands.'
-    : hasMailAlready(domain)
-      ? 'It has mail already. Read the warning below before anything else.'
-      : provider
-        ? 'First, the mail provider has to take its mail. The page of the domain does it with one button, and names what it makes there. The MX record comes after that: mail that arrives in between is refused.'
-        : domain.state === 'found'
-          ? 'Its MX record is there, and something is still missing at the mail provider. The page of the domain says what.'
-          : domain.state === 'lost'
-            ? 'Its MX record is not as it was any more, so its mail does not arrive. Look at it where the DNS of the domain is managed: how it has to be is shown below.'
-            : 'Create its MX record, which brings its mail to the provider. It is shown below, to copy where the DNS of the domain is managed. Inlet looks for it by itself.';
+  const provider = domain !== undefined && providerFirst(domain);
+  const words = domain ? todoOf(domain) : linked.name === null ? todoUnseen(linked.receivingDomain) : 'Reading how it stands.';
   return (
     <div className="space-y-1.5">
       <p className="max-w-[84ch] text-[13px] text-muted-foreground">{words}</p>
@@ -492,7 +511,7 @@ function DomainCard({ linked, domain, role, userId, failed }: { linked: LinkedCh
         </Note>
       </div>
     );
-  if (toSetUp(domain) || (domain.state !== 'lost' && domain.record === null)) return null;
+  if (providerFirst(domain)) return null;
   return (
     <PeopleProvider value={{ database: email.data, canEdit: role === 'admin' || role === 'creator', isAdmin: role === 'admin', members: [], userId, kept }}>
       <div data-testid="channel-domain" ref={card}>

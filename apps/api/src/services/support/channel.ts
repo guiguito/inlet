@@ -12,7 +12,7 @@ import { compileContext } from '../email/content.js';
 import { deleteEmailDatabase, invalidField, lockEmailDatabase, repliesWaiting } from '../email/databases.js';
 import { nudgeDelivery } from '../email/delivery.js';
 import { isHeld } from '../email/hold.js';
-import { findReceivingDomain } from '../email/inbound/domains.js';
+import { findReceivingDomain, providerTakes } from '../email/inbound/domains.js';
 import { assertSendRate } from '../email/messages.js';
 import { errorName, isSimulated } from '../email/provider-clients.js';
 import { queueMessage } from '../email/queue.js';
@@ -105,7 +105,7 @@ export async function readChannel(db: Db, principal: Principal, databaseId: stri
       emailDatabaseId: emailDatabase.id,
       name: (await emailDatabaseRoleOf(db, principal, emailDatabase)) === null ? null : emailDatabase.name,
       sender: { id: sender.id, fromName: sender.fromName, fromAddress: sender.fromAddress },
-      receivingDomain: { id: receivingDomain.id, name: receivingDomain.name, state: receivingDomain.state, unknownMail: receivingDomain.unknownMail },
+      receivingDomain: { id: receivingDomain.id, name: receivingDomain.name, state: receivingDomain.state, providerTakes: providerTakes(receivingDomain), unknownMail: receivingDomain.unknownMail },
       testConnection: isSimulated(connection),
       problems: (await problemsOf(db, databaseId, channel)).map((code) => ({ code, message: CHANNEL_PROBLEMS[code] })),
     },
@@ -252,7 +252,7 @@ const addressNotFound = () => apiError('not_found', 'That support address does n
 
 export async function listAddresses(db: Db, databaseId: string, id?: string) {
   const rows = await db
-    .select({ address: a, domain: { id: emailReceivingDomains.id, name: emailReceivingDomains.name, state: emailReceivingDomains.state } })
+    .select({ address: a, domain: emailReceivingDomains })
     .from(a)
     .innerJoin(emailReceivingDomains, eq(emailReceivingDomains.id, a.receivingDomainId))
     .where(and(eq(a.supportDatabaseId, databaseId), id === undefined ? undefined : eq(a.id, id)))
@@ -260,9 +260,11 @@ export async function listAddresses(db: Db, databaseId: string, id?: string) {
   const given = [...new Set(rows.flatMap(({ address }) => address.tagIds))];
   const tags = new Set(given.length === 0 ? [] : (await db.select({ id: supportTags.id }).from(supportTags).where(and(eq(supportTags.supportDatabaseId, databaseId), inArray(supportTags.id, given)))).map((tag) => tag.id));
   return rows.map(({ address: row, domain }) => ({
-    id: row.id, address: row.address, name: row.name, tagIds: row.tagIds.filter((tag) => tags.has(tag)), receivingDomain: domain,
+    id: row.id, address: row.address, name: row.name, tagIds: row.tagIds.filter((tag) => tags.has(tag)),
+    receivingDomain: { id: domain.id, name: domain.name, state: domain.state, providerTakes: providerTakes(domain) },
     automaticMailUntil: new Date(row.forwardingOpenedAt.getTime() + DAY_MS),
     lastMailAt: row.lastMailAt,
+    lastTestBackAt: row.testBackAt,
     test: row.testSentAt && { sentAt: row.testSentAt, receivedAt: row.testReceivedAt },
     createdAt: row.createdAt,
   }));
@@ -375,7 +377,7 @@ export async function testAddress(ctx: AppContext, principal: Principal, databas
 
 /**
  * For whoever deals with a message sent to a support address (services/support/inbound.ts), once the support database is held, and again when
- * it is handed over again. It notes when the last one came. `test`: it is Inlet's own, and opens no conversation. Null: the address is gone.
+ * it is handed over again. It notes when the last one came, a test in times of its own. `test`: it is Inlet's own, and opens no conversation. Null: the address is gone.
  */
 export async function arrivedAt(tx: Db, recipient: string, { subject, receivedAt }: { subject: string | null; receivedAt: Date }): Promise<{ address: SupportAddressRow; test: boolean } | null> {
   const [found] = await tx.select({ address: a, secret: supportDatabases.secret }).from(a).innerJoin(supportDatabases, eq(supportDatabases.id, a.supportDatabaseId)).where(eq(a.address, recipient));
@@ -386,9 +388,13 @@ export async function arrivedAt(tx: Db, recipient: string, { subject, receivedAt
   const [address] = await tx
     .update(a)
     .set({
-      lastMailAt: sql`greatest(${a.lastMailAt}, ${moment})`,
       // The clock of a provider may be behind ours.
-      ...(test ? { testReceivedAt: sql`case when ${a.testToken} = ${token} then coalesce(${a.testReceivedAt}, greatest(${a.testSentAt}, ${moment})) else ${a.testReceivedAt} end` } : {}),
+      ...(test
+        ? {
+            testReceivedAt: sql`case when ${a.testToken} = ${token} then coalesce(${a.testReceivedAt}, greatest(${a.testSentAt}, ${moment})) else ${a.testReceivedAt} end`,
+            testBackAt: sql`greatest(${a.testBackAt}, ${moment}, case when ${a.testToken} = ${token} then coalesce(${a.testReceivedAt}, ${a.testSentAt}) end)`,
+          }
+        : { lastMailAt: sql`greatest(${a.lastMailAt}, ${moment})` }),
     })
     .where(eq(a.id, found.address.id))
     .returning();

@@ -88,6 +88,29 @@ describe('the email channel', () => {
   const deliveries = async () => (await h.ctx.db.select().from(supportDeliveries).orderBy(supportDeliveries.messageId)).map(({ messageId, state, reason }) => [messageId, state, reason]);
   const messages = async () => (await h.ctx.db.select().from(emailMessages).orderBy(emailMessages.id)).map(({ id, state, stateReason }) => [id, state, stateReason]);
 
+  it('says whether the provider takes the mail of a domain, or that it is not known, to who cannot open the email database too (SU-052)', async () => {
+    await linked();
+    await ok(add(), 201);
+    const vic = await addMember(h, s, 'vic', 'viewer');
+    const told = async () => {
+      const { linked: of } = await ok(vic.call('GET', '/channel'));
+      const [one] = await addresses(vic.call);
+      expect([of.name, one.receivingDomain.providerTakes]).toEqual([null, of.receivingDomain.providerTakes]);
+      return of.receivingDomain.providerTakes;
+    };
+    expect(await told()).toBeNull();
+    await h.ctx.db.execute(sql`update email_receiving_domains set problems_read_at = now()`);
+    expect(await told()).toBe(true);
+    await h.ctx.db.execute(sql`update email_receiving_domains set problems = '[{"code": "domain_not_verified", "message": "Account 4411 has not verified it"}]'`);
+    expect(await told()).toBe(false);
+    expect(JSON.stringify([await ok(vic.call('GET', '/channel')), await addresses(vic.call)])).not.toContain('4411');
+    // What it said before the last set-up was of something else, and before it said anything there is nothing to tell.
+    await h.ctx.db.execute(sql`update email_receiving_domains set problems = '[]', set_up_at = problems_read_at + interval '1 minute'`);
+    expect(await told()).toBeNull();
+    await h.ctx.db.execute(sql`update email_receiving_domains set problems_read_at = null, set_up_at = null`);
+    expect(await told()).toBeNull();
+  });
+
   describe('linking (SU-050)', () => {
     it('names an email database, one of its senders and one of its receiving domains, and says how they are', async () => {
       expect(await ok(byAdmin('GET', '/channel'))).toEqual({ linked: null, repliesWaiting: 0 });
@@ -96,7 +119,7 @@ describe('the email channel', () => {
         linked: {
           emailDatabaseId: emailId, name: 'Harbour letters', testConnection: false, problems: [],
           sender: { id: senderId, fromName: 'Harbour', fromAddress: 'hello@mail.example.com' },
-          receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', unknownMail: 0 },
+          receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null, unknownMail: 0 },
         },
         repliesWaiting: 0,
       });
@@ -190,8 +213,8 @@ describe('the email channel', () => {
     it('are at most ten, on a receiving domain of the linked database, each of one support database', async () => {
       const made = await ok(add('Hello@IN.example.com', { name: ' Hello\nthere ' }), 201);
       expect(made).toEqual({
-        id: expect.stringMatching(/^sad_/), address: HELLO, name: 'Hello there', tagIds: [], receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found' },
-        automaticMailUntil: expect.any(String), lastMailAt: null, test: null, createdAt: expect.any(String),
+        id: expect.stringMatching(/^sad_/), address: HELLO, name: 'Hello there', tagIds: [], receivingDomain: { id: `rcd_${DOMAIN}`, name: DOMAIN, state: 'found', providerTakes: null },
+        automaticMailUntil: expect.any(String), lastMailAt: null, lastTestBackAt: null, test: null, createdAt: expect.any(String),
       });
       expect(await refused(add(), 409, 'support_address_taken')).toMatch(/already/);
       await refused(add('hello@elsewhere.example.com'), 400, 'validation_failed');
@@ -474,21 +497,34 @@ describe('the email channel', () => {
       const { subject } = fake.accepted[0]!;
       await comesBack('m1', 'Another thing');
       expect((await addresses())[0]).toMatchObject({ lastMailAt: expect.any(String), test: { receivedAt: null } });
+      const written = (await addresses())[0].lastMailAt;
       await comesBack('m2', subject);
       expect(took).toEqual(['mail', 'test']);
       const [back] = await addresses();
+      expect(back.lastTestBackAt).toBe(back.test.receivedAt);
       expect(Date.parse(back.test.receivedAt)).toBeGreaterThanOrEqual(Date.parse(back.test.sentAt));
 
       // Asked again meanwhile: the first is a test all the same, and says nothing of the second.
       await ok(test());
       await comesBack('m3', subject);
       expect(took.at(-1)).toBe('test');
-      expect((await addresses())[0].test.receivedAt).toBeNull();
+      const [again] = await addresses();
+      expect(again.test.receivedAt).toBeNull();
+      expect(Date.parse(again.lastTestBackAt)).toBeGreaterThanOrEqual(Date.parse(back.lastTestBackAt));
+      // SU-053: a test is not a message that somebody sent, whichever came last.
+      expect(again.lastMailAt).toBe(written);
       await new Delivery(h.ctx).drain();
       await comesBack('m4', `Fwd: ${fake.accepted[1]!.subject.toUpperCase()}`);
       expect((await addresses())[0].test.receivedAt).not.toBeNull();
       expect(await h.ctx.db.$count(supportConversations)).toBe(0);
       expect(JSON.stringify(await addresses())).not.toContain('inlet-test');
+    });
+
+    it('moves nothing but its own times at an address that nobody has written to', async () => {
+      await ok(test());
+      await new Delivery(h.ctx).drain();
+      await comesBack('m1', fake.accepted[0]!.subject);
+      expect((await addresses())[0]).toMatchObject({ lastMailAt: null, lastTestBackAt: expect.any(String), test: { receivedAt: expect.any(String) } });
     });
 
     it('is not taken for that of another address, nor made up', async () => {

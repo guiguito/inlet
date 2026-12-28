@@ -7,8 +7,7 @@ import { inboxApi } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { ActProblem } from '@/components/email/delivery-parts';
-import { Choice, Failed, Field, errorText, focusNext, useAct } from '@/components/email/parts';
-import { Problem } from '@/components/page-parts';
+import { Choice, Failed, Field, focusNext, useAct } from '@/components/email/parts';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -32,12 +31,22 @@ export default function BlockedSettings({ database, role, members }: SupportPane
   const lift = useAct({
     mutationFn: (block: SupportBlock) => api.liftSupportBlock(database.id, block.id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['support-blocks', database.id] });
-      setLifting(null);
-      focusNext(head);
-      toast.success('The block is lifted.');
+      await look();
+      done();
+    },
+    // Without an answer it may have been done, and the list says so.
+    onError: async (error, block) => {
+      if (error instanceof ApiError && error.status !== 404) return;
+      await look();
+      if (queryClient.getQueryData<SupportBlock[]>(['support-blocks', database.id])?.every(({ id }) => id !== block.id)) done();
     },
   });
+  const look = () => queryClient.invalidateQueries({ queryKey: ['support-blocks', database.id] });
+  const done = () => {
+    setLifting(null);
+    focusNext(head);
+    toast.success('The block is lifted.');
+  };
   const by = (block: SupportBlock) => (block.createdByCredentialId ? 'A key' : (members.find(({ userId }) => userId === block.createdByUserId)?.displayName ?? 'Somebody who left'));
 
   if (blocks.error && !blocks.data) return <Failed error={blocks.error} retry={blocks.refetch} />;
@@ -107,7 +116,7 @@ export default function BlockedSettings({ database, role, members }: SupportPane
       )}
       <ConfirmDialog
         open={lifting !== null}
-        onOpenChange={() => (lift.reset(), setLifting(null))}
+        onOpenChange={() => lift.isBusy() || (lift.reset(), setLifting(null))}
         title="Lift this block?"
         confirmLabel="Lift the block"
         pendingLabel="Lifting"
@@ -120,7 +129,7 @@ export default function BlockedSettings({ database, role, members }: SupportPane
           </p>
         }
       >
-        <Problem>{lift.error ? errorText(lift.error) : null}</Problem>
+        <ActProblem error={lift.error} lost="No answer came. If it was done, the list behind shows it. Otherwise, press again." />
       </ConfirmDialog>
       {blocking ? <BlockDialog databaseId={database.id} onClose={() => setBlocking(false)} /> : null}
     </div>

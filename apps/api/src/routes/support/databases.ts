@@ -91,7 +91,7 @@ const deletionImpactSchema = z.object({
   notice: z.string(),
 });
 
-const receivingDomainSchema = z.object({ id: z.string(), name: z.string(), state: z.enum(emailReceivingStateEnum.enumValues).describe('Of its MX record. The record to create is on its page in the email database.') });
+const receivingDomainSchema = z.object({ id: z.string(), name: z.string(), state: z.enum(emailReceivingStateEnum.enumValues).describe('Of its MX record. The record to create is on its page in the email database.'), providerTakes: z.boolean().nullable().describe('Whether the mail provider takes its mail, as it said last. Null: not known, since it has not answered yet, or not since the last set-up. False: mail does not arrive, whatever the record; its page in the email database says why.') });
 const channelSchema = z.object({
   linked: z
     .object({
@@ -112,7 +112,8 @@ const addressSchema = z.object({
   tagIds: z.array(z.string()).describe('Given to what it receives.'),
   receivingDomain: receivingDomainSchema,
   automaticMailUntil: z.date().describe('SU-062: until then automatic mail opens a conversation, so that the confirmation of a mailbox that forwards here is seen. Later it goes to Filtered.'),
-  lastMailAt: z.date().nullable().describe('When the last message came.'),
+  lastMailAt: z.date().nullable().describe('When the last message came, a test apart.'),
+  lastTestBackAt: z.date().nullable().describe('When a test came back for the last time, the one below or one before it.'),
   test: z.object({ sentAt: z.date(), receivedAt: z.date().nullable().describe('Null: it has not come back.') }).nullable().describe('The last test message.'),
   createdAt: z.date(),
 });

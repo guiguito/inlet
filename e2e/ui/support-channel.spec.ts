@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { expect, test, type Browser, type Page, type Route } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Browser, type Locator, type Page, type Route } from '@playwright/test';
 import { FakeDns } from '../../apps/api/test/setup/fake-dns';
 import { FakeSes } from '../../apps/api/test/setup/fake-ses';
 import { E2E } from '../env';
@@ -36,6 +36,36 @@ const loses = async (route: Route) => {
   await route.fetch();
   await route.abort();
 };
+/** A press and Escape in one breath, before the page has drawn that it is busy. */
+const pressThenEscape = (button: Locator) =>
+  button.evaluate((element: HTMLElement) => {
+    element.click();
+    element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+/** The answer to `method` waits until it is let go, and Escape meanwhile hides nothing. */
+async function staysOpen(page: Page, url: string, method: string, name: string) {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  let asked = 0;
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    asked += 1;
+    await held;
+    return route.fulfill({ status: 503, json: { error: { code: 'support_busy', message: 'It is busy. Try again in a moment.' } } });
+  });
+  await pressThenEscape(dialog(page).getByRole('button', { name, exact: true }));
+  await expect.poll(() => asked).toBe(1);
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toBeVisible();
+  answer();
+  await expect(dialog(page).getByRole('alert')).toContainText('It is busy');
+  await page.unroute(url);
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+}
+/** Nobody looks at its record or its provider meanwhile. */
+const domainIs = (id: string, set: string) => sql(`update email_receiving_domains set next_check_at = now() + interval '1 day', ${set} where id = $1`, [id]);
+
 /** What the page was refused while somebody only read. */
 function refusals(page: Page): string[] {
   const all: string[] = [];
@@ -244,6 +274,189 @@ test('the confirmation of a mailbox is let through for a day, and an Admin opens
   expect(Date.parse((await mail.support('/addresses')).addresses[0].automaticMailUntil)).toBeGreaterThan(Date.now() + 23 * 3_600_000);
 });
 
+test('what somebody wrote and what a test brought are told apart, in whichever order they came', async ({ page, request }) => {
+  test.setTimeout(150_000);
+  const s = await seed(request, 'apart');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const [written, tested] = [`written@${help.name}`, `tested@${help.name}`];
+  const ids = [await mail.support('/addresses', { address: written, name: 'Written' }), await mail.support('/addresses', { address: tested, name: 'Tested' })].map(({ id }) => id as string);
+  const one = async (address: string) => (await mail.support('/addresses')).addresses.find((each: { address: string }) => each.address === address);
+  const sendTest = async (id: string, address: string, comesBack = true) => {
+    const before = ses.sent.length;
+    await mail.support(`/addresses/${id}/test`, {});
+    await expect.poll(() => ses.sent.length).toBe(before + 1);
+    if (!comesBack) return;
+    mail.arrive({ to: address, subject: ses.sent.at(-1)!.Content.Simple.Subject.Data, from: `Harbour help <${mail.sender}>` });
+    await expect.poll(async () => (await one(address)).test.receivedAt, { timeout: 40_000 }).not.toBeNull();
+  };
+  mail.arrive({ to: written, subject: 'It does not start' });
+  await expect.poll(async () => (await one(written)).lastMailAt, { timeout: 40_000 }).not.toBeNull();
+  await sendTest(ids[0]!, written);
+  await sendTest(ids[1]!, tested);
+  await sendTest(ids[1]!, tested, false);
+
+  await signIn(page);
+  await page.goto(at(s));
+  const row = (address: string) => page.getByTestId('address-row').filter({ hasText: address });
+  await expect(row(written)).toContainText('Last message');
+  await expect(row(tested)).toContainText('A test is not back yet');
+  await expect(row(tested)).toContainText('Nobody has written yet');
+  await page.goto(`${at(s)}&open=${ids[0]}`);
+  await expect(page.getByTestId('address-test')).toContainText('Last message: ');
+  await page.goto(`${at(s)}&open=${ids[1]}`);
+  await expect(page.getByTestId('address-test')).toContainText('Nobody has written to');
+  await expect(page.getByTestId('address-test')).toContainText('The one before came back on');
+});
+
+test('that a provider takes the mail is not claimed before it is known, to who cannot look either', async ({ request, browser }) => {
+  const s = await seed(request, 'known');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const page = await memberPage(browser, request, s, 'admin');
+  // The record was created before the provider took the domain.
+  await domainIs(help.id, `problems = '[{"code": "domain_not_verified", "message": "SES has not verified it"}]'`);
+  await page.goto(at(s));
+  await expect(now(page)).toContainText(`Let ${help.name} receive mail`);
+  await expect(now(page)).toContainText('the mail provider does not take its mail');
+  await expect(now(page)).toContainText('Ask an Admin of the project');
+  await domainIs(help.id, `problems = '[]', problems_read_at = null`);
+  await page.reload();
+  await expect(now(page)).toContainText(`Let ${help.name} receive mail`);
+  await expect(now(page)).toContainText('Whether the mail provider takes its mail is not known yet');
+  await expect(page.getByText('Receives mail')).toHaveCount(0);
+  // A message that was seen to arrive says it as well.
+  const { id } = await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' });
+  await sql(`update support_addresses set last_mail_at = now() where id = $1`, [id]);
+  await page.reload();
+  await expect(page.getByTestId('address-row')).toBeVisible();
+  await expect(page.getByTestId('channel-steps')).toHaveCount(0);
+  await page.context().close();
+});
+
+test('nobody is told to forward a mailbox to an address that does not receive', async ({ page, request }) => {
+  const s = await seed(request, 'wait');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = mail.name('help');
+  const { id: domainId } = await mail.api('/receiving-domains', { connectionId: mail.connectionId, domain: help });
+  await mail.api(`/receiving-domains/${domainId}/setup`, { create: true });
+  await mail.link(domainId);
+  const { id } = await mail.support('/addresses', { address: `support@${help}`, name: 'Help desk' });
+  await signIn(page);
+  await page.goto(`${at(s)}&open=${id}`);
+  const forwarding = page.getByTestId('address-forwarding');
+  const waits = async (words: string, missing: string) => {
+    await expect(forwarding.getByTestId('forwarding-waits')).toContainText(words);
+    await expect(forwarding.getByTestId('forwarding-waits')).toContainText(missing);
+    await expect(forwarding.getByRole('link', { name: `Open ${help}` })).toHaveAttribute('href', new RegExp(`open=${domainId}`));
+    await expect(forwarding).not.toContainText('opens a conversation in the Inbox');
+    await expect(forwarding).not.toContainText('give them this address');
+    await expect(forwarding.getByRole('button')).toHaveCount(0);
+  };
+  await waits('Wait: mail to it does not arrive yet.', `The MX record of ${help} is not found yet`);
+  await domainIs(domainId, `state = 'found', found_at = now(), problems = '[{"code": "domain_not_verified", "message": "SES has not verified it"}]', problems_read_at = now()`);
+  await page.reload();
+  await waits('Wait: mail to it does not arrive yet.', `The mail provider does not take the mail of ${help}`);
+  await expect(page.getByTestId('address-test')).toContainText('does not take the mail');
+  await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0);
+  await domainIs(domainId, `problems = '[]'`);
+  await page.reload();
+  await expect(forwarding.getByTestId('confirmation-window')).toContainText('opens a conversation in the Inbox');
+  await expect(forwarding.getByRole('button', { name: 'Copy the support address' })).toBeVisible();
+  // It was right, and is lost: the page of the address says what Channels says.
+  await domainIs(domainId, `state = 'lost'`);
+  await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving_domain', $3, now(), '{}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${domainId} record`]);
+  await page.reload();
+  await waits('Wait: mail to it does not arrive now.', `The MX record of ${help} is not as it was`);
+  await expect(page.getByTestId('channel-problems')).toContainText('Mail to a receiving domain that is used here does not arrive.');
+});
+
+test('a fault at the provider is named before the record is asked for', async ({ page, request }) => {
+  const s = await seed(request, 'fault first');
+  const mail = await harbourMail(request, s, ses, dns);
+  const help = mail.name('help');
+  const { id } = await mail.api('/receiving-domains', { connectionId: mail.connectionId, domain: help });
+  await mail.api(`/receiving-domains/${id}/setup`, { create: true });
+  await mail.link(id);
+  await domainIs(id, `problems = '[{"code": "domain_not_verified", "message": "SES has not verified the domain yet."}]', problems_read_at = now()`);
+  await signIn(page);
+  await page.goto(at(s));
+  await expect(now(page)).toContainText('SES has not verified the domain yet.');
+  await expect(now(page)).toContainText('The MX record comes after that');
+  await expect(page.getByTestId('dns-record')).toHaveCount(0);
+});
+
+for (const [act, search, opens, url, name] of [
+  ['unlinking', 'tab=channels&panel=email', 'Unlink', '**/channel', 'Unlink'],
+  ['deleting an address', 'tab=channels&panel=email&open=ADDRESS', 'Delete', '**/addresses/*', 'Delete'],
+  ['removing a rule', 'tab=channels&panel=forms', 'Remove the rule on Contact form: Every submission opens a conversation.', '**/rules/*', 'Remove'],
+  ['lifting a block', 'tab=settings&panel=blocked', 'Lift', '**/blocks/*', 'Lift the block'],
+] as const)
+  test(`a press and Escape in one breath hide no answer: ${act}`, async ({ page, request }) => {
+    const s = await seed(request, 'breath');
+    const mail = await harbourMail(request, s, ses, dns);
+    const help = await mail.receiving();
+    await mail.link(help.id);
+    const { id } = await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' });
+    const form = (await (await request.post(`/v1/projects/${s.projectId}/feedback-databases`, { data: { name: 'Contact form' } })).json()).id as string;
+    await mail.support('/rules', { feedbackDatabaseId: form });
+    await mail.support('/blocks', { kind: 'address', value: 'bo@example.org', note: null });
+    await signIn(page);
+    await page.goto(at(s, search.replace('ADDRESS', id)));
+    await page.getByRole('button', { name: opens, exact: true }).click();
+    await staysOpen(page, url, 'DELETE', name);
+  });
+
+test('a block that is lifted while its answer is lost ends as lifted', async ({ page, request }) => {
+  const s = await seed(request, 'lifted');
+  await request.post(`${s.base}/blocks`, { data: { kind: 'address', value: 'bo@example.org', note: null } });
+  await signIn(page);
+  await page.goto(at(s, 'tab=settings&panel=blocked'));
+  await page.route('**/blocks/*', loses);
+  await page.getByRole('button', { name: 'Lift', exact: true }).click();
+  await dialog(page).getByRole('button', { name: 'Lift the block' }).click();
+  await expect(page.getByText('Nobody is blocked')).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByText('The block is lifted.')).toBeVisible();
+});
+
+/** The question that deletes the project of `s`, answered up to the last press. */
+async function askToDelete(page: Page, request: APIRequestContext, s: Seeded) {
+  const project = ((await (await request.get(`/v1/projects/${s.projectId}`)).json()).name) as string;
+  await signIn(page);
+  await page.goto(`/projects/${s.projectId}?tab=settings`);
+  await page.getByRole('button', { name: 'Delete project' }).click();
+  await dialog(page).getByLabel(/to confirm/).fill(project);
+  return `**/v1/projects/${s.projectId}`;
+}
+
+test('a deletion of a project without an answer is not said to have failed, and ends as done once it is', async ({ page, request }) => {
+  const s = await seed(request, 'unanswered');
+  const url = await askToDelete(page, request, s);
+  await page.route(url, (route) => (route.request().method() === 'DELETE' ? route.abort() : route.continue()));
+  await dialog(page).getByRole('button', { name: 'Delete project' }).click();
+  await expect(dialog(page).getByRole('alert')).toContainText('No answer came');
+  await expect(page.getByText('could not be deleted')).toHaveCount(0);
+  await page.unroute(url);
+  await page.route(url, (route) => (route.request().method() === 'DELETE' ? loses(route) : route.continue()));
+  await dialog(page).getByRole('button', { name: 'Delete project' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText('Project deleted.')).toBeVisible();
+});
+
+test('two presses delete a project once', async ({ page, request }) => {
+  const s = await seed(request, 'twice');
+  const url = await askToDelete(page, request, s);
+  let asked = 0;
+  await page.route(url, (route) => (route.request().method() === 'DELETE' ? ((asked += 1), route.continue()) : route.continue()));
+  await dialog(page).getByRole('button', { name: 'Delete project' }).evaluate((button: HTMLElement) => (button.click(), button.click()));
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByText('Project deleted.')).toBeVisible();
+  expect(asked).toBe(1);
+});
+
 test('unlinking names what it ends, and replies that wait are lost only when somebody says so', async ({ page, request }) => {
   const s = await seed(request, 'unlink');
   const mail = await harbourMail(request, s, ses, dns);
@@ -273,6 +486,11 @@ test('unlinking names what it ends, and replies that wait are lost only when som
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Unlink', exact: true }).click();
   await expect(dialog(page).getByRole('button', { name: 'Unlink' })).toBeDisabled();
+  await dialog(page).getByRole('checkbox').click();
+  // What was accepted was one: with another that waits, it is asked again.
+  await waitingReply(request, s, 'bea');
+  await expect(dialog(page)).toContainText('2 replies wait to leave by email', { timeout: 40_000 });
+  await expect(dialog(page).getByRole('checkbox')).not.toBeChecked();
   await dialog(page).getByRole('checkbox').click();
   // Done, and its answer lost: the page says what is.
   await page.route('**/channel?*', loses);
@@ -393,6 +611,8 @@ test('signatures, the delay, and an acknowledgement in the languages of the peop
   await page.goto(at(s, 'tab=settings&panel=replies'));
   const read = async () => (await request.get(s.base)).json();
 
+  // Nothing leaves by email here yet, and neither pretends.
+  for (const card of ['own-signature', 'common-signature', 'email-delay']) await expect(page.getByTestId(card)).toContainText('Nothing is linked to email yet');
   await page.getByRole('textbox', { name: 'Your signature' }).fill('Léa\n**Harbour**');
   await page.getByRole('button', { name: 'Save your signature' }).click();
   await expect(page.getByText('Your signature is saved.')).toBeVisible();
@@ -422,6 +642,7 @@ test('signatures, the delay, and an acknowledgement in the languages of the peop
   await card.getByLabel('Text in English').fill('We have your message.');
   await card.getByLabel('Another language').fill('fr');
   await card.getByRole('button', { name: 'Add the language' }).click();
+  await expect(card).toContainText('Write the text in French, or remove it.');
   await card.getByLabel('Text in French').fill('Nous avons votre message.');
   await card.getByRole('button', { name: 'Save the acknowledgement' }).click();
   await expect(page.getByText('The acknowledgement is saved.')).toBeVisible();
@@ -520,6 +741,7 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
   const mail = await harbourMail(request, s, ses, dns);
   const help = await mail.receiving();
   await mail.link(help.id);
+  const address = (await mail.support('/addresses', { address: `support@${help.name}`, name: 'Help desk' })).id as string;
   const conversation = await waitingReply(request, s, 'ana');
   const port = E2E.linkDomainPort + 60;
   const origin = `http://127.0.0.1:${port}`;
@@ -534,6 +756,8 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
     await viewer.goto(at(s));
     await expect(viewer.getByTestId('support-hold')).toContainText('Only an Admin can release it.');
     await expect(viewer.getByRole('button', { name: 'Release it' })).toHaveCount(0);
+    await expect(viewer.getByTestId('support-undecided')).toContainText('A Creator or an Admin decides');
+    await expect(viewer.getByTestId('support-undecided')).not.toContainText('press Send again');
     await guest.close();
 
     const context = await signedIn(browser, origin);
@@ -551,11 +775,21 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
       await page.screenshot({ path: test.info().outputPath(`hold-${width}-${theme}-${search.replace(/\W+/g, '-')}.png`), fullPage: true });
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+    // A test would be refused, so it is not offered.
+    await page.goto(`${at(s)}&open=${address}`);
+    await expect(page.getByTestId('address-test')).toContainText('restored from a backup');
+    await expect(page.getByRole('button', { name: 'Send a test' })).toHaveCount(0);
     await expect(banner).toContainText('Harbour mail is held too');
     await banner.getByRole('button', { name: 'Release it' }).click();
     await expect(dialog(page)).toContainText('1 reply that waited in the backup is not sent by this');
     await dialog(page).getByLabel(/to confirm/).fill(label);
+    await staysOpen(page, '**/hold/release', 'POST', 'Release it');
+    await banner.getByRole('button', { name: 'Release it' }).click();
+    await dialog(page).getByLabel(/to confirm/).fill(label);
+    // Done, and its answer lost.
+    await page.route('**/hold/release', loses);
     await dialog(page).getByRole('button', { name: 'Release it' }).click();
+    await expect(page.getByText('Released. Replies leave once')).toBeVisible();
     // Released, and not over: nobody knows whether that reply left.
     const asked = page.getByTestId('support-undecided');
     await expect(asked.getByRole('heading', { name: 'Had it left? 1 reply that the backup brought back' })).toBeFocused();
@@ -611,7 +845,7 @@ test('with the keyboard alone, and read by everybody: each screen at both widths
   await look('6-address', `${email}&open=${first}`, 'address-page');
   await sql(`update support_addresses set test_token = 'x', test_sent_at = now() - interval '6 minutes', forwarding_opened_at = now() - interval '2 days' where id = $1`, [first]);
   await look('7-not-back', `${email}&open=${first}`, 'address-page');
-  await sql(`update support_addresses set test_received_at = test_sent_at + interval '14 seconds', last_mail_at = now() - interval '1 minute' where id = $1`, [first]);
+  await sql(`update support_addresses set test_received_at = test_sent_at + interval '14 seconds', test_back_at = test_sent_at + interval '14 seconds', last_mail_at = now() - interval '1 minute' where id = $1`, [first]);
   await look('8-works', email, 'address-row');
   await sql(`insert into email_incidents (id, email_database_id, kind, subject, opened_at, figures) values ($1, $2, 'receiving_domain', $3, now(), '{}')`, [`ein_${randomUUID().slice(0, 12)}`, mail.emailId, `${id} lost`]);
   await sql(`update email_connections set state = 'paused', paused_by = 'person' where id = $1`, [mail.connectionId]);
@@ -619,6 +853,9 @@ test('with the keyboard alone, and read by everybody: each screen at both widths
   // What fails is not said to work further down.
   await expect(page.getByText('Receives mail', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Its mail may not arrive')).toBeVisible();
+  await domainIs(id, `state = 'lost'`);
+  await look('9-lost', email, 'channel-problems');
+  await look('9-lost-address', `${email}&open=${first}`, 'forwarding-waits');
   await request.patch(s.base, { data: { commonSignature: 'The Harbour team', acknowledges: true, acknowledgements: { en: 'We have your message, and answer within a day.', fr: 'Nous avons votre message.' } } });
   await look('10-replies', 'tab=settings&panel=replies', 'acknowledgement');
   await request.post(`${s.base}/blocks`, { data: { kind: 'domain', value: 'spam.example', note: 'Casino' } });

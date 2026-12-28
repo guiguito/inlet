@@ -72,6 +72,9 @@ function reasonOf(row: Pick<EmailReceivingDomainRow, 'name' | 'state' | 'mxHost'
 /** Whether what the provider said is of now: before the last set-up, which may have been another domain's, it was of something else. */
 const isTold = ({ problemsReadAt, setUpAt }: Pick<EmailReceivingDomainRow, 'problemsReadAt' | 'setUpAt'>): boolean => problemsReadAt !== null && (setUpAt === null || problemsReadAt >= setUpAt);
 
+/** Whether the provider takes its mail, as it said last. Null: not known. Its reasons are for who may open the email database. */
+export const providerTakes = (row: Pick<EmailReceivingDomainRow, 'problems' | 'problemsReadAt' | 'setUpAt'>): boolean | null => (isTold(row) ? row.problems.length === 0 : null);
+
 export function receivingDomainView(row: EmailReceivingDomainRow) {
   const { name, zone, state, mxHost, mxPriority } = row;
   // Once ours is the one that is asked, another behind it is a choice of the team's.

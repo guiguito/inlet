@@ -3,7 +3,7 @@ import { request } from '@/lib/api';
 /** The email channel of a support database, the rules for submissions, and the hold after a restore (Customer Support 7.2). */
 
 export type ChannelProblem = 'connection_not_ready' | 'domain_not_verified' | 'receiving_domain' | 'mail_unreadable';
-type MailDomain = { id: string; name: string; /** Of its MX record alone. */ state: 'pending' | 'found' | 'lost' };
+type MailDomain = { id: string; name: string; /** Of its MX record alone. */ state: 'pending' | 'found' | 'lost'; /** Null: not known. */ providerTakes: boolean | null };
 export type LinkedChannel = {
   emailDatabaseId: string;
   /** Null for who cannot open that email database. */
@@ -22,8 +22,9 @@ export type SupportAddress = {
   receivingDomain: MailDomain;
   /** SU-062: until then the confirmation of a mailbox opens a conversation. */
   automaticMailUntil: string;
-  /** A test counts too. */
+  /** A test apart. */
   lastMailAt: string | null;
+  lastTestBackAt: string | null;
   test: { sentAt: string; receivedAt: string | null } | null;
   createdAt: string;
 };
