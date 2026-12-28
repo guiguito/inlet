@@ -2,8 +2,8 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { crashGroups, projects, slackNotifications, supportDatabases, supportDevices } from '../../src/db/schema.js';
 import { forgetDevice } from '../../src/services/support/proof.js';
-import { asAdmin } from '../setup/api.js';
-import { createHarness, type Harness } from '../setup/harness.js';
+import { asAdmin, createDatabase, createIntent, finalize, publish, saveDraft } from '../setup/api.js';
+import { createHarness, ids, referenceAnswers, referenceDefinition, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
 import { addMember, message, setupSupport, type Member, type Opened, type SupportSetup } from '../setup/support.js';
 
@@ -67,6 +67,14 @@ describe('while a support database is being deleted', () => {
     await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select 'rcd_1', ${emailDatabaseId}, id, 'in.example.com' from email_connections where email_database_id = ${emailDatabaseId}`);
     await h.ctx.db.execute(sql`update support_databases set email_database_id = ${emailDatabaseId}, receiving_domain_id = 'rcd_1', email_sender_id = (select id from email_senders where email_database_id = ${emailDatabaseId}) where id = ${s.databaseId}`);
     await h.ctx.db.execute(sql`insert into support_addresses (id, support_database_id, receiving_domain_id, address, name) values ('sad_1', ${s.databaseId}, 'rcd_1', 'hello@in.example.com', 'Hello')`);
+    const f = ids();
+    const form = referenceDefinition(f);
+    const feedbackDatabaseId = await createDatabase(h, s.projectId);
+    await saveDraft(h, feedbackDatabaseId, form);
+    await publish(h, feedbackDatabaseId);
+    const intent = await createIntent(h, s.key, feedbackDatabaseId);
+    const { submissionId } = (await finalize(h, s.key, feedbackDatabaseId, intent, { formVersion: 1, answers: referenceAnswers(f) })).json();
+    const { id: rule } = (await admin('POST', '/rules', { feedbackDatabaseId })).json();
     const writes: Record<string, () => PromiseLike<{ statusCode: number; json: () => any; body: string; headers: Record<string, unknown> }>> = {
       open: () => s.client('POST', '/conversations', message()),
       openWithToken: () => s.client('POST', '/conversations', message(), { token }),
@@ -109,6 +117,9 @@ describe('while a support database is being deleted', () => {
       changeAddress: () => admin('PATCH', '/addresses/sad_1', { name: 'y' }),
       deleteAddress: () => admin('DELETE', '/addresses/sad_1'),
       testAddress: () => admin('POST', '/addresses/sad_1/test'),
+      fromSubmission: () => admin('POST', '/conversations', { from: 'submission', feedbackDatabaseId, submissionId }),
+      addRule: () => admin('POST', '/rules', { feedbackDatabaseId }),
+      deleteRule: () => admin('DELETE', `/rules/${rule}`),
       deleteItsEmailDatabase: () => asAdmin(h, 'DELETE', `/v1/email-databases/${emailDatabaseId}`),
     };
     await whileDeleting(async () => {

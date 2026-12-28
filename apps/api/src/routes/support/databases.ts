@@ -1,6 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { sanitizeText, type Role } from '@inlet/shared';
+import { LIMITS, sanitizeText, type Role } from '@inlet/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { desc, eq } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
@@ -22,6 +22,7 @@ import { oneLine } from '../../services/support/client.js';
 import { shownNameSchema, signatureSchema } from '../../services/support/library.js';
 import { isHeld } from '../../services/email/hold.js';
 import { readSupportHold, releaseSupportHold } from '../../services/support/hold.js';
+import { addRule, deleteRule, listRules } from '../../services/support/submissions.js';
 import { CHANNEL_PROBLEMS } from '../../services/support-slack-message.js';
 import { personOnly } from '../../services/email/databases.js';
 import { pageSchema } from '../email/databases.js';
@@ -118,6 +119,18 @@ const addressSchema = z.object({
 const addressName = z.string().overwrite(oneLine).min(1).max(100).describe('For the team.');
 const addressTags = z.array(z.string().max(64)).max(20).describe('IDs of tags. One that is deleted later is passed over.');
 const addressParam = databaseIdParam.extend({ addressId: z.string().min(1).max(64) });
+
+const ruleSchema = z.object({
+  id: z.string().describe('Prefixed srl_.'),
+  feedbackDatabase: z.object({ id: z.string(), name: z.string().nullable().describe('Null for who cannot read that feedback database.') }),
+  question: z.object({ id: z.string(), label: z.string().nullable().describe('Null for who cannot read that feedback database, and when the published form has it no more.') }).nullable().describe('Null: every submission opens a conversation.'),
+  options: z.array(z.object({ id: z.string(), label: z.string().nullable() })).nullable().describe('An answer with any of these counts.'),
+  problem: z
+    .enum(['question_gone', 'options_gone', 'some_options_gone'])
+    .nullable()
+    .describe('SU-071: the published form no longer has the question, or none of the options, and the rule opens nothing; or it has only some of the options, which still count.'),
+  createdAt: z.date().describe('Submissions stored before are not concerned.'),
+});
 
 const holdSchema = z.object({
   held: z.boolean(),
@@ -463,6 +476,60 @@ export function supportDatabaseRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { principal, database } = await at(request, request.params.databaseId, 'creator');
         return testAddress(ctx, principal, database, request.params.addressId);
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/rules',
+      {
+        schema: {
+          tags,
+          summary: 'List the rules that open conversations from submissions',
+          description: 'SU-071. Viewer or above. Each with what keeps it from working.',
+          params: databaseIdParam,
+          response: { 200: z.object({ rules: z.array(ruleSchema) }), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'viewer');
+        return { rules: await listRules(ctx, principal, database.id) };
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/rules',
+      {
+        schema: {
+          tags,
+          summary: 'Have submissions open conversations',
+          description:
+            'SU-071. A signed-in Admin of this support database and of the feedback database, which is of the same project; never a key. Every submission stored from now on opens a conversation here, or those that answer a choice question of the published form with one of the options given. A submission has at most one, whatever the rules. To change a rule, add another and delete this one. `support_limit_reached` at 20.',
+          params: databaseIdParam,
+          body: z.strictObject({ feedbackDatabaseId: z.string().min(1).max(64), questionId: z.string().min(1).max(64).optional(), optionIds: z.array(z.string().min(1).max(64)).min(1).max(LIMITS.choiceMaxOptions).optional() }),
+          response: { 201: ruleSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'have submissions open conversations');
+        return reply.code(201).send(await addRule(ctx, principal, { database }, request.body));
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/rules/:ruleId',
+      {
+        schema: {
+          tags,
+          summary: 'Remove a rule',
+          description: 'SU-071. A signed-in Admin of this support database; never a key. The conversations it opened stay.',
+          params: databaseIdParam.extend({ ruleId: z.string().min(1).max(64) }),
+          response: { 204: z.null(), ...errorsFor(401, 403, 404, 503) },
+        },
+      },
+      async (request, reply) => {
+        const { principal, database } = await at(request, request.params.databaseId, 'admin', 'remove a rule');
+        await deleteRule(ctx, principal, database.id, request.params.ruleId);
+        return reply.code(204).send(null);
       },
     );
 

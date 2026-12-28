@@ -153,6 +153,8 @@ describe('keys, proposals and conversations the team opens', () => {
         [`POST ${B}/addresses`]: { body: () => ({ address: 'x@in.example.com', name: markdown }), answer: 'insufficient_scope' },
         [`PATCH ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, body: () => ({ name: markdown }), answer: 'insufficient_scope' },
         [`DELETE ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/rules`]: { body: () => ({ feedbackDatabaseId: 'fdb_none' }), answer: 'insufficient_scope' },
+        [`DELETE ${B}/rules/{ruleId}`]: { of: { ruleId: 'srl_none' }, answer: 'insufficient_scope' },
         // To an address of the team's own.
         [`POST ${B}/addresses/{addressId}/test`]: { of: { addressId: 'sad_none' }, answer: 'not_found' },
         // With its true name, nothing would be left to look at below.

@@ -160,9 +160,9 @@ async function isKnownUser(tx: Db, projectId: string, userId: string): Promise<b
 
 // --- What the application shows from then on -----------------------------------------------------------------
 
-/** Whether its person is shown a message that gave this subject, or it was never a mail's: typed in the application, given by a backend, or chosen by the team. */
+/** Whether its person is shown a message that gave this subject, or it was never a mail's nor a submission's, which anybody may have typed: it was typed in the application, given by a backend, or chosen by the team. */
 async function isSubjectTheirs(tx: Db, { id, source, subject, continues }: Pick<SupportConversationRow, 'id' | 'source' | 'subject' | 'continues'>): Promise<boolean> {
-  if (source !== 'email') return true;
+  if (source !== 'email' && source !== 'submission') return true;
   const { rows } = await tx.execute<{ theirs: boolean }>(sql`
     select exists (
       select 1 from support_entries w where w.conversation_id = ${id} and (

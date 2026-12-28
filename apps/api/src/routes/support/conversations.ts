@@ -27,6 +27,7 @@ import { discardProposal, propose, readProposal, sendProposal } from '../../serv
 import { findConversation, saveDraft, sendReply, startConversation, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
 import { entryHtml, entryOriginal } from '../../services/support/files.js';
+import { openFromSubmission } from '../../services/support/submissions.js';
 import { attachmentNotFound, inDatabase, UNKNOWN_TYPE } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { idempotencyKey } from '../email/messages.js';
@@ -348,6 +349,11 @@ const openBodySchema = z.discriminatedUnion('from', [
       attributes: attributesSchema.optional(),
     })
     .refine(({ userId, email }) => userId !== undefined || email !== undefined, { path: ['userId'], message: 'Say whose message it is, with a user ID or an address.' }),
+  z.strictObject({
+    from: z.literal('submission').describe('SU-070: its first entries are the answers of a submission.'),
+    feedbackDatabaseId: z.string().min(1).max(64),
+    submissionId: z.string().min(1).max(64),
+  }),
 ]);
 const openedSchema = z.object({
   conversationId: z.string(),
@@ -676,7 +682,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Open a conversation',
           description:
-            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked, with `from: team` too.',
+            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked, with `from: team` too. With `from: submission` (SU-070): Creator or Admin, or a key, who can read the submission, `submission_not_found` otherwise. It holds the text and choice answers, each under its question, and copies of the images; the user ID and the address are taken as claimed, and nothing is sent. `submission_has_conversation` when it has one here already, with its ID as the `code` of the detail.',
           params: databaseIdParam,
           headers: idempotencyHeaders,
           body: openBodySchema,
@@ -689,6 +695,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const { body } = request;
         const key = idempotencyKey(request.headers);
         if (body.from === 'team') return reply.code(201).send(await withoutTheId(request, () => startConversation(ctx, access, principal, body, key), OPENING));
+        if (body.from === 'submission') return reply.code(201).send(await withoutTheId(request, () => openFromSubmission(ctx, access, principal, body, key), OPENING));
         return reply.code(201).send(await withoutTheId(request, () => openOnBehalf(ctx, access, backendKey(principal), body, key), OPENING));
       },
     );

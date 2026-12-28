@@ -45,12 +45,12 @@ export async function isTooMuch(tx: Db, databaseId: string, limits: OperatorLimi
 
 /**
  * SU-063: an address that opened that many conversations within the hour, those in Filtered included. What was verified is counted apart,
- * or somebody who writes under an address would send its holder's own mail to Filtered. All whose sender nobody knows are one address.
+ * or somebody who writes under an address would send its holder's own mail to Filtered. All whose sender nobody knows are one address. `source`: submissions are counted apart from mail.
  */
-async function opensTooMany(tx: Db, databaseId: string, key: string | null, verified: boolean, limits: OperatorLimits): Promise<boolean> {
+export async function opensTooMany(tx: Db, databaseId: string, key: string | null, verified: boolean, limits: OperatorLimits, source: 'email' | 'submission' = 'email'): Promise<boolean> {
   const { rows } = await tx.execute<{ opened: number }>(sql`
     select count(*)::int as opened from support_participants p join support_conversations c on c.id = p.conversation_id
-     where p.support_database_id = ${databaseId} and p.is_requester and c.source = 'email' and c.created_at > now() - interval '1 hour'
+     where p.support_database_id = ${databaseId} and p.is_requester and c.source = ${source} and c.created_at > now() - interval '1 hour'
        and ${key === null ? sql`p.email is null` : sql`lower(p.email) = ${key} and p.email_certainty ${verified ? sql`=` : sql`<>`} 'verified'`}`);
   return rows[0]!.opened >= limits.supportMailOpensPerAddressPerHour;
 }

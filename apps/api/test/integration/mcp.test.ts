@@ -324,6 +324,8 @@ describe('the support tools', () => {
     'GET /conversations/{conversationId}/reach': 'Not yet: Task 17 of stage C.',
     'GET /channel': 'Not yet: Task 17 of stage C.',
     'GET /addresses': 'Not yet: list_support_addresses, Task 17 of stage C.',
+    'GET /rules': 'Not yet: Task 17 of stage C.',
+    'GET /v1/feedback-databases/{databaseId}/submissions/{submissionId}/support-conversations': 'Not yet: Task 17 of stage C, with open_conversation_from_submission.',
     'GET /hold': 'Not yet: get_support_hold, Task 17 of stage C.',
     'POST /addresses/{addressId}/test': 'Not yet: test_support_address, Task 17 of stage C.',
   };
@@ -350,6 +352,8 @@ describe('the support tools', () => {
     'POST /addresses': { address: 'x@in.example.com', name: 'x' },
     'PATCH /addresses/{addressId}': { name: 'x' },
     'DELETE /addresses/{addressId}': undefined,
+    'POST /rules': { feedbackDatabaseId: 'fdb_x' },
+    'DELETE /rules/{ruleId}': undefined,
   };
 
   it('has an agent call each of them, which together reach every route a key may call, and answers no secret', { timeout: 60_000 }, async () => {

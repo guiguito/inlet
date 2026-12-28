@@ -13,6 +13,7 @@ import { emailOfPerson } from '../email/contacts-read.js';
 import { idsCarried, linkedCrashGroups, linkedSubmissions, readableDatabases, type IdentitySet, type LinkKind } from '../identity-links.js';
 import { placesFor, withinLimit, type Places } from './beside.js';
 import { linksOf } from './links.js';
+import { submissionsOf } from './submissions.js';
 import { findConversation } from './replies.js';
 
 /**
@@ -151,14 +152,14 @@ export const crashesPart = (all: AppContext, principal: Principal, database: Sup
     }),
   );
 
-/** SU-101. */
+/** SU-101, and SU-010: those it was opened from, here and not with the links, which must be read while the submissions cannot be. */
 export const submissionsPart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
   inParts(all, PLACES.submissions, gone, (read) =>
     read(async (ctx) => {
       const requester = await requesterOf(ctx, database.id, conversationId);
       const readable = await readableDatabases(ctx, principal, database.projectId);
       const { items } = await linkedSubmissions(ctx, readable.feedback, idsOf(requester), SHOWN);
-      return { part: 'submissions' as const, claimed: await claimedIn(ctx, submissions, readable, requester), items: proven(requester, items) };
+      return { part: 'submissions' as const, claimed: await claimedIn(ctx, submissions, readable, requester), items: proven(requester, items), openedFrom: await submissionsOf(ctx, principal, requester.conversationId) };
     }),
   );
 

@@ -187,7 +187,7 @@ describe('the context of a conversation', () => {
     // And nothing at all to who reads neither.
     await h.ctx.db.delete(crashDatabaseMemberships);
     await h.ctx.db.delete(feedbackDatabaseMemberships);
-    expect(await read(ben)).toEqual([{ part: 'crashes', claimed: [], items: [] }, { part: 'submissions', claimed: [], items: [] }]);
+    expect(await read(ben)).toEqual([{ part: 'crashes', claimed: [], items: [] }, { part: 'submissions', claimed: [], items: [], openedFrom: [] }]);
   });
 
   it('says which IDs are only claimed', async () => {
@@ -325,7 +325,7 @@ describe('the context of a conversation', () => {
     await crash('NobodyError', {});
     await submit({});
     const [one] = [await open(), await open()];
-    for (const name of ['conversations', 'crashes', 'submissions']) expect(await part(one.id, name)).toEqual({ part: name, claimed: [], items: [] });
+    for (const name of ['conversations', 'crashes', 'submissions']) expect(await part(one.id, name)).toEqual({ part: name, claimed: [], items: [], ...(name === 'submissions' && { openedFrom: [] }) });
   });
 
   it('asks with the IDs of the requester, never of another participant', async () => {

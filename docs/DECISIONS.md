@@ -9089,6 +9089,23 @@ conversation about twice a minute, and the page's seven questions are asked at o
 - **The warning of a merge says when a member gave or changed the address of either**: `verified` then says that who has the address wrote from it since, and not that they wrote what stands before.
 - **A participant whom a member added is not "the person" for the context panel and the other pages**: a search still finds the conversation by their address.
 
+### 38.46 Stage C: conversations from submissions (SU-010, SU-011, SU-036, SU-039, SU-063, SU-066, SU-070, SU-071, SU-134, FR-213)
+
+- **A submission's transaction writes a wish and nothing else**: one row of `support_submission_links` for each support database whose rules want it, by one statement in a savepoint. It has no foreign key to the support database, and waits at most 200 ms for a table that is locked as a whole; the submission is then stored without a wish, and the log says so. The support worker opens the conversation, within two seconds.
+- **That row is why there are never two**: whoever opens one holds it. A person who presses while a rule's is waiting, or after it was given up, takes the wish over.
+- **What cannot be opened is tried again for a day**, after 5 seconds and then up to an hour. The page has the reason from the first failure on, and a person may open it afterwards. What is wrong with a support database, busy or full, puts off all of its wishes at once.
+- **The submission is looked at again under the locks, and never waited for.** An erasure holds submissions and asks for support databases, or the other way round. One that is being deleted is taken for gone, or nothing of an erased person would be sure to stay away.
+- **Text and choice answers, each under its question; the address is not among them.** SU-070 says text answers: a contact form whose subject is a choice would lose it. The address is that of the person, and Slack may be given the text of a message (SU-131).
+- **The subject is what they wrote, not the question**, which every submission of a form shares.
+- **Nothing proves who typed a submission.** The user ID and the address are claimed. Once a member attaches the conversation to a user ID, the application shows neither its words, nor its images, nor its subject, as with an email that is not verified.
+- **An address of ours counts as none**, or replies would come back as other conversations.
+- **What a rule opens follows SU-063**: in Filtered when the address or the user ID is blocked, or when the address has opened more than 20 from submissions in an hour. One that a person opens never is: they have read it.
+- **The images are copied before anything is locked**, without another scan, since they were scanned and encoded when they were sent. What no row names in the end is purged; a stop in between leaves a file that nothing names, and never a conversation without its image.
+- **A rule goes by the published form.** An option it no longer has opens nothing, also in an answer that an application still gives to an earlier version. Of a rule with some of its options left, those still count, and the rule says so.
+- **A rule is not edited**: another is added and the first removed, in that order nothing is missed and nothing doubled. At most 20.
+- **The link stays when the submission is deleted**, and says so to who can read its feedback database. It moves with a merge.
+- **Slack is told of what a rule or a key opens**, and not of what a member does.
+
 ## 39. Release 11: Newsletters and Campaigns
 ### 38.45 Stage C: signatures, the acknowledgement, the hold after a restore (SU-003, SU-061, SU-062, SU-066, SU-083, SU-134, SU-151, section 11)
 

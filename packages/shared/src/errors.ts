@@ -236,6 +236,8 @@ export const ERROR_STATUS = {
   support_limit_reached: 409,
   /** SU-052: whose it is, is not said. */
   support_address_taken: 409,
+  /** SU-070: one submission, one conversation in a support database. The details name it. */
+  submission_has_conversation: 409,
   /** SU-050, EM-005: replies wait to leave by email, and would be lost. */
   support_replies_pending: 409,
   /** SU-004: the database is being deleted, and nobody waits for that: nothing was written. SU-104: a lookup beside another page did not answer within a second. With `Retry-After`. */

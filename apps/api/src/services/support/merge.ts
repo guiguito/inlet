@@ -2,7 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportConversations, supportConversationTags, supportCrashLinks, supportDeliveries, supportDrafts, supportParticipants, supportProposals, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
+import { supportConversations, supportConversationTags, supportCrashLinks, supportDeliveries, supportDrafts, supportParticipants, supportProposals, supportSubmissionLinks, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { invalidField } from '../email/databases.js';
@@ -154,6 +154,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await tx.delete(t).where(eq(t.conversationId, from.id));
       await endWait(tx, from);
       await joinCrashLinks(tx, from.id, into.id);
+      await tx.update(supportSubmissionLinks).set({ conversationId: into.id }).where(eq(supportSubmissionLinks.conversationId, from.id));
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 

@@ -748,7 +748,7 @@ export const supportSubmissionRules = pgTable(
 /**
  * SU-070: the one conversation of a submission in a support database, or the wish for one. The submission's own transaction writes the wish, of a
  * rule, and must wait for nobody: hence no foreign key to the support database, whose deletion would hold it back. The support worker opens the
- * conversation, and deletes the row of a support database or a submission that is gone.
+ * conversation, and deletes a wish whose support database or submission is gone. The row of a conversation stays when its submission is deleted.
  */
 export const supportSubmissionLinks = pgTable(
   'support_submission_links',
