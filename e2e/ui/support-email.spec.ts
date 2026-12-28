@@ -455,6 +455,8 @@ test('while nobody knows who would receive a reply, that is said, nothing typed 
   await expect(box(page)).toContainText('Looking up who would receive a reply to ana@example.org.');
   await field(page).fill('Begun before it was known');
   await expect(send(page)).toBeDisabled();
+  await field(page).press('ControlOrMeta+Enter');
+  await expect(box(page).getByRole('alert')).toContainText('who receives it is still being looked up');
   let_();
   await expect(box(page)).toContainText('Who would receive a reply is not known: Inlet did not answer.', { timeout: SLOW });
   await expect(field(page)).toHaveValue('Begun before it was known');

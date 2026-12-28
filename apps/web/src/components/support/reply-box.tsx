@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { boxOf, holds, turnTo, useBox, write, type DraftKind, type Place } from './drafts';
 import { mentioned, useNaming } from './mentions';
-import { Recipients, isReached, seenThrough, takesFiles } from './participants';
+import { Recipients, isReached, seenThrough, takesFiles, whomChanged } from './participants';
 import { personName, useRefreshInbox } from './parts';
 import { Proposal } from './proposal';
 import { AttachedFiles, IMAGE_TYPES, useUploads } from './reply-images';
@@ -95,7 +95,9 @@ export function ReplyBox({
   const proposal = conversation.proposal;
   /** The proposal this text began from, while it is still the one that waits. */
   const basis = box.reply.proposal !== null && box.reply.proposal === proposal?.createdAt ? proposal : null;
-  const canReach = (isReached(reach) ?? reachFailed !== null) && !conversation.filteredReason;
+  /** Before the first answer: their application shows it, and nobody else ever took part, nor was their address changed. The box names them already, and the server refuses what was changed since. */
+  const themAlone = (requester.userIdVerified || requester.deviceId !== null) && conversation.participants.every(({ isRequester }) => isRequester) && whomChanged(conversation.entries) === 0;
+  const canReach = (isReached(reach) ?? (themAlone || reachFailed !== null)) && !conversation.filteredReason;
   /** Known, and not only not known yet: what is typed meanwhile is not taken away. */
   const nobody = isReached(reach) === false || conversation.filteredReason !== null;
 
@@ -164,7 +166,7 @@ export function ReplyBox({
     const held = await catchUp(queryClient, database.id, asked, from).catch(() => undefined);
     const since = held?.id === conversation.id ? held.entries.filter((entry) => entry.position > from && entry.kind !== 'activity') : [];
     if (since.length > 0) setProblem(`Not sent: ${since.length === 1 ? 'something was' : `${since.length} entries were`} written since you last looked. Your text is kept. Read ${since.length === 1 ? 'it' : 'them'} to the end, then send again or change your reply.`);
-    else if (held?.id === conversation.id) setProblem('Not sent: who receives the reply was changed since you last looked. Your text is kept. Read who receives it now, then send it.');
+    else if (held?.id === conversation.id && whomChanged(held.entries) > from) setProblem('Not sent: who receives the reply was changed since you last looked. Your text is kept. Read who receives it now, then send it.');
     // Not back over what they have read while the answer was on its way.
     onShow(since.find((entry) => entry.position > lastSeen.current)?.id ?? null, false);
   };
@@ -257,6 +259,8 @@ export function ReplyBox({
       if (kind === 'note') mayNote && note();
       else if (mayReply) send(event.shiftKey ? 'solve' : 'wait');
       else if (gaps.length > 0) toGap();
+      // A key has no look that says it does nothing.
+      else if (reach === undefined && !canReach && !conversation.filteredReason && text.trim() !== '') setProblem('Not sent: who receives it is still being looked up. Press again in a moment.');
     }
   };
 
