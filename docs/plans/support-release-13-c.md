@@ -376,9 +376,9 @@ it('a doubtful batch is sent again with the same bytes');
 
 **Files:** create the components of the File Structure; modify `components/support/{channels,settings-general,settings-replies,settings-blocked,reply-box,timeline,entry-words,filters-dialog,start-dialog,conversation-dialogs,requester-panel}.tsx`, `pages/submission.tsx`, `components/email/{message,message-log,hold}.tsx`; create `e2e/ui/{support-email,support-channel,support-forms}.spec.ts`. Two commits: Channels and Settings, then the conversation.
 
-- [ ] **Step 1:** Failing specs of Channels, Email: link, sender, address, MX, forwarding explained, test, last received, what is wrong and what to do; unlink with its warning; signatures, acknowledgement, blocks by address and domain; Forms: the rules, and one that no longer works.
-- [ ] **Step 2:** Failing specs of a conversation: the reply box says who receives it and how, before a word is written; "Sent by lea@example.org, who is not part of this conversation"; "Sender not verified"; quoted text and signature folded; the HTML in the frame, where links lead, remote images on request; files with their real type; what was left out; the state for each participant; send again; add, remove, attach, each with its warning; open a conversation from a submission and see its state there.
-- [ ] **Step 3:** Implement, by `DESIGN.md`. Screenshots at both widths in both themes, looked at. Expected: every new spec and `support-*` pass on both projects. Commit.
+- [x] **Step 1:** Failing specs of Channels, Email: link, sender, address, MX, forwarding explained, test, last received, what is wrong and what to do; unlink with its warning; signatures, acknowledgement, blocks by address and domain; Forms: the rules, and one that no longer works.
+- [x] **Step 2:** Failing specs of a conversation: the reply box says who receives it and how, before a word is written; "Sent by lea@example.org, who is not part of this conversation"; "Sender not verified"; quoted text and signature folded; the HTML in the frame, where links lead, remote images on request; files with their real type; what was left out; the state for each participant; send again; add, remove, attach, each with its warning; open a conversation from a submission and see its state there.
+- [x] **Step 3:** Implement, by `DESIGN.md`. Screenshots at both widths in both themes, looked at. Expected: every new spec and `support-*` pass on both projects. Commit.
 
 ### Task 17: Agents, proof and papers
 
