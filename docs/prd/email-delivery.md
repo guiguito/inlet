@@ -1,14 +1,14 @@
 # Inlet — Email Delivery and Providers PRD
 
 ## Document Status
-**Status:** Built in Release 10, on December 24, 2026; what concerns issues and campaigns built in Release 11, on December 26, 2026, not released yet; what concerns flows, and receiving mail (EM-247, EM-289, EM-297), specified, not built.
+**Status:** Built in Release 10, on December 24, 2026; what concerns issues and campaigns built in Release 11, on December 26, 2026, not released yet; receiving mail (EM-247, EM-289, EM-297) built with Release 13, on December 28, 2026, not released yet; what concerns flows specified, not built.
 **Product:** Inlet — Email capability
 **Language:** English
 **Parent:** Email PRD, whose concepts, credential matrix, error codes, decisions and release plan apply here. This page holds `EM-200` to `EM-299`.
 **Sources:** the providers' documentation read on December 23, 2026; the audit of HappyMailing's sending code (Email PRD, Appendix B).
 **Notion page:** https://app.notion.com/p/43fd33dfffca81a6becec2a26e5c83c0
 **Repository mirror:** `docs/prd/email-delivery.md`
-**Last revised:** December 26, 2026
+**Last revised:** December 28, 2026
 
 > **Positioning in one line.** Inlet decides, the provider delivers. Everything that makes a send safe — who may receive it, not sending twice, unsubscribes, tracking, pausing — is Inlet's and is the same whatever the provider. An adapter translates.
 
