@@ -2,7 +2,7 @@
 
 What is built, what is being built and what comes next, on one page. What each release holds is in its PRD, what is known to be weak and has no release is in [GAPS.md](GAPS.md), and why something was left out is in [DECISIONS.md](DECISIONS.md). There are no dates: a release is ready when it is.
 
-Updated on December 28, 2026, and with every merge that changes a line of it.
+Updated on December 29, 2026, and with every merge that changes a line of it.
 
 ## Released
 
@@ -23,14 +23,13 @@ These go out together once Customer Support is on `main`.
 
 ## Being built
 
-Nothing at the moment.
+Release 16: the Godot SDK, `inlet-godot` ([requirements](prd/godot-sdk.md), [plan](plans/godot-sdk-release-16.md)).
 
 ## Next
 
 | Order | What | Where it is described | Plan |
 | --- | --- | --- | --- |
 | 1 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
-| 2 | Release 16: the Godot SDK, `inlet-godot` | [Godot SDK](prd/godot-sdk.md) | [Plan](plans/godot-sdk-release-16.md) |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
 | Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |
