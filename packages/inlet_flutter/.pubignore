@@ -1,0 +1,5 @@
+# The tests read files of the repository around the package, and the tools run a server from it: neither works from pub.dev.
+/test/
+/tool/
+/example/test/
+/readme_snippets_tmp/
