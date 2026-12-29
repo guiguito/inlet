@@ -13,19 +13,23 @@ Future<ui.Image> drawn(int width, int height) {
   return picture.toImage(width, height).whenComplete(picture.dispose);
 }
 
-Future<List<Map<String, Object?>>> submissions() async {
+/// How many submissions carry this mark: other runs of the suite write to the same database.
+Future<int> marked(String mark) async {
   final list = await team('GET', '/v1/feedback-databases/${env('FEEDBACK')}/submissions?limit=100');
-  return [
-    for (final value in list.values)
-      if (value is List<Object?>)
-        for (final each in value) each! as Map<String, Object?>,
-  ];
+  var found = 0;
+  for (final value in list.values.whereType<List<Object?>>()) {
+    for (final each in value.cast<Map<String, Object?>>()) {
+      final context = (await stored((each['id'] ?? each['submissionId'])! as String))['clientContext'];
+      if (context case {'mark': final String theirs} when theirs == mark) found += 1;
+    }
+  }
+  return found;
 }
 
 Future<Map<String, Object?>> stored(String id) => team('GET', '/v1/feedback-databases/${env('FEEDBACK')}/submissions/$id');
 
-Future<FeedbackSession> session() async {
-  final made = await Inlet.feedback.createSession(clientContext: {'level': 3});
+Future<FeedbackSession> session({String? mark}) async {
+  final made = await Inlet.feedback.createSession(clientContext: {'level': 3, 'mark': ?mark});
   expect(made.error, isNull);
   return made.value!;
 }
@@ -64,10 +68,10 @@ void main() {
 
   test('an answer that was lost, then a new process: one submission', () async {
     final folder = testFolder();
-    final before = (await submissions()).length;
+    final mark = 'lost-${DateTime.now().microsecondsSinceEpoch}';
     final platform = start(folder, feedback: options);
     platform.loses = (ask) => ask.url.path.endsWith('/submit');
-    final one = await session();
+    final one = await session(mark: mark);
     one.setAnswer('el_000000000002', {'optionId': 'op_aaaaaaaaaaaa'});
     expect((await one.submit()).status, SubmitStatus.pending);
     // It ends with the answer still lost. What it kept is on the disk, and the next run sends it again.
@@ -77,7 +81,7 @@ void main() {
     await Inlet.feedback.getForm();
     await Inlet.flush(timeout: const Duration(seconds: 20));
     await Future<void>.delayed(const Duration(seconds: 1));
-    expect((await submissions()).length, before + 1);
+    expect(await marked(mark), 1);
     expect(folder.listSync(recursive: true).where((file) => file.path.contains('submission-')), isEmpty);
     await Inlet.close();
   });
