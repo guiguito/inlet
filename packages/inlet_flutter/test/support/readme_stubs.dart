@@ -27,6 +27,26 @@ Future<void> loadSettings() async {}
 Future<void> importCart(Object file) async {}
 final Object file = Object();
 void openLink(Uri address) {}
+void answered(bool yes) {}
+Future<bool?> keptAnswer() async => null;
+
+class Thread extends StatelessWidget {
+  const Thread({super.key, required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}
+
+class ConversationScreen extends StatelessWidget {
+  const ConversationScreen({super.key, required this.id});
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}
 void sayThatItDidNotArrive() {}
 void work(Object? argument) {}
 const Object? argument = null;

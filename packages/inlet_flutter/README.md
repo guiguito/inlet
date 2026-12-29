@@ -8,6 +8,8 @@ Your application runs on phones and computers that you never see. This package l
 - **Feedback.** A form that you design in Inlet, answered inside your application.
 - **Customer support.** A person writes to you from the application, and reads your answer there.
 
+**If you have never seen Inlet:** each module sends to a database of its own, which you make in Inlet: crash (`cdb_…`), analytics (`adb_…`), config (`cfg_…`), feedback (`fdb_…`), support (`sup_…`). A config parameter reaches your application only once you **publish** it, and a feedback form only once it is published.
+
 It is Dart alone, with no native code: Android, iOS, macOS, Windows, Linux and the web, with Flutter 3.41 or later. Use any module without the others. It draws nothing: you make the screens, and the [example](https://github.com/guiguito/inlet/tree/main/packages/inlet_flutter/example) has ones you can copy.
 
 - [Five steps to your first report](#five-steps-to-your-first-report)
@@ -36,7 +38,7 @@ It is Dart alone, with no native code: Android, iOS, macOS, Windows, Linux and t
 3. **Allow the network** on Android and macOS, or a release sends nothing.
    - Android, in `android/app/src/main/AndroidManifest.xml`, above `<application`: `<uses-permission android:name="android.permission.INTERNET"/>`
    - macOS, in both `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements`, inside `<dict>`: `<key>com.apple.security.network.client</key><true/>`
-4. **Call `Inlet.init` first thing in `main`,** with your address, key, version and database ID:
+4. **Call `Inlet.init` first thing in `main`,** with your address, key, version and database ID. Keep your own `MyApp`: only `main` changes. `runApp` is all this takes, from `widgets.dart`; where the snippets below use Material widgets, import `package:flutter/material.dart`, or `package:material_ui/material_ui.dart` from Flutter 3.50.
 
 <!-- dart: file -->
 ```dart
@@ -56,6 +58,8 @@ void main() {
 
 5. **Break something.** Give a button `onPressed: () => throw StateError('Hello from my application')`, run, and press it. The crash database shows a `StateError` whose message is `<redacted>`: your own words are hidden by default, see [Redaction](#redaction). The same error is sent once in 24 hours by one device. To try again, throw from another function, or add `dedupe: null` to `CrashOptions` while you try.
 
+On a computer, what an earlier run could not send, and an [unclean end](#what-is-captured), leave **three minutes** after the next start, and the same error is not sent again meanwhile: wait, or add `dedupe: null`.
+
 Never put a **secret key** (`isk_…`) in an application: everything in it can be read by whoever has it.
 
 ## Consent comes first
@@ -68,7 +72,7 @@ analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
 config: const ConfigOptions(databaseId: 'cfg_…', installationId: false),
 ```
 
-Then connect your Yes and No buttons to this. Keep the answer yourself, and call it with `true` at each later start when you kept a yes:
+Then connect your Yes and No buttons to this, and keep the answer yourself:
 
 <!-- dart: top -->
 ```dart
@@ -78,7 +82,18 @@ void answered(bool yes) {
 }
 ```
 
-A no deletes the installation ID from the device, and from what waits there. Nothing but the choice is written while analytics is off. Crash reports are not counting: they carry the installation only while analytics is on. If they need consent too, start with `CrashOptions(enabled: false)` and call `Inlet.crash.setEnabled(true)`. A feedback or a message is something the person sends.
+At each later start, call it with `true` when you kept a yes: inside `app`, after the binding and after reading your answer. Before `init`, `setEnabled` does nothing.
+
+<!-- dart: arguments -->
+```dart
+app: () async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (await keptAnswer() == true) answered(true); // keptAnswer reads what your application kept
+  runApp(const MyApp());
+},
+```
+
+A no deletes the installation ID from the device, and from what waits there. While analytics is off it writes nothing but the choice. **The other modules still write what they need:** config's answers, a mark of each run, the reports, submissions and messages that wait, and the secret of Customer Support. Crash reports, submissions and messages carry a random session ID, which `identity: false` leaves out. If storing any of this needs a yes, do not give that module its options before you have one. Crash reports are not counting: they carry the installation only while analytics is on. If they need consent too, start with `CrashOptions(enabled: false)` and call `Inlet.crash.setEnabled(true)`. A feedback or a message is something the person sends.
 
 ## Install
 
@@ -97,7 +112,7 @@ With a wrong key, address, version or database ID, a debug build stops with an `
 | `userId` | none | Who is signed in, when you know it then |
 | `crash`, `analytics`, `config`, `feedback`, `support` | none | The options of each module. One without options does not start |
 | `runInTests` | `false` | A run like any other under `flutter test`, see [In tests](#in-tests) |
-| `app` | none | Runs your application, `() => runApp(const MyApp())`. A web application needs it |
+| `app` | none | Runs your application, `() => runApp(const MyApp())`. A web application needs it: without it, errors of timers and futures arrive without type or message |
 
 ### The version
 
@@ -194,10 +209,10 @@ crash: const CrashOptions(databaseId: 'cdb_…'),
 ### What is captured
 
 - Every error that nobody caught: what Flutter gives to `FlutterError.onError` and `PlatformDispatcher.onError`, and on the web what [`app`](#on-the-web) lets it hear. One that Flutter met while it built, laid out or painted a widget is of the kind `render-error`, any other `exception`. The application goes on after either, so neither ends its session as crashed.
-- **A run that ended without leaving,** as `unclean-exit`, at a later start: Dart sees no native crash, and this is how you know that there was one, though not why. It is on in profile and release builds, off in debug builds, where you end the application by killing it, and never on the web. A phone's application counts from the moment it is in front of a person, and not while it is hidden.
+- **A run that ended without leaving,** as `unclean-exit`, at a later start: Dart sees no native crash, and this is how you know that there was one, though not why. It is on in profile and release builds, off in debug builds, where you end the application by killing it, and never on the web. On a computer it leaves three minutes after the next start. A phone's application counts from the moment it is in front of a person, and not while it is hidden.
 - What you capture yourself.
 
-Whoever had these handlers before still hears of every error: another tool sets its own before `Inlet.init`. An application that assigns `FlutterError.onError` after `init` takes the place of the SDK's, unless it calls the one it found. What Flutter calls silent, such as a picture that did not load, is not reported.
+Whoever had these handlers before still hears of every error: another tool sets its own before `Inlet.init`. An application that assigns `FlutterError.onError` after `init` takes the place of the SDK's, unless it calls the one it found, and so does another tool that sets `PlatformDispatcher.onError` after `init`: errors it hears are then not heard here. What Flutter calls silent, such as a picture that did not load, is not reported.
 
 These ends are not crashes, and are counted as `unclean-exit` all the same: a battery that ran out, a task manager, a system that needed the memory of an application in front, a profile run that you stopped, an application that calls `exit` without `await Inlet.close()`, and one that asks a question for over a minute before it ends and does not await `close`. `uncleanExit: false` turns it off.
 
@@ -309,7 +324,7 @@ A report is dropped as `disabled`, `sampled`, `bounds` (too large, or not what a
 analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
 ```
 
-`enabled: false` sends nothing until the person agrees (see Consent below). Leave it out where nothing has to be asked.
+`enabled: false` sends nothing until the person agrees (see Consent below). Leave it out where nothing has to be asked. An Inlet without the event store does not serve analytics: it needs a deployment whose `/v1/health` lists `analytics` (the event store is an optional service; see the server's deployment guide). Until it does, events wait in the queue and the SDK asks again every ten minutes, so collection starts by itself once your operator turns analytics on.
 
 <!-- dart: statements -->
 ```dart
@@ -319,7 +334,7 @@ Inlet.analytics.screen('home');
 
 A param is a `bool`, a finite number or a `String` of at most 256 characters: an enumeration is not turned into its name for you. An event has a name of up to 64 letters, digits, `_ . : -`, and at most 25 params. What the server would refuse is dropped on the device and told to `Inlet.analytics.dropped`, with the reason `disabled`, `bounds`, `beforeSend`, `queue-full`, `refused` or `missing-identity`.
 
-**Sent by itself:** `app_installed`, `app_updated` and `app_started` (turn each off with `standardEvents`; without `app_started` there are no sessions, retention or crash-free sessions), and `session_crashed` for a session that ended in a crash. On a phone they wait for the application to be in front of a person. No screen is sent by itself: a route's name may hold an order's number or a person's. To send the names you choose:
+**Sent by itself:** `app_installed`, `app_updated` (with `previousVersion` and `previousBuild`) and `app_started` (with `trigger`, which is `launch`, `resume` or `reset`, and `crashReporting`; turn each off with `standardEvents`; without `app_started` there are no sessions, retention or crash-free sessions), and `session_crashed` (`kind`, `crashedAt`) for a session that ended in a crash. `screen(name)` sends `screen_viewed` with `screen`. Adding the SDK to an application that people already use makes each of them a new installation at their first launch: read cohorts from your release on. On a phone they wait for the application to be in front of a person. No screen is sent by itself: a route's name may hold an order's number or a person's. To send the names you choose:
 
 <!-- dart: top -->
 ```dart
@@ -360,8 +375,10 @@ and give it to `MaterialApp` as `navigatorObservers: [ScreenObserver()]`.
 
 <!-- dart: arguments -->
 ```dart
-config: const ConfigOptions(databaseId: 'cfg_…', defaults: {'greeting': 'Hello', 'boss_health': 240, 'shop_open': true}),
+config: const ConfigOptions(databaseId: 'cfg_…', installationId: false, defaults: {'greeting': 'Hello', 'boss_health': 240, 'shop_open': true}),
 ```
+
+`installationId: false` sends no identifier until the person agrees ([Consent comes first](#consent-comes-first)). Leave it out where nothing has to be asked. Each parameter here must be published in the config database.
 
 <!-- dart: statements -->
 ```dart
@@ -369,7 +386,7 @@ final greeting = Inlet.config.getString('greeting');
 final health = Inlet.config.getInt('boss_health', 240);
 ```
 
-A read never waits and never fails: the active value of the server, else the default, else what you give. A misspelt key gives what you give, and `getDetails(key).source` says `remote`, `default` or `fallback`. Inlet's History tab has "Defaults for your code", your parameters as a Dart map to paste. A remote value of another type than the default is left out, with `type-mismatch` on `errors`. `getInt` takes 5.0 and refuses 5.5.
+A read never waits and never fails: the active value of the server, else the default, else what you give. A misspelt key gives what you give, and `getDetails(key).source` says `ConfigSource.remote`, `.inApp` or `.fallback`. There are `getBoolean`, `getString`, `getInt`, `getNumber`, `getJson`, `get`, `getAll` (every value) and `getExperiments` (experiment to variant); without a fallback `getString` gives `''` and `getInt` and `getNumber` give `0`, `getBoolean` `false`. The config database's Integrate tab has "Defaults for your code", your parameters as a Dart map to paste. A remote value of another type than the default is left out, with `type-mismatch` on `errors`. `getInt` takes 5.0 and refuses 5.5.
 
 **When a new value applies.** A launch starts on the answer of the launch before, and what it fetches waits for the next one, so that nothing changes under a person's eyes. The first answer of a launch applies at once when nothing was read yet: to wait for it on the first screen, before anything is read,
 
@@ -439,34 +456,49 @@ A session is one person's pass through the form that was active as it began. `se
 ```dart
 ValueListenableBuilder(
   valueListenable: session.snapshot,
-  builder: (context, now, _) => Column(
-    children: [
-      for (final element in now.page.elements) ...[
-        Text(element.text ?? element.label),
-        if (element.type == 'choice')
-          for (final option in element.options)
-            TextButton(
-              onPressed: () => session.setAnswer(element.id, {'optionId': option.id}),
-              child: Text(option.emoji ?? option.label),
+  builder: (context, now, _) => switch (now.status) {
+    FeedbackStatus.submitted => const Text('Thank you.'),
+    FeedbackStatus.submitting => const Text('Sending…'), // also one that waits for the network
+    _ => Column(
+      children: [
+        for (final element in now.page.elements) ...[
+          Text(element.text ?? element.label),
+          if (element.type == 'choice')
+            for (final option in element.options)
+              CheckboxListTile(
+                title: Text(option.emoji ?? option.label),
+                value: switch (now.answers[element.id]) {
+                  {'optionId': final Object? id} => id == option.id,
+                  {'optionIds': final List<Object?> ids} => ids.contains(option.id),
+                  _ => false,
+                },
+                onChanged: (on) => session.setAnswer(element.id, switch ((element.selection, now.answers[element.id])) {
+                  ('multi', {'optionIds': final List<Object?> ids}) => {
+                      'optionIds': [...ids.where((id) => id != option.id), if (on == true) option.id],
+                    },
+                  ('multi', _) => {'optionIds': [option.id]},
+                  _ => {'optionId': option.id},
+                }),
+              ),
+          if (element.type == 'text' || element.type == 'email')
+            TextFormField(
+              key: ValueKey(element.id), // or the next page shows these words
+              initialValue: switch (now.answers[element.id]) {
+                {'value': final String value} => value,
+                _ => '',
+              },
+              onChanged: (value) => session.setAnswer(element.id, {'value': value}),
             ),
-        if (element.type == 'text' || element.type == 'email')
-          TextFormField(
-            key: ValueKey(element.id), // or the next page shows these words
-            initialValue: switch (now.answers[element.id]) {
-              {'value': final String value} => value,
-              _ => '',
-            },
-            onChanged: (value) => session.setAnswer(element.id, {'value': value}),
-          ),
-        if (now.validation[element.id] case final wrong?) Text(wrong.message),
+          if (now.validation[element.id] case final wrong?) Text(wrong.message),
+        ],
+        if (now.error case final error?) Text(error.message),
+        TextButton(
+          onPressed: now.isLastPage ? session.submit : session.next,
+          child: Text(now.isLastPage ? 'Send' : 'Next'),
+        ),
       ],
-      if (now.error case final error?) Text(error.message),
-      TextButton(
-        onPressed: now.isLastPage ? session.submit : session.next,
-        child: Text(now.isLastPage ? 'Send' : 'Next'),
-      ),
-    ],
-  ),
+    ),
+  },
 )
 ```
 
@@ -558,12 +590,79 @@ support: const SupportOptions(databaseId: 'sup_…'),
 
 <!-- dart: statements -->
 ```dart
-final conversation = Inlet.support.openConversation(text: 'The export stays empty.');
+final conversation = Inlet.support.openConversation(
+  text: 'The export stays empty.',
+  subject: 'Export', // all three optional
+  email: 'alex@example.com', // shown to the team as claimed: it gives access to nothing
+  name: 'Alex',
+);
+final id = conversation.id; // leads to it at once, before the server has it too
 ```
 
 A message is in the snapshot at once as `sending`, is kept until the server has it, across restarts too, and becomes `sent` or `failed`. At most 20 wait at a time, for seven days.
 
 ### Showing it
+
+The list, which opens one conversation:
+
+<!-- dart: expression -->
+```dart
+ValueListenableBuilder(
+  valueListenable: Inlet.support.snapshot,
+  builder: (context, now, _) => ListView(
+    children: [
+      for (final one in now.conversations)
+        ListTile(
+          title: Text(one.subject),
+          subtitle: Text('${one.state.code}, ${one.unread} unread'),
+          onTap: () async {
+            await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: Thread(id: one.id))));
+          },
+        ),
+    ],
+  ),
+)
+```
+
+`Thread` is the conversation above a field that writes into it:
+
+<!-- dart: top -->
+```dart
+class Thread extends StatefulWidget {
+  const Thread({super.key, required this.id});
+
+  final String id;
+
+  @override
+  State<Thread> createState() => _ThreadState();
+}
+
+class _ThreadState extends State<Thread> {
+  final words = TextEditingController();
+
+  @override
+  void dispose() {
+    words.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Expanded(child: ConversationScreen(id: widget.id)), // below
+      TextField(
+        controller: words,
+        decoration: const InputDecoration(labelText: 'Your message'),
+        onSubmitted: (text) {
+          if (text.trim().isEmpty) return;
+          Inlet.support.conversation(widget.id).send(text);
+          words.clear();
+        },
+      ),
+    ],
+  );
+}
+```
 
 `Inlet.support.snapshot` is a `ValueListenable` of the list: `conversations`, `unread`, `canWrite` (false for a person whom the team blocked) and `status`. `Inlet.support.conversation(id)` gives one of them, whose `snapshot` holds the `entries`. A conversation that waits to be opened is in the list too, with the number 0 and an ID that goes on leading to it while the application runs.
 
@@ -744,7 +843,7 @@ A hot restart is a new run. A hot reload is not.
 
 ## On the web
 
-- **Give `app` to `init`.** On the web Flutter tells nobody of an error in a timer or a future, so the SDK runs `app` in a zone that hears of them. A binding that was made before `init` is outside it, and most errors are then not heard: call `WidgetsFlutterBinding.ensureInitialized()` inside `app`, or not at all.
+- **Give `app` to `init`.** On the web Flutter tells nobody of an error in a timer or a future, so the SDK runs `app` in a zone that hears of them. **Without `app`, such an error is heard by the page alone, and arrives as an `Error` without its type or message.** A binding that was made before `init` is outside it, and most errors are then not heard: call `WidgetsFlutterBinding.ensureInitialized()` inside `app`, or not at all.
 - What waits is in `localStorage`, under keys that begin with `inlet_flutter:`, 2 MB at most. Every page of the same origin can read it. A page that uses `inlet-sdk` as well counts as two installations.
 - The tabs of an origin are one session and one installation while analytics is on, and a page that is loaded again within the timeout goes on with its session.
 - As a page is hidden or closed, up to 60 KiB of what waits leaves in requests that outlive it. The rest goes with the next page.

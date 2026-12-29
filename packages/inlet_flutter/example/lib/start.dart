@@ -21,9 +21,11 @@ void startInlet(Settings settings, {VoidCallback? app}) {
     baseUrl: settings['baseUrl'],
     publishableKey: settings['key'],
     readRelease: readRelease,
-    // So that the debug runs of this example report unclean ends too. An application leaves it: you end a debug run by killing it.
+    // Why: so that "End the process" on the Errors screen is reported in a debug run too. An application leaves it out, since you
+    // end a debug run by killing it, which is then taken for a crash.
     crash: crash == null ? null : CrashOptions(databaseId: crash, uncleanExit: true, beforeSend: seeReport),
-    // Nothing is counted or stored until the person says yes.
+    // No installation ID is made until the person says yes. The other modules still write what they need, and carry a session ID:
+    // an application that needs a yes for that gives them no options before it has one.
     analytics: analytics == null ? null : AnalyticsOptions(databaseId: analytics, enabled: false, beforeSend: seeEvent),
     config: config == null ? null : ConfigOptions(databaseId: config, defaults: configDefaults, installationId: false),
     feedback: feedback == null ? null : FeedbackOptions(databaseId: feedback, beforeSend: seeSubmission),

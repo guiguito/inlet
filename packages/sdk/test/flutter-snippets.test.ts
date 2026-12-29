@@ -20,6 +20,9 @@ it('asks before analytics and before an installation ID', () => {
   const analytics = flutterAnalyticsSnippet(at('adb_1')).code;
   expect(analytics).toContain("const AnalyticsOptions(databaseId: 'adb_1', enabled: false)");
   expect(analytics).toContain('Inlet.analytics.setEnabled(true)');
+  expect(analytics).toContain('Inlet.analytics.setEnabled(false, forget: true)');
+  // Nothing is tracked inside what gives or takes the consent.
+  expect(analytics).not.toMatch(/void onConsent\(\)[^;]*track\(/);
   const config = flutterConfigSnippet(at('cfg_1')).code;
   expect(config).toContain('installationId: false');
   expect(config).toContain('Inlet.config.setInstallationIdEnabled(true)');
@@ -32,6 +35,14 @@ it('asks for a token only where people sign in', () => {
   const signed = flutterSupportSnippet({ ...at('sup_1'), signIn: true }).code;
   expect(signed).toContain('getUserToken: getUserToken');
   expect(signed).toContain('Inlet.reset()');
+});
+
+it('listens to a conversation only as long as a widget is there', () => {
+  for (const signIn of [false, true]) {
+    const code = flutterSupportSnippet({ ...at('sup_1'), signIn }).code;
+    expect(code).toContain('ValueListenableBuilder(');
+    expect(code).not.toContain('addListener');
+  }
 });
 
 it('writes the defaults as a Dart map that says the same', () => {

@@ -51,12 +51,15 @@ void importCount(String text) {
 export const flutterAnalyticsSnippet = (options: Target) =>
   snippet(options, {
     module: `analytics: const AnalyticsOptions(databaseId: '${options.databaseId}', enabled: false)`,
-    after: `// Nothing is sent until the person agrees. Connect your Yes button to this, and call it at
-// later starts only if your application kept that yes.
-void onConsent() {
-  Inlet.analytics.setEnabled(true);
-  Inlet.analytics.track('checkout_completed', params: {'plan': 'pro'});
-}`,
+    after: `// Nothing is counted until the person agrees. Connect your Yes button to this, and call it at
+// later starts, inside app, only if your application kept that yes.
+void onConsent() => Inlet.analytics.setEnabled(true);
+
+// The way back: it deletes the installation ID, and what waits.
+void onWithdraw() => Inlet.analytics.setEnabled(false, forget: true);
+
+// Anywhere in your application: nothing is sent while analytics is off.
+void onCheckout() => Inlet.analytics.track('checkout_completed', params: {'plan': 'pro'});`,
   });
 
 export const flutterConfigSnippet = (options: Target) =>
@@ -103,15 +106,22 @@ void onSignedOut() => Inlet.reset();
     : '';
   return snippet(options, {
     module: `support: const SupportOptions(databaseId: '${options.databaseId}'${token})`,
-    after: `${signing}// The package draws nothing: show conversation.snapshot with a ValueListenableBuilder, and
-// call conversation.release() when your screen is left.
-void write(String text) {
-  final conversation = Inlet.support.openConversation(text: text);
-  conversation.snapshot.addListener(() {
-    final entries = conversation.snapshot.value.entries; // draw them
-    debugPrint('\${entries.length} messages');
-  });
-}`,
+    after: `${signing}// The package draws nothing: you draw the snapshot. A ValueListenableBuilder stops listening as your
+// screen is left, and nothing more is asked for then. Call conversation.release() there too.
+class Messages extends StatelessWidget {
+  const Messages(this.conversation, {super.key});
+
+  final Conversation conversation;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: conversation.snapshot,
+    builder: (context, now, _) => Column(children: [for (final entry in now.entries) Text(entry.text)]),
+  );
+}
+
+// A first message, which opens a conversation. conversation.send(text) writes the next ones.
+Conversation write(String text) => Inlet.support.openConversation(text: text);`,
   });
 }
 

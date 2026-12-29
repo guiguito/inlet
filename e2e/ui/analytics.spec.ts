@@ -174,7 +174,7 @@ test('Collect shows the ID, the keys and consent-first snippets, and a test even
   // FL-093: Flutter, consent first.
   await page.getByRole('tab', { name: 'Flutter', exact: true }).click();
   const flutter = page.getByRole('tabpanel', { name: 'Flutter', exact: true }).locator('pre');
-  for (const part of [`publishableKey: '${key}'`, `databaseId: '${databaseId}', enabled: false`, 'Inlet.analytics.setEnabled(true)', 'app: () => runApp(const MyApp())', 'kDebugMode']) await expect(flutter).toContainText(part);
+  for (const part of [`publishableKey: '${key}'`, `databaseId: '${databaseId}', enabled: false`, 'Inlet.analytics.setEnabled(true)', 'Inlet.analytics.setEnabled(false, forget: true)', 'app: () => runApp(const MyApp())', 'kDebugMode']) await expect(flutter).toContainText(part);
   await expect(page.getByTestId('live-feed-empty')).toBeVisible();
 
   await page.getByRole('button', { name: 'Send a test event' }).click();

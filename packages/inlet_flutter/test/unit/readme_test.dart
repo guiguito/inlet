@@ -61,6 +61,8 @@ void main() {
         for (final (function, call) in const [
           ('importCount', "importCount('x')"),
           ('onConsent', 'onConsent()'),
+          ('onWithdraw', 'onWithdraw()'),
+          ('onCheckout', 'onCheckout()'),
           ('showsNewCheckout', 'showsNewCheckout'),
           ('send', "await NAME.send('question', 'words')"),
           ('write', "write('words')"),
