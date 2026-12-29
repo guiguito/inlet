@@ -1,7 +1,17 @@
 # inlet_flutter
 
-Crash reports, UX analytics, remote config, feedback and customer support for Flutter, sent to your own [Inlet](https://github.com/guiguito/inlet) server. One package, in Dart alone, for Android, iOS, macOS, Windows, Linux and the web. Flutter 3.41 or later.
+Your application runs on phones and computers that you never see. This package lets it tell you what happens there. It sends to **[Inlet](https://github.com/guiguito/inlet)**, a server that you host yourself. You get five things:
 
+- **Crash reports.** Errors, grouped so that one bug is one row. Runs that ended without leaving.
+- **UX analytics.** Sessions, retention, funnels and your own events.
+- **Remote config.** Change a value in your application without a new release.
+- **Feedback.** A form that you design in Inlet, answered inside your application.
+- **Customer support.** A person writes to you from the application, and reads your answer there.
+
+It is Dart alone, with no native code: Android, iOS, macOS, Windows, Linux and the web, with Flutter 3.41 or later. Use any module without the others. It draws nothing: you make the screens, and the [example](https://github.com/guiguito/inlet/tree/main/packages/inlet_flutter/example) has ones you can copy.
+
+- [Five steps to your first report](#five-steps-to-your-first-report)
+- [Consent comes first](#consent-comes-first)
 - [Install](#install)
 - [Identity](#identity)
 - [Crash reports](#crash-reports)
@@ -15,36 +25,22 @@ Crash reports, UX analytics, remote config, feedback and customer support for Fl
 - [On computers](#on-computers)
 - [In tests](#in-tests)
 - [In other isolates](#in-other-isolates)
+- [What is sent and kept](#what-is-sent-and-kept)
+- [What to declare to the stores](#what-to-declare-to-the-stores)
+- [What differs from the other SDKs](#what-differs-from-the-other-sdks)
 
-## Install
+## Five steps to your first report
 
-**1. Add the package.**
+1. **Add the package.** `flutter pub add inlet_flutter`
+2. **Make a place for the reports.** In Inlet, make a project, a **crash database** (its ID begins with `cdb_`) and a **publishable key** (it begins with `ipk_`). The database's Integrate tab shows the address, the key and the ID.
+3. **Allow the network** on Android and macOS, or a release sends nothing.
+   - Android, in `android/app/src/main/AndroidManifest.xml`, above `<application`: `<uses-permission android:name="android.permission.INTERNET"/>`
+   - macOS, in both `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements`, inside `<dict>`: `<key>com.apple.security.network.client</key><true/>`
+4. **Call `Inlet.init` first thing in `main`,** with your address, key, version and database ID:
 
-```
-flutter pub add inlet_flutter
-```
-
-**2. Allow the network.** Flutter's template allows it on Android in debug and profile builds alone, and on macOS not for what an application asks for itself. A release without this sends nothing.
-
-- Android, in `android/app/src/main/AndroidManifest.xml`, above `<application`:
-
-  ```xml
-  <uses-permission android:name="android.permission.INTERNET"/>
-  ```
-
-- macOS, in `macos/Runner/DebugProfile.entitlements` and `macos/Runner/Release.entitlements`:
-
-  ```xml
-  <key>com.apple.security.network.client</key>
-  <true/>
-  ```
-
-When it is missing, the console of every build says which line to add.
-
-**3. Call `Inlet.init` first thing in `main`,** with the address of your Inlet, a publishable client key, the version of your application and the databases you use. Both are on the Integrate tab of each database.
-
+<!-- dart: file -->
 ```dart
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:inlet_flutter/inlet_flutter.dart';
 
 void main() {
@@ -58,9 +54,50 @@ void main() {
 }
 ```
 
+5. **Break something.** Give a button `onPressed: () => throw StateError('Hello from my application')`, run, and press it. The crash database shows a `StateError` whose message is `<redacted>`: your own words are hidden by default, see [Redaction](#redaction). The same error is sent once in 24 hours by one device. To try again, throw from another function, or add `dedupe: null` to `CrashOptions` while you try.
+
+Never put a **secret key** (`isk_…`) in an application: everything in it can be read by whoever has it.
+
+## Consent comes first
+
+Where a person must agree before you count them (an identifier stored on a device generally needs consent in the European Union; you decide), turn off **both** switches before anything starts: analytics' `enabled` and config's `installationId`. Config is on by default, and makes and sends an identifier at its first fetch.
+
+<!-- dart: arguments -->
+```dart
+analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
+config: const ConfigOptions(databaseId: 'cfg_…', installationId: false),
+```
+
+Then connect your Yes and No buttons to this. Keep the answer yourself, and call it with `true` at each later start when you kept a yes:
+
+<!-- dart: top -->
+```dart
+void answered(bool yes) {
+  Inlet.analytics.setEnabled(yes, forget: !yes);
+  Inlet.config.setInstallationIdEnabled(yes);
+}
+```
+
+A no deletes the installation ID from the device, and from what waits there. Nothing but the choice is written while analytics is off. Crash reports are not counting: they carry the installation only while analytics is on. If they need consent too, start with `CrashOptions(enabled: false)` and call `Inlet.crash.setEnabled(true)`. A feedback or a message is something the person sends.
+
+## Install
+
+`flutter pub add inlet_flutter`, then [the five steps](#five-steps-to-your-first-report). When a permission is missing, the console of every build says which line to add.
+
 A module without options does not start. `init` returns at once, needs no `await`, and makes no binding while it is given `app`.
 
-A key that begins with `isk_` is a secret key, and must never be in an application. With a wrong key, address, version or database ID, a debug build stops with an `ArgumentError` that says what is wrong. A profile or release build runs `app`, says it once in the console, and starts nothing. After that no call of the SDK throws, and none of its futures ends in an error.
+With a wrong key, address, version or database ID, a debug build stops with an `ArgumentError` that says what is wrong. A profile or release build runs `app`, says it once in the console, and starts nothing. After that no call of the SDK throws, and none of its futures ends in an error.
+
+| Option | Default | |
+| --- | --- | --- |
+| `baseUrl` | required | The address of your Inlet. Give the final one: no redirect is followed |
+| `publishableKey` | required | Begins with `ipk_` |
+| `release` | none | The [version](#the-version) of your application: `release` or `readRelease` is required |
+| `readRelease` | none | Gives the version later |
+| `userId` | none | Who is signed in, when you know it then |
+| `crash`, `analytics`, `config`, `feedback`, `support` | none | The options of each module. One without options does not start |
+| `runInTests` | `false` | A run like any other under `flutter test`, see [In tests](#in-tests) |
+| `app` | none | Runs your application, `() => runApp(const MyApp())`. A web application needs it |
 
 ### The version
 
@@ -70,12 +107,14 @@ Dart cannot read the version of the application, so `init` asks for it. Give it 
 flutter build apk --dart-define=APP_VERSION=1.4.0
 ```
 
+<!-- dart: arguments -->
 ```dart
 release: const InletRelease(String.fromEnvironment('APP_VERSION', defaultValue: 'dev')),
 ```
 
 Or read it with [`package_info_plus`](https://pub.dev/packages/package_info_plus), as `readRelease` instead of `release`. What happens before it has answered is kept, and takes the version then.
 
+<!-- dart: arguments -->
 ```dart
 readRelease: () async {
   final info = await PackageInfo.fromPlatform();
@@ -87,6 +126,7 @@ If it throws, gives an empty version or has not answered in ten seconds, the con
 
 An `app` that awaits something makes the binding first, before its first `await`:
 
+<!-- dart: arguments -->
 ```dart
 app: () async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -95,10 +135,11 @@ app: () async {
 },
 ```
 
-### Your own runs
+### A project of its own for your debug runs
 
-A debug build reports as a release does, so that you can test all of it. To keep your runs apart from people's, give them a project of their own:
+A debug build reports as a release does, so that you can test all of it. To keep your runs apart from people's, give them their own **project** in Inlet, with its own publishable key and databases, and choose by `kDebugMode`, which is in `package:flutter/foundation.dart`:
 
+<!-- dart: arguments -->
 ```dart
 publishableKey: kDebugMode ? 'ipk_of_the_project_for_development' : 'ipk_of_the_project',
 ```
@@ -109,6 +150,7 @@ with the database IDs of that project in the same way. A debug build keeps its f
 
 Warnings are printed once each, in debug and profile builds. Every build prints four: a module that did not start and why, a permission that is missing, a key or database that the server refused, and an address that never answered or redirects. `Inlet.debugMessages` is a stream of all of them and of the details. A message never holds what a person wrote, but its `error`, which is what a hook of yours threw, may.
 
+<!-- dart: statements -->
 ```dart
 Inlet.debugMessages.listen((message) => debugPrint('$message'));
 ```
@@ -128,11 +170,13 @@ The SDK reads no advertising or vendor identifier, no model or name of the devic
 **Backups.** Android and iOS copy an application's files to a person's next device. On Android the SDK keeps its files in `no_backup`, which is never copied. On iOS that takes a native line, without which two devices may count as one installation and share the conversations of Customer Support. In `ios/Runner/AppDelegate.swift`, in `application(_:didFinishLaunchingWithOptions:)`:
 
 ```swift
-if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent("inlet") {
-  try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-  var values = URLResourceValues()
-  values.isExcludedFromBackup = true
-  try? folder.setResourceValues(values)
+for name in ["inlet", "inlet-debug"] {
+  if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent(name) {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try? folder.setResourceValues(values)
+  }
 }
 ```
 
@@ -140,6 +184,7 @@ if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: 
 
 Reports what goes wrong to a crash database, which groups it into one row for each distinct bug, so that an error at every frame is one line and one message to your team.
 
+<!-- dart: arguments -->
 ```dart
 crash: const CrashOptions(databaseId: 'cdb_…'),
 ```
@@ -158,6 +203,7 @@ These ends are not crashes, and are counted as `unclean-exit` all the same: a ba
 
 ### By hand
 
+<!-- dart: statements -->
 ```dart
 try {
   await importCart(file);
@@ -172,6 +218,7 @@ Give the `stackTrace` of the `catch`: an `Error` has its own, an `Exception` has
 
 `captureReport` takes a whole envelope, for what the SDK cannot see:
 
+<!-- dart: statements -->
 ```dart
 Inlet.crash.captureReport(
   {'kind': 'native', 'native': {'process': 'main', 'fault': 'SIGSEGV', 'module': 'libshop.so'}},
@@ -196,6 +243,7 @@ An error's message is where a person's words leak: `FormatException: Unexpected 
 | `redactExcept([RegExp(r'^Sync failed')])` | The messages that one of your patterns finds, whole; the others are `<redacted>` |
 | `keepMessages` | Every message as it is, for an application whose messages carry nothing personal |
 
+<!-- dart: arguments -->
 ```dart
 crash: const CrashOptions(databaseId: 'cdb_…', redaction: redactPatterns),
 ```
@@ -223,6 +271,7 @@ On the web a frame has the compiled file with its line and column, or the number
 
 The same crash is reported once in 24 hours by one device, and five of any kind in an hour, also across starts. `dedupe: DedupeOptions(perHour: 20)` says otherwise, and `dedupe: null` sends each. An error that repeats is told apart by its type, message and first frame, and costs next to nothing; past 30 different ones in a minute, the others are not looked at.
 
+<!-- dart: statements -->
 ```dart
 Inlet.crash.sent.listen((report) => debugPrint('${report.id} is in group ${report.groupId}, new: ${report.isNewGroup}'));
 Inlet.crash.dropped.listen((report) => debugPrint('${report.id}: ${report.reason.code}'));
@@ -255,12 +304,14 @@ A report is dropped as `disabled`, `sampled`, `bounds` (too large, or not what a
 
 ## UX analytics
 
+<!-- dart: arguments -->
 ```dart
 analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
 ```
 
 `enabled: false` sends nothing until the person agrees (see Consent below). Leave it out where nothing has to be asked.
 
+<!-- dart: statements -->
 ```dart
 Inlet.analytics.track('level_done', category: 'game', params: {'level': 3, 'won': true});
 Inlet.analytics.screen('home');
@@ -270,6 +321,7 @@ A param is a `bool`, a finite number or a `String` of at most 256 characters: an
 
 **Sent by itself:** `app_installed`, `app_updated` and `app_started` (turn each off with `standardEvents`; without `app_started` there are no sessions, retention or crash-free sessions), and `session_crashed` for a session that ended in a crash. On a phone they wait for the application to be in front of a person. No screen is sent by itself: a route's name may hold an order's number or a person's. To send the names you choose:
 
+<!-- dart: top -->
 ```dart
 final class ScreenObserver extends NavigatorObserver {
   static const screens = {'/': 'home', '/basket': 'basket'};
@@ -284,17 +336,7 @@ final class ScreenObserver extends NavigatorObserver {
 
 and give it to `MaterialApp` as `navigatorObservers: [ScreenObserver()]`.
 
-**Consent.** To send nothing until the person agrees, start with `enabled: false`, and once your own screen has their answer, on this launch and on each later one, pass it on:
-
-```dart
-analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
-```
-
-```dart
-if (theirStoredAnswer) Inlet.analytics.setEnabled(true);
-```
-
-While off, nothing but the choice is written. `Inlet.analytics.setEnabled(false)` keeps the choice for the next launch; `setEnabled(false, forget: true)` also deletes the installation, and what waits.
+**Consent.** See [Consent comes first](#consent-comes-first). While off, nothing but the choice is written. `Inlet.analytics.setEnabled(false)` keeps the choice for the next launch; `setEnabled(false, forget: true)` also deletes the installation, and what waits.
 
 `setAttribution` and `setExperiment` hold on every later event, at most five experiments. `getInstallationId()` and `getSessionId()` give what is sent.
 
@@ -310,21 +352,28 @@ While off, nothing but the choice is written. `Inlet.analytics.setEnabled(false)
 | `standardEvents` | all | |
 | `beforeSend` | none | changes or drops an event |
 
+**What an event sends:** its name, category and params, when it happened, the installation and session IDs, your user ID if you set one, the platform, system and its version, the runtime, your version, build and ID, the language, your attribution and experiments, and the SDK's name and version. The server does not keep the network address; unless the database turns it off, it derives the country from it.
+
+**When an event is dropped,** `Inlet.analytics.dropped` says why: `disabled`, `bounds` (too large or not an event), `beforeSend`, `queue-full` (the oldest went), `refused` (by the server, as one older than the database accepts) or `missing-identity`.
+
 ## Remote config
 
+<!-- dart: arguments -->
 ```dart
 config: const ConfigOptions(databaseId: 'cfg_…', defaults: {'greeting': 'Hello', 'boss_health': 240, 'shop_open': true}),
 ```
 
+<!-- dart: statements -->
 ```dart
 final greeting = Inlet.config.getString('greeting');
 final health = Inlet.config.getInt('boss_health', 240);
 ```
 
-A read never waits and never fails: the active value of the server, else the default, else what you give. A remote value of another type than the default is left out, with `type-mismatch` on `errors`. `getInt` takes 5.0 and refuses 5.5.
+A read never waits and never fails: the active value of the server, else the default, else what you give. A misspelt key gives what you give, and `getDetails(key).source` says `remote`, `default` or `fallback`. Inlet's History tab has "Defaults for your code", your parameters as a Dart map to paste. A remote value of another type than the default is left out, with `type-mismatch` on `errors`. `getInt` takes 5.0 and refuses 5.5.
 
 **When a new value applies.** A launch starts on the answer of the launch before, and what it fetches waits for the next one, so that nothing changes under a person's eyes. The first answer of a launch applies at once when nothing was read yet: to wait for it on the first screen, before anything is read,
 
+<!-- dart: arguments -->
 ```dart
 app: () async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -335,6 +384,7 @@ app: () async {
 
 A read before it, `ready` excepted, leaves the answer for `activate()` or the next launch. A live parameter and `activation: ConfigActivation.immediate` apply on arrival, and a widget follows them with `values`:
 
+<!-- dart: expression -->
 ```dart
 ValueListenableBuilder(
   valueListenable: Inlet.config.values,
@@ -359,16 +409,20 @@ A phone's application that returns after thirty minutes is a launch again, and f
 | `timeout` | 10 s | of one request |
 | `locale` | the person's | |
 
+**What a fetch sends:** the platform, the system and its version, your version, build and ID, the SDK's name and version, the language, your attributes, your user ID if you set one, the installation ID if it may, and the tag of the values it has. The server does not keep the network address; unless the database turns it off, it derives the country from it. Targeting is not access control: anyone with your publishable key can ask for any user's values, so put no secret in one.
+
 `errors` tells `network`, `timeout`, `rate-limited`, `refused`, `not-found`, `capability-missing` and `type-mismatch`; after `refused` or `not-found` nothing is fetched until the next launch. `updates` tells the keys staged and activated.
 
 ## Feedback
 
 A form that the team makes and publishes in Inlet, drawn by your application with its own widgets.
 
+<!-- dart: arguments -->
 ```dart
 feedback: const FeedbackOptions(databaseId: 'fdb_…'),
 ```
 
+<!-- dart: statements -->
 ```dart
 final made = await Inlet.feedback.createSession();
 final session = made.value;
@@ -381,6 +435,7 @@ final result = await session.submit();
 
 A session is one person's pass through the form that was active as it began. `session.snapshot` is a `ValueListenable` of what to show: the page and its `elements`, the answers, what is wrong, the pictures and the status. A listener is never called inside the call that changed something, so that `setAnswer` in `initState` harms nothing. `next()`, `back()` and `validatePage()` check the answers with the server's own rules, without a request. Draw an element by its `type` (`title`, `subtitle`, `body_text`, `choice`, `text`, `email`, `screenshot`) and draw nothing for a type you do not know.
 
+<!-- dart: expression -->
 ```dart
 ValueListenableBuilder(
   valueListenable: session.snapshot,
@@ -415,14 +470,23 @@ ValueListenableBuilder(
 )
 ```
 
+| `type` | What it has | Its answer |
+| --- | --- | --- |
+| `title`, `subtitle`, `body_text` | `text` | none |
+| `choice` | `label`, `helperText`, `required`, `selection` (`single` or `multi`), `orientation`, `optionKind` (`text` or `emoji`), `options` (`id`, `label`, `emoji`) | `optionId` or `optionIds` |
+| `text` | `label`, `helperText`, `required`, `multiline`, `maxLength`, `placeholder` | `value` |
+| `email` | `label`, `helperText`, `required`, `placeholder` | `value` |
+| `screenshot` | `label`, `helperText`, `required`, `maxCount`, `acceptedMediaTypes`, `maxFileBytes` | `addScreenshot` |
+
 A choice of several takes `{'optionIds': [a, b]}`, and each answer exactly one of `optionId`, `optionIds`, `value` and `attachmentIds`. Call `session.dispose()` when the screen is left: a submission that was asked for still leaves. `session.abandon()` forgets the answers. After `Inlet.close()` an open session stays as it was and takes nothing to the server: make another after the next `init`.
 
 ### Pictures
 
 `addScreenshot` takes the bytes of a PNG, JPEG or WebP, which are checked and sent as they are, or a `ui.Image`, which is encoded as PNG and made smaller until it fits the question and 25 million pixels. Bytes that are too many are refused (`file_too_large`): Flutter has no encoder for the smaller formats. Ask the picker to shrink them. A phone's HEIC photo is no accepted type.
 
-With [`image_picker`](https://pub.dev/packages/image_picker):
+With [`image_picker`](https://pub.dev/packages/image_picker) (on iOS it needs `NSPhotoLibraryUsageDescription` in `Info.plist`, on macOS the entitlement `com.apple.security.files.user-selected.read-only`):
 
+<!-- dart: statements, not run -->
 ```dart
 final picture = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, imageQuality: 85);
 if (picture != null) await session.addScreenshot(questionId, await picture.readAsBytes());
@@ -430,6 +494,7 @@ if (picture != null) await session.addScreenshot(questionId, await picture.readA
 
 With [`file_picker`](https://pub.dev/packages/file_picker):
 
+<!-- dart: statements, not run -->
 ```dart
 final file = await FilePicker.pickFile(type: FileType.image);
 if (file != null) await session.addScreenshot(questionId, await file.readAsBytes());
@@ -437,6 +502,7 @@ if (file != null) await session.addScreenshot(questionId, await file.readAsBytes
 
 A picture of your application itself: put a `RepaintBoundary` with a key around it, and
 
+<!-- dart: statements, not run -->
 ```dart
 final boundary = screenKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
 final image = await boundary.toImage(pixelRatio: 2);
@@ -467,7 +533,7 @@ A `failed` result has an `error` with a `code`: the server's own, such as `form_
 
 A refusal that names no question of the form is `invalid`, with `validation_failed` as the snapshot's `error`.
 
-A submission carries the session and, when set, the user, and the installation while analytics is on. `identity: false` sends none of them.
+**What a submission sends:** the form's version, the answers, the pictures, `clientContext`, and the session, your user ID if you set one, and the installation while analytics is on. `identity: false` sends none of those three. **Inlet records the network address of a submission**: see [the stores](#what-to-declare-to-the-stores).
 
 | Option | Default | |
 | --- | --- | --- |
@@ -485,10 +551,12 @@ People write to your team from inside the application, with pictures, and read t
 
 **Say who is signed in at every start, at every sign-in and at every sign-out:** `Inlet.setUserId(id)`, and `Inlet.setUserId(null)` or `Inlet.reset()` when nobody is, also at a start with nobody. The user ID is in memory alone. It is what keeps one person's conversations from the next one who uses the device.
 
+<!-- dart: arguments -->
 ```dart
 support: const SupportOptions(databaseId: 'sup_…'),
 ```
 
+<!-- dart: statements -->
 ```dart
 final conversation = Inlet.support.openConversation(text: 'The export stays empty.');
 ```
@@ -501,6 +569,7 @@ A message is in the snapshot at once as `sending`, is kept until the server has 
 
 **Listening is what makes the SDK ask:** every five seconds for a conversation, every minute for the list, and not while the application is hidden. When the last widget that listens is gone, nothing more is asked for. A widget that is covered, by another route or in the other tab of a stack, still listens. This screen stops then:
 
+<!-- dart: top -->
 ```dart
 class ConversationScreen extends StatefulWidget {
   const ConversationScreen({super.key, required this.id});
@@ -547,6 +616,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
 
 `replySpan` draws the marks a reply may have: bold, italic, lists, quotes, links and code. It draws no picture, and opens no link but `http`, `https` and `mailto`. A link takes the keyboard and a screen reader. Without `onLink` its address is written behind its words. Its words take the style around the text, so give both one with `DefaultTextStyle.merge`. **Open a link outside of the application,** with [`url_launcher`](https://pub.dev/packages/url_launcher):
 
+<!-- dart: top -->
 ```dart
 void openLink(Uri address) => launchUrl(address, mode: LaunchMode.externalApplication);
 ```
@@ -559,6 +629,7 @@ What a person wrote is plain text: draw it with `Text`, and never with `replySpa
 
 An entry lists its `attachments`. `loadImage` asks for one, each time, as whoever is there at that moment, so keep what you show:
 
+<!-- dart: statements, not run -->
 ```dart
 final file = await conversation.loadImage(attachment.id);
 final bytes = file.bytes;
@@ -576,10 +647,12 @@ POST /v1/projects/<project>/user-tokens     Authorization: Bearer isk_…
 {"userId": "user_42"}                       answers {"token": "iut_…"}
 ```
 
+<!-- dart: arguments -->
 ```dart
 support: SupportOptions(databaseId: 'sup_…', getUserToken: askMyBackend),
 ```
 
+<!-- dart: top -->
 ```dart
 /// The token of who is signed in there, null when nobody is, and an error when it cannot be told.
 Future<String?> askMyBackend() async {
@@ -598,6 +671,7 @@ Future<String?> askMyBackend() async {
 
 When ratings are on, `canRate` is true once the team has solved the conversation. An answer is not kept for later, so say so when it did not arrive:
 
+<!-- dart: elements -->
 ```dart
 if (now.canRate)
   TextButton(
@@ -659,12 +733,15 @@ Everything waits on the device until the server has it: a report is written befo
 
 `await Inlet.close()` ends every module: it writes what waits, tries to send it for two seconds, and gives the error handlers back. You may call `init` again after it, with other options too. **An application that ends itself with `exit` awaits it first,** or that end is taken for a crash.
 
+<!-- dart: statements, not run -->
 ```dart
 await Inlet.close();
 exit(0);
 ```
 
 A hot restart is a new run. A hot reload is not.
+
+**Offline for weeks.** What waits is bounded, so the oldest goes: past 1,000 events, 200 crash reports, or 5 MB in all (2 MB on the web). The server also refuses events older than the database accepts, 30 days by default; a crash report older than 30 days is kept and dated when it arrives. Feedback submissions and support messages are dropped after seven days, and at most 20 of each wait. Config keeps the last values it had, however old.
 
 ## On the web
 
@@ -694,6 +771,7 @@ For a test against a real Inlet, `runInTests: true` makes it a run like any othe
 
 The SDK belongs to the isolate that runs the application. A call from another does nothing, and says so. `Isolate.run` and `compute` give their errors to whoever awaits them. For `Isolate.spawn`, pass them on:
 
+<!-- dart: statements, not run -->
 ```dart
 final errors = ReceivePort()
   ..listen((message) {
@@ -705,3 +783,45 @@ await Isolate.spawn(work, argument, onError: errors.sendPort);
 ```
 
 Do not call `init` in a handler of push messages or a background task: that is Dart that nobody sees, in a run of its own.
+
+## What is sent and kept
+
+Nothing is sent but what each section above says under "What is sent", what you pass, and the SDK's name and version. The SDK reads no advertising or vendor identifier, no model or name of the device, and no account. The server sees the network address of every request, as any server does: it records it with a feedback submission alone.
+
+**On the device,** in the application's support folder under `inlet/` (`inlet-debug/` for a debug build; on Android in the folder beside it that is never backed up): the installation ID, the person's no, what waits to be sent, the config answers, the mark of each run, and the secret of Customer Support. Never a picture. A file that is damaged is ignored.
+
+**On the web** all of that is in `localStorage`, under keys that begin with `inlet_flutter:`, and every page of the same origin can read it. Reports, config answers, submissions and the support secret are written there whatever the person said about analytics.
+
+**For an application that children use:** leave analytics off and do not turn it on; `installationId: false`, never turned on; `identity: false` for crash and feedback; set no user ID; leave out Customer Support; make forms without an address, a free text or a picture. What still leaves: errors with the kind of system, a config fetch with the system, version and language, and the network address with a submission. The law that applies is yours, the publisher's, to know.
+
+## What to declare to the stores
+
+The declaration is the publisher's. The SDK collects nothing to track people across the applications of others. Data is **linked to the user** when you set a user ID, or send a name or an address.
+
+| Module | App Store privacy details | Apple privacy manifest, `NSPrivacyCollectedDataType…` | Google Play data safety | Purpose |
+| --- | --- | --- | --- | --- |
+| Crash | Crash Data; Other Diagnostic Data | `CrashData`, `OtherDiagnosticData` | Crash logs; Diagnostics | App functionality |
+| Analytics | Product Interaction; Coarse Location (the country, unless the database turns it off) | `ProductInteraction`, `CoarseLocation` | App interactions; Approximate location | Analytics |
+| Config | Device ID; Coarse Location (the same) | `DeviceID`, `CoarseLocation` | Device or other IDs; Approximate location | App functionality |
+| Any module with an ID | Device ID (the installation), User ID (yours) | `DeviceID`, `UserID` | Device or other IDs; User IDs | As above |
+| Feedback | Other User Content; Email Address (an email question); Photos or Videos (a picture) | `OtherUserContent`, `EmailAddress`, `PhotosorVideos` | Other user-generated content; Email address; Photos | App functionality |
+| Customer support | Customer Support; Name, Email Address; Photos or Videos | `CustomerSupport`, `Name`, `EmailAddress`, `PhotosorVideos` | Other in-app messages; Name, Email address; Photos | App functionality |
+
+The network address Inlet records with a feedback submission is for you to declare for what you use it for. In `PrivacyInfo.xcprivacy`, `NSPrivacyTracking` is `false`, and each type has `NSPrivacyCollectedDataTypeTracking` `false`. Apple's [app privacy details](https://developer.apple.com/app-store/app-privacy-details/) and Google's [data safety form](https://support.google.com/googleplay/android-developer/answer/10787469) change: check them when you publish.
+
+## What differs from the other SDKs
+
+| Subject | [`inlet-sdk`](https://www.npmjs.com/package/inlet-sdk) (JavaScript) | [`inlet-godot`](https://github.com/guiguito/inlet/tree/main/packages/godot/addons/inlet) | Here |
+| --- | --- | --- | --- |
+| A wrong configuration | Throws | Refuses, says so | Throws in debug, refuses otherwise |
+| An uncaught error | A crash of its session | No crash | No crash; reported in every build |
+| Unclean ends | Off, Electron only | On, except on the web | On, except on the web and in debug builds |
+| Errors on the web | By the handlers | By the engine | Whole through `app`, in part without |
+| Crash-free sessions on the web | Measured | Not measured | Not measured |
+| Filters | Two for crash | One, synchronous | One, synchronous |
+| Redirects | Followed | Refused, outside a browser | Refused everywhere |
+| `submit` while a picture uploads | Sent without it | Waits | Waits |
+| A picture too large | Refused | An image is made to fit | A `ui.Image` is made to fit; bytes are refused |
+| Under a test | As any run | As any run | Silent |
+| Tabs and one configuration | One asks for all | At a launch | At its next refresh |
+| Snapshots and events | `subscribe`, callbacks | signals | `ValueListenable`, streams |
