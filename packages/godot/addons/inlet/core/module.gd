@@ -61,7 +61,8 @@ func close() -> void:
 		_close()
 
 
-## For every public call of a module: whether it may go on. It says why not, once (GD-005, GD-008).
+## For every public call of a module: whether it may go on. It says why not, once (GD-005, GD-008). Not for `track`,
+## `capture_error` and `capture_message`, which other threads may call too.
 func _may(call: StringName) -> bool:
 	if not _core.is_on_main("%s.%s" % [_name, call]):
 		return false
@@ -89,7 +90,8 @@ func _first_frame() -> void:
 	pass
 
 
-## Rows and values that another run left may be free now (`_core.runs.is_free`): after `_first_frame`, and three minutes later.
+## Rows and values that another run left may be free now (`_core.runs.is_free`): after `_first_frame`, then
+## seventy seconds and three minutes later.
 func _runs_looked_at() -> void:
 	pass
 
@@ -116,7 +118,9 @@ func _leave() -> void:
 	pass
 
 
-## AN-225: take the installation ID out of what waits here, with `for_good` where it is written again.
+## AN-225: take the installation ID out of what waits here, with `for_good` where it is written again. Also of what
+## earlier runs left, for every database of this kind (`keys(kind + "-")`). It may come before `_start`, or without it, when
+## `_options` is empty.
 func _forget() -> void:
 	pass
 

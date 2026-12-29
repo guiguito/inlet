@@ -105,6 +105,9 @@ func _started() -> Array[Module]:
 
 
 func _start_those_with_a_database() -> void:
+	# `setup` may still give what is missing: whatever is wrong is said at the first frame.
+	if _core.requests == null and not _is_past_first_frame and Core.Settings.wrong(_core.common) != "":
+		return
 	for module: Module in _modules:
 		if not module._is_started and Core.Settings.of(module._name)["database_id"] != "":
 			module.init()
@@ -126,6 +129,8 @@ func _ready() -> void:
 ## The `_ready` of every autoload and of the first scene has run: their hooks are there (GD-004).
 func _first_frame() -> void:
 	_is_past_first_frame = true
+	if _core.requests == null and _core.common["auto_start"] == true:
+		_start_those_with_a_database()
 	_welcome()
 
 
@@ -153,18 +158,24 @@ func _begin() -> void:
 	_is_running = true
 	_core.store.is_held = false
 	_core.runs.begin()
+	_core.after(Runs.LOOK_AT_THE_OLD_AFTER, _core.runs.look_at_the_old)
 	_core.after(Runs.LOOK_AGAIN_AFTER, _core.runs.look_again)
 	get_window().window_input.connect(_played)
 	if _core.page != null:
 		_core.page.hidden.connect(_page_hidden)
 		_core.page.shown.connect(_come_back)
-		_core.page.every(Runs.TOUCH_EVERY, _core.runs.touch)
+		_core.page.every(Runs.TOUCH_EVERY, _touch_once)
 	else:
 		_core.after(Runs.TOUCH_EVERY, _touch)
 
 
-func _touch() -> void:
+func _touch_once() -> void:
+	_core.identity.follow_the_device()
 	_core.runs.touch()
+
+
+func _touch() -> void:
+	_touch_once()
 	_core.after(Runs.TOUCH_EVERY, _touch)
 
 
@@ -234,8 +245,9 @@ func _exit_tree() -> void:
 	for module: Module in _started():
 		module._leave()
 	_is_running = false
-	_core.runs.leave()
 	_core.requests.close()
+	_core.store.finish()
+	_core.runs.leave()
 
 
 func _runs_looked_at() -> void:
@@ -243,6 +255,7 @@ func _runs_looked_at() -> void:
 		module._runs_looked_at()
 
 
+## Every module, started or not (GD-024): what an earlier run left has the ID too.
 func _forget() -> void:
-	for module: Module in _started():
+	for module: Module in _modules:
 		module._forget()

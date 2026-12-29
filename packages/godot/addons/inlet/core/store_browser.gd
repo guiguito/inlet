@@ -49,14 +49,20 @@ func _lines(key: String) -> String:
 	return text
 
 
-func _delete(key: String) -> bool:
+func _delete(key: String) -> void:
 	var names := _entries(key)
 	if _exists_whole(key):
 		names.append(key)
 	for name: String in names:
 		@warning_ignore("unsafe_method_access")
 		_storage.removeItem(_prefix + name)
-	return not names.is_empty()
+
+
+## The browser runs the tabs of one origin on one storage, but does not say who removed what: two may take the same.
+func _claim(key: String) -> bool:
+	var was_there := _exists(key)
+	_delete(key)
+	return was_there
 
 
 func _list() -> Dictionary[String, int]:
@@ -115,4 +121,5 @@ func _set_item(name: String, text: String) -> bool:
 		return false
 	@warning_ignore("unsafe_method_access")
 	_storage.setItem(name, text)
-	return _item(name) == text
+	_is_full = _item(name) != text
+	return not _is_full

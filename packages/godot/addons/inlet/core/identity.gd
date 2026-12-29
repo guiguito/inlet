@@ -11,7 +11,7 @@ const Store := preload("store.gd")
 const Text := preload("text.gd")
 
 ## The names `inlet-sdk` gives them on disk.
-const INSTALLATION := "installation-id"
+const INSTALLATION := Store.INSTALLATION
 const OPT_OUT := "analytics-opt-out"
 const STATE := "analytics-state"
 const FLAGS := "crash-flags"
@@ -55,6 +55,7 @@ var _active: PackedFloat64Array
 func _init(clock: Clock, store: Store) -> void:
 	_clock = clock
 	_store = store
+	store.released.connect(_read_installation_again)
 
 
 # --- The session (GD-021, GD-022) ---
@@ -137,7 +138,23 @@ func is_ephemeral() -> bool:
 	return not _store.is_lasting(INSTALLATION)
 
 
-# Read again once written: of two runs that make one at the same moment, both take the one that stayed.
+# Of two first launches at the same moment, both take the one that is on the device once the first frame has come.
+func _read_installation_again() -> void:
+	if not _is_analytics_on:
+		return
+	var stored := _stored_installation()
+	if stored != _installation:
+		_installation = stored
+		analytics_switched.emit()
+
+
+## Each minute: another window of the game may have been told to forget, and this one then forgets too.
+func follow_the_device() -> void:
+	if _is_analytics_on and not is_ephemeral() and not _store.has(INSTALLATION) and _store.has(OPT_OUT):
+		forget()
+
+
+# Read again once written, for a run that writes at the same moment.
 func _stored_installation() -> String:
 	var stored := Text.normalize_uuid(Json.text_of(_store.read(INSTALLATION), "id"))
 	if stored != "":

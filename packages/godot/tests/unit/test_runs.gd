@@ -57,13 +57,62 @@ func test_a_game_started_again_at_once_finds_the_run_that_died_three_minutes_lat
 	check(next.is_free("events-%s-1-d" % next.id()), "its own")
 
 
-func test_a_run_not_touched_for_an_hour_is_found_at_the_start() -> void:
+func test_a_run_not_touched_for_an_hour_is_found_seventy_seconds_into_the_next() -> void:
 	var died := _run()
 	clock.pass_time(3601.0)
+	var recent := _run()
 	var found: Array[Dictionary] = []
-	_run(found)
+	var next := _run(found)
+	check_equal(found.size(), 0)
+	clock.pass_time(70.0)
+	next.look_at_the_old()
 	check_equal(found.size(), 1)
 	check_equal(found[0]["id"], died.id())
+	next.look_again()
+	check_equal(found.size(), 2)
+	check_equal(found[1]["id"], recent.id())
+
+
+## The other game was asleep with the machine, or its clock was moved: it lives, and touches its mark within a minute.
+func test_a_run_that_slept_for_an_hour_is_not_dead() -> void:
+	var lives := _run()
+	clock.ms += 5 * 3600 * 1000
+	var found: Array[Dictionary] = []
+	var next := _run(found)
+	clock.pass_time(60.0)
+	lives.touch()
+	clock.pass_time(10.0)
+	next.look_at_the_old()
+	clock.pass_time(110.0)
+	next.look_again()
+	check_equal(found.size(), 0)
+	check(not next.is_free("events-%s-1-d" % lives.id()), "its own")
+
+
+func test_forgetting_takes_the_installation_out_of_every_mark_and_of_what_was_found() -> void:
+	var first := Identity.new(clock, store)
+	first.set_analytics_on(true)
+	var installation := first.installation_id_for(&"crash")
+	first.session_id(true)
+	var session := first.session_id(false)
+	for _i: int in 3:
+		Runs.new(clock, store, first).begin()
+	var identity := Identity.new(clock, store)
+	var next := Runs.new(clock, store, identity)
+	next.begin()
+	next.look()
+	# One was judged, one is not yet, and one lives.
+	var keys := store.keys("run-")
+	keys.remove_at(keys.find("run-" + next.id()))
+	next._judge(keys[0])
+	check_equal(next.dead[0]["identity"], {"session_id": session, "installation_id": installation})
+	identity.forget()
+	check_equal(next.dead[0]["identity"], {"session_id": session})
+	for key: String in store.keys("run-"):
+		check(not str(store.read(key)).contains(installation), key)
+	next.look_again()
+	check_equal(next.dead.size(), 3)
+	check(not str(next.dead).contains(installation), "found afterwards")
 
 
 func test_a_run_that_leaves_is_not_found_and_what_it_left_is_free() -> void:
@@ -89,7 +138,7 @@ func test_a_run_that_a_phone_put_away_is_not_found_dead() -> void:
 	next.rest(true)
 	next.rest(false)
 	clock.pass_time(4000.0)
-	_run(found)
+	_run(found).look_at_the_old()
 	check_equal(found.size(), 1)
 
 

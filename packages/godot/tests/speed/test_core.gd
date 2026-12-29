@@ -82,6 +82,9 @@ func test_what_is_done_often() -> void:
 	for number: int in 200:
 		store.write("report-a-%d-d" % number, event)
 	_within("the first write, which counts what two hundred files hold", _best(func() -> void: StoreFiles.new(FOLDER).write("x", {})), 10.0)
+	var answer := {"values": range(20_000).map(func(number: int) -> String: return "a value of the config %d" % number)}
+	_within("a value of 600 KB handed to a thread", _best(func() -> void: store.write_large("config-d", answer)), 2.0)
+	store.finish()
 	_within("the next", _best(func() -> void: store.write("x", {})), 2.0)
 
 

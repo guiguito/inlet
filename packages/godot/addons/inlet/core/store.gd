@@ -13,20 +13,33 @@ const RUN := "run"
 ## The kinds that go when all is full, in this order (9.4).
 const EVENTS := "events"
 const REPORT := "report"
+## The one of two first launches that was written stays, for both.
+const INSTALLATION := "installation-id"
+## Small, and never refused for the bound (9.4): what the player chose, who the installation is, and the proof of who wrote.
+const ALWAYS: Array[String] = ["analytics-opt-out", INSTALLATION, "support-participant"]
 
 ## Said through `debug_message`.
 signal said(message: String)
 ## A key went to make room.
 signal evicted(key: String)
+## The first frame has come, and what waited is on the device if it could be.
+signal released()
 
 ## In bytes, or in characters in a browser.
 var most := 5 * 1024 * 1024
 ## Until the first frame, what is written waits in memory (GD-004).
 var is_held := false:
 	set(value):
+		var was_held := is_held
 		is_held = value
-		if not value:
+		if was_held and not value:
+			if _waiting.has(INSTALLATION) and Json.read(_load(INSTALLATION)) is Dictionary:
+				_waiting.erase(INSTALLATION)
 			_write_what_waits()
+			released.emit()
+
+## The ID of this run, whose own events may go to make room.
+var own_run := ""
 
 ## Whether the device takes anything at all.
 var _lasts := false
@@ -34,6 +47,9 @@ var _waiting: Dictionary[String, Variant] = {}
 var _sizes: Dictionary[String, int] = {}
 var _is_counted := false
 var _was_refused := false
+var _is_writing_what_waits := false
+## Why the last write failed: for want of room, and not for another reason.
+var _is_full := false
 
 
 ## `<kind>-<run>-<name>-<database>`: what a run writes for itself, and nobody else touches while it lives.
@@ -67,7 +83,7 @@ func write(key: String, value: Dictionary, for_good: bool = false) -> bool:
 	if text == "":
 		said.emit("What was to be kept as %s nests too deep, and was not." % key)
 		return false
-	if not is_held and _make_room(key, _measure(text)) and _save(key, text) and (not for_good or _save(key, text)):
+	if not is_held and _make_room(key, _measure(text)) and _save_with_room(key, text, for_good):
 		_waiting.erase(key)
 		_sizes[key] = _measure(text) * (2 if _sizes.has(key) else 1)
 		_write_what_waits()
@@ -75,6 +91,17 @@ func write(key: String, value: Dictionary, for_good: bool = false) -> bool:
 	_waiting[key] = value.duplicate(true)
 	_refused()
 	return false
+
+
+## As `write`, for a value too large for one frame, such as the answer of a config database: where there are threads, one makes
+## its text and writes it. `value` is the store's from then on, and may be read but not changed. It is read back at once.
+func write_large(key: String, value: Dictionary) -> void:
+	write(key, value)
+
+
+## The game ends: what `write_large` began is finished.
+func finish() -> void:
+	pass
 
 
 ## Adds rows at the end, in one go. As `write` for the rest.
@@ -131,7 +158,7 @@ func take(key: String) -> Dictionary:
 	var value := read(key)
 	var is_ours := _waiting.erase(key)
 	_sizes.erase(key)
-	return value if _delete(key) or is_ours else {}
+	return value if _claim(key) or is_ours else {}
 
 
 ## In their order, in which what a run wrote later comes later: the name of a run and of an event begin with their time.
@@ -161,43 +188,75 @@ func _refused() -> void:
 
 
 func _write_what_waits() -> void:
-	if _waiting.is_empty():
+	# Each that succeeds comes back here.
+	if _waiting.is_empty() or _is_writing_what_waits:
 		return
-	var waiting := _waiting
-	_waiting = {}
-	for key: String in waiting:
-		# Each that succeeds comes back here and finds nothing. After one that fails, the others would too.
-		if not _waiting.is_empty():
-			_waiting[key] = waiting[key]
-		elif waiting[key] is Dictionary:
-			var value: Dictionary = waiting[key]
+	_is_writing_what_waits = true
+	# Every one is tried: one that cannot be written holds back no other.
+	for key: String in _waiting.keys():
+		if _is_being_written(key):
+			continue
+		if _waiting.get(key) is Dictionary:
+			var value: Dictionary = _waiting[key]
 			write(key, value, true)
-		else:
-			var added: Array[Dictionary] = waiting[key]
+		elif _waiting.has(key):
+			var added: Array[Dictionary] = _waiting[key]
+			_waiting.erase(key)
 			append(key, added)
+	_is_writing_what_waits = false
 
 
-## 9.4: at most `most` in all. Events go first, then crash reports, the oldest before the others, and never what another run
-## that lives is writing: it has a mark.
+## 9.4: at most `most` in all. Nothing goes when that would not be enough, so that a value too large to keep costs nothing else.
 func _make_room(key: String, length: int) -> bool:
 	if not _is_counted:
 		_is_counted = true
 		_sizes = _list()
-	var total := length
+	var over := length - most
 	for one: String in _sizes:
-		total += _sizes[one]
-	if total <= most:
-		return true
-	var own := run_of(key)
+		over += _sizes[one]
+	var going: PackedStringArray = []
+	for one: String in _evictable(key) if over > 0 else PackedStringArray():
+		if over <= 0:
+			break
+		over -= _sizes.get(one, 0)
+		going.append(one)
+	if over > 0:
+		return _is_always_written(key)
+	for one: String in going:
+		_evict(one)
+	return true
+
+
+## Events first, then crash reports, the oldest before the others, and never what another run that lives is writing: it has a
+## mark.
+func _evictable(key: String) -> PackedStringArray:
+	var found: PackedStringArray = []
 	for kind: String in [EVENTS, REPORT]:
 		for one: String in keys(kind + "-"):
-			if one == key or (run_of(one) != own and has(RUN + "-" + run_of(one))):
-				continue
-			total -= _sizes.get(one, 0)
-			remove(one)
-			evicted.emit(one)
-			if total <= most:
-				return true
+			if one != key and _exists(one) and (run_of(one) == own_run or not has(RUN + "-" + run_of(one))):
+				found.append(one)
+	return found
+
+
+func _evict(key: String) -> void:
+	if remove(key):
+		evicted.emit(key)
+
+
+static func _is_always_written(key: String) -> bool:
+	return ALWAYS.any(func(name: String) -> bool: return key.begins_with(name))
+
+
+## A device that is full gives up its oldest events for the few values that must not be lost.
+func _save_with_room(key: String, text: String, for_good: bool) -> bool:
+	if _save(key, text) and (not for_good or _save(key, text)):
+		return true
+	if not _is_full or not _is_always_written(key):
+		return false
+	for one: String in _evictable(key):
+		_evict(one)
+		if _save(key, text) and (not for_good or _save(key, text)):
+			return true
 	return false
 
 
@@ -222,8 +281,17 @@ func _lines(_key: String) -> String:
 	return ""
 
 
-## Whether this call is the one that removed it.
-func _delete(_key: String) -> bool:
+func _delete(_key: String) -> void:
+	pass
+
+
+## Removes a value for `take`: whether this call is the one of all runs that did.
+func _claim(_key: String) -> bool:
+	return false
+
+
+## Whether `write_large` is at it.
+func _is_being_written(_key: String) -> bool:
 	return false
 
 

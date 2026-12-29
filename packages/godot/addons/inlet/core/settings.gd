@@ -41,7 +41,7 @@ const ALL: Dictionary[String, Array] = {
 ## What the ID of each module's database begins with.
 const PREFIXES: Dictionary[StringName, String] = {&"crash": "cdb_", &"analytics": "adb_", &"config": "cfg_", &"feedback": "fdb_", &"support": "sup_"}
 
-static var _address := RegEx.create_from_string("\\Ahttps?://(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(?::[0-9]{1,5})?(?:/[^\\s?#]*)?\\z")
+static var _address := RegEx.create_from_string("\\Ahttps?://(?:[A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(?::([0-9]{1,5}))?(?:/[^\\s?#]*)?\\z")
 
 
 ## The value of a setting, the one for a feature tag of this build before the plain one.
@@ -93,7 +93,8 @@ static func wrong(common: Dictionary) -> String:
 		return "it needs a publishable client key (ipk_…), in Project Settings under Inlet or in setup()."
 	if base_url == "":
 		return "it needs the address of your Inlet, in Project Settings under Inlet or in setup()."
-	if _address.search(base_url) == null:
+	var address := _address.search(base_url)
+	if address == null or address.get_string(1).to_int() > 65535 or address.get_string(1).trim_prefix("0") == "" and address.get_string(1) != "":
 		return "the base URL is not an address like https://inlet.example.com."
 	if Json.text_of(common, "version").strip_edges() == "":
 		return "it needs a version: application/config/version in the Project Settings, or version in setup()."

@@ -244,6 +244,177 @@ func test_past_its_bound_the_oldest_events_go_then_the_oldest_reports() -> void:
 	check_equal(store.rows("events-r3-1-d").size(), 1)
 
 
+func test_what_must_not_be_lost_is_written_whatever_the_bound() -> void:
+	var store := StoreFiles.new(FOLDER)
+	store.most = 3000
+	store.own_run = "r1"
+	store.write("run-r1", {})
+	store.append("events-r1-1-d", [{"x": "x".repeat(1200)}])
+	store.append("events-r1-2-d", [{"x": "x".repeat(1200)}])
+	check(store.write("config-d", {"x": "x".repeat(600)}), "this run's own events make room")
+	check_equal(store.keys("events-"), PackedStringArray(["events-r1-2-d"]))
+	# Of another run that lives: nothing may go.
+	store.own_run = "r9"
+	check(not store.write("config-e", {"x": "x".repeat(1500)}), "refused")
+	for key: String in ["analytics-opt-out", "installation-id", "support-participant-d"]:
+		check(store.write(key, {"x": "x".repeat(1500)}), key)
+		check(StoreFiles.new(FOLDER).has(key), key)
+
+
+func test_a_value_too_large_to_keep_evicts_nothing() -> void:
+	var store := StoreFiles.new(FOLDER)
+	store.most = 3000
+	store.append("events-r1-1-d", [{"n": 1}])
+	check(not store.write("config-d", {"x": "x".repeat(5000)}), "refused")
+	check_equal(store.rows("events-r1-1-d").size(), 1)
+
+
+## A disk with room for so many files.
+class Small:
+	extends StoreFiles
+	var files := 0
+
+	func _put(path: String, text: String) -> bool:
+		if not FileAccess.file_exists(path) and DirAccess.dir_exists_absolute(_folder) and DirAccess.get_files_at(_folder).size() >= files:
+			_is_full = true
+			return false
+		return super(path, text)
+
+
+func test_a_full_device_gives_up_events_for_the_opt_out() -> void:
+	var store := Small.new(FOLDER)
+	store.files = 3
+	for number: int in 3:
+		store.append("events-r1-%d-d" % number, [{"n": number}])
+	check(not store.write("report-r1-1-d", {}), "full")
+	check(store.write("analytics-opt-out", {"opted_out": true}), "written")
+	check_equal(StoreFiles.new(FOLDER).keys(""), PackedStringArray(["analytics-opt-out", "events-r1-1-d", "events-r1-2-d"]))
+
+
+## A key that nothing can write.
+class Stuck:
+	extends StoreFiles
+	var is_full := true
+
+	func _put(path: String, text: String) -> bool:
+		return false if is_full or path.contains("stuck") else super(path, text)
+
+
+func test_one_that_cannot_be_written_holds_back_no_other() -> void:
+	var store := Stuck.new(FOLDER)
+	store.write("stuck", {"n": 1})
+	store.write("report-r1-1-d", {"n": 2})
+	store.append("events-r1-1-d", [{"n": 3}])
+	store.is_full = false
+	check(store.write("x", {}), "written")
+	var next := StoreFiles.new(FOLDER)
+	check_equal(next.read("report-r1-1-d"), {"n": 2})
+	check_equal(next.rows("events-r1-1-d"), [{"n": 3}] as Array[Dictionary])
+	check_equal(store.read("stuck"), {"n": 1})
+
+
+## Its file takes half of what is added, once.
+class Half:
+	extends StoreFiles
+	var is_half := false
+
+	func _add(key: String, text: String) -> bool:
+		if not is_half:
+			return super(key, text)
+		is_half = false
+		var path := _folder + key + ROWS
+		var before_it := FileAccess.get_size(path)
+		super(key, text.left(text.length() / 2))
+		_take_back(path, before_it)
+		return false
+
+
+func test_a_batch_written_in_half_is_not_there_twice() -> void:
+	var store := Half.new(FOLDER)
+	store.append("events-r1-1-d", [{"n": 0}])
+	store.is_half = true
+	check(not store.append("events-r1-1-d", [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}]), "refused")
+	check(store.write("x", {}), "there is room")
+	check_equal(StoreFiles.new(FOLDER).rows("events-r1-1-d").map(func(row: Dictionary) -> int: return row["n"]), [0, 1, 2, 3, 4])
+
+
+## Another run takes the same value between this one's reading and its removing.
+class Late:
+	extends StoreFiles
+	var others: Dictionary = {}
+
+	func _load(key: String) -> String:
+		var text := super(key)
+		others = StoreFiles.new(_folder).take(key)
+		return text
+
+
+func test_two_that_read_the_same_do_not_both_take_it() -> void:
+	StoreFiles.new(FOLDER).write("run-x", {"n": 1})
+	StoreFiles.new(FOLDER).write("run-x", {"n": 2})
+	var late := Late.new(FOLDER)
+	check_equal(late.take("run-x"), {})
+	check_equal(late.others, {"n": 2})
+	# Or it had removed one file of the two only.
+	StoreFiles.new(FOLDER).write("run-x", {"n": 1})
+	StoreFiles.new(FOLDER).write("run-x", {"n": 2})
+	DirAccess.remove_absolute(FOLDER + "run-x.a.json")
+	check_equal(StoreFiles.new(FOLDER).take("run-x"), {})
+
+
+func test_a_number_no_engine_can_hold_is_no_value() -> void:
+	_put("a.a.json", ('[99999999999999999999999999,"%s",{}]' % "0".repeat(64)).to_utf8_buffer())
+	var store := StoreFiles.new(FOLDER)
+	check_equal(store.read("a"), {})
+	check(store.write("a", {"n": 1}), "written")
+	check_equal(StoreFiles.new(FOLDER).read("a"), {"n": 1})
+
+
+## Counts the whole files that are read.
+class Counting:
+	extends StoreFiles
+	var reads := 0
+
+	func _slot(path: String) -> Slot:
+		reads += 1
+		return super(path)
+
+
+func test_a_value_written_again_is_not_read_first_unless_another_run_wrote_it() -> void:
+	var store := Counting.new(FOLDER)
+	store.write("a", {"n": 1})
+	store.reads = 0
+	for number: int in 4:
+		store.write("a", {"n": number})
+	check_equal(store.reads, 0)
+	StoreFiles.new(FOLDER).write("a", {"n": "other"})
+	StoreFiles.new(FOLDER).write("a", {"n": "other again"})
+	check(store.write("a", {"n": "last"}), "written")
+	check_equal(StoreFiles.new(FOLDER).read("a"), {"n": "last"})
+	StoreFiles.new(FOLDER).remove("a")
+	store.write("a", {"n": "after"})
+	check_equal(StoreFiles.new(FOLDER).read("a"), {"n": "after"})
+
+
+func test_a_large_value_is_written_by_a_thread() -> void:
+	var store := StoreFiles.new(FOLDER)
+	var large := {"values": range(20_000).map(func(number: int) -> String: return "value %d" % number)}
+	store.write_large("config-d", large)
+	check_equal(store.read("config-d") == large, true)
+	# The same key again, before the first is written, then another for good: in their order.
+	store.write_large("config-d", {"n": 2})
+	check(await until(func() -> bool: return store.is_lasting()), "written")
+	check_equal(StoreFiles.new(FOLDER).read("config-d"), {"n": 2})
+	store.write_large("config-d", large)
+	check(store.remove("config-d"), "removed")
+	await frames(3)
+	check_equal(StoreFiles.new(FOLDER).keys(""), PackedStringArray())
+	store.write_large("config-d", large)
+	store.finish()
+	check_equal(StoreFiles.new(FOLDER).read("config-d") == large, true)
+	await frames(2)
+
+
 func test_a_device_that_stores_nothing_keeps_all_in_memory() -> void:
 	var store := Store.new()
 	store.write("a", {"n": 1})

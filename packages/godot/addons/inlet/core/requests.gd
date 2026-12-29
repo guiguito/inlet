@@ -20,6 +20,8 @@ var _node: Node
 var _base_url: String
 var _key: String
 var _threads: Dictionary[Thread, Exchange] = {}
+var _open: Array[Exchange] = []
+var _is_closed := false
 
 
 ## `node` is in the tree, and goes on while the game is paused.
@@ -37,9 +39,10 @@ class Exchange:
 	var result := HTTPRequest.RESULT_CONNECTION_ERROR
 	var status := 0
 	var headers: PackedStringArray = []
-	var body: PackedByteArray = []
+	# What it says, read: see `_read`.
+	var body: Variant = null
 
-	func answered(with_result: int, code: int, with_headers: PackedStringArray, with_body: PackedByteArray) -> void:
+	func answered(with_result: int, code: int, with_headers: PackedStringArray, with_body: Variant) -> void:
 		if is_over:
 			return
 		result = with_result as HTTPRequest.Result
@@ -50,7 +53,7 @@ class Exchange:
 		ended.emit()
 
 	func ran_out() -> void:
-		answered(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), PackedByteArray())
+		answered(HTTPRequest.RESULT_TIMEOUT, 0, PackedStringArray(), null)
 
 
 ## Coroutine that always ends, within `seconds`: `{status, reason, retry_after, body, headers}`. Status 0 has the reason
@@ -60,9 +63,10 @@ class Exchange:
 ## The key and the content type of a body are added here. On the web a page may send no other headers than those two and the
 ## three proofs `X-Inlet-Intent-Token`, `Inlet-Participant` and `Inlet-User-Token` (Foundations FD-015).
 func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, seconds: float) -> Dictionary:
-	if not is_instance_valid(_node) or not _node.is_inside_tree():
+	if _is_closed or not is_instance_valid(_node) or not _node.is_inside_tree():
 		return _nothing("network")
 	var exchange := Exchange.new()
+	_open.append(exchange)
 	# Neither a paused game nor a time scale of 0 holds it.
 	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(exchange.ran_out)
 	var lines := _lines(path, headers, body)
@@ -72,6 +76,7 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 		_send_on_a_thread(exchange, method, path, lines, body)
 	if not exchange.is_over:
 		await exchange.ended
+	_open.erase(exchange)
 	if exchange.result == HTTPRequest.RESULT_TIMEOUT:
 		return _nothing("timeout")
 	if exchange.status >= 300 and exchange.status < 400:
@@ -81,7 +86,7 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 		return _nothing("network")
 	return {
 		"status": exchange.status, "reason": "", "retry_after": maxf(_header(exchange.headers, "retry-after").to_float(), 0.0),
-		"body": _read(exchange), "headers": exchange.headers,
+		"body": exchange.body, "headers": exchange.headers,
 	}
 
 
@@ -91,10 +96,14 @@ func _send_by_the_browser(exchange: Exchange, method: HTTPClient.Method, path: S
 	http.body_size_limit = LONGEST_ANSWER
 	_node.add_child(http)
 	# Deferred: whoever awaits may free the node, which must not be saying so at that moment.
-	http.request_completed.connect(exchange.answered, CONNECT_DEFERRED)
+	http.request_completed.connect(_browser_came_back.bind(exchange), CONNECT_DEFERRED)
 	exchange.ended.connect(http.queue_free)
 	if http.request_raw(_base_url + path, lines, method, body) != OK:
-		exchange.answered.call_deferred(HTTPRequest.RESULT_REQUEST_FAILED, 0, PackedStringArray(), PackedByteArray())
+		exchange.answered.call_deferred(HTTPRequest.RESULT_REQUEST_FAILED, 0, PackedStringArray(), null)
+
+
+func _browser_came_back(result: int, status: int, headers: PackedStringArray, body: PackedByteArray, exchange: Exchange) -> void:
+	exchange.answered(result, status, headers, _read(headers, body))
 
 
 # --- Outside the web: the engine's lower client, on a thread ---
@@ -109,7 +118,7 @@ func _send_on_a_thread(exchange: Exchange, method: HTTPClient.Method, path: Stri
 	_threads[thread] = exchange
 	if thread.start(_run.bind(thread, exchange, _base_url, method, path, lines, body)) != OK:
 		_threads.erase(thread)
-		exchange.answered.call_deferred(HTTPRequest.RESULT_REQUEST_FAILED, 0, PackedStringArray(), PackedByteArray())
+		exchange.answered.call_deferred(HTTPRequest.RESULT_REQUEST_FAILED, 0, PackedStringArray(), null)
 
 
 func _run(thread: Thread, exchange: Exchange, base_url: String, method: HTTPClient.Method, path: String, lines: PackedStringArray, body: PackedByteArray) -> void:
@@ -135,7 +144,8 @@ func _run(thread: Thread, exchange: Exchange, base_url: String, method: HTTPClie
 	if (length >= 0 and answer.size() != length) or (is_chunked and client.get_status() != HTTPClient.STATUS_CONNECTED):
 		is_answered = false
 	var result := HTTPRequest.RESULT_SUCCESS if is_answered else HTTPRequest.RESULT_CONNECTION_ERROR
-	_came_back.call_deferred(thread, result, status if is_answered else 0, headers, answer)
+	# Read here: a large answer would take the game several frames' time.
+	_came_back.call_deferred(thread, result, status if is_answered else 0, headers, _read(headers, answer) if is_answered else null)
 	client.close()
 
 
@@ -165,7 +175,7 @@ static func _ask(client: HTTPClient, exchange: Exchange, base_url: String, metho
 	return client.get_response_code() != 0 and not exchange.is_over
 
 
-func _came_back(thread: Thread, result: HTTPRequest.Result, status: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+func _came_back(thread: Thread, result: HTTPRequest.Result, status: int, headers: PackedStringArray, body: Variant) -> void:
 	# `close` was first.
 	if not _threads.has(thread):
 		return
@@ -175,13 +185,18 @@ func _came_back(thread: Thread, result: HTTPRequest.Result, status: int, headers
 	exchange.answered(result, status, headers, body)
 
 
-## The game ends: what is on its way is let go, within some milliseconds. Whoever awaits an answer has none.
+## The game ends: what is on its way is let go, within some milliseconds, and whoever awaits an answer is told `network`.
 func close() -> void:
-	for thread: Thread in _threads:
-		_threads[thread].is_over = true
+	_is_closed = true
+	var awaited := _open.filter(func(exchange: Exchange) -> bool: return not exchange.is_over)
+	for exchange: Exchange in awaited:
+		exchange.is_over = true
 	for thread: Thread in _threads:
 		thread.wait_to_finish()
 	_threads.clear()
+	for exchange: Exchange in awaited:
+		exchange.is_over = false
+		exchange.answered(HTTPRequest.RESULT_CONNECTION_ERROR, 0, PackedStringArray(), null)
 
 
 static func _nothing(reason: String) -> Dictionary:
@@ -221,10 +236,10 @@ static func _header(headers: PackedStringArray, name: String) -> String:
 	return ""
 
 
-static func _read(exchange: Exchange) -> Variant:
-	if exchange.body.is_empty():
+static func _read(headers: PackedStringArray, body: PackedByteArray) -> Variant:
+	if body.is_empty():
 		return null
-	return Json.read(Text.utf8(exchange.body)) if _header(exchange.headers, "content-type").to_lower().contains("json") else exchange.body
+	return Json.read(Text.utf8(body)) if _header(headers, "content-type").to_lower().contains("json") else body
 
 
 ## A form of fields and one file `{name, filename, media_type, bytes}`: `{headers, body}`, both for `send`.

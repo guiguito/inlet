@@ -12,6 +12,7 @@ var requests: Requests
 var heard: Array[PackedByteArray] = []
 var answers: PackedStringArray = []
 var warned: PackedStringArray = []
+var answered := 0
 var _is_open := true
 
 
@@ -64,6 +65,7 @@ func _answer(peer: StreamPeerTCP) -> void:
 	var answer := answers[mini(heard.size() - 1, answers.size() - 1)] if not answers.is_empty() else ""
 	if answer != "":
 		peer.put_data(answer.to_utf8_buffer())
+		answered += 1
 		peer.disconnect_from_host()
 	else:
 		while _is_open:
@@ -153,12 +155,17 @@ func test_nobody_there_and_a_node_that_left_are_no_network() -> void:
 
 ## The one of the engine would hold the game here until the server speaks.
 func test_leaving_does_not_wait_for_an_answer() -> void:
-	var ask := func() -> void: await requests.send(HTTPClient.METHOD_POST, "/v1/x", {}, "x".repeat(20_000_000).to_utf8_buffer(), 30.0)
+	var ended := []
+	var ask := func() -> void:
+		ended.append((await requests.send(HTTPClient.METHOD_POST, "/v1/x", {}, "x".repeat(20_000_000).to_utf8_buffer(), 30.0))["reason"])
+		ended.append((await requests.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 30.0))["reason"])
 	ask.call()
 	await tree.create_timer(0.2).timeout
 	var begin := Time.get_ticks_msec()
 	requests.close()
 	check(Time.get_ticks_msec() - begin < 100, "%d ms" % (Time.get_ticks_msec() - begin))
+	# Whoever awaited it goes on, and what they ask then goes nowhere.
+	check_equal(ended, ["network", "network"])
 
 
 func test_a_large_body_and_a_large_answer_arrive_whole() -> void:
@@ -191,6 +198,30 @@ func test_a_certificate_nobody_vouches_for_is_refused() -> void:
 		return not asked.is_empty()), "ended")
 	check_equal(asked[0]["reason"], "network")
 	safe.close()
+
+
+## 512 KB, as large as the answer of a config database may be.
+func test_a_large_answer_is_read_without_holding_a_frame() -> void:
+	var values := {}
+	for number: int in 6_000:
+		values["parameter_%d" % number] = {"n": number, "x": "some text", "list": [1, 2.5, 3]}
+	answers = [_json("200 OK", JSON.stringify(values))]
+	var longest: Array[int] = [0, Time.get_ticks_usec(), 0]
+	var watch := func() -> void:
+		# From the frame after the one in which the server of this test wrote.
+		if longest[2] > 0:
+			longest[0] = maxi(longest[0], Time.get_ticks_usec() - longest[1])
+		longest[2] = answered
+		longest[1] = Time.get_ticks_usec()
+	tree.process_frame.connect(watch)
+	var begin := Time.get_ticks_usec()
+	Requests._read(["Content-Type: application/json"], JSON.stringify(values).to_utf8_buffer())
+	var alone := Time.get_ticks_usec() - begin
+	var answer := await requests.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 10.0)
+	watch.call()
+	tree.process_frame.disconnect(watch)
+	check_equal(answer["body"] == Requests.Json.read(JSON.stringify(values)), true)
+	check(longest[0] < alone * 0.6, "a frame of %d us, and reading alone takes %d" % [longest[0], alone])
 
 
 func test_health_is_asked_once_for_all_and_again_after_ten_minutes() -> void:
@@ -234,3 +265,38 @@ func test_what_is_awaited_ends_with_its_time() -> void:
 	check_equal(await core.within(0.05, slow), null)
 	check_equal(await core.within(2.0, slow), 5)
 	check_equal(await core.within(2.0, func() -> int: return 6), 6)
+
+
+func test_waiting_before_the_autoload_is_in_the_tree() -> void:
+	var early := Node.new()
+	var core := Core.new(early)
+	var came: PackedStringArray = []
+	core.after(0.01, func() -> void: came.append("after"))
+	core.after(0.01, func() -> void: came.append("after"))
+	var wait := func() -> void:
+		await core.wait(0.01)
+		came.append("wait")
+	wait.call()
+	await frames(3)
+	check_equal(came.size(), 0)
+	tree.root.add_child(early)
+	check(await until(func() -> bool: return came.size() == 3), str(came))
+	early.free()
+
+
+func test_what_is_said_from_other_threads() -> void:
+	var core := Core.new(node)
+	var threads_of: Array[int] = []
+	core.debug_message.connect(func(_message: String, _detail: Variant) -> void: threads_of.append(OS.get_thread_caller_id()))
+	var threads: Array[Thread] = []
+	for _i: int in 4:
+		threads.append(Thread.new())
+		threads[-1].start(func() -> void:
+			for number: int in 200:
+				core._is_new("message %d" % number)
+			core.say("from a thread"))
+	for thread: Thread in threads:
+		thread.wait_to_finish()
+	await frames(2)
+	check_equal(threads_of, [OS.get_main_thread_id(), OS.get_main_thread_id(), OS.get_main_thread_id(), OS.get_main_thread_id()] as Array[int])
+	check_equal(core._told.size(), 200)

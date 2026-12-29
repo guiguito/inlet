@@ -143,6 +143,7 @@ read(key: String) -> Dictionary          write(key: String, value: Dictionary, f
 remove(key: String) -> bool              append(key: String, rows: Array[Dictionary]) -> bool
 rows(key: String) -> Array[Dictionary]   keys(prefix: String) -> PackedStringArray
 has(key: String) -> bool                 take(key: String) -> Dictionary
+write_large(key: String, value: Dictionary) -> void      # on a thread, read back at once
 is_lasting(key: String = "") -> bool     signal evicted(key: String)
 key_of(kind, run, name, database: String) -> String      run_of(key: String) -> String       # static
 
@@ -162,7 +163,7 @@ knows(capability: String) -> bool        # the same without asking
 id() -> String                           # this run's, 32 hexadecimal characters, in the name of every key it writes
 is_free(key: String) -> bool             # this run wrote it, or the one that did is gone
 is_watched: bool     release: Dictionary     dead: Array[Dictionary]
-signal found_dead(run: Dictionary)       # once for each: at the start when it was not touched for an hour, else at the second look
+signal found_dead(run: Dictionary)       # once for each: at the second look, after 70 s for a mark over an hour old, else after three minutes
 
 # core/identity.gd
 session_id(is_activity: bool) -> String  peek_session_id() -> String    current_user_id() -> String
@@ -173,6 +174,7 @@ flag_crash(flag: Dictionary, is_of_an_earlier_run: bool = false) -> void
 pending_flags() -> Array[Dictionary]     settle_flag(flag: Dictionary) -> void
 session_timeout: float                   INSTALLATION  OPT_OUT  STATE  FLAGS    # keys of the store
 signal session_started(trigger: StringName)    signal user_changed(id: String)    signal crash_flagged(flag: Dictionary)
+signal analytics_switched()              # on, off, or another installation
 
 # core/context.gd, all static
 platform() -> String    os() -> Dictionary    runtime() -> Dictionary    locale() -> String    architecture() -> String    sdk() -> Dictionary
@@ -390,12 +392,12 @@ Lines that a later task needs, added by each task as it ends.
 | `_defaults() -> Dictionary` | Options that have no setting, with their defaults (`null`: of any kind). The settings of the module are there without it, by the names of 9.1 without their folder. A new setting is one line of `ALL` in `core/settings.gd` |
 | `_start()` | `init` succeeded, and `_options` has every option, checked for its kind. The module may run before any script of the game: no hook is there yet, so keep what comes, and write and send nothing |
 | `_first_frame()` | The next frame: the hooks are there. Pass what waited through them, then write it |
-| `_runs_looked_at()` | After `_first_frame`, and three minutes later: what another run left may be free now |
+| `_runs_looked_at()` | After `_first_frame`, then 70 seconds and three minutes later: what another run left may be free now |
 | `_away(may_send)` | Focus lost, or put away by a phone: write all; if `may_send`, begin to send. Do not await |
 | `_back(seconds)` | The game is back |
 | `_page_hidden()` | The web alone, in the page's event: write, then `_core.page.send_and_leave`, all within the call |
 | `_leave()` | The game ends: write. Nothing can be awaited |
-| `_forget()` | Take the installation ID out of what waits |
+| `_forget()` | Take the installation ID out of what waits: in memory, and in every key of the module's kind, whichever run or database it is of. It is called on every module, also before `_start` and on one that never starts, when `_options` is empty |
 | `_send_all()` | A coroutine: send what waits, and end when it has left or cannot. The module's `flush(seconds)` is `await _core.within(seconds, _send_all)`; `Inlet.flush` calls it itself |
 | `_close()` | `_is_started` is false already. Look at it after each `await` |
 
@@ -413,10 +415,13 @@ Lines that a later task needs, added by each task as it ends.
 - `_core.identity.is_ephemeral()` is known from `_first_frame` on: ask when an event is written, not when it is tracked.
 - Two runs may still send the same, when a tab was asleep and another took it for dead: everything needs an ID the server knows again.
 
-**Requests.** The key, the `User-Agent` and the content type of a JSON body are added by `send`; pass the proofs alone. `body` is what JSON says when the answer is of that type, else its bytes. Look at `status` first. `429`, and `503` with `retry_after` above 0, are `pacer.paused(retry_after)`; status 0 and `5xx` are `failed()`; anything else is `answered()`. `await _core.wait(Pacer.BETWEEN)` between two of a queue.
+- `write_large` for a value that takes more than a frame to write: a thread makes its text and writes it, 0.02 ms here for 600 KB. Do not change the value once it is given. Outside threads, on the web, it is `write`.
+- The opt-out, the installation ID and `support-participant…` are written past every bound, and a full device gives up its oldest events for them. The opt-out exists only while the player has said no: remove its key at a yes.
+
+**Requests.** The body is read on the request's thread. The key, the `User-Agent` and the content type of a JSON body are added by `send`; pass the proofs alone. `body` is what JSON says when the answer is of that type, else its bytes. Look at `status` first. `429`, and `503` with `retry_after` above 0, are `pacer.paused(retry_after)`; status 0 and `5xx` are `failed()`; anything else is `answered()`. `await _core.wait(Pacer.BETWEEN)` between two of a queue.
 
 **Task 3.** Set `_core.runs.is_watched` and `_core.runs.release["channel"]` in `_start`, and call `_core.runs.touch()` in `_first_frame`. A run is a crash only if its `is_watched` is true. Read `_core.runs.dead` in `_first_frame` too, for those found before the module started. Its report takes the `id` of the run as `eventId`, so that two games that find it store one. Its flag is `flag_crash(flag, true)`, and `last_seen_at` and `uptime_ms` are -1 when unknown. The SDK writes to the console with `printerr` and `push_warning`, never `push_error`, but the engine itself prints errors for a request that fails (`TLS handshake error`), from a thread and with frames of the addon.
 
-**Task 4.** `analytics/enabled`, the opt-out (`store.write(Identity.OPT_OUT, …)`) and its precedence are the module's; `identity.set_analytics_on` makes the installation, and `identity.forget()` does all of AN-225 but the queue of events. Set `identity.session_timeout`. Config asks `installation_id_for(&"config")` only while its own option allows it, and calls `drop_installation_id()` when it no longer does.
+**Task 4.** `analytics/enabled`, the opt-out (`store.write(Identity.OPT_OUT, …)`) and its precedence are the module's; `identity.set_analytics_on` makes the installation, and `identity.forget()` does all of AN-225 but the queue of events. Set `identity.session_timeout`. The installation known at `_start` may be another one's at the first frame, when two first launches began together: read it when an event is written, from `_first_frame` on. Another window of the game that says forget is followed within a minute: `identity.forget()` then runs here too, so `_forget` of analytics also turns the module off, writing nothing, and drops its queue. Config asks `installation_id_for(&"config")` only while its own option allows it, and calls `drop_installation_id()` when it no longer does. For 2 ms a frame with an answer of 512 KB: use `body` as it comes, do not copy it deeply nor spell its keys again as a whole, keep it in memory rather than `read` it again, and store it with `write_large`. Reading the stored answer at the start takes about 12 ms here, once, within the 30 of a start; on the web, reading and writing an answer hold the frame, and the README gives the figure.
 
 **Task 8.** `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.

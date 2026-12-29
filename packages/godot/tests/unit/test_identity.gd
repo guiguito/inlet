@@ -3,6 +3,7 @@ extends "res://tests/test_case.gd"
 const FakeClock := preload("res://tests/fake_clock.gd")
 const Identity := preload("res://addons/inlet/core/identity.gd")
 const Store := preload("res://addons/inlet/core/store.gd")
+const StoreFiles := preload("res://addons/inlet/core/store_files.gd")
 
 var clock := FakeClock.new()
 var store := Store.new()
@@ -122,6 +123,37 @@ func test_a_crash_of_an_earlier_run_waits_for_a_yes() -> void:
 	identity.settle_flag(flags[0])
 	check_equal(identity.pending_flags(), [] as Array[Dictionary])
 	check(not store.has(Identity.FLAGS), "removed")
+
+
+## Two windows of a first launch, each before its first frame.
+func test_two_first_launches_at_once_are_one_installation() -> void:
+	const FOLDER := "user://test-two/"
+	var one := StoreFiles.new(FOLDER)
+	var two := StoreFiles.new(FOLDER)
+	one.is_held = true
+	two.is_held = true
+	var first := Identity.new(clock, one)
+	var second := Identity.new(clock, two)
+	first.set_analytics_on(true)
+	second.set_analytics_on(true)
+	one.is_held = false
+	two.is_held = false
+	check_equal(second.installation_id_for(&"crash"), first.installation_id_for(&"crash"))
+	check_equal(StoreFiles.new(FOLDER).read(Identity.INSTALLATION), {"id": first.installation_id_for(&"crash")})
+	# One is told to forget, and the other hears of it within a minute.
+	var told: Array[bool] = [false]
+	second.forgotten.connect(func() -> void: told[0] = true)
+	second.follow_the_device()
+	check(second.is_analytics_on(), "nothing happened yet")
+	first.forget()
+	second.follow_the_device()
+	check(second.is_analytics_on(), "without a no, the file alone says nothing")
+	one.write(Identity.OPT_OUT, {"opted_out": true})
+	second.follow_the_device()
+	check(told[0] and not second.is_analytics_on() and second.installation_id_for(&"crash") == "", "it forgot")
+	for name: String in DirAccess.get_files_at(FOLDER):
+		DirAccess.remove_absolute(FOLDER + name)
+	DirAccess.remove_absolute(FOLDER)
 
 
 func test_where_nothing_lasts_the_identity_is_ephemeral() -> void:

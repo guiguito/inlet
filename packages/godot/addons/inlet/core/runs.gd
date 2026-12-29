@@ -11,13 +11,16 @@ const Text := preload("text.gd")
 ## Seconds, for who drives this.
 const TOUCH_EVERY := 60.0
 const LOOK_AGAIN_AFTER := 180.0
-const DEAD_AFTER_MS := 3600 * 1000
+## For a mark over an hour old: longer than a run that lives and has just woken takes to touch its own.
+const LOOK_AT_THE_OLD_AFTER := 70.0
+const OLD_AFTER_MS := 3600 * 1000
 
 ## A run that ended without leaving, once for each and for one run alone: `{id, is_watched, release, identity, started_at,
 ## last_seen_at, uptime_ms}`, the last three -1 when they could not be read, times in milliseconds. `id` read as a UUID is the
 ## same for whoever finds it, so that a report named by it is stored once.
 signal found_dead(run: Dictionary)
-## The marks were looked at: what a run without one left may be taken now (`is_free`). At the start and three minutes into it.
+## The marks were looked at: what a run without one left may be taken now (`is_free`). At the start, seventy seconds and
+## three minutes into it.
 signal looked()
 
 ## CR-119: `version`, `build`, `channel`, as the crash module sends them.
@@ -38,6 +41,8 @@ var _touches := 0
 var _is_resting := false
 var _is_running := false
 var _seen: Dictionary[String, int] = {}
+var _old: PackedStringArray = []
+var _was_forgotten := false
 
 
 func _init(clock: Clock, store: Store, identity: Identity) -> void:
@@ -47,6 +52,8 @@ func _init(clock: Clock, store: Store, identity: Identity) -> void:
 	_began = clock.ticks()
 	_began_at = clock.now()
 	_id = Text.uuid_v7(_began_at).replace("-", "")
+	store.own_run = _id
+	identity.forgotten.connect(_forget)
 
 
 func id() -> String:
@@ -59,30 +66,54 @@ func begin() -> void:
 	touch()
 	_identity.session_started.connect(_touched_by_session)
 	_identity.analytics_switched.connect(touch)
-	_identity.forgotten.connect(touch.bind(true))
 
 
-## Once the modules have started.
+## Once the modules have started. No run is taken for dead yet (GD-046): the machine may have slept, or its clock been moved.
 func look() -> void:
 	for key: String in _others():
 		var mark := _store.read(key)
 		if Json.yes_of(mark, "is_resting"):
 			# A phone put it away and ended it, which is ordinary. It cannot be there still: a phone runs one of a game.
 			_store.remove(key)
-		elif Json.whole_of(mark, "at") >= 0 and _clock.now() - Json.whole_of(mark, "at") > DEAD_AFTER_MS:
-			_found(key)
 		else:
 			_seen[key] = Json.whole_of(mark, "touches")
+			if Json.whole_of(mark, "at") >= 0 and _clock.now() - Json.whole_of(mark, "at") > OLD_AFTER_MS:
+				_old.append(key)
+	looked.emit()
+
+
+## Seventy seconds later, those that were old.
+func look_at_the_old() -> void:
+	for key: String in _old:
+		_judge(key)
+	_old.clear()
 	looked.emit()
 
 
 ## Three minutes later: a run that lives has touched its mark meanwhile, whatever the clocks say.
 func look_again() -> void:
-	for key: String in _others():
-		if _seen.get(key, -2) == Json.whole_of(_store.read(key), "touches"):
-			_found(key)
-	_seen.clear()
+	for key: String in _seen.keys():
+		_judge(key)
 	looked.emit()
+
+
+func _judge(key: String) -> void:
+	if _store.has(key) and _seen.get(key, -2) == Json.whole_of(_store.read(key), "touches"):
+		_found(key)
+	_seen.erase(key)
+
+
+## AN-225: no mark keeps the installation ID, nor what was found. Every other mark is written again, also that of a run that
+## lives: it may die later without another run knowing of this no. Its touches stay as they are, so that it is judged as before.
+func _forget() -> void:
+	_was_forgotten = true
+	for run: Dictionary in dead:
+		Json.dictionary_of(run, "identity").erase("installation_id")
+	for key: String in _others():
+		var mark := _store.read(key)
+		if Json.dictionary_of(mark, "identity").erase("installation_id"):
+			_store.write(key, mark, true)
+	touch(true)
 
 
 func touch(for_good: bool = false) -> void:
@@ -138,6 +169,8 @@ func _found(key: String) -> void:
 		"release": _texts(its_release, ["version", "build", "channel"]), "identity": _texts(identity, ["session_id", "installation_id", "app_version"]),
 		"started_at": Json.whole_of(mark, "started_at"), "last_seen_at": Json.whole_of(mark, "at"), "uptime_ms": Json.whole_of(mark, "uptime_ms"),
 	}
+	if _was_forgotten:
+		Json.dictionary_of(run, "identity").erase("installation_id")
 	dead.append(run)
 	found_dead.emit(run)
 

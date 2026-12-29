@@ -75,7 +75,7 @@ func test_a_secret_key_an_empty_version_and_a_wrong_prefix_start_nothing_and_say
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	for wrong: Array in [
 		[{"publishable_key": "isk_abc"}, "a secret key"], [{"publishable_key": ""}, "a publishable client key"], [{"base_url": ""}, "the address of your Inlet"],
-		[{"base_url": "ftp://x"}, "not an address"], [{"base_url": "https://x y"}, "not an address"], [{"crash/database_id": "adb_123456789012"}, "begins with cdb_"], [{}, "it needs a version"],
+		[{"base_url": "ftp://x"}, "not an address"], [{"base_url": "https://x y"}, "not an address"], [{"base_url": "https://x:65536"}, "not an address"], [{"base_url": "https://x:0"}, "not an address"], [{"crash/database_id": "adb_123456789012"}, "begins with cdb_"], [{}, "it needs a version"],
 	]:
 		var settings: Dictionary = wrong[0]
 		_configure(RIGHT.merged(settings, true))
@@ -125,6 +125,31 @@ func test_a_module_is_told_what_happens_to_the_game() -> void:
 	inlet.free()
 	check_equal(other.told, PackedStringArray(["leave"]))
 	check_equal(Core.StoreFiles.new(FOLDER).keys("run-"), PackedStringArray())
+
+
+func test_an_id_in_the_settings_and_the_rest_in_code_says_nothing_wrong() -> void:
+	_configure({"crash/database_id": "cdb_123456789012"})
+	var inlet := _inlet()
+	var probe := _probe(inlet, &"crash")
+	inlet._start_those_with_a_database()
+	check(inlet.setup({"base_url": "http://127.0.0.1:9", "publishable_key": "ipk_a"}), "accepted")
+	tree.root.add_child(inlet)
+	await frames(2)
+	check_equal(probe.told, PackedStringArray(["start", "first frame", "runs"]))
+	check_equal(console.errors, PackedStringArray())
+	# Without `setup`, it is said at the first frame.
+	var other := _inlet()
+	_probe(other, &"crash")
+	tree.root.add_child(other)
+	await frames(2)
+	check_equal(console.errors.size(), 1)
+
+
+func test_a_module_that_has_not_started_is_told_to_forget() -> void:
+	var inlet := _inlet()
+	var probe := _probe(inlet, &"crash")
+	inlet._core.identity.forget()
+	check_equal(probe.told, PackedStringArray(["forget"]))
 
 
 func test_a_game_that_quits_before_its_first_frame_loses_nothing() -> void:

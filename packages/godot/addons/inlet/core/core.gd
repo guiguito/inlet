@@ -31,6 +31,7 @@ var page: Page
 
 var _node: Node
 var _told: Dictionary[String, bool] = {}
+var _told_lock := Mutex.new()
 
 
 func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> void:
@@ -89,8 +90,12 @@ func ending(database_id: String) -> String:
 # --- What the SDK says (GD-014) ---
 
 
-## A detail, for who listens. Never a proof of Customer Support, nor what a player wrote.
+## A detail, for who listens. Never a proof of Customer Support, nor what a player wrote. From another thread, it is said on the
+## main one (GD-013).
 func say(message: String, detail: Variant = null) -> void:
+	if OS.get_thread_caller_id() != OS.get_main_thread_id():
+		say.call_deferred(message, detail)
+		return
 	if common["debug"] == true:
 		print("Inlet: ", message, "" if detail == null else " " + str(detail))
 	debug_message.emit(message, detail)
@@ -117,10 +122,11 @@ func is_on_main(call: String) -> bool:
 
 
 func _is_new(message: String) -> bool:
-	if _told.has(message):
-		return false
+	_told_lock.lock()
+	var is_new := not _told.has(message)
 	_told[message] = true
-	return true
+	_told_lock.unlock()
+	return is_new
 
 
 # --- Waiting: neither a paused game nor `Engine.time_scale` holds it ---
@@ -128,12 +134,19 @@ func _is_new(message: String) -> bool:
 
 ## Calls a method after some time: for what comes again and again, which makes the next call itself. A coroutine that waits in a
 ## loop is left behind when the game ends, and Godot 4.5 says so in the console.
+##
+## Both may be called before the autoload is in the tree, as in the `_start` of a module: the time then begins when it is.
 func after(seconds: float, what: Callable) -> void:
+	if not _node.is_inside_tree():
+		_node.tree_entered.connect(func() -> void: after(seconds, what), CONNECT_ONE_SHOT)
+		return
 	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(what)
 
 
 ## Coroutine, for a pause within some work.
 func wait(seconds: float) -> void:
+	if not _node.is_inside_tree():
+		await _node.tree_entered
 	await _node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout
 
 
