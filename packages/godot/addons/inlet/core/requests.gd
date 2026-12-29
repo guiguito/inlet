@@ -3,6 +3,7 @@ extends RefCounted
 
 const Context := preload("context.gd")
 const Json := preload("json.gd")
+const Quiet := preload("quiet.gd")
 const Text := preload("text.gd")
 
 const HEALTH := "/v1/health"
@@ -122,6 +123,8 @@ func _send_on_a_thread(exchange: Exchange, method: HTTPClient.Method, path: Stri
 
 
 func _run(thread: Thread, exchange: Exchange, base_url: String, method: HTTPClient.Method, path: String, lines: PackedStringArray, body: PackedByteArray) -> void:
+	# What the engine says here, of a certificate or of a server that left, is no error of the game (GD-045).
+	Quiet.begin()
 	var client := HTTPClient.new()
 	var is_answered := _ask(client, exchange, base_url, method, path, lines, body)
 	var answer := PackedByteArray()
@@ -144,9 +147,11 @@ func _run(thread: Thread, exchange: Exchange, base_url: String, method: HTTPClie
 	if (length >= 0 and answer.size() != length) or (is_chunked and client.get_status() != HTTPClient.STATUS_CONNECTED):
 		is_answered = false
 	var result := HTTPRequest.RESULT_SUCCESS if is_answered else HTTPRequest.RESULT_CONNECTION_ERROR
-	# Read here: a large answer would take the game several frames' time.
-	_came_back.call_deferred(thread, result, status if is_answered else 0, headers, _read(headers, answer) if is_answered else null)
 	client.close()
+	# Read here: a large answer would take the game several frames' time.
+	var read: Variant = _read(headers, answer) if is_answered else null
+	Quiet.end()
+	_came_back.call_deferred(thread, result, status if is_answered else 0, headers, read)
 
 
 ## Whether an answer has begun. (`has_response` says no to one without headers.)

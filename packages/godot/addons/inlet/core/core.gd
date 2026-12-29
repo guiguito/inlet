@@ -6,6 +6,7 @@ const Context := preload("context.gd")
 const Health := preload("health.gd")
 const Identity := preload("identity.gd")
 const Page := preload("page.gd")
+const Quiet := preload("quiet.gd")
 const Requests := preload("requests.gd")
 const Runs := preload("runs.gd")
 const Settings := preload("settings.gd")
@@ -121,6 +122,18 @@ func is_on_main(call: String) -> bool:
 	return false
 
 
+## What a hook of the project gives (GD-013), or null when it broke: its object is gone, or a script failed in it, which only an
+## editor run and a debug export can tell. An error within is never one of the game, or it would call the hook again. An object is
+## no answer of a hook, and one that waits gives such, which the engine would let no function here pass on.
+func ask(hook: Callable, with: Variant) -> Variant:
+	if not hook.is_valid():
+		return null
+	Quiet.begin()
+	# `call` with a function that takes no argument would end this function too, before the line after.
+	var given: Variant = hook.callv([with])
+	return null if Quiet.end() or given is Object else given
+
+
 func _is_new(message: String) -> bool:
 	_told_lock.lock()
 	var is_new := not _told.has(message)
@@ -141,6 +154,15 @@ func after(seconds: float, what: Callable) -> void:
 		_node.tree_entered.connect(func() -> void: after(seconds, what), CONNECT_ONE_SHOT)
 		return
 	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(what)
+
+
+## Calls a method at every frame, paused or not. For the crash module alone, whose errors come from any thread and at any moment.
+func each_frame(what: Callable) -> void:
+	_node.get_tree().process_frame.connect(what)
+
+
+func each_frame_no_more(what: Callable) -> void:
+	_node.get_tree().process_frame.disconnect(what)
 
 
 ## Coroutine, for a pause within some work.

@@ -15,7 +15,7 @@ const LOOK_AGAIN_AFTER := 180.0
 const LOOK_AT_THE_OLD_AFTER := 70.0
 const OLD_AFTER_MS := 3600 * 1000
 
-## A run that ended without leaving, once for each and for one run alone: `{id, is_watched, release, identity, started_at,
+## A run that ended without leaving, once for each and for one run alone: `{id, is_watched, watched_for, release, identity, started_at,
 ## last_seen_at, uptime_ms}`, the last three -1 when they could not be read, times in milliseconds. `id` read as a UUID is the
 ## same for whoever finds it, so that a report named by it is stored once.
 signal found_dead(run: Dictionary)
@@ -27,6 +27,8 @@ signal looked()
 var release := {}
 ## Whether the crash module watches this run (GD-046, GD-047). A run that was not is found, for what it left, and no crash.
 var is_watched := false
+## The ending of the crash database that would hear of its end: another build in the same folder may report to another (9.4).
+var watched_for := ""
 
 ## Those found so far, for a module that starts later.
 var dead: Array[Dictionary] = []
@@ -122,7 +124,7 @@ func touch(for_good: bool = false) -> void:
 	_touches += 1
 	_store.write(Store.RUN + "-" + _id, {
 		"touches": _touches, "at": _clock.now(), "started_at": _began_at, "uptime_ms": int((_clock.ticks() - _began) * 1000.0),
-		"is_resting": _is_resting, "is_watched": is_watched, "release": release, "identity": _identity.for_the_mark(),
+		"is_resting": _is_resting, "is_watched": is_watched, "watched_for": watched_for, "release": release, "identity": _identity.for_the_mark(),
 	}, for_good)
 
 
@@ -165,7 +167,7 @@ func _found(key: String) -> void:
 	var identity := Json.dictionary_of(mark, "identity")
 	var its_release := Json.dictionary_of(mark, "release")
 	var run := {
-		"id": Store.run_of(key), "is_watched": Json.yes_of(mark, "is_watched"),
+		"id": Store.run_of(key), "is_watched": Json.yes_of(mark, "is_watched"), "watched_for": Json.text_of(mark, "watched_for"),
 		"release": _texts(its_release, ["version", "build", "channel"]), "identity": _texts(identity, ["session_id", "installation_id", "app_version"]),
 		"started_at": Json.whole_of(mark, "started_at"), "last_seen_at": Json.whole_of(mark, "at"), "uptime_ms": Json.whole_of(mark, "uptime_ms"),
 	}
