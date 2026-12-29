@@ -9729,7 +9729,7 @@ would close the addresses that readers hold.
 
 ## 40. Release 16: the Godot SDK
 
-What the [requirements](prd/godot-sdk.md) decide is not repeated: their section 14 says why there is no native code, why an error is no crash, and why the editor sends nothing. What the engine answered is in [a page of its own](plans/godot-sdk-release-16-engine.md).
+What the [requirements](prd/godot-sdk.md) decide is not repeated: their section 14 says why there is no native code, why an error is no crash, and why the editor reports all but its end. What the engine answered is in [a page of its own](plans/godot-sdk-release-16-engine.md).
 
 **The shared rules are written twice, and held by examples.** `packages/sdk/test/godot-examples.ts` makes eight files with the code that the server and `inlet-sdk` use: texts, fingerprints, patterns, events, answers, config values, replies, snippets. The addon's tests read them, and a test of the SDK fails when they are not those of the code. A bound that changes in `@inlet/shared` therefore breaks the build until the addon follows. *Rejected*: generating GDScript from TypeScript, which would be a compiler to keep for eight files; and trusting a review to see it.
 

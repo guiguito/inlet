@@ -93,7 +93,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-006:** The SDK shall hold one client per module. A second `init` of a started module shall warn and return `true`, keeping the first one's options. `close()` stops a module, after which `init` may start it again.
 - **GD-007:** A C# project shall be able to use every call through the autoload, with Godot's own types for every argument and result, and no parameter that only GDScript can build. The README shall show it. An exception of C# is captured when the engine logs it (GD-041).
 - **GD-008:** `capture_error`, `capture_message` and `track` may be called from any thread. Every other call belongs on the main thread, and made elsewhere shall be refused with a warning rather than misbehave.
-- **GD-009:** In an editor run, the crash and analytics modules shall start and send nothing, because a developer starts a game a hundred times a day and stops it by killing it: what they would send is said through `debug_message`, and dropped with the reason `disabled`. The config, feedback and support modules work. `inlet/send_from_editor` changes it. An editor run keeps its files apart from those of an exported build (section 9.4). A debug export reports, wherever it was started from, and the README advises a database of its own for it.
+- **GD-009:** A game run from the editor shall report as any other, so that a version under test can be tested whole, as with `inlet-sdk`. One thing is never reported there, the unclean end (GD-046): a developer stops a game by killing it, and each time would be a crash. The README shall show how a team keeps its own runs apart from players': a project of its own in Inlet, since there is no label of environment, whose key and database IDs are given to the settings with the feature `debug`, which editor runs and debug exports have. An editor run keeps its files apart from those of an exported build (section 9.4).
 
 ### 6.2 Conventions
 - **GD-010:** Everything that exists in `inlet-sdk` shall have the same name here, in GDScript's spelling: `setUserId` is `set_user_id`, `onDrop` is the signal `dropped`. Section 9.2 lists the names that change for another reason. Reasons, statuses and codes are the same strings, and defaults the same values, unless this page says otherwise.
@@ -201,7 +201,6 @@ Under `inlet/`. Each may be overridden for a feature tag. `setup` and `init` tak
 | `base_url`, `publishable_key` | empty | Required |
 | `app/version`, `app/build`, `app/id` | the project's version, empty, empty | A version is required |
 | `auto_start` | on | GD-004 |
-| `send_from_editor` | off | GD-009 |
 | `debug` | off | Prints `debug_message` |
 | `crash/database_id`, `crash/enabled` | empty, on | |
 | `crash/channel` | empty | |
@@ -296,7 +295,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 ## 10. Key Business Rules
 - What `inlet-sdk` promises about consent, content and delivery, `inlet-godot` promises.
 - The game never waits for Inlet, and never fails because of it.
-- An editor run is not a player.
+- An editor run reports as any other, but for its end.
 - An error the game survives is not a crash. A run that ends without leaving is.
 - What a released engine does not report is said, not hidden.
 - Nothing that tells one device from another is read; every ID is random and can be forgotten.
@@ -316,7 +315,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 **Start**
 - In an empty project, with the addon enabled and five settings filled in — the address, the key, two databases and the project's version — a debug export that calls a function on nothing appears as a group in Inlet, titled with the type and the function, and its analytics database counts one session. No code was written.
 - A release export of the same project, with call stacks kept, that asks for a node which is not there appears as a group named by the game's function; so does one that calls `push_error`, in a group of its own for each function that calls it. Without call stacks, the console says once what is missing.
-- The same project run from the editor sends no crash report and no event, and a config value arrives.
+- The same project run from the editor sends its crash report, its session and its events, to the project of the settings for `debug` where they are filled in. Stopped from the editor and run again, it reports no unclean end.
 - With an `isk_` key, no module starts, no request is made, and the console says once that a secret key must never be in a game.
 - With `inlet/crash/database_id.debug` set, a debug export reports to that database and a release export to the other. What a debug export could not send waits for a build with its own database, and a release export that shares its folder never sends it.
 - An error in the `_ready` of the project's first autoload is reported.
@@ -381,7 +380,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 - *No interface, as in `inlet-sdk`.* Sentry ships a form. A game's interface is its own more than any other application's. The demo's scenes are for copying.
 - *An error is not a crash.* The game goes on. Counting them would make crash-free sessions a measure of logged errors, and one that depends on the kind of export.
 - *Unclean ends are reported by default,* which Electron's adapter leaves off, because there the operating system's notices do that work and here nothing does.
-- *Nothing from the editor.* Developers' runs are most of a young game's runs, and end by being killed.
+- *No unclean end from the editor.* Developers end their runs by killing them. All else is reported, by the owner's decision of December 29, 2026: a version under test is tested whole, and a development environment has a project of its own.
 - *`localStorage` on the web, not `user://`.* Godot copies `user://` whole into the browser's storage while its loop runs, so that a tab erases what another wrote and a page that closes loses the last of it.
 - *A form needs the network when it opens,* as in `inlet-sdk`. Keeping whole answers for later would be a change of both SDKs (design notes).
 - *Playing extends a session,* since a game is used for hours without an event that anybody would think of tracking.
@@ -442,14 +441,14 @@ What the research changed in this PRD:
 - Sentry captures through the engine's logger, which confirms the way. It limits errors per frame and per place, which GD-045 follows, and captures every engine error, where GD-041 takes those the game caused. Its pages do not say that a release export raises no script error.
 - Sentry attaches the log file and turns printed lines into breadcrumbs by default. Inlet's rule is the opposite, and GD-048 says it.
 - Its settings live in the Project Settings and it starts before the first scene. So does this one, without a native library, at the cost of what goes wrong before the first autoload.
-- Whether Sentry runs in the editor by default is said differently on two of its pages. GD-009 is one sentence for that reason.
+- Whether Sentry runs in the editor by default is said differently on two of its pages.
 - None of the four offers a conversation with the team, and none of the pages read says how long what could not be sent is kept.
 - The asset store of Godot, successor to its library and in beta, asks for `addons/<name>`, a licence in the package, a picture, and that content made with AI be disclosed. GD-104 leaves that declaration to the owner.
 
 ## Appendix B — What Differs From `inlet-sdk`, and Why
 | Subject | `inlet-sdk` | `inlet-godot` | Requirement |
 | --- | --- | --- | --- |
-| Runs started by a developer | Reported as any other | Crash and analytics send nothing | GD-009 |
+| Runs started by a developer | Reported as any other | The same, but for the unclean end | GD-009 |
 | Wrong configuration | Throws at `init` | Refuses, says so, does nothing | GD-005 |
 | An uncaught error | Captured in every build; a crash of its session in Node, Electron and browsers | A script error is captured in debug exports alone, and no error is a crash | GD-041, GD-042 |
 | The end of a run | Off, Electron only | On, everywhere but the web and dedicated servers | GD-046 |
