@@ -66,7 +66,15 @@ const kill = () => shell('am', 'force-stop', APP);
 
 const groups = async () => (await api(`/crash-databases/${env('CRASH')}/groups`)).groups;
 const unclean = async () => (await groups()).filter((one) => JSON.stringify(one).includes('unclean-exit')).reduce((sum, one) => sum + one.count, 0);
-const events = async (installation) => (await api(`/analytics-databases/${env('ANALYTICS')}/profiles/installations/${installation}/events`)).events;
+async function events(installation) {
+  const all = [];
+  for (let cursor = ''; cursor !== null; ) {
+    const page = await api(`/analytics-databases/${env('ANALYTICS')}/profiles/installations/${installation}/events${cursor && `?cursor=${encodeURIComponent(cursor)}`}`);
+    all.push(...page.events);
+    cursor = page.nextCursor ?? null;
+  }
+  return all;
+}
 const check = (words, holds, detail = '') => (console.log(`  ${holds ? 'ok  ' : 'FAIL'}  ${words}${holds ? '' : ` ${JSON.stringify(detail)}`}`), holds || (process.exitCode = 1));
 
 try {

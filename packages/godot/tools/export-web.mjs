@@ -25,7 +25,8 @@ vram_texture_compression/for_desktop=true
 html/canvas_resize_policy=2
 `;
 
-export async function exportWeb(to, scene) {
+/** `inlet`: settings of the addon by their names without `inlet/`. */
+export async function exportWeb(to, scene, inlet = {}) {
   const executable = await godot(LATEST, { templates: true });
   const copy = mkdtempSync(path.join(tmpdir(), 'inlet-godot-web-'));
   try {
@@ -33,7 +34,7 @@ export async function exportWeb(to, scene) {
     writeFileSync(path.join(copy, 'export_presets.cfg'), PRESET);
     if (scene) {
       const settings = path.join(copy, 'project.godot');
-      writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^run\/main_scene=.*\n/m, '').replace('[application]', `[application]\nrun/main_scene="${scene}"`));
+      writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^run\/main_scene=.*\n/m, '').replace('[application]', `[application]\nrun/main_scene="${scene}"`).replace('[editor_plugins]', `[inlet]\n\n${Object.entries(inlet).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n')}\n\n[editor_plugins]`));
     }
     mkdirSync(to, { recursive: true });
     const { stdout, stderr } = spawnSync(executable, ['--headless', '--path', copy, '--export-release', 'Web', path.resolve(to, 'index.html')], { encoding: 'utf8', timeout: 600_000 });
