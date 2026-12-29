@@ -182,6 +182,9 @@ final class FakePlatform implements InletPlatform {
   bool mayUse = true;
   bool leaves = true;
 
+  /// What is left of the 60 KiB of a page that closes; the rest is refused.
+  int? leaveBudget;
+
   @override
   OsFacts os;
   @override
@@ -216,7 +219,8 @@ final class FakePlatform implements InletPlatform {
 
   @override
   Future<HttpAnswer>? sendAndLeave(HttpAsk ask) {
-    if (!leaves) return null;
+    if (!leaves || ask.length > (leaveBudget ?? ask.length)) return null;
+    if (leaveBudget case final budget?) leaveBudget = budget - ask.length;
     left.add(ask);
     return Future.value(HttpAnswer(201));
   }
