@@ -483,7 +483,8 @@ describe('forgetting mail', () => {
     await h.ctx.db.execute(sql.raw(`insert into support_entries (id, support_database_id, conversation_id, position, kind, channel, participant_id, text, created_at)
       select 'ent_x' || i, x.support_database_id, 'cnv_x' || i, 1, x.kind, x.channel, 'prt_x' || i, x.text, x.created_at from support_entries x, generate_series(1, ${many}) i where x.id = (select id from support_entries where conversation_id = '${id}' and kind = 'message' limit 1)`));
     await copy('email_messages', "jsonb_build_object('id', 'msg_x' || i, 'batch_id', null, 'batch_position', null, 'provider_message_id', null)", "x.state = 'queued'");
-    await h.ctx.db.execute(sql.raw(`insert into support_emails select (jsonb_populate_record(x, jsonb_build_object('message_id', 'msg_x' || i, 'conversation_id', 'cnv_x' || i, 'participant_id', 'prt_x' || i, 'provider_message_id', null))).* from support_emails x, generate_series(1, ${many}) i where x.message_id = (select id from email_messages where state = 'queued' and id not like 'msg_x%')`));
+    await h.ctx.db.execute(sql.raw(`insert into support_emails select (jsonb_populate_record(x, jsonb_build_object('message_id', 'msg_x' || i, 'conversation_id', 'cnv_x' || i, 'participant_id', 'prt_x' || i, 'provider_message_id', null))).* from support_emails x, generate_series(1, ${many}) i where x.message_id = (select id from email_messages where state = 'queued' and id !~ '^msg_x[0-9]+$')`)); // The ID of the first is drawn, and may begin with an x.
+    expect(await h.ctx.db.$count(supportEmails)).toBeGreaterThan(many);
     for (const table of ['support_conversations', 'support_participants', 'support_entries', 'support_emails', 'email_messages']) await h.ctx.db.execute(sql.raw(`analyze ${table}`));
     const asked = vi.spyOn(Client.prototype, 'query');
     const began = Date.now();
