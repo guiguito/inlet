@@ -34,7 +34,10 @@ var _modules: Array[Module] = [crash, analytics, config, feedback, support]
 
 # Started, and not told of their first frame yet.
 var _new: Array[Module] = []
+# To be told that the runs were looked at, one in each frame.
+var _to_tell: Array[Module] = []
 var _is_past_first_frame := false
+var _is_setup_refused := false
 var _is_running := false
 ## Pictures at work on a thread: `take_screenshot` with `hdr_2d`.
 var _jobs: Array[Pictures.Apart] = []
@@ -75,6 +78,7 @@ func setup(options: Dictionary) -> bool:
 	var wrong := _core.connect_to(known)
 	if wrong != "":
 		_core.refuse("setup is refused: %s" % wrong)
+		_is_setup_refused = true
 		return false
 	if _core.common["auto_start"] == true:
 		_start_those_with_a_database()
@@ -84,19 +88,30 @@ func setup(options: Dictionary) -> bool:
 ## Who is signed in, for every module; an empty text or null for nobody.
 func set_user_id(id: Variant) -> void:
 	if _core.is_on_main("set_user_id"):
-		_core.identity.set_user_id(id)
+		# What went wrong in this frame is of who was there.
+		crash._take_in_all()
+		_share_one_look(_core.identity.set_user_id.bind(id))
 
 
 ## A sign-out: nobody is signed in, and a new session begins (AN-226).
 func reset() -> void:
 	if _core.is_on_main("reset"):
-		_core.identity.set_user_id(null)
+		crash._take_in_all()
+		_share_one_look(_core.identity.set_user_id.bind(null))
 		_core.identity.rotate(Core.Identity.RESET)
 
 
-## Waits until everything has left, or the time is over. For a game that chooses to, before it quits (GD-035).
+func _share_one_look(work: Callable) -> void:
+	var was_shared := _core.store.is_shared
+	_core.store.is_shared = true
+	work.call()
+	_core.store.is_shared = was_shared
+
+
+## Waits until everything has left, or the time is over. For a game that chooses to, before it quits (GD-035). Called before the
+## first frame, it waits for that too.
 func flush(seconds: float = 5.0) -> void:
-	if not _core.is_on_main("flush") or not is_inside_tree():
+	if not _core.is_on_main("flush") or (_is_past_first_frame and not is_inside_tree()):
 		return
 	await _core.within(seconds, _send_all)
 
@@ -141,6 +156,9 @@ func _draw_now() -> Image:
 
 
 func _send_all() -> void:
+	# What an earlier run left is known once the modules were told of it.
+	while not _is_past_first_frame or not _new.is_empty() or not _to_tell.is_empty():
+		await _core.wait(0.0)
 	# All at once: one that waits for its `429` does not hold the others.
 	var left: Array[int] = [0]
 	for module: Module in _started():
@@ -186,7 +204,7 @@ func _ready() -> void:
 ## The `_ready` of every autoload and of the first scene has run: their hooks are there (GD-004).
 func _first_frame() -> void:
 	_is_past_first_frame = true
-	if _core.requests == null and _core.common["auto_start"] == true:
+	if _core.requests == null and _core.common["auto_start"] == true and not _is_setup_refused:
 		_start_those_with_a_database()
 	_welcome()
 
@@ -196,6 +214,7 @@ func _welcome() -> void:
 	if _new.is_empty():
 		return
 	var is_first := not _is_running
+	_core.store.is_shared = true
 	if is_first:
 		_begin()
 	var welcomed := _new
@@ -206,17 +225,15 @@ func _welcome() -> void:
 	if is_first:
 		_core.runs.look()
 	else:
-		for module: Module in welcomed:
-			if module._is_started:
-				module._runs_looked_at()
+		_tell_of_the_runs(welcomed)
 
 
 func _begin() -> void:
 	_is_running = true
 	_core.store.is_held = false
 	_core.runs.begin()
-	_core.after(Runs.LOOK_AT_THE_OLD_AFTER, _core.runs.look_at_the_old)
-	_core.after(Runs.LOOK_AGAIN_AFTER, _core.runs.look_again)
+	_core.after(Runs.LOOK_AT_THE_OLD_AFTER, _look_again.bind(true))
+	_core.after(Runs.LOOK_AGAIN_AFTER, _look_again.bind(false))
 	get_window().window_input.connect(_played)
 	if _core.page != null:
 		_core.page.hidden.connect(_page_hidden)
@@ -224,6 +241,14 @@ func _begin() -> void:
 		_core.page.every(Runs.TOUCH_EVERY, _touch_once)
 	else:
 		_core.after(Runs.TOUCH_EVERY, _touch)
+
+
+## In the middle of play: the folder has a frame, then each run that may be dead, then each module.
+func _look_again(only_the_old: bool) -> void:
+	_core.in_turn(_core.store.look)
+	for key: String in _core.runs.suspects(only_the_old):
+		_core.in_turn(_core.runs.judge.bind(key))
+	_core.in_turn(_core.runs.looked.emit)
 
 
 func _touch_once() -> void:
@@ -260,6 +285,7 @@ func _notification(what: int) -> void:
 			_sent_at = -INF
 			_go_away()
 			_core.is_put_away = true
+			_core.store.go_on(INF)
 			_core.runs.rest(true)
 		NOTIFICATION_APPLICATION_RESUMED:
 			_core.is_put_away = false
@@ -295,11 +321,14 @@ func _page_hidden() -> void:
 		_away_since = _core.clock.moment()
 	for module: Module in _started():
 		module._page_hidden()
+	_core.store.go_on(INF)
 
 
 ## The game ends: `quit`, a closed window, a restart it asked for. A run that dies does not come here (GD-046).
 func _exit_tree() -> void:
 	if _core.requests == null:
+		_core.store.finish()
+		_core.no_more_turns()
 		return
 	# A game that quits before its first frame: what waited for the hooks is written all the same.
 	_welcome()
@@ -310,15 +339,34 @@ func _exit_tree() -> void:
 		job.finish()
 	_core.requests.close()
 	_core.store.finish()
+	_core.no_more_turns()
 	_core.runs.leave()
 
 
 func _runs_looked_at() -> void:
-	for module: Module in _started():
+	_tell_of_the_runs(_started())
+
+
+func _tell_of_the_runs(modules: Array[Module]) -> void:
+	for module: Module in modules:
+		if not _to_tell.has(module):
+			_to_tell.append(module)
+			_core.in_turn(_tell_the_next)
+	_core.store.is_shared = not _to_tell.is_empty()
+
+
+func _tell_the_next() -> void:
+	var module: Module = _to_tell.pop_front()
+	if module._is_started:
 		module._runs_looked_at()
+	if _to_tell.is_empty():
+		_core.store.is_shared = false
 
 
-## Every module, started or not (GD-024): what an earlier run left has the ID too.
+## Every module, started or not (GD-024), forgets what it holds in memory. What is on the device is the store's to forget: it
+## began when `forgotten` was said.
 func _forget() -> void:
+	_core.store.hides_keys = true
 	for module: Module in _modules:
 		module._forget()
+	_core.store.hides_keys = false

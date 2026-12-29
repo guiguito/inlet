@@ -143,6 +143,48 @@ func test_an_answer_that_breaks_off_is_none() -> void:
 	check_equal((await requests.send(HTTPClient.METHOD_DELETE, "/v1/x", {}, PackedByteArray(), 5.0))["status"], 204)
 
 
+## What only the project can put right, and what a player's device without a network must not repeat.
+func test_a_refused_key_and_a_database_that_is_not_there_are_named() -> void:
+	answers = [
+		_json("401 Unauthorized", '{"error":{"code":"invalid_api_key"}}'), _json("401 Unauthorized", '{"error":{"code":"participant_invalid"}}'), _json("403 Forbidden", '{"error":{"code":"participant_blocked"}}'),
+		_json("404 Not Found", '{"error":{"code":"crash_database_not_found"}}'), _json("404 Not Found", '{"error":{"code":"form_not_published"}}'), _json("403 Forbidden", '{"error":{"code":"insufficient_scope"}}'),
+	]
+	for _i: int in answers.size():
+		await requests.send(HTTPClient.METHOD_POST, "/v1/crash-databases/cdb_1234/reports", {}, "{}".to_utf8_buffer(), 5.0)
+	check_equal(warned, PackedStringArray([
+		"the server refused this key (invalid_api_key). Check publishable_key.", "the server has no crash database cdb_1234 for this key. Check crash/database_id.",
+		"the server refused this key (insufficient_scope). Check publishable_key.",
+	]))
+
+
+func test_an_address_that_never_answered_is_named_and_one_that_did_is_not() -> void:
+	server.stop()
+	for _i: int in 3:
+		await requests.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 5.0)
+	# Each text is once in the console: `Core.warn`.
+	check(warned.size() > 0 and warned[0].begins_with("no answer from http://127.0.0.1:") and warned[0].ends_with(". Check base_url."), str(warned))
+	warned.clear()
+	server.listen(0, "127.0.0.1")
+	_is_open = false
+	await frames(2)
+	_is_open = true
+	_serve()
+	var other := Requests.new(node, "http://127.0.0.1:%d" % server.get_local_port(), "ipk_test")
+	other.warned.connect(func(message: String) -> void: warned.append(message))
+	answers = [_json("500 Internal Server Error", "{}"), ""]
+	await other.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 5.0)
+	check_equal((await other.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 0.2))["reason"], "timeout")
+	check_equal(warned, PackedStringArray(), "the network went later")
+	other.close()
+	# Nor what the end of the game let go.
+	var last := Requests.new(node, "http://127.0.0.1:%d" % server.get_local_port(), "ipk_test")
+	last.warned.connect(func(message: String) -> void: warned.append(message))
+	var ask := func() -> void: await last.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 5.0)
+	ask.call()
+	last.close()
+	check_equal(warned, PackedStringArray())
+
+
 func test_nobody_there_and_a_node_that_left_are_no_network() -> void:
 	server.stop()
 	var answer := await requests.send(HTTPClient.METHOD_GET, "/v1/x", {}, PackedByteArray(), 5.0)

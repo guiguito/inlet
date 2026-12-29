@@ -15,8 +15,12 @@ const EVENTS := "events"
 const REPORT := "report"
 ## The one of two first launches that was written stays, for both.
 const INSTALLATION := "installation-id"
+## What is still to be done of a no that forgets: `{everything}` until the folder was looked at, then `{keys}`.
+const FORGETTING := "forgetting"
 ## Small, and never refused for the bound (9.4): what the player chose, who the installation is, and the proof of who wrote.
-const ALWAYS: Array[String] = ["analytics-opt-out", INSTALLATION, "support-participant"]
+const ALWAYS: Array[String] = ["analytics-opt-out", INSTALLATION, "support-participant", FORGETTING]
+## What such a no removes, beside every event.
+const OF_THE_INSTALLATION: Array[String] = [INSTALLATION, "analytics-state", "crash-flags"]
 
 ## Said through `debug_message`.
 signal said(message: String)
@@ -24,6 +28,8 @@ signal said(message: String)
 signal evicted(key: String)
 ## The first frame has come, and what waited is on the device if it could be.
 signal released()
+## Something waits for `go_on`, a little of it in each frame.
+signal is_behind()
 
 ## In bytes, or in characters in a browser.
 var most := 5 * 1024 * 1024
@@ -47,6 +53,22 @@ var _waiting: Dictionary[String, Variant] = {}
 var _sizes: Dictionary[String, int] = {}
 ## Removed, but the device would not let go of them: for this run they are not there, and they are removed as soon as they can be.
 var _going: Dictionary[String, bool] = {}
+## While several modules look at the same moment, or a frame after the other: the first call of `keys` looks at the folder for
+## all, which takes longer than the rest on a Mac. What this run writes and removes meanwhile is known too.
+var is_shared := false:
+	set(value):
+		_is_looked_at = _is_looked_at and is_shared and value
+		is_shared = value
+var _present: Dictionary[String, bool] = {}
+var _is_looked_at := false
+## What `go_on` has to do, in this order: a value whose copy of before is written over (true), or one of `_to_forget`.
+var _late: Dictionary[String, bool] = {}
+## What still has a forgotten installation ID on the device. Nothing that is read from here on has it.
+var _to_forget: Dictionary[String, bool] = {}
+var _is_to_look := false
+var _goes_too := false
+## While the modules forget what they hold in memory: they find no key, since what is on the device is forgotten here.
+var hides_keys := false
 var _is_counted := false
 var _was_refused := false
 var _is_writing_what_waits := false
@@ -71,6 +93,13 @@ static func ending(base_url: String, database_id: String) -> String:
 
 ## Nothing when there is none, or none that is whole.
 func read(key: String) -> Dictionary:
+	var value := _read(key)
+	if _is_to_look or _to_forget.has(key):
+		_strip(value)
+	return value
+
+
+func _read(key: String) -> Dictionary:
 	if _waiting.get(key) is Dictionary:
 		var waiting: Dictionary = _waiting[key]
 		return waiting.duplicate(true)
@@ -80,15 +109,37 @@ func read(key: String) -> Dictionary:
 
 ## Whether it is on the device. If not, it is kept for this run, and tried again after the next write that succeeds. The value
 ## before this one stays beside it, for a game killed at this moment: `for_good` leaves nothing of it, for what is forgotten.
+##
+## What waits to be sent is one of many. Written again for good, it is on the device now, and in place of the one before it in the
+## frames to come (`go_on`).
 func write(key: String, value: Dictionary, for_good: bool = false) -> bool:
+	# What is new is not to be forgotten.
+	if _is_to_look and (_is_of_many(key) or key in OF_THE_INSTALLATION):
+		_look_at_what_to_forget()
+	if not _is_of_many(key) or not (for_good or _to_forget.has(key)):
+		return _write(key, value, for_good, is_held)
+	var is_written := _write(key, value, false, is_held)
+	if is_written:
+		_late[key] = true
+		is_behind.emit()
+	return is_written
+
+
+func _write(key: String, value: Dictionary, for_good: bool, waits: bool) -> bool:
 	var text := Json.write(value)
 	if text == "":
 		said.emit("What was to be kept as %s nests too deep, and was not." % key)
 		return false
-	if not is_held and _make_room(key, _measure(text)) and _save_with_room(key, text, for_good or _going.has(key)):
+	var leaves_nothing := for_good or _going.has(key)
+	if not waits and _make_room(key, _measure(text)) and _save_with_room(key, text, leaves_nothing):
 		_waiting.erase(key)
 		_going.erase(key)
-		_sizes[key] = _measure(text) * (2 if _sizes.has(key) else 1)
+		if leaves_nothing:
+			_late.erase(key)
+		_present[key] = true
+		_sizes[key] = _measure(text) * (_copies() if _sizes.has(key) else 1)
+		if leaves_nothing:
+			_forgotten(key)
 		_write_what_waits()
 		return true
 	_waiting[key] = value.duplicate(true)
@@ -113,9 +164,112 @@ func discard(key: String) -> void:
 	_waiting.erase(key)
 
 
-## The game ends: what `write_large` began is finished, and what could not be removed is tried a last time.
+## The game ends: what `write_large` began is finished, what waits for a frame of its own is done, and what could not be removed
+## is tried a last time.
 func finish() -> void:
+	go_on(INF)
 	_remove_again()
+
+
+# --- What is done a little in each frame (9.5) ---
+
+
+## AN-225: takes the installation ID out of all that is on the device, of every run and every database, and with `everything` the
+## events and what is kept with the installation too. It holds from here on: nothing that is read has the ID, and were the game
+## killed before the last file, the next start goes on from what is written first.
+func forget_installation(everything: bool) -> void:
+	_goes_too = everything
+	_is_to_look = true
+	for key: String in _waiting.keys():
+		if _waiting[key] is Dictionary:
+			var value: Dictionary = _waiting[key]
+			_strip(value)
+		elif everything:
+			_waiting.erase(key)
+	_save_with_room(FORGETTING, Json.write({"everything": everything}), false)
+	is_behind.emit()
+
+
+## At a start, before anything of the device is read.
+func go_on_forgetting() -> void:
+	var mark := _read(FORGETTING)
+	if mark.is_empty():
+		return
+	_goes_too = mark.has("keys") or Json.yes_of(mark, "everything")
+	# Anybody may have written the names: only those that are there count.
+	_look_at_what_to_forget(Json.list_of(mark, "keys") if mark.has("keys") else null)
+	is_behind.emit()
+
+
+## Does some of what waits for that, for about so long. Whether some is left.
+func go_on(usec: float) -> bool:
+	var began := Time.get_ticks_usec()
+	if _is_to_look:
+		_look_at_what_to_forget()
+		if usec != INF:
+			return true
+	for key: String in _late.keys():
+		var is_written_anyway: bool = _late.get(key, false)
+		# Removed, or written, by one before it.
+		if not _late.erase(key):
+			continue
+		_do_late(key, is_written_anyway)
+		if Time.get_ticks_usec() - began > usec:
+			break
+	return not _late.is_empty()
+
+
+func _do_late(key: String, is_written_anyway: bool) -> void:
+	if _going.has(key):
+		remove(key)
+		return
+	var value := _read(key)
+	var had_it := _to_forget.has(key) and _strip(value)
+	# What the device refuses waits in memory, and is written for good as soon as there is room.
+	if value.is_empty() or not (had_it or is_written_anyway) or _write(key, value, true, false):
+		_forgotten(key)
+
+
+## Names what is there now, and nothing that comes after it: the player may have said yes again. A folder of 150 files takes
+## about as long as a frame may, and has one of its own.
+func _look_at_what_to_forget(named: Variant = null) -> void:
+	_is_to_look = false
+	var those: Array = named if named is Array else []
+	for key: String in _names():
+		if key == RUN + "-" + own_run or (named is Array and not those.has(key)):
+			continue
+		if key.begins_with(EVENTS + "-") or key in OF_THE_INSTALLATION:
+			if not _goes_too:
+				continue
+			_going[key] = true
+		elif not _is_of_many(key) and not key.begins_with(RUN + "-"):
+			continue
+		_to_forget[key] = true
+		_late[key] = _late.get(key, false)
+	if _to_forget.is_empty():
+		remove(FORGETTING)
+	elif not named is Array:
+		_save_with_room(FORGETTING, Json.write({"keys": _to_forget.keys()}), false)
+
+
+func _forgotten(key: String) -> void:
+	if _to_forget.erase(key) and _to_forget.is_empty() and not _is_to_look:
+		remove(FORGETTING)
+
+
+## A report, a submission or a message: `key_of`, but no row.
+static func _is_of_many(key: String) -> bool:
+	return key.count("-") == 3 and not key.begins_with(EVENTS + "-")
+
+
+## Wherever one of our values holds the ID. What the project gave is not looked at.
+static func _strip(value: Dictionary) -> bool:
+	var had_it := false
+	for part: String in ["envelope", "identity", "body"]:
+		var held := Json.dictionary_of(value, part)
+		for name: String in ["installationId", "installation_id"]:
+			had_it = held.erase(name) or had_it
+	return had_it
 
 
 ## Adds rows at the end, in one go. As `write` for the rest.
@@ -128,10 +282,13 @@ func append(key: String, added: Array[Dictionary]) -> bool:
 		if line != "":
 			lines.append(line)
 	var text := "\n".join(lines) + "\n"
+	if _is_to_look:
+		_look_at_what_to_forget()
 	if _going.has(key) and not _waiting.has(key):
 		remove(key)
 	# Behind rows that wait already, or they would change places.
 	if not is_held and not _waiting.has(key) and not _going.has(key) and _make_room(key, _measure(text)) and _add(key, text):
+		_present[key] = true
 		_sizes[key] = _sizes.get(key, 0) + _measure(text)
 		_write_what_waits()
 		return true
@@ -167,16 +324,20 @@ func remove(key: String) -> bool:
 	_waiting.erase(key)
 	_sizes.erase(key)
 	_going.erase(key)
+	_late.erase(key)
 	_delete(key)
 	if _exists(key):
 		_going[key] = true
-	return not _going.has(key)
+		return false
+	_present.erase(key)
+	_forgotten(key)
+	return true
 
 
 func _remove_again() -> void:
 	for key: String in _going.keys():
 		# Written again meanwhile, and that waits: it takes the place of what is there.
-		if not _waiting.has(key):
+		if not _waiting.has(key) and not _late.has(key):
 			remove(key)
 
 
@@ -185,22 +346,43 @@ func take(key: String) -> Dictionary:
 	var value := read(key)
 	var is_ours := _waiting.erase(key)
 	_sizes.erase(key)
-	return value if _claim(key) or is_ours else {}
+	_late.erase(key)
+	is_ours = _claim(key) or is_ours
+	_present.erase(key)
+	_forgotten(key)
+	return value if is_ours else {}
 
 
 ## In their order, in which what a run wrote later comes later: the name of a run and of an event begin with their time.
 func keys(prefix: String) -> PackedStringArray:
 	var found: PackedStringArray = []
-	var all := _list()
-	for key: String in _going:
-		all.erase(key)
+	if hides_keys:
+		return found
+	if _is_to_look:
+		_look_at_what_to_forget()
+	if not _is_looked_at:
+		_look()
+	for key: String in _present:
+		if key.begins_with(prefix) and not _going.has(key) and not _waiting.has(key):
+			found.append(key)
 	for key: String in _waiting:
-		all[key] = 0
-	for key: String in all:
 		if key.begins_with(prefix):
 			found.append(key)
 	found.sort()
 	return found
+
+
+func _look() -> void:
+	_present = {}
+	for key: String in _names():
+		_present[key] = true
+	_is_looked_at = is_shared
+
+
+## For all who look in the frames to come, until `is_shared` is false.
+func look() -> void:
+	is_shared = true
+	_look()
 
 
 ## Whether a key is on the device rather than in memory; without one, whether everything is. Before the first frame nobody
@@ -219,7 +401,7 @@ func _refused() -> void:
 func _write_what_waits() -> void:
 	_remove_again()
 	# Each that succeeds comes back here.
-	if _waiting.is_empty() or _is_writing_what_waits:
+	if is_held or _waiting.is_empty() or _is_writing_what_waits:
 		return
 	_is_writing_what_waits = true
 	# Every one is tried: one that cannot be written holds back no other.
@@ -228,7 +410,7 @@ func _write_what_waits() -> void:
 			continue
 		if _waiting.get(key) is Dictionary:
 			var value: Dictionary = _waiting[key]
-			write(key, value, true)
+			_write(key, value, true, false)
 		elif _waiting.has(key):
 			var added: Array[Dictionary] = _waiting[key]
 			_waiting.erase(key)
@@ -241,6 +423,10 @@ func _make_room(key: String, length: int) -> bool:
 	if not _is_counted:
 		_is_counted = true
 		_sizes = _list()
+		_present = {}
+		for one: String in _sizes:
+			_present[one] = true
+		_is_looked_at = is_shared
 	var over := length - most
 	for one: String in _sizes:
 		over += _sizes[one]
@@ -330,6 +516,16 @@ func _is_being_written(_key: String) -> bool:
 ## Every key there is, with its size.
 func _list() -> Dictionary[String, int]:
 	return {}
+
+
+## The same without looking at each.
+func _names() -> PackedStringArray:
+	return PackedStringArray(_list().keys())
+
+
+## Of how many a value that is written again is made (9.4).
+func _copies() -> int:
+	return 1
 
 
 func _exists(_key: String) -> bool:

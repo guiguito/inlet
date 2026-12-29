@@ -104,7 +104,7 @@ func test_forgetting_takes_the_installation_out_of_every_mark_and_of_what_was_fo
 	# One was judged, one is not yet, and one lives.
 	var keys := store.keys("run-")
 	keys.remove_at(keys.find("run-" + next.id()))
-	next._judge(keys[0])
+	next.judge(keys[0])
 	check_equal(next.dead[0]["identity"], {"session_id": session, "installation_id": installation})
 	identity.forget()
 	check_equal(next.dead[0]["identity"], {"session_id": session})

@@ -15,6 +15,8 @@ const StoreBrowser := preload("store_browser.gd")
 const StoreFiles := preload("store_files.gd")
 
 const MOST_TOLD := 100
+## Of a frame. A file takes up to half of it here, and the last may go past it.
+const TIDY_USEC := 1000.0
 
 signal debug_message(message: String, detail: Variant)
 ## A module's `init` succeeded.
@@ -39,6 +41,8 @@ var _node: Node
 var _told: Dictionary[String, bool] = {}
 var _told_lock := Mutex.new()
 var _fitting: Dictionary[Callable, bool] = {}
+var _turns: Array[Callable] = []
+var _is_tidying := false
 
 
 func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> void:
@@ -49,6 +53,8 @@ func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> vo
 	store.said.connect(say)
 	identity = Identity.new(clock, store)
 	runs = Runs.new(clock, store, identity)
+	store.is_behind.connect(_tidy)
+	store.go_on_forgetting()
 
 
 static func _store_here() -> Store:
@@ -226,7 +232,49 @@ func after(seconds: float, what: Callable) -> void:
 	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(what)
 
 
-## Calls a method at every frame, paused or not. For the crash module alone, whose errors come from any thread and at any moment.
+## Calls these one in each frame, in the order they came: what several modules do at the same moment is not felt (9.5).
+func in_turn(what: Callable) -> void:
+	_turns.append(what)
+	if _turns.size() == 1:
+		each_frame(_take_a_turn)
+
+
+func _take_a_turn() -> void:
+	var what: Callable = _turns.pop_front()
+	if _turns.is_empty():
+		each_frame_no_more(_take_a_turn)
+	if what.is_valid():
+		what.call()
+
+
+## The autoload leaves: nobody has a turn any more, and whatever holds this lives on without a frame.
+func no_more_turns() -> void:
+	_turns.clear()
+	_is_tidying = false
+	for what: Callable in [_take_a_turn, _tidy_some]:
+		if _node.get_tree().process_frame.is_connected(what):
+			each_frame_no_more(what)
+
+
+## What the store has to do for some frames has those in which nobody has a turn.
+func _tidy() -> void:
+	if _is_tidying:
+		return
+	_is_tidying = true
+	if _node.is_inside_tree():
+		each_frame(_tidy_some)
+	else:
+		_node.tree_entered.connect(each_frame.bind(_tidy_some), CONNECT_ONE_SHOT)
+
+
+func _tidy_some() -> void:
+	if _turns.is_empty() and not store.go_on(TIDY_USEC):
+		_is_tidying = false
+		each_frame_no_more(_tidy_some)
+
+
+## Calls a method at every frame, paused or not, until `each_frame_no_more`. Only while there is something to do, but for the
+## crash module, whose errors come from any thread and at any moment.
 func each_frame(what: Callable) -> void:
 	_node.get_tree().process_frame.connect(what)
 

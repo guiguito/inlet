@@ -181,6 +181,8 @@ func test_forgetting_leaves_the_id_in_no_file_and_no_queue() -> void:
 	var id := analytics.get_installation_id()
 	check(on_disk(id), "nothing to forget")
 	analytics.set_enabled(false, true)
+	# It takes some frames.
+	inlet._core.store.finish()
 	check(not on_disk(id), "the ID is still in a file")
 	check_equal(analytics._queue.items.size() + analytics._held.size(), 0)
 	check_equal(inlet._core.identity.installation_id_for(&"crash"), "")
@@ -204,6 +206,7 @@ func test_another_window_that_forgot_is_followed() -> void:
 	other.write(Identity.OPT_OUT, {"opted_out": true})
 	inlet._touch_once()
 	check_equal(analytics.get_installation_id(), "")
+	inlet._core.store.finish()
 	check_equal(StoreFiles.new(FOLDER).keys("events-"), PackedStringArray())
 	check_equal(StoreFiles.new(FOLDER).keys(Identity.STATE), PackedStringArray())
 
@@ -642,7 +645,7 @@ func test_closed_while_segments_are_read_the_next_init_reads_the_rest() -> void:
 	kill()
 	await start()
 	inlet._core.runs.look_again()
-	check(analytics._queue.is_loading(), "nothing to read")
+	check(await until(analytics._queue.is_loading), "nothing to read")
 	analytics.close()
 	await frames(5)
 	analytics.init({"database_id": DATABASE})

@@ -347,6 +347,7 @@ func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id
 	var before_it: String = text.call()
 	check_equal(before_it.count(installation) > 2, true)
 	identity.forget()
+	store.finish()
 	var after_it: String = text.call()
 	check_equal(after_it.count(installation), 0)
 	crash._pacer.answered()

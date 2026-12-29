@@ -578,6 +578,7 @@ func test_the_installation_leaves_what_waits_in_every_run_and_database() -> void
 	support.close()
 	core.identity.forgotten.connect(support._forget)
 	core.identity.forget()
+	core.store.finish()
 	check(not str(files).contains(id), "still there")
 	check_equal(kept("message").size(), 1)
 

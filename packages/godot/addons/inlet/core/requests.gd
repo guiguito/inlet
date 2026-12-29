@@ -9,6 +9,9 @@ const Text := preload("text.gd")
 const HEALTH := "/v1/health"
 ## Seconds, as in the other modules of `inlet-sdk`.
 const TIMEOUT := 20.0
+## What the server says of a key, and not of who writes to Customer Support.
+const OF_THE_KEY: PackedStringArray = ["invalid_api_key", "revoked_api_key", "unauthenticated", "forbidden", "insufficient_scope"]
+const OF_A_DATABASE := "_database_not_found"
 ## No answer of Inlet is longer; the largest is an image of a conversation.
 const LONGEST_ANSWER := 32 * 1024 * 1024
 ## Between two looks of a thread that waits.
@@ -23,6 +26,7 @@ var _key: String
 var _threads: Dictionary[Thread, Exchange] = {}
 var _open: Array[Exchange] = []
 var _is_closed := false
+var _was_ever_answered := false
 
 
 ## `node` is in the tree, and goes on while the game is paused.
@@ -78,6 +82,11 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 	if not exchange.is_over:
 		await exchange.ended
 	_open.erase(exchange)
+	if exchange.status != 0:
+		_was_ever_answered = true
+	elif not _was_ever_answered and not _is_closed:
+		# Once a run, and never after an answer: a wrong address is known at once, and a player without a network has one line.
+		warned.emit("no answer from %s. Check base_url." % _base_url)
 	if exchange.result == HTTPRequest.RESULT_TIMEOUT:
 		return _nothing("timeout")
 	if exchange.status >= 300 and exchange.status < 400:
@@ -85,10 +94,24 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 		return _nothing("network")
 	if exchange.result != HTTPRequest.RESULT_SUCCESS or exchange.status == 0:
 		return _nothing("network")
+	_tell_of_a_refusal(path, exchange)
 	return {
 		"status": exchange.status, "reason": "", "retry_after": maxf(_header(exchange.headers, "retry-after").to_float(), 0.0),
 		"body": exchange.body, "headers": exchange.headers,
 	}
+
+
+## What only the project can put right.
+func _tell_of_a_refusal(path: String, exchange: Exchange) -> void:
+	if exchange.status not in [401, 403, 404] or not exchange.body is Dictionary:
+		return
+	var said: Dictionary = exchange.body
+	var code := Json.text_of(Json.dictionary_of(said, "error"), "code")
+	if OF_THE_KEY.has(code):
+		warned.emit("the server refused this key (%s). Check publishable_key." % code)
+	elif code.ends_with(OF_A_DATABASE):
+		var module := code.trim_suffix(OF_A_DATABASE)
+		warned.emit("the server has no %s database %s for this key. Check %s/database_id." % [module, path.get_slice("/", 3), module])
 
 
 func _send_by_the_browser(exchange: Exchange, method: HTTPClient.Method, path: String, lines: PackedStringArray, body: PackedByteArray) -> void:

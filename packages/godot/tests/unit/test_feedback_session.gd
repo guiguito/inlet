@@ -394,6 +394,7 @@ func test_forgetting_leaves_the_installation_in_no_submission() -> void:
 	await (await answered()).submit()
 	check(on_disk(installation), "queued with it")
 	inlet._core.identity.forget()
+	inlet._core.store.finish()
 	for name: String in DirAccess.get_files_at(FOLDER):
 		check(not (name.begins_with("submission") and FileAccess.get_file_as_string(FOLDER + name).contains(installation)), name)
 	online()

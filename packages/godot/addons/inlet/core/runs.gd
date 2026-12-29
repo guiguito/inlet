@@ -107,35 +107,38 @@ func look() -> void:
 
 ## Seventy seconds later, those that were old.
 func look_at_the_old() -> void:
-	for key: String in _old:
-		_judge(key)
-	_old.clear()
+	for key: String in suspects(true):
+		judge(key)
 	looked.emit()
 
 
 ## Three minutes later: a run that lives has touched its mark meanwhile, whatever the clocks say.
 func look_again() -> void:
-	for key: String in _seen.keys():
-		_judge(key)
+	for key: String in suspects(false):
+		judge(key)
 	looked.emit()
 
 
-func _judge(key: String) -> void:
+## Those to look at again. Each takes a tenth of what a frame may, and has one of its own: `judge`, then `looked`.
+func suspects(only_the_old: bool) -> PackedStringArray:
+	var found := _old if only_the_old else PackedStringArray(_seen.keys())
+	_old = []
+	return found
+
+
+func judge(key: String) -> void:
 	if _store.has(key) and _seen.get(key, -2) == Json.whole_of(_store.read(key), "touches"):
 		_found(key)
 	_seen.erase(key)
 
 
-## AN-225: no mark keeps the installation ID, nor what was found. Every other mark is written again, also that of a run that
-## lives: it may die later without another run knowing of this no. Its touches stay as they are, so that it is judged as before.
+## AN-225: no mark keeps the installation ID, nor what was found. The store writes every other mark again, also that of a run
+## that lives: it may die later without another run knowing of this no. Its touches stay as they are, so that it is judged as
+## before.
 func _forget() -> void:
 	_was_forgotten = true
 	for run: Dictionary in dead:
 		Json.dictionary_of(run, "identity").erase("installation_id")
-	for key: String in _others():
-		var mark := _store.read(key)
-		if Json.dictionary_of(mark, "identity").erase("installation_id"):
-			_store.write(key, mark, true)
 	touch(true)
 
 

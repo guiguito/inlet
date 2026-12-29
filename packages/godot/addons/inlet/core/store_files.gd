@@ -10,6 +10,7 @@ const ROWS := ".rows.jsonl"
 ## Nothing of ours is longer.
 const LONGEST := 6 * 1024 * 1024
 const CHECKSUM := 64
+const DESKTOPS: PackedStringArray = ["macOS", "Linux", "Windows", "FreeBSD", "NetBSD", "OpenBSD", "BSD"]
 const LONGEST_NUMBER := 15
 
 var _folder: String
@@ -25,7 +26,9 @@ static func folder(is_editor: bool) -> String:
 
 
 func _init(in_folder: String) -> void:
-	_folder = in_folder
+	# The engine works out what `user://` is for each file it lists, which took longer than all the rest. On Android a path of the
+	# system goes another way, through Java, and stays as it is.
+	_folder = ProjectSettings.globalize_path(in_folder) if OS.get_name() in DESKTOPS else in_folder
 	_lasts = true
 
 
@@ -129,7 +132,8 @@ func _join(key: String) -> void:
 		return
 	_known[key] = written
 	_waiting.erase(key)
-	_sizes[key] = written.size * (2 if _sizes.has(key) else 1)
+	_present[key] = true
+	_sizes[key] = written.size * (_copies() if _sizes.has(key) else 1)
 	# Its size was not known before.
 	_make_room(key, 0)
 
@@ -204,7 +208,8 @@ func _lines(key: String) -> String:
 # The older first: were the game killed between the two, the newer is still what is read, and not a value from before.
 func _delete(key: String) -> void:
 	_known.erase(key)
-	var newer := _newer(_both(key))
+	# By their first bytes, which is enough to tell which is newer.
+	var newer := 1 if _number_of(_head(_folder + key + VALUES[1])) >= _number_of(_head(_folder + key + VALUES[0])) else 0
 	for path: String in [_folder + key + VALUES[1 - newer], _folder + key + VALUES[newer], _folder + key + ROWS]:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
@@ -227,6 +232,20 @@ func _list() -> Dictionary[String, int]:
 				var key := name.trim_suffix(end)
 				found[key] = found.get(key, 0) + FileAccess.get_size(_folder + name)
 	return found
+
+
+func _names() -> PackedStringArray:
+	var found: Dictionary[String, bool] = {}
+	for name: String in DirAccess.get_files_at(_folder) if DirAccess.dir_exists_absolute(_folder) else PackedStringArray():
+		for end: String in [VALUES[0], VALUES[1], ROWS]:
+			if name.ends_with(end):
+				found[name.trim_suffix(end)] = true
+	return PackedStringArray(found.keys())
+
+
+## A value and the one before it.
+func _copies() -> int:
+	return 2
 
 
 func _exists(key: String) -> bool:
@@ -288,7 +307,7 @@ func _put(path: String, text: String) -> bool:
 		if DirAccess.make_dir_recursive_absolute(_folder) != OK:
 			return false
 		# GD-082: the player's alone, where the system knows such a thing.
-		if OS.get_name() in ["macOS", "Linux", "FreeBSD", "NetBSD", "OpenBSD", "BSD"]:
+		if OS.get_name() in DESKTOPS and OS.get_name() != "Windows":
 			FileAccess.set_unix_permissions(_folder, 448)
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:

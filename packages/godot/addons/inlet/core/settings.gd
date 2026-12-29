@@ -96,6 +96,8 @@ static func wrong(common: Dictionary) -> String:
 	var address := _address.search(base_url)
 	if address == null or address.get_string(1).to_int() > 65535 or address.get_string(1).trim_prefix("0") == "" and address.get_string(1) != "":
 		return "the base URL is not an address like https://inlet.example.com."
+	if base_url.rstrip("/").ends_with("/v1"):
+		return "the base URL is the address of your Inlet without /v1, like https://inlet.example.com."
 	if Json.text_of(common, "version").strip_edges() == "":
 		return "it needs a version: application/config/version in the Project Settings, or version in setup()."
 	return ""
