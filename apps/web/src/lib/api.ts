@@ -975,7 +975,7 @@ export const api = {
   copyConfigVersionToDraft: (databaseId: string, version: number) =>
     request<ConfigDraft>(`/v1/config-databases/${databaseId}/draft/copy`, { method: 'POST', body: { version } }),
   /** The export route as text: the template (`json`) or the defaults as TypeScript (`ts`). */
-  exportConfig: (databaseId: string, source: ConfigSource, format: 'json' | 'ts') =>
+  exportConfig: (databaseId: string, source: ConfigSource, format: 'json' | 'ts' | 'defaults') =>
     request<string | object>(configExportPath(databaseId, source, format), { text: format === 'ts' }).then((body) => (typeof body === 'string' ? body : JSON.stringify(body, null, 2))),
 
   // --- Analytics databases (AN-001 to AN-005) ---

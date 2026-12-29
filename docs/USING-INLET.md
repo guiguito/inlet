@@ -75,6 +75,15 @@ interface has a **Godot** snippet with your address, key and database ID, and th
 [packages/godot/demo](../packages/godot/demo) has a scene for each module to copy. A released game does not report script errors;
 the README says what to do about it.
 
+## An application made with Flutter
+
+A Flutter application does not use `inlet-sdk`: it has its own package, `inlet_flutter`, in Dart alone, for Flutter 3.41 and later on
+Android, iOS, macOS, Windows, Linux and the web. It reports crashes, usage, feedback and support messages and reads remote config.
+Begin with its [README](../packages/inlet_flutter/README.md): add the package, let Android and macOS reach the network, and call
+`Inlet.init` first thing in `main`. Every **Integrate** and **Collect** place of this interface has a **Flutter** snippet with your
+address, key and database ID, and a config database gives its defaults as a Dart map. A build with `--split-debug-info` or
+`--obfuscate` reports traces without names: the crash page shows each as a block to copy, and the README says how to read it.
+
 ## Your first form in five minutes
 
 1. Sign in. **New project**, give it a name.

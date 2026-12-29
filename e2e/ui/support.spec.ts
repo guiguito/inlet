@@ -39,6 +39,11 @@ test('an Admin creates a support database and learns how to connect an applicati
   await expect(page.getByTestId('support-snippet-Godot')).toContainText(`#   support/database_id  ${databaseId}`);
   await page.getByRole('tab', { name: 'Godot sign-in', exact: true }).click();
   await expect(page.getByTestId('support-snippet-Godot sign-in')).toContainText('get_user_token');
+  // FL-093: and Flutter, which follows the same question.
+  await page.getByRole('tab', { name: 'Flutter', exact: true }).click();
+  const flutter = page.getByTestId('support-snippet-Flutter');
+  await expect(flutter).toContainText(`const SupportOptions(databaseId: '${databaseId}', getUserToken: getUserToken)`);
+  await expect(flutter).toContainText('Inlet.setUserId(null)');
   await page.getByRole('tab', { name: 'Browser', exact: true }).click();
   await expect(page.getByText('cannot read the answer on another')).toBeVisible();
 
