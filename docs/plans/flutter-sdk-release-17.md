@@ -151,7 +151,7 @@ abstract base class InletModule {
 - Marks, takeover and `forget` across runs are those of the Godot SDK's `runs.gd`: every run has one, on every platform. It holds the number of the process, and on a phone a mark of another process is judged at the first look.
 - On a phone, `core.isInFront` is false until the application is first in front of a person. The session and the watch begin then.
 
-- [ ] **Step 1:** Failing unit tests: the examples `text`, with FL-100's new cases, which the Godot suite runs too; and
+- [x] **Step 1:** Failing unit tests: the examples `text`, with FL-100's new cases, which the Godot suite runs too; and
 
 ```dart
 test('a file cut at any byte gives the one before');
@@ -177,10 +177,10 @@ testWidgets('main() with Inlet.init and an empty key has no timer, no handler, n
 test('toString of every public class holds no word a person wrote, and no proof');
 ```
 
-- [ ] **Step 2:** Text, JSON, store, runs, identity, context, lifecycle, until they pass.
-- [ ] **Step 3:** The client for `dart:io` and for the web, with contract tests: a time limit, a redirect refused and named, for an upload too, a `429`, a body in two parts with its progress, no header but those allowed, `HttpOverrides`, a missing permission told from a missing network.
-- [ ] **Step 4:** `flutter test --platform chrome` for `test/web`: `localStorage` refused and full. `tool/web.mjs`, begun here and grown by Tasks 3, 4 and 6, with a page of its own and Playwright: two pages of one origin, a request that outlives the page, an upload that is redirected.
-- [ ] **Step 5:** Three versions. Commit.
+- [x] **Step 2:** Text, JSON, store, runs, identity, context, lifecycle, until they pass.
+- [x] **Step 3:** The client for `dart:io` and for the web, with contract tests: a time limit, a redirect refused and named, for an upload too, a `429`, a body in two parts with its progress, no header but those allowed, `HttpOverrides`, a missing permission told from a missing network.
+- [x] **Step 4:** `flutter test --platform chrome` for `test/web`: `localStorage` refused and full. `tool/web.mjs`, begun here and grown by Tasks 3, 4 and 6, with a page of its own and Playwright: two pages of one origin, a request that outlives the page, an upload that is redirected.
+- [x] **Step 5:** Three versions. Commit.
 
 ---
 
@@ -330,3 +330,58 @@ testWidgets('replySpan draws no picture, opens no link but http, https and mailt
 ## Seams
 
 Lines that a later task needs, added by each task as it ends.
+
+### From Task 2, for every module
+
+The core is `lib/src/core`. What it provides differs from the sketch in Task 2 where this section says so.
+
+**How a module is made.** `lib/src/<name>/<name>.dart` has a stub of three classes; keep their names.
+
+- `XOptions extends ModuleOptions`, public, `const`, with typed fields. `init` gives it to the module as it is. Export what else is public from `lib/inlet_flutter.dart`, by name.
+- `abstract final class InletX`, public: the calls and their documentation comments, nothing else. `Inlet.x` has this type, so that no hook of the core is in the documentation or in reach of an application.
+- `final class XModule extends InletModule<XOptions> implements InletX`, in the same file, since `InletX` is `final`. Parts of a module may be other files of its folder.
+- `inlet.dart` makes the five for each run and needs no change. A module lives from one `init` to its `close`; the next `init` makes a new one, so nothing of a module is ever reset. One before the first `init` is the one that `init` starts: who listens to a stream before `init` is heard. After `close` they listen again.
+
+**What it is told** (`core/module.dart` has a comment on each). All on the main isolate; what one throws is said through `debugMessages` and holds nobody back.
+
+| Hook | When |
+| --- | --- |
+| `start()` | In `init`: `options` are there. The store takes writes, in memory until the folder is known. No version, no binding, nothing is sent |
+| `opened()` | The store is open and `core.release` known. What was kept without a version takes it now. It also comes to a module whose `close` came first: complete what waits, begin nothing (`isStarted` is false) |
+| `inFront()` | After `opened`: a phone, the first time in front of a person; elsewhere at once. The session has begun just before (`sessionStarted`) |
+| `looked()` | After `opened`, and later again: read `core.store.keys('<kind>-')` for what is free now, and `core.runs.takeDead()` |
+| `hidden()`, `shown(away)` | Write all and begin to send; on the web what fits leaves now, by `core.client.sendAndLeave`. `hidden` may come before `opened` |
+| `leave()` | The run may end: write. It may go on all the same |
+| `sessionStarted(session, trigger)`, `userChanged()`, `crashFlagged(flag)`, `evicted(key)` | As their names say. `userChanged` also comes when nobody signs out: compare |
+| `forgetInstallation()` | Take the installation ID out of memory and of every key of the kind, whichever run and database. Also to a module that never started (`options` null), before the store is open and again once it is |
+| `sendAll()` | Send what waits, end when all has left or cannot. Used by `flush`, which `InletModule` writes, and by `close`, when `isStarted` is false already: look at `core.isOver` after each `await`, and nowhere at `isStarted`. It may be called while another is under way: hold it to one |
+| `stop()`, `closed()` | `close` was called: give the handlers back within the call, since `init` may follow in the same turn. And at the end: close streams and notifiers |
+| `refused()` | The version never came: drop what waited of this run as `disabled`, from the store too |
+
+- Every public call begins with `if (!may('name')) return …;`. Wrap what follows in `core.safely(otherwise, () { … })`, and what is awaited or left alone in `core.safelyLater(otherwise, () async { … })`: nothing reaches the application, and no future ends in an error.
+- `core.isHidden`: true from the moment the application is hidden or may end. What is recorded then is written in that call and sent at once.
+- `core.isInFront` false: there is no session, `identity.sessionId` gives null. Keep the row without one, and give it `core.identity.sessionId(isActivity: false)` in `inFront()`, if it has not left. An error captured by itself uses `core.identity.currentSessionId`, which begins none.
+- `core.isMuted` (a test): all hooks but `hidden`, `shown` and `looked` come, `opened` and `inFront` within `init`; the store is in memory; every request answers `network` at once; `core.after` never fires and **`core.wait` ends at once: no loop around it without another end**. Nothing else is to be done for FL-010, but handlers: install none.
+- Waiting: `core.after(time, then)`, `await core.wait(time)`, `await core.within(time, work)`. Never a `Timer` of your own: these end with the core, and a test moves their time. `core.clock` for the time.
+- Hooks of the application: `core.ask('beforeSend', () => hook(payload))` gives `(given: …)`, or null when it threw, which is said. `await core.askLater('getUserToken', …)` for one that gives a future.
+- Words: `core.say` (detail, `debugMessages` alone), `core.warn` (once, printed in debug and profile), `core.sayPlainly` (once, printed in every build: only the four of FL-016). A key or database that the server refuses is said by the client already.
+- `LateNotifier<T>` (`core/late_notifier.dart`) is every `ValueListenable` of FL-014: listeners hear in a microtask; `onListened` tells when the first comes and the last goes (SU-167); call `close()` in `closed()`. For streams, `StreamController.broadcast()`.
+
+**The store.** Synchronous; keys in lower case, no `-` within a part.
+- What a run writes for itself: `Store.keyOf(kind, core.runs.id, name, ending)`. **Make the key as you write**: `runs.id` changes when a run that slept was taken for dead. Kinds: `Store.events` and `Store.report`, which go when all is full, then `submission` and `message`. A value shared by all runs: `<name>-<ending>`.
+- What to send: `store.keys('<kind>-')` that end with `-$ending` and that `core.runs.mayTake(key)`. `mayTake` claims all that a run which is gone had left, for this run alone. `keys` lists the folder: not at every event.
+- `write` and `append` give false when the device refused; the value is in memory, read as any other, and written when it can be. Nothing is to be done. `append` takes all rows of a moment at once.
+- `create` is `write` for one of all runs; `take` reads and removes for one. A key has a value or rows, never both.
+- Pass maps of JSON; `writeJson` gives null for what JSON has no word for, and `readObject` for what is no object. Read with patterns: `if (map case {'id': final String id})`.
+
+**The identity.** `installationFor(isConfig: …)`, null before `opened`. `setAnalyticsOn` in `opened()` and at each change; `announce()` is true for the one caller, of all tabs and of a client begun again, that queues this session's `app_started`; `forget()`; `Store.optOut` and its precedence are the analytics module's; `Identity.state` is the key of its state, which `forget` removes. `dropInstallation()` for config's no. `isEphemeral` from `opened` on: ask as you write.
+
+**Requests.** `core.client.send(method, path, headers: proofs, body: Body.json(…) | Body.form(…), onProgress: …)` always ends. Look at `status` first; 0 has the reason `network` or `timeout`. `429`, and `503` with a `retryAfter`, are `pacer.paused`; 0 and `5xx` `pacer.failed()`; the rest `pacer.answered()`. One `Pacer` for each route, `await core.wait(Pacer.between)` between two of a queue. `client.sendAndLeave` gives null when it did not leave; its answer comes if the page is still there. `await core.health.lists('config')` before the first request of analytics, config and support.
+
+**Context.** `core/context.dart`: `osFacts(core.platform.os)`, `flutterFacts` for crash, `runtimeFacts(os)` for analytics and support, `sdkFacts`. `languageTag('${PlatformDispatcher.instance.locale}')`.
+
+**Tests.** `Harness` (`test/support/harness.dart`) is one process on a `FakeDevice` that may outlive it, with a clock the test moves (`clock.pass`), a server (`platform.answer`) and the lifecycle (`Harness.hide`, `show`, `detach`). `kill()` ends it as the system does. It begins the `ProbeModule`; for a real module call `Inlet.init` with its options after `Harness()`, and find it in `core.modules`. The clock of `testWidgets` is not this one. `tool/test.mjs web` compiles for a browser, which refuses what the analyser lets pass (a tear-off of an external member); `tool/web.mjs [chromium|firefox|webkit] [--js|--wasm]` opens `test/web/page/main.dart` from another origin than its Inlet: add a `do` there and a trial.
+
+**Task 3.** In `start()`: `core.runs.isWatched` and `watchedFor` (the module's `ending`), `core.runs.release['channel']`, handlers, and on the web `core.hearUncaught`, which makes `init` run `app` in the zone, and `core.platform.listenToPage`. The zone passes each error on by itself. In `opened()` `core.runs.touch()`. A `DeadRun` is a crash only when `isWatched`: phones hidden or left, a hot restart in a debug build and runs never in front are not. Its `id`, through `normalizeUuid`, is the report's `eventId`; the flag is `identity.flagCrash(flag, isOfAnEarlierRun: true)`. A listener of `dropped` that throws is an error of the application: do not answer it with another `dropped` for ever.
+
+**Task 6.** The folder is its user's alone (0700) before anything is in it, on macOS and Linux; the secret is a value under `support-participant-<ending>`, which is written past every bound.

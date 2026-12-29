@@ -213,9 +213,6 @@ final class FakePlatform implements InletPlatform {
   }
 
   @override
-  void closeConnections() {}
-
-  @override
   void Function() listenToPage(void Function(PageError) hear) {
     page = hear;
     return () => page = null;

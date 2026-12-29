@@ -53,12 +53,6 @@ final class IoPlatform implements InletPlatform {
   Future<HttpAnswer>? sendAndLeave(HttpAsk ask) => null;
 
   @override
-  void closeConnections() {
-    _client?.close(force: true);
-    _client = null;
-  }
-
-  @override
   late final OsFacts os = _os();
 
   @override
@@ -105,6 +99,7 @@ final class IoPlatform implements InletPlatform {
 final class _Exchange {
   _Exchange(HttpClient client, this._ask) {
     _limit = Timer(_ask.timeout, () => _end(HttpAnswer.none(HttpFailure.timeout)));
+    _ask.cancel = () => _end(HttpAnswer.none(HttpFailure.network));
     unawaited(_run(client));
   }
 
@@ -122,6 +117,7 @@ final class _Exchange {
   void _end(HttpAnswer answer) {
     if (_answer.isCompleted) return;
     _limit.cancel();
+    _ask.cancel = null;
     _answer.complete(answer);
     if (answer.failure != null) _request?.abort();
   }

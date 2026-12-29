@@ -51,6 +51,7 @@ final class Client {
   bool _isRedirectAsked = false;
   bool _isPermissionAsked = false;
   int _failures = 0;
+  final _open = <HttpAsk>{};
 
   /// Without this it answers `network` at once, as under a test.
   void open(String baseUrl, String key) {
@@ -59,10 +60,12 @@ final class Client {
     _isOpen = true;
   }
 
-  /// What is on its way ends as `network`.
+  /// What is on its way ends as `network`. That of a client begun since goes on.
   void close() {
     _isOpen = false;
-    _platform.closeConnections();
+    for (final ask in _open.toList()) {
+      ask.cancel?.call();
+    }
   }
 
   /// Always ends, within [timeout], and never in an error. [headers] are the three proofs alone, `X-Inlet-Intent-Token`,
@@ -76,7 +79,10 @@ final class Client {
     void Function(double)? onProgress,
   }) async {
     if (!_isOpen) return _nothing('network');
-    final answer = await _platform.send(_ask(method, path, headers, body, timeout, onProgress));
+    final ask = _ask(method, path, headers, body, timeout, onProgress);
+    _open.add(ask);
+    final answer = await _platform.send(ask);
+    _open.remove(ask);
     if (!_isOpen) return _nothing('network');
     return _read(answer, path);
   }

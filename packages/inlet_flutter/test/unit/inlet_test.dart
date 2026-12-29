@@ -635,6 +635,79 @@ void main() {
     });
   });
 
+  test('files that are broken, of any kind, hold nothing back', () async {
+    final device = FakeDevice();
+    for (final key in ['installation-id', 'analytics-opt-out', 'crash-flags', 'session', 'runs-seen', 'run-', 'run-x', 'claim-x', 'claim-', 'events--', 'events-x-early-y', 'x']) {
+      for (final platform in ['linux', 'android', 'web']) {
+        for (final text in ['', '[', '[]', '3', 'null', '{"by":3,"id":{},"flags":{},"rows":3,"touches":{},"identity":3}', '\u0000']) {
+          device
+            ..values.clear()
+            ..values[key] = text
+            ..lines['events-x-q-y'] = [text];
+          final run = Harness(device: device, platform: platform)..online();
+          run.init();
+          Harness.show();
+          await run.clock.pass(const Duration(minutes: 4));
+          run.probe.record('a');
+          await Inlet.flush();
+          run.core.identity.forget();
+          await Inlet.close();
+          expect(run.arrived(), ['a'], reason: '$key $text');
+          expect(run.said.where((said) => said.contains('failed in the SDK')), isEmpty, reason: '$key $text');
+          Harness.binding.resetInternalState();
+        }
+      }
+    }
+  });
+
+  test('a device that is full in the middle of a run loses nothing of it', () async {
+    final run = Harness();
+    run.init();
+    await settle();
+    run.probe.record('one');
+    run.device.isFull = true;
+    run.probe.record('two');
+    Inlet.reset();
+    await run.clock.pass(const Duration(minutes: 3));
+    final done = Inlet.close();
+    run.init();
+    run.probe.record('three');
+    await run.clock.pass(const Duration(seconds: 3));
+    await done;
+    run
+      ..platform.asked.clear()
+      ..device.isFull = false
+      ..online();
+    await Inlet.flush();
+    expect(run.arrived(), ['one', 'two', 'three']);
+  });
+
+  test('a hook that throws is said, and gives nothing', () async {
+    final run = Harness();
+    run.init();
+    await settle();
+    expect(run.core.ask('beforeSend', () => throw StateError('Alice')), isNull);
+    expect(run.core.ask<int?>('beforeSend', () => null), (given: null));
+    expect(await run.core.askLater<int>('getUserToken', () => throw StateError('Alice')), isNull);
+    expect(await run.core.askLater<int>('getUserToken', () async => throw StateError('Alice')), isNull);
+    await settle();
+    expect(run.said.where((text) => text.contains('threw StateError')), hasLength(3));
+    expect(run.said.join(), isNot(contains('Alice')));
+  });
+
+  test('hidden before the folder is known, a phone begins its session once it is', () async {
+    final run = Harness(platform: 'ios');
+    final folder = run.platform.folder = Completer();
+    run.init();
+    Harness.show();
+    Harness.hide();
+    expect(run.probe.told, ['start', 'hidden']);
+    folder.complete();
+    await settle();
+    expect(run.probe.told, ['start', 'hidden', 'opened', 'session launch', 'announced', 'inFront', 'looked']);
+    expect(run.device.values['run-${run.core.runs.id}'], contains('"isResting":true'));
+  });
+
   test('nothing is begun for an application that uses no module', () async {
     final device = FakeDevice();
     final platform = FakePlatform(device: device);

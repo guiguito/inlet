@@ -23,7 +23,6 @@ void main() {
     });
   });
   tearDown(() async {
-    platform.closeConnections();
     await server.close(force: true);
   });
   Uri at(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
@@ -87,10 +86,15 @@ void main() {
     expect((await platform.send(HttpAsk('GET', at('/x'), headers: {'a b': 'c'}))).failure, HttpFailure.network);
     expect((await platform.send(HttpAsk('GET', Uri.parse('http://127.0.0.1:1/x')))).failure, HttpFailure.network);
     answer = (_) {};
-    final waiting = platform.send(HttpAsk('GET', at('/x')));
+    final ask = HttpAsk('GET', at('/x'));
+    final waiting = platform.send(ask);
+    final other = platform.send(HttpAsk('GET', at('/y')));
     await Future<void>.delayed(const Duration(milliseconds: 50));
-    platform.closeConnections();
+    ask.cancel?.call();
     expect((await waiting).failure, HttpFailure.network);
+    expect(ask.cancel, isNull);
+    await say(asked.singleWhere((request) => request.uri.path == '/y'), 200);
+    expect((await other).status, 200, reason: 'another client of the same process goes on');
   });
 
   test('an application’s HttpOverrides hold, also those it sets later', () async {

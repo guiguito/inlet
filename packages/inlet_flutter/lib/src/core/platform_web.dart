@@ -31,7 +31,6 @@ final class WebPlatform implements InletPlatform {
   static const _mostOnTheWay = 60 * 1024;
 
   final _listening = web.AbortController();
-  final _open = <web.AbortController>{};
   int _onTheWay = 0;
 
   @override
@@ -49,7 +48,7 @@ final class WebPlatform implements InletPlatform {
   @override
   Future<HttpAnswer> send(HttpAsk ask) async {
     final controller = web.AbortController();
-    _open.add(controller);
+    ask.cancel = () => controller.abort();
     var isLate = false;
     final limit = Timer(ask.timeout, () {
       isLate = true;
@@ -63,7 +62,7 @@ final class WebPlatform implements InletPlatform {
       return HttpAnswer.none(isLate ? HttpFailure.timeout : HttpFailure.unclear);
     } finally {
       limit.cancel();
-      _open.remove(controller);
+      ask.cancel = null;
     }
   }
 
@@ -107,13 +106,6 @@ final class WebPlatform implements InletPlatform {
         _onTheWay -= size;
       }
     }();
-  }
-
-  @override
-  void closeConnections() {
-    for (final controller in _open.toList()) {
-      controller.abort();
-    }
   }
 
   @override

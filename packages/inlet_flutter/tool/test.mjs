@@ -31,7 +31,9 @@ async function run(version) {
     cpSync(path.join(packages, 'godot/tests/examples'), path.join(root, 'godot/tests/examples'), { recursive: true });
     const files = readdirSync(path.join(cwd, 'test', folder), { recursive: true }).filter((one) => one.endsWith('_test.dart') && one.includes(filter)).map((one) => path.join('test', folder, one));
     if (files.length === 0) return { version, ok: false, out: `No test in test/${folder} has "${filter}" in its name.` };
-    const ok = await start('pub', lowest ? 'downgrade' : 'get')
+    const ok = await start('pub', 'get')
+      // Ours alone: the oldest of what they bring themselves does not compile with the Dart of today (platform 3.0.0).
+      && (!lowest || await start('pub', 'downgrade', 'crypto', 'path_provider', 'web'))
       && (filter !== '' || folder !== 'unit' || await start('analyze', '--no-pub', 'lib', 'test'))
       && await start('test', '--no-pub', '--reporter=failures-only', ...(folder === 'web' ? ['--platform=chrome'] : []), ...(folder === 'contract' ? ['--concurrency=1'] : []), ...files);
     return { version, ok, out };

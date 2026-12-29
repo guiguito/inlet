@@ -40,7 +40,7 @@ enum HttpFailure {
 }
 
 final class HttpAsk {
-  const HttpAsk(this.method, this.url, {this.headers = const {}, this.body = const [], this.timeout = const Duration(seconds: 20), this.onProgress});
+  HttpAsk(this.method, this.url, {this.headers = const {}, this.body = const [], this.timeout = const Duration(seconds: 20), this.onProgress});
 
   final String method;
   final Uri url;
@@ -52,6 +52,9 @@ final class HttpAsk {
 
   /// 0 to 1, as the connection takes the body. On the web once, with 1 (FL-083).
   final void Function(double)? onProgress;
+
+  /// Set while it is on its way: ends it, and no other.
+  void Function()? cancel;
 
   int get length => body.fold(0, (sum, part) => sum + part.length);
 }
@@ -127,9 +130,6 @@ abstract interface class InletPlatform {
 
   /// The web: a request that outlives the page, up to 60 KiB of them at once. Null when it was not sent, as everywhere else.
   Future<HttpAnswer>? sendAndLeave(HttpAsk ask);
-
-  /// Ends the connections that are open.
-  void closeConnections();
 
   OsFacts get os;
 

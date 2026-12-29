@@ -79,8 +79,6 @@ final class _OnDisk implements InletPlatform {
   @override
   Future<HttpAnswer>? sendAndLeave(HttpAsk ask) => null;
   @override
-  void closeConnections() => _real.closeConnections();
-  @override
   OsFacts get os => _real.os;
   @override
   String get architecture => _real.architecture;
