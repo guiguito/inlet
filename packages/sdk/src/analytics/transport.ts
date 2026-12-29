@@ -1,4 +1,4 @@
-import { capabilities, settleWithin, timeoutSignal } from '../health.js';
+import { capabilities, settleWithin, timeoutSignal, isRefusal } from '../health.js';
 import type { EventQueueStore, QueuedEvent } from './queue.js';
 import type { AnalyticsDropReason } from './types.js';
 
@@ -346,12 +346,14 @@ export class AnalyticsTransport {
     if (response.status === 503 && retryAfterMs !== null) return { kind: 'paused', retryAfterMs };
     if (response.status >= 500) return { kind: 'failed', reason: `http ${response.status}` };
     if (response.status === 413) return { kind: 'too_large' };
-    const parsed = (await response.json().catch(() => null)) as { rejected?: unknown; error?: { code?: string } } | null;
-    if (response.ok) {
-      const rejected = Array.isArray(parsed?.rejected) ? (parsed.rejected as { index: number; code: string; field?: string }[]) : [];
+    const parsed = (await response.json().catch(() => null)) as { accepted?: unknown; rejected?: unknown; error?: { code?: string } } | null;
+    if (response.ok && typeof parsed?.accepted === 'number') {
+      const rejected = Array.isArray(parsed.rejected) ? (parsed.rejected as { index: number; code: string; field?: string }[]) : [];
       return { kind: 'answered', rejected };
     }
-    // Any other answer is the server's final word on the whole batch (FD-012): a 401 or 403 is
+    // Neither Inlet's yes nor its no (`isRefusal`): the events are kept.
+    if (!isRefusal(response.status, parsed)) return { kind: 'failed', reason: `http ${response.status}` };
+    // Its refusal is the server's final word on the whole batch (FD-012): a 401 or 403 is
     // about the key or the database, and resending cannot change it.
     const code = parsed?.error?.code ?? `http_${response.status}`;
     return { kind: 'answered', rejected: batch.map((_, index) => ({ index, code })) };

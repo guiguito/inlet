@@ -786,6 +786,7 @@ func _page_hidden() -> void:
 	if batch.is_empty():
 		return
 	_core.page.send_and_leave(_path(batch), {}, _body(batch), func(status: int) -> void:
-		if (status >= 200 and status < 300) or (status >= 400 and status < 500 and status != 429):
+		# A yes alone: a status without its body is not told from a proxy's. A refusal is heard when the reports are sent again.
+		if status >= 200 and status < 300:
 			for key: String in batch:
 				_let_go(key))

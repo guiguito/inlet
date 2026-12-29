@@ -2,7 +2,7 @@ import type { ConfigAttributeValue } from '@inlet/shared/config-core';
 import { CLIENT_LIMITS, subjectFrom, type ClientConversation, type ClientEntry, type ClientList, type ClientRead, type Polls } from '@inlet/shared/support-core';
 import { sha256Hex, truncateText, uuidV4 } from '@inlet/shared/text';
 import { normalizeLocale, type EventContext } from '../context.js';
-import { capabilities, defaultFetch, settleWithin, timeoutSignal } from '../health.js';
+import { capabilities, defaultFetch, settleWithin, timeoutSignal, isRefusal } from '../health.js';
 import { sharedIdentity, type Identity } from '../identity.js';
 import { MemoryIdentityStorage, watchUserId, type IdentityStorage } from '../identity-keys.js';
 import { MemoryStore } from '../store.js';
@@ -904,10 +904,7 @@ export class SupportClient {
     }
   }
 
-  /**
-   * The body of the answer, or a `Failure`. Inlet refuses with a code of its own. A refusal without one is of a proxy,
-   * as while the server is being replaced, and says nothing of the message: it is no answer, and asked again. But a 413.
-   */
+  /** The body of the answer, or a `Failure`. What is no refusal of Inlet's (`isRefusal`) is a failure of the network. */
   async #exchange(method: string, path: string, body: FormData | string | undefined, token: string | null, device: Device | null, image?: boolean): Promise<unknown> {
     const timeout = timeoutSignal(this.#timeoutMs * (image || typeof body === 'object' ? 6 : 1));
     let response: Response;
@@ -945,8 +942,7 @@ export class SupportClient {
       // Up to 10% more, so that they do not all return at once.
       throw failure('rate-limited', (after > 0 ? after * 1000 : 60_000) * (1 + Math.random() * 0.1));
     }
-    // A 413 is final, whoever says it: the same image would be too large each time, and hold back all that waits behind it.
-    if (status < 400 || status >= 500 || (!code && status !== 413)) throw failure('network', null);
+    if (!isRefusal(status, parsed)) throw failure('network', null);
     throw failure(code === 'support_blocked' ? 'blocked' : status === 404 ? 'not-found' : 'refused');
   }
 

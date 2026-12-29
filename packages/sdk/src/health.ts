@@ -17,6 +17,15 @@ const cache = new WeakMap<typeof fetch, Map<string, Promise<string[] | null>>>()
 export const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
 
 /**
+ * A refusal that is Inlet's last word: a 4xx with `{"error": {"code"}}`. Any other is of what stands in front, as a
+ * proxy while the server is replaced, or a sign-in page: no answer at all, and asked again. But a 413, which is final
+ * whoever says it: the same body would be too large each time, and hold back all that waits behind it.
+ */
+export function isRefusal(status: number, body: unknown): boolean {
+  return status >= 400 && status < 500 && (status === 413 || typeof (body as { error?: { code?: unknown } } | null)?.error?.code === 'string');
+}
+
+/**
  * The capability list, or null when the probe failed. `refresh` asks again even after an
  * answer, for the analytics module's re-read every ten minutes while `analytics` is not
  * listed (AN-241); the new answer replaces the cached one for every module.
@@ -36,7 +45,7 @@ export function capabilities(baseUrl: string, impl: typeof fetch, timeoutMs = 20
       const response = await impl(`${key}/v1/health`, { method: 'GET', ...(timeout.signal ? { signal: timeout.signal } : {}) });
       if (!response.ok) return null;
       const body = (await response.json().catch(() => null)) as { capabilities?: unknown } | null;
-      return Array.isArray(body?.capabilities) ? body.capabilities.filter((item): item is string => typeof item === 'string') : [];
+      return Array.isArray(body?.capabilities) ? body.capabilities.filter((item): item is string => typeof item === 'string') : null;
     } catch {
       return null;
     } finally {

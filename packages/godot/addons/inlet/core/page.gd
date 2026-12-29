@@ -68,7 +68,8 @@ func _set_hidden(is_hidden: bool) -> void:
 
 
 ## Sends a request that outlives the page. False when it was not sent, because 60 KiB are on their way or there is no page:
-## what it held waits. `answered` is called with the status, 0 for none, if the page is still there.
+## what it held waits. `answered` is called with the status, if the page is still there: 0 for none, and for an answer that is no
+## JSON, which Inlet's always is. The body is not read.
 func send_and_leave(path: String, headers: Dictionary, body: String, answered: Callable = Callable()) -> bool:
 	var size := body.to_utf8_buffer().size()
 	if _window == null or _on_the_way + size > MOST_ON_THE_WAY:
@@ -80,6 +81,8 @@ func send_and_leave(path: String, headers: Dictionary, body: String, answered: C
 		sent[name] = str(all[name])
 	options["method"] = "POST"
 	options["keepalive"] = true
+	# A redirect is of a sign-in page: the yes behind it is none of Inlet's.
+	options["redirect"] = "error"
 	options["headers"] = sent
 	options["body"] = body
 	var promise: Variant = _window.fetch(_requests.url(path), options)
@@ -105,7 +108,9 @@ func _came(number: int, size: int, answered: Callable, arguments: Array) -> void
 	if not arguments.is_empty() and arguments[0] is JavaScriptObject:
 		var answer: JavaScriptObject = arguments[0]
 		var code: Variant = answer["status"]
-		if code is int or code is float:
+		# Untyped: typed, `get` would be the engine's own, not the headers'.
+		var headers: Variant = answer["headers"]
+		if (code is int or code is float) and str(headers.get("content-type")).contains("json"):
 			status = code
 	if answered.is_valid():
 		answered.call(status)

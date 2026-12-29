@@ -301,6 +301,10 @@ does not complete, it is held — on disk in Node and Electron, in IndexedDB in 
 and replayed on start and after every submit, with exponential backoff, paused by a `429`
 for its `Retry-After`. It is kept until the server answers, whatever the answer is.
 
+An answer is Inlet's: a refusal carries `{"error": {"code"}}`. What stands in front of Inlet, a proxy while the server is
+replaced or a page that asks to sign in to a network, is no answer in any module: nothing is dropped, and the request is
+made again. A `413` is final whoever says it.
+
 That last part is the point. A request that vanished after the server stored the response
 looks exactly like one that never arrived, and only the server can tell them apart: the
 submission intent guarantees that replaying the same payload returns the original result
@@ -1281,7 +1285,7 @@ reported through `onError(reason, detail)`:
 
 | Reason | When | What the client does |
 | --- | --- | --- |
-| `network` | The server is unreachable or answered 5xx | Retries with backoff from 5 seconds, never past the next refresh |
+| `network` | The server is unreachable, answered 5xx, or something in front of it answered in its place (a proxy's `404` or `403`, a sign-in page) | Retries with backoff from 5 seconds, never past the next refresh |
 | `timeout` | A request took longer than `timeoutMs` (10 s) | As `network` |
 | `rate-limited` | `429` | No fetch for its `Retry-After` (60 s without one), plus up to 10% |
 | `refused` | `401` or `403`: a revoked key, or a database the key cannot read | Keeps the cached values, stops fetching until the next launch |

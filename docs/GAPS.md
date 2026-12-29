@@ -16,7 +16,6 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 
 | Gap | What it means | Found |
 | --- | --- | --- |
-| The error page of a proxy is taken for an answer of Inlet | While a server is replaced, crash and analytics drop what they were sending, a submission fails for good, and config stops asking until the next start. `support` tells the two apart (DECISIONS 38.23) | Release 13 A |
 | An installation ID that cannot be read is replaced | On a store that fails for a moment. `support` waits instead (DECISIONS 38) | Release 13 A |
 
 ## Customer Support, stage A

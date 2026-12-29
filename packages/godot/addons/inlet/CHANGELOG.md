@@ -8,5 +8,6 @@ of its own, no sooner than a year after Godot's last fix of it.
 The first version, for Godot 4.5 and later.
 
 - One addon, one autoload, five modules: crash reports, UX analytics, remote config, feedback and customer support.
+- The error page of a proxy, or a sign-in page, is no answer of Inlet: nothing is dropped while a server is replaced.
 - GDScript alone: no native library. Windows, macOS, Linux, Android, iOS and the web.
 - A demo project, in the Inlet repository, with a scene for each module.

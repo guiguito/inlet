@@ -1,5 +1,5 @@
 import { isReactNativeFile, sniffImageMediaType } from './controller.js';
-import { timeoutSignal } from '../health.js';
+import { isRefusal, timeoutSignal } from '../health.js';
 import { PendingQueue, type PendingSubmission, type SendOutcome } from './transport.js';
 import type {
   FeedbackError,
@@ -103,14 +103,14 @@ export class HttpGateway implements FeedbackGateway {
   }
 
   private async readForm(): Promise<Result<PublishedForm>> {
-    return this.json<PublishedForm>('GET', `${this.db}/form`, this.headers());
+    return this.json<PublishedForm>('GET', `${this.db}/form`, this.headers(), (form) => typeof form.formVersion === 'number' && Array.isArray(form.pages));
   }
 
   async createIntent(formVersion: number): Promise<Result<SubmissionIntent>> {
     return this.json<SubmissionIntent>('POST', `${this.db}/submission-intents`, {
       ...this.headers(),
       'content-type': 'application/json',
-    }, JSON.stringify({ formVersion }));
+    }, (intent) => typeof intent.intentId === 'string' && typeof intent.token === 'string', JSON.stringify({ formVersion }));
   }
 
   async upload(
@@ -140,10 +140,11 @@ export class HttpGateway implements FeedbackGateway {
     } catch (error) {
       return { ok: false, error: networkError(error) };
     }
-    if (response.status >= 200 && response.status < 300) {
-      return { ok: true, value: response.body as UploadedAttachment };
+    const attachment = response.body as UploadedAttachment | null;
+    if (response.status >= 200 && response.status < 300 && typeof attachment?.attachmentId === 'string') {
+      return { ok: true, value: attachment };
     }
-    return { ok: false, error: errorFrom(response.body, response.status) };
+    return { ok: false, error: failureFrom(response.body, response.status) };
   }
 
   /**
@@ -267,10 +268,12 @@ export class HttpGateway implements FeedbackGateway {
     }
 
     const body = await response.json().catch(() => null);
-    if (response.ok) {
-      const result = body as { submissionId: string; status: 'accepted' | 'duplicate'; formVersion: number; createdAt: string };
+    const result = body as { submissionId: string; status: 'accepted' | 'duplicate'; formVersion: number; createdAt: string };
+    if (response.ok && typeof result?.submissionId === 'string') {
       return { kind: 'answered', outcome: { status: result.status, submissionId: result.submissionId, formVersion: result.formVersion, createdAt: result.createdAt } };
     }
+    // Neither Inlet's yes nor its no (`isRefusal`): it stays queued.
+    if (!isRefusal(response.status, body)) return { kind: 'failed', error: failureFrom(body, response.status) };
     const error = errorFrom(body, response.status);
     // FR-196: the server refused the answers themselves; the session goes back to editing.
     if (error.code === 'validation_failed') {
@@ -296,6 +299,8 @@ export class HttpGateway implements FeedbackGateway {
     method: string,
     url: string,
     headers: Record<string, string>,
+    /** Whether a 2xx says what this route says. */
+    isAnswer: (value: Record<string, unknown>) => boolean,
     body?: string,
   ): Promise<Result<T>> {
     let response: Response;
@@ -305,8 +310,8 @@ export class HttpGateway implements FeedbackGateway {
       return { ok: false, error: networkError(error) };
     }
     const parsed = await response.json().catch(() => null);
-    if (response.ok) return { ok: true, value: parsed as T };
-    return { ok: false, error: errorFrom(parsed, response.status) };
+    if (response.ok && parsed && isAnswer(parsed as Record<string, unknown>)) return { ok: true, value: parsed as T };
+    return { ok: false, error: failureFrom(parsed, response.status) };
   }
 
   /** A request timeout that does not need `AbortSignal.timeout` (FR-211). Covers the body read too. */
@@ -365,6 +370,12 @@ export function networkError(error: unknown): FeedbackError {
     code: 'network_unavailable',
     message: error instanceof Error ? error.message : 'The request did not complete.',
   };
+}
+
+/** Inlet's refusal, its 5xx, or else what is no answer of Inlet: the request did not complete (`isRefusal`). */
+function failureFrom(body: unknown, status: number): FeedbackError {
+  if (status >= 500 || isRefusal(status, body)) return errorFrom(body, status);
+  return networkError(new Error(`The server answered ${status}, which is no answer of Inlet.`));
 }
 
 export function errorFrom(body: unknown, status: number): FeedbackError {

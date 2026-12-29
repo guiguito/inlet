@@ -285,11 +285,9 @@ func _page_hidden() -> void:
 		var came := func(status: int) -> void:
 			for one: Dictionary in batch:
 				_leaving_with_page.erase(one)
-			var is_refused := status >= 400 and status < 500 and status != 429 and status != 413
-			if generation == _generation and ((status >= 200 and status < 300) or is_refused):
+			# A yes alone: a status without its body is not told from a proxy's. A refusal is heard when the batch is sent again.
+			if generation == _generation and status >= 200 and status < 300:
 				_queue.remove(batch)
-				for one: Dictionary in batch if is_refused else []:
-					_drop(str(one["event"]["eventId"]), "refused", {"code": "http_%d" % status})
 		if not _core.page.send_and_leave(_path(), {}, _body(batch), came):
 			return
 		_leaving_with_page.append_array(batch)
