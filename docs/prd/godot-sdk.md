@@ -156,9 +156,9 @@ Nothing changes on the server. No route, field, role, key or notification is add
 
 ### 6.9 Support
 - **GD-080:** The module shall offer `init`, `open_conversation`, `conversation`, `get_snapshot`, `refresh`, `set_attributes`, `forget`, `flush` and `close`, and the signals `changed` and `failed`. An `InletConversation` offers `changed`, `get_snapshot`, `send`, `discard`, `add_image`, `remove_image`, `load_image`, `mark_read`, `rate` and `release`. As in `inlet-sdk`, being listened to is what makes the list, or a conversation, asked for: while something is connected to `changed`, which the module looks at each second, under SU-167. Godot takes away the connections of a node that is freed, so a scene that is left stops it by itself. The README shall say to disconnect, or `release`, where a menu is hidden and not freed.
-- **GD-081:** `get_user_token` shall be a callable that the module awaits, which asks the game's own backend (Foundations FD-036). SU-164 holds, its limit on repeated tries included. A game without a backend leaves it out, and its players are known by the secret of their device.
+- **GD-081:** `get_user_token` shall be a callable that the module awaits, which asks the game's own backend (Foundations FD-036). SU-164 holds, its limit on repeated tries included, but for one thing: a function of Godot that breaks gives nothing, so nothing means that there is no token yet, and messages wait; `false` says that nobody is signed in. A game without a backend leaves it out, and its players are known by the secret of their device.
 - **GD-082:** The secret of the device shall be kept as SU-165 says, in a file that its user alone can read where the system knows such a thing. On the web it is in the page's storage, which every game served from the same origin can read, as on a store that hosts many: the README says so, and `support/keep_secret` off keeps it for the run alone, after which the player no longer finds what they wrote.
-- **GD-083:** `load_image` shall give an `ImageTexture` for an image, and the bytes of any other file, which the README says never to open by itself (SU-162).
+- **GD-083:** `load_image` shall give an `ImageTexture` for what the server took for an image, and the bytes of any other file, one that looks like an image included, which the README says never to open by itself (SU-162).
 - **GD-084:** The text of a reply comes as plain text and as Markdown. `InletText.to_bbcode(markdown)` shall turn the second into what a `RichTextLabel` reads, for the marks a reply may have, with every bracket of the text and of its links made harmless, so that nobody's words can become an image, a link of another kind or an effect. It keeps links of `http`, `https` and `mailto` alone. The README shall say to show anything a person wrote in a `Label`, or through this.
 - **GD-085:** The interval of SU-167 shall be kept while the game's window can be seen, and stop while it is minimised or in the background. A game that is paused by its own menu goes on asking.
 
@@ -463,6 +463,7 @@ What the research changed in this PRD:
 | Progress of an upload | 0 to 1 | 0, then 1 | GD-073 |
 | Redirects | Followed | Refused, outside a browser | GD-031 |
 | The support secret on a shared page | Kept | Kept, or for the run alone if the project says so | GD-082 |
+| Nobody is signed in | `getUserToken` gives `null` | `get_user_token` gives `false` | GD-081 |
 | What a reply may contain | Markdown, for the application | And a safe conversion for Godot's text | GD-084 |
 | Shared rules | Bundled from the server's code | Written again, held by examples | GD-100 |
 | Kinds of number | One | Two, with `get_int` | GD-062 |
