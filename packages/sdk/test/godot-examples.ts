@@ -6,6 +6,7 @@ import { normalizeUuid, sanitizeText, sha256Hex, truncateText } from '@inlet/sha
 import { ConfigReader, type StoredAnswer } from '../src/config/client.js';
 import { redactPatterns } from '../src/crash/redaction.js';
 import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippets } from '../../../apps/web/src/lib/godot-snippets.js';
+import { dartDefaults, flutterAnalyticsSnippet, flutterConfigSnippet, flutterCrashSnippet, flutterFeedbackSnippet, flutterSupportSnippet } from '../../../apps/web/src/lib/flutter-snippets.js';
 
 /**
  * What both SDKs must answer alike (Godot SDK GD-100): cases, and what the TypeScript code makes of each. The files in
@@ -174,6 +175,23 @@ const snippets = (): Example[] => {
   ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null }));
 };
 
+/** What the interface shows for Flutter (FL-093), and defaults as a Dart map (FL-071) with the values they must give: the SDK's tests run them. */
+const DEFAULTS = {
+  quotes: 'say "hi", it\'s here', dollar: 'from $5 to ${price}', backslash: 'C:\\new\\t', lines: 'one\ntwo\r\nthree\tfour', control: 'a\u0000b\u007f\u0085', hidden: '\u202eabc\u2066\ufeff\u2028', unicode: 'é 中 😀 👩\u200d👩\u200d👧', half: 'a\ud800b', empty: '',
+  whole: 240, decimal: 5.5, negative: -3, 'negative decimal': -0.25, huge: 1e20, huger: 1e21, tiny: 1.5e-7, safe: 9007199254740991, yes: true, no: false,
+  nested: { list: [1, 'two', null, [], {}], 'a $key\'': { deep: [{ deeper: -1.5 }] } }, nothing: {}, none: [],
+};
+const flutterSnippets = (): Example[] => {
+  const at = (databaseId: string) => ({ baseUrl: 'https://inlet.example.com', publishableKey: 'ipk_x', databaseId });
+  return [
+    ...[
+      flutterCrashSnippet(at('cdb_123456789012')), flutterAnalyticsSnippet(at('adb_123456789012')), flutterConfigSnippet(at('cfg_123456789012')),
+      flutterFeedbackSnippet(at('fdb_123456789012')), flutterSupportSnippet({ ...at('sup_123456789012'), signIn: false }), flutterSupportSnippet({ ...at('sup_123456789012'), signIn: true }),
+    ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null })),
+    { name: 'defaults', in: dartDefaults(DEFAULTS), out: DEFAULTS },
+  ];
+};
+
 /** RC-112, GD-062: what each read gives for a remote value and an in-app default of each type. A null default or remote is none. */
 const CONFIG_VALUES: unknown[] = [undefined, true, false, 0, 5, 5.5, -3, '', 'a', '5', 'true', [], [1], {}, { a: 1 }];
 const config = (): Example[] => CONFIG_VALUES.flatMap((standing) => [null, ...CONFIG_VALUES].map((remote) => {
@@ -189,4 +207,4 @@ const config = (): Example[] => CONFIG_VALUES.flatMap((standing) => [null, ...CO
   };
 }));
 
-export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), halves: halves(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), config: config(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
+export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), halves: halves(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), config: config(), snippets: snippets(), 'flutter-snippets': flutterSnippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
