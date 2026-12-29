@@ -10,7 +10,7 @@
 
 **Spec:** `docs/prd/flutter-sdk.md` (FL-001 to FL-104, sections 9 and 12, Appendix B), which refers to CR-090 to CR-120, AN-220 to AN-242, RC-110 to RC-129, FR-190 to FR-211 and SU-160 to SU-169. The behaviour to follow, where the PRD says nothing else, is `packages/sdk/README.md` and `packages/sdk/src`, the React Native and browser entries above all. `packages/godot/addons/inlet` solved the same problems in another language: read it before solving one again.
 
-**When:** after Release 16 is on `main`, on a branch `flutter-sdk` made from it. Needs the owner's leave once, for Task 1: to keep Flutter 3.41, 3.47 and 3.50 beside the one installed on this Mac (about 1 GB each, in `.dev/flutter`), whose installation is never changed. The one installed, 3.44.6, cannot build for macOS with the Xcode here; 3.50 is to.
+**When:** after Release 16 is on `main`, on a branch `flutter-sdk` made from it. The owner agreed on December 29, 2026 to what Task 1 downloads: Flutter 3.41, 3.47 and 3.50, kept beside the one installed on this Mac (about 1 GB each, in `.dev/flutter`), whose installation is never changed. The one installed, 3.44.6, cannot build for macOS with the Xcode here; 3.50 is to.
 
 ## Global Constraints
 
@@ -109,7 +109,7 @@ abstract final class Inlet {
   static void init({required String baseUrl, required String publishableKey, InletRelease? release,
       Future<InletRelease> Function()? readRelease, String? userId, CrashOptions? crash, AnalyticsOptions? analytics,
       ConfigOptions? config, FeedbackOptions? feedback, SupportOptions? support,
-      bool sendInDebug = false, bool runInTests = false, FutureOr<void> Function()? app});
+      bool runInTests = false, FutureOr<void> Function()? app});
   static InletCrash get crash;  static InletAnalytics get analytics;  static InletConfig get config;
   static InletFeedback get feedback;  static InletSupport get support;
   static void setUserId(String? id);  static void reset();
@@ -146,7 +146,7 @@ abstract base class InletModule {
 ```
 
 - The store is synchronous over a folder that is known asynchronously. Until then, and where the device refuses, it is in memory, and written once it can be.
-- `core.isMuted` is true in a debug build without `sendInDebug`, and under a test.
+- `core.isMuted` is true under a test.
 - `core.isHidden` is true from the moment the application is hidden: what is recorded then is written and sent at once.
 - Marks, takeover and `forget` across runs are those of the Godot SDK's `runs.gd`: every run has one, on every platform. It holds the number of the process, and on a phone a mark of another process is judged at the first look.
 - On a phone, `core.isInFront` is false until the application is first in front of a person. The session and the watch begin then.
@@ -162,7 +162,7 @@ test('app runs once for each init, also for a second one, and init makes no bind
 test('what happens before readRelease has answered waits, and leaves with its version');
 test('a run that was never in front has no session and no unclean end');
 test('a second main in the same process does not find the first one dead');
-test('a debug build sends no crash and no event, says so once, and does with sendInDebug');
+test('a debug build sends as a release does, from files of its own');
 test('a readRelease that throws, or never answers, keeps nothing from opening and is said once');
 test('a run left with the back button leaves its queue to the next one in the same process');
 test('listeners are told after the call that changed the value, never inside it');
@@ -213,6 +213,7 @@ test('a trace of the web gives the file’s base name and never the page’s add
 test('the same error at 600 frames is one report');
 test('a beforeSend that throws lets nothing through and is not captured');
 test('an error that captures itself does not extend a session, nor begin one');
+test('a debug build that is killed reports no unclean end, but with uncleanExit: true');
 test('a killed run is one unclean end, in the version that ran, to the database of that build');
 ```
 

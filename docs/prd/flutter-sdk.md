@@ -57,7 +57,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 ### 5.1 Integrate
 1. The developer runs `flutter pub add inlet_flutter` and, where the README says so, allows the network on Android and macOS (FL-003).
 2. In `main`, they call `Inlet.init` with the address of their Inlet, a publishable key, the application's version, the IDs of the databases they use, and `app: () => runApp(const MyApp())`.
-3. They run a release build. Errors and unclean ends are reported, and with an analytics database, sessions. For a trial in debug they set `sendInDebug`, which sends errors and sessions, and no unclean end.
+3. They run the application, in debug or in release. Errors are reported, and with an analytics database, sessions; in a release, unclean ends too.
 
 ### 5.2 An Application That Asks First
 1. Analytics starts with `enabled: false`, and config with `installationId: false`.
@@ -88,7 +88,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **FL-006:** The version shall be required, since Dart cannot read it without native code. Besides `release`, `init` shall accept `readRelease`, a function that gives it later, called once the binding is there, for `package_info_plus`, which needs one. It is called in the zone of `app` as soon as there is a binding: when the synchronous part of `app` has returned, else at a later call of the SDK, and at the latest when the future of `app` ends, where the SDK makes one if there is none. An asynchronous `app` makes its binding before its first `await`, as the README shows, or a wait for the configuration in it would run out. What is captured and tracked until the version is known is kept, on the device too, and takes the version when it is read, in that run or the one after. A `readRelease` that throws, gives an empty version or has not answered in ten seconds is said in the console and never thrown: the modules do not start, and what waited is dropped as `disabled`. The README shows both, and `--dart-define`.
 - **FL-007:** A secret key, an empty version, a wrong prefix and an address that is none shall throw an `ArgumentError` in a debug build, as `inlet-sdk` does, so that the developer cannot miss it. In a profile or release build they shall keep the module from starting, say so once in the console, and throw nothing: a value read at run time shall never keep an application from opening. A call to a module that has not started does nothing, gives what a disabled one gives, and says so once.
 - **FL-008:** A second `init` shall warn and change nothing but run its `app`. `Inlet.flush(timeout: …)` sends what waits of every module. `Inlet.close()` ends every module: it writes what waits, tries to send it for two seconds, gives the error handlers back to whoever had them, and ends. After it `init` may be called again, in the same run and with other databases, and nothing that waited is lost. A hot restart is a new start, and a hot reload is none.
-- **FL-009:** In a debug build, the crash and analytics modules shall start and send nothing, as `inlet-godot` does in the editor: a developer restarts an application a hundred times a day, stops it by killing it, and sees assertions that no release has. They shall say so once, and what they would have sent through `debugMessages`, and drop it with the reason `disabled`. `sendInDebug` changes it. The other three modules work. A debug build keeps its files apart from those of the others.
+- **FL-009:** A debug build shall report as any other, so that a version under test can be tested whole, as `inlet-sdk` does. One thing is off by default there, the unclean end (FL-046): a developer stops an application by killing it, and each time would be a crash; `uncleanExit: true` watches a debug build too. The README shall show how a team keeps its own runs apart from people's, with the IDs of a test project's databases where `kDebugMode` is true, since Inlet has no label of environment. A debug build keeps its files apart from those of the others.
 - **FL-010:** Under a test, the package shall start no timer, install no handler and no zone, write no file and make no request; `init` shall throw nothing and replace the one before; config answers its `defaults`, forms and conversations are empty, and every future ends. A test is known by the variable that `flutter test` sets, in a browser by the test environment of Flutter's own web engine, and on a device by a test's binding, there when `init` is called; without one it is a run. `runInTests: true` makes it a run like any other, for an integration test against a real Inlet. The README shall say it.
 - **FL-011:** The package belongs to the main isolate. A call from another shall do nothing and say so once. `Isolate.run` and `compute` give their errors to whoever awaits them; for `Isolate.spawn` the README shows the lines that pass them on. Android may run `main` again in the same process, after a person went back and returned, and an application added to a native one may have several engines: each is a run of its own (FL-034). A handler of push messages or a background task runs Dart that nobody sees: the README says not to call `init` there.
 
@@ -135,7 +135,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **FL-054:** An envelope shall carry the platform `other`, the runtime `flutter` with its version, the operating system (9.3) and the release. Nothing else is ever added by itself: printed lines, the widget tree, the names of routes, the values that Flutter's diagnostics hold, environment variables, and paths of the build machine or of the person's device.
 
 **The end of a run**
-- **FL-046:** In a profile or release build other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default, unlike in Electron, because nothing in Dart sees native code die; `uncleanExit: false` turns it off. On Android and iOS a run is watched from the moment it is first in front of a person. The mark (FL-034) rests while a phone keeps the application hidden, where ending it is ordinary, and counts again when it returns; it holds the number of the process, and on a phone one of another process, found at the start, is of a dead run, and one of the same process is not; a number that the system gives a second time only puts this off to the next start. On computers, the rules of the Godot SDK's GD-046 tell a dead run from another window. The report goes to the database of the build that ended, and carries of the identity what CR-119 allows.
+- **FL-046:** Other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default in a profile or release build, unlike in Electron, because nothing in Dart sees native code die, and off in a debug build (FL-009); `uncleanExit` says otherwise. On Android and iOS a run is watched from the moment it is first in front of a person. The mark (FL-034) rests while a phone keeps the application hidden, where ending it is ordinary, and counts again when it returns; it holds the number of the process, and on a phone one of another process, found at the start, is of a dead run, and one of the same process is not; a number that the system gives a second time only puts this off to the next start. On computers, the rules of the Godot SDK's GD-046 tell a dead run from another window. The report goes to the database of the build that ended, and carries of the identity what CR-119 allows.
 - **FL-047:** `app_started` shall say `crashReporting` true only when the crash module is enabled and FL-046 watches the run. On the web it is therefore "not measured".
 - **FL-048:** An application that ends itself with Dart's `exit` shall call `await Inlet.close()` first, or it is taken for an unclean end. The README says so, and lists the ends that are not crashes and are counted: a battery that ran out, a task manager, a system that needed the memory of an application in front, a profile run that a developer stopped.
 
@@ -190,14 +190,14 @@ The SDK names itself `inlet_flutter` in the field where `inlet-sdk` names itself
 
 ## 9. Data Contracts
 ### 9.1 Options
-Of `init`: `baseUrl`, `publishableKey`, `release` (the version of the application, its build and its ID) or `readRelease` (FL-006), `userId`, `crash`, `analytics`, `config`, `feedback`, `support`, `sendInDebug` (off), `runInTests` (off), and `app`, the function that runs the application (FL-005).
+Of `init`: `baseUrl`, `publishableKey`, `release` (the version of the application, its build and its ID) or `readRelease` (FL-006), `userId`, `crash`, `analytics`, `config`, `feedback`, `support`, `runInTests` (off), and `app`, the function that runs the application (FL-005).
 
 Those of each module are the options in the tables of `inlet-sdk`'s README, with the same names and defaults, unless 9.2 says otherwise, and these:
 
 | Option | Default | |
 | --- | --- | --- |
 | `CrashOptions.appPackages` | the package that holds `main` | FL-050 |
-| `CrashOptions.uncleanExit` | `true` | FL-046 |
+| `CrashOptions.uncleanExit` | `true`, but `false` in a debug build | FL-046 |
 | `CrashOptions.installHandlers` | `true` | FL-041 |
 | `SupportOptions.keepSecret` | `true` | Web only (FL-086) |
 
@@ -260,7 +260,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 ## 10. Key Business Rules
 - What `inlet-sdk` promises about consent, content and delivery, `inlet_flutter` promises.
 - The application never waits for Inlet, and never fails because of it.
-- A debug build is not a person, and a test is not a run.
+- A debug build reports as any other, and a test is not a run.
 - An error the application survives is not a crash. A run that ends without leaving is.
 - What an error quotes is a person's until it is known to be the framework's.
 - Nothing that names a device, a home folder or the build machine leaves.
@@ -277,7 +277,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 **Start**
 - In a new Flutter project with the package added and one call in `main`, a release build on an Android emulator that throws in a button's callback appears as a group titled with the class and the application's function, and its analytics database counts one session.
 - The same in Chromium, for an error in a timer, in a future and in a widget's build, as JavaScript and as WebAssembly.
-- `flutter run` sends no crash report and no event, says so once, and a config value arrives.
+- `flutter run` sends a crash report, a session and an event as a release does. Stopped from the terminal or the editor and run again, it reports no unclean end, and one with `uncleanExit: true` when it is killed.
 - With an `isk_` key a debug build stops with a message that says what is wrong; a release build opens, makes no request and starts no module.
 - A widget test that calls `main()` with `Inlet.init` in it, an empty key included, passes without a mock and leaves no timer, on the VM and in a browser; a second one gives other `defaults`.
 - Without the permission for the network, a release build on Android says in the console which line is missing, and one that has it and no network does not.
@@ -330,14 +330,15 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 ## 14. Decisions
 **Confirmed with the product owner**
 - An SDK for Flutter with every client-side feature of Inlet, consistent with the JavaScript and Godot ones.
+- A debug build reports as any other, so that a version under test can be tested whole (December 29, 2026).
+- An error that the application survives is no crash; a native crash is known and not explained; Flutter 3.41 is the oldest (December 29, 2026).
 
 **Decided in this PRD, to be confirmed with it**
 - *Dart alone, not a plugin with native code of its own.* A plugin would see native crashes and read the version, at the price of two languages, Gradle and Xcode in every release, and three desktop systems beside. The price is that a native crash is known and not explained.
 - *One call and one object, as `inlet-godot`,* rather than one import for each module, as `inlet-sdk`: Flutter has one runtime where JavaScript has five, and Dart leaves out what is not used.
 - *The names of `inlet-sdk`,* where `inlet-godot` had to change some.
-- *A debug build sends no crash and no event,* as `inlet-godot` in the editor, and unlike `inlet-sdk`.
 - *An uncaught error is not a crash.* Crashlytics' own guide records them as fatal. The application goes on, on every platform, and `inlet-godot` counts so. `inlet-sdk` counts them, since a process of Node or a React Native application ends there; a Flutter one does not.
-- *Unclean ends are reported by default,* since nothing else tells of a native crash.
+- *Unclean ends are reported by default,* since nothing else tells of a native crash, but not in a debug build, which its developer ends by killing it.
 - *Sessions on the web are shared by tabs,* as in `inlet-sdk` and unlike `inlet-godot`: a Flutter page is left and loaded again as any other.
 - *Taps do not extend a session,* as in `inlet-sdk` and unlike `inlet-godot`, where one plays for hours.
 - *`ValueListenable` and `Stream`, no package for state.*
@@ -416,11 +417,11 @@ What the research changed in this PRD:
 ## Appendix B — What Differs From the Other Two SDKs, and Why
 | Subject | `inlet-sdk` | `inlet-godot` | `inlet_flutter` | Requirement |
 | --- | --- | --- | --- | --- |
-| Runs started by a developer | Reported as any other | The editor sends no crash and no event | A debug build sends neither | FL-009 |
+| Runs started by a developer | Reported as any other | The editor sends no crash and no event | Reported as any other, but for the unclean end | FL-009 |
 | A run in the background | Not known there | Not known there | Neither a session nor a crash | FL-021, FL-046 |
 | Wrong configuration | Throws | Refuses, says so | Throws in debug, refuses otherwise | FL-007 |
-| An uncaught error | A crash of its session, but for React Native's that are not fatal | No crash; script errors in debug exports alone | No crash; reported in every build but debug | FL-041, FL-042 |
-| The end of a run | Off, Electron only | On, but for the web and dedicated servers | On, but for the web | FL-046 |
+| An uncaught error | A crash of its session, but for React Native's that are not fatal | No crash; script errors in debug exports alone | No crash; reported in every build | FL-041, FL-042 |
+| The end of a run | Off, Electron only | On, but for the web and dedicated servers | On, but for the web and debug builds | FL-046 |
 | Crash-free sessions on the web | Measured | Not measured | Not measured | FL-047 |
 | Errors on the web | By the handlers | By the engine | Whole through `app`, in part without | FL-005 |
 | Crash reports as a page closes | At the next page | With the events | With the events | FL-035 |
