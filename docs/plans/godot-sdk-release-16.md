@@ -444,3 +444,10 @@ Lines that a later task needs, added by each task as it ends.
 - **Tests.** `tests/analytics_case.gd` is an autoload whose modules talk to `tests/fake_server.gd` (health, batches, fetches, `next` for one answer). Its `after` waits a frame before it frees the game: a test resumed by a signal of the SDK would otherwise free it in the middle of the SDK's work. A database of analytics just made may answer `503` with `Retry-After`: a contract test waits it out.
 
 **Task 7.** For the README: `Inlet.analytics` and `Inlet.config` with `before_send`, `attributes`, `standard_events`, `updated(activated, staged)`, `failed(reason, detail)`; a defaults file must be part of the export; on the web a config answer is read and written on the game's thread.
+
+### From Task 5
+
+- **Pictures.** `feedback/pictures.gd`, all static: `sniff(bytes)` gives `image/png`, `image/jpeg`, `image/webp` or nothing; `fit(image, media_types, most_bytes)` gives `{ok, bytes, media_type}` and takes 30 to 320 ms for a 3840 by 2160 game frame, 3 s for noise; `await fit_apart(image, media_types, most_bytes, jobs)` does it on a thread (on the main one on the web without threads), with `jobs: Array[Pictures.Apart]`, which `_leave` goes through calling `finish()`.
+- **Coroutines.** A `RefCounted` whose last reference goes while it awaits is dropped silently, never resumed: a public coroutine of one begins `var held := self`. A waiter is a signal of its own with a flag (`InletFeedback.Waiter`), not a loop around `wait`.
+
+**Task 7.** For the README: `create_session({"form_version", "client_context", "retain_screenshot_bytes", "source", "answer": {question_id: answer}})`; a session says `changed(snapshot)`; `Inlet.take_screenshot(hidden)`; on Godot 4.5 and 4.6 a scene freed while it awaits a coroutine leaves one object the engine counts at exit.
