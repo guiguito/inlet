@@ -34,7 +34,7 @@
 What reviews of the Godot SDK found again and again. Each task's author looks for them before its reviewer does.
 
 1. **`close` and `init` in one run, or in one frame, with the same database and with another.** Expected: nothing is lost, announced twice, or sent to the other database (Tasks 2 to 6).
-2. **What is called before the folder, the binding or the version is known, or before the hooks are set.** Expected: it waits in order, passes the hooks that are there when the first frame has been drawn, and a no said meanwhile holds (Tasks 2 to 6).
+2. **What is called before the folder, the binding or the version is known.** Expected: it waits in order, is on the device as soon as there is a folder, and a no said meanwhile holds (Tasks 2 to 6).
 3. **What the application does in its own handler as it is hidden,** after the SDK's has run. Expected: written and sent (Tasks 2 to 4).
 4. **A `forget` with marks and queues of runs that died, of databases no longer used, and in a second window.** Expected: the ID is in none of them (Tasks 2 to 4).
 5. **Two runs that find what a dead one left.** Expected: one takes it all, and a conversation stays one (Tasks 2, 6).
@@ -90,7 +90,7 @@ By the controller. Nothing of the package is written here but its skeleton.
 - [ ] **Step 1:** The tools, on the three versions, with an empty package. `flutter pub publish --dry-run` gives no warning but that of its version.
 - [ ] **Step 2:** One small application for each question of section 14, "To try before building": on this Mac, an Android emulator (15, and 7 or the oldest image there is), an iPhone simulator, Chromium, Firefox and WebKit. Windows, Linux and iOS in release: what CI's machines show; what only a device shows stays open, with the PRD's alternative.
 - [ ] **Step 3:** `flutter-sdk-release-17-engine.md`: each question, how it was tried, the answer by version, what follows. Where it is no, the PRD changes in the same commit.
-- [ ] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, `contract` on the oldest and the latest from Task 2 on.
+- [ ] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, once with the lowest versions of the dependencies, `contract` on the oldest and the latest from Task 2 on. A weekly run on Flutter's beta, which warns and blocks nothing.
 - [ ] **Step 5:** Commit.
 
 ---
@@ -123,7 +123,7 @@ abstract interface class InletPlatform {
   Future<StoreBackend?> openStore(String folder);          // null where the device refuses
   Future<HttpAnswer> send(HttpAsk ask);                    // never throws; follows no redirect
   bool sendAndLeave(HttpAsk ask);                          // the web, 60 KiB in all
-  OsFacts get os;  String get architecture;  bool get isUnderTest;
+  OsFacts get os;  String get architecture;  bool get isUnderTest;  BuildMode get mode;   // a test gives its own
   void Function() listenToPage(void Function(PageError) hear);   // the web's window; gives what ends it
   Future<bool> mayUseNetwork();                                  // FL-003: a connection to the device itself
 }
@@ -134,8 +134,9 @@ abstract interface class StoreBackend {                    // values and rows, w
 
 // core/core.dart: what a module is given, and what it is told
 abstract base class InletModule {
-  void start();                  // options checked; no hook is sure to be there yet
-  void ready();                  // the store is open and the first frame drawn: pass what waited through the hooks, then write it
+  void start();                  // options checked, hooks there; the store and the version may not be
+  void ready();                  // the store is open and the version known
+  void inFront();                // a phone: the first time in front of a person; elsewhere at once
   void hidden({required bool maySend});   void shown(Duration away);
   void forget();                 // also when it never started: every run and every database of its kind
   void leave();                  // write; nothing is awaited
@@ -145,11 +146,12 @@ abstract base class InletModule {
 ```
 
 - The store is synchronous over a folder that is known asynchronously. Until then, and where the device refuses, it is in memory, and written once it can be.
+- `core.isMuted` is true in a debug build without `sendInDebug`, and under a test.
 - `core.isHidden` is true from the moment the application is hidden: what is recorded then is written and sent at once.
 - Marks, takeover and `forget` across runs are those of the Godot SDK's `runs.gd`: every run has one, on every platform. It holds the number of the process, and on a phone a mark of another process is judged at the first look.
 - On a phone, `core.isInFront` is false until the application is first in front of a person. The session and the watch begin then.
 
-- [ ] **Step 1:** Failing unit tests: the examples `text`; and
+- [ ] **Step 1:** Failing unit tests: the examples `text`, with FL-100's new cases, which the Godot suite runs too; and
 
 ```dart
 test('a file cut at any byte gives the one before');
@@ -160,6 +162,9 @@ test('app runs once for each init, also for a second one, and init makes no bind
 test('what happens before readRelease has answered waits, and leaves with its version');
 test('a run that was never in front has no session and no unclean end');
 test('a second main in the same process does not find the first one dead');
+test('a debug build sends no crash and no event, says so once, and does with sendInDebug');
+test('a readRelease that throws, or never answers, keeps nothing from opening and is said once');
+test('a run left with the back button leaves its queue to the next one in the same process');
 test('listeners are told after the call that changed the value, never inside it');
 test('a second init changes nothing, and close and init with another database keep what waited for the first');
 test('a hot restart begins a session and leaves no listener of the run before');
@@ -174,7 +179,7 @@ test('toString of every public class holds no word a person wrote, and no proof'
 
 - [ ] **Step 2:** Text, JSON, store, runs, identity, context, lifecycle, until they pass.
 - [ ] **Step 3:** The client for `dart:io` and for the web, with contract tests: a time limit, a redirect refused and named, for an upload too, a `429`, a body in two parts with its progress, no header but those allowed, `HttpOverrides`, a missing permission told from a missing network.
-- [ ] **Step 4:** `flutter test --platform chrome` for `test/web`: two pages of one origin, `localStorage` refused and full, a request that outlives the page.
+- [ ] **Step 4:** `flutter test --platform chrome` for `test/web`: `localStorage` refused and full. `tool/web.mjs`, begun here and grown by Tasks 3, 4 and 6, with a page of its own and Playwright: two pages of one origin, a request that outlives the page, an upload that is redirected.
 - [ ] **Step 5:** Three versions. Commit.
 
 ---
@@ -187,9 +192,9 @@ test('toString of every public class holds no word a person wrote, and no proof'
 
 **Consumes:** the core; the examples `fingerprint` and `patterns`.
 
-**Produces:** `InletCrash`, `CrashOptions`, `InletRedaction` (`byShape`, `byPattern`, `except(List<RegExp>)`, `keep`); `bool get isWatching`, which Task 4 reads for `crashReporting`.
+**Produces:** `InletCrash`, `CrashOptions`, `defaultRedaction`, `redactPatterns`, `redactExcept(List<RegExp>)`, `keepMessages`; `bool get isWatching`, which Task 4 reads for `crashReporting`.
 
-- `dart_shapes.json` is collected, not written: a program provokes each error of `dart:core`, `dart:convert`, `dart:io`, Flutter's services and framework on the VM, as JavaScript and as WebAssembly, with a person's name in every place that takes a text. The default policy is right when that name is in none of what it lets through.
+- `dart_shapes.json` is collected, not written: `tool/obfuscated.mjs` builds releases for the VM and the web in which a program provokes each error of `dart:core`, `dart:convert`, `dart:io`, Flutter's services and framework as JavaScript, as WebAssembly and obfuscated, with a person's name in every place that takes a text. The unit tests read that file. The default policy is right when that name is in none of what it lets through.
 
 - [ ] **Step 1:** Failing tests, the examples, and:
 
@@ -198,7 +203,7 @@ test('no error of Dart or Flutter lets through the text it was given, on the VM,
 test('the handlers that were there before hear every error once, and give Flutter their answer');
 test('an error in a timer, a future, a tap and a build is heard once on the web, with the binding made inside app');
 test('without app, the web still hears what the page tells, as JavaScript');
-test('one error object that passes through several handlers is one report');
+test('one error object that passes through several handlers is one report, and its echo from the page is none');
 test('names replaced by the compiler are the same marker in two builds, on the VM and on the web');
 test('a trace of 300 frames beside a context of 12 KiB is accepted by the server');
 test('what Flutter calls silent is not captured');
@@ -219,7 +224,7 @@ test('a killed run is one unclean end, in the version that ran, to the database 
 
 ### Task 4: Analytics and config
 
-**Requirements:** FL-020 to FL-025, FL-060 to FL-073, section 12 Identity, Delivery, Config; AN-220 to AN-235, AN-241; RC-110 to RC-122, RC-127 to RC-129. Read `packages/sdk/src/{analytics,config}/client.ts`, `packages/sdk/src/analytics/transport.ts`, and `packages/godot/addons/inlet/{analytics,config}`.
+**Requirements:** FL-020 to FL-025, FL-060 to FL-073, section 12 Identity, Delivery, Config; AN-220 to AN-236, AN-241, AN-242; RC-110 to RC-123, RC-127 to RC-129. Read `packages/sdk/src/{analytics,config}/client.ts`, `packages/sdk/src/analytics/transport.ts`, and `packages/godot/addons/inlet/{analytics,config}`.
 
 **Files:** create `lib/src/{analytics,config}/*`, `test/unit/{event_rules,analytics,event_queue,config}_test.dart`, `test/contract/{analytics,config}_test.dart`; the README's sections UX analytics and Remote config.
 
@@ -232,7 +237,8 @@ test('a stored no wins over the default, and loses to enabled: true at init');
 test('app_started carries the variants of this launch, not of the one before');
 test('two hundred events survive a kill and arrive once; an answered one is never sent again');
 test('close and init announce no session twice');
-test('two tabs are one session, and a page loaded again goes on with it');
+test('what is tracked before a phone shows the application takes its session, behind the standard events');
+test('of two tabs one fetches the configuration for both, and they are one session');   // tool/web.mjs
 test('the first answer applies at once only when nothing was read');
 test('a user set before the first fetch gets their values in this launch, and never another’s');
 test('a live parameter changes a widget that listens, and the others wait for the next launch');
@@ -292,6 +298,7 @@ test('two runs that find what a dead one left make one conversation');
 test('the secret is in no message, stream, toString, file name or test output');
 test('release takes back the pictures that were not sent');
 test('forget deletes the secret and what waits, also when the device refuses at first');
+test('of two tabs one asks for both');   // tool/web.mjs
 testWidgets('asking stops when the last widget that listens is gone, and while the application is hidden');
 test('a file that the server did not take for a picture is never decoded');
 testWidgets('replySpan draws no picture, opens no link but http, https and mailto, and its links take the keyboard and a screen reader');
@@ -308,13 +315,13 @@ testWidgets('replySpan draws no picture, opens no link but http, https and mailt
 **First half, by one agent.** Create `example/*`, `test/readme_test.dart`, `CHANGELOG.md`; make one README of the authors' sections; modify `apps/web/src/lib/` (`flutter-snippets.ts`, `config-snippets.ts`) and the places that show Godot, their `e2e/ui` specs, `docs/{USING-INLET,API}.md`, `README.md`.
 
 - [ ] **Step 1:** Flutter in the interface, beside Godot, consent first, and the defaults as a Dart map; the trace of FL-052 as a block that can be copied on the crash page. Specs first. Looked at in both themes and at 390 pixels.
-- [ ] **Step 2:** The example, on macOS, the web, an Android emulator and an iPhone simulator, by keyboard, with a screen reader and at twice the text size. Its consent keeps the answer itself, its pictures are shown before they leave, and its hooks are not of a screen.
+- [ ] **Step 2:** The example, on macOS, the web, an Android emulator and an iPhone simulator, by keyboard, with a screen reader and at twice the text size. Its consent keeps the answer itself, its pictures are shown before they leave, and its hooks are not of a screen. What Flutter's diagnostics print of its widgets holds no word that was typed.
 - [ ] **Step 3:** The README, read from its top as somebody who has never heard of Inlet: no snippet that, pasted as it is, gives a consent or a secret. `readme_test.dart`: every snippet is analysed and runs, every option exists, and the reverse.
 
 **Second half, by the controller.**
 
 - [ ] **Step 4:** Every criterion of section 12, with the test or trial that proves it. What has none gets one.
-- [ ] **Step 5:** `tool/phone.mjs`: a release on an Android emulator with the five modules, put away, ended there, killed in front, played without a network, as `packages/godot/tools/phone.mjs`. `tool/web.mjs`: the example in the three browsers, as JavaScript and as WebAssembly, from another origin. macOS by hand and by script; Windows and Linux on CI's machines; the iPhone simulator in debug.
+- [ ] **Step 5:** `tool/phone.mjs`: a release on an Android emulator with the five modules, put away, ended there, killed in front, left with the back button and opened again, started for a message in the background, used without a network, as `packages/godot/tools/phone.mjs`. `tool/web.mjs` on the example, in the three browsers, as JavaScript and as WebAssembly, from another origin. macOS by hand and by script; Windows and Linux on CI's machines; the iPhone simulator in debug.
 - [ ] **Step 6:** The budgets of 9.5, measured and written into the README. `dart pub publish --dry-run` and `pana` without a remark.
 - [ ] **Step 7:** The full suites of the repository on a clean clone. Two fresh readers. One round of fixes.
 - [ ] **Step 8:** `docs/flutter-release-checklist.md`, with what the owner tries on their own phones. PRD and Notion with `scripts/prd-parity.mjs`; `docs/{DECISIONS,GAPS,ROADMAP}.md`. Then ask the owner before anything is pushed. pub.dev waits for their word: a version there stays for good, and the first one is published from their account and moved to a publisher with their domain.
