@@ -14,6 +14,8 @@ const Store := preload("store.gd")
 const StoreBrowser := preload("store_browser.gd")
 const StoreFiles := preload("store_files.gd")
 
+const MOST_TOLD := 100
+
 signal debug_message(message: String, detail: Variant)
 ## A module's `init` succeeded.
 signal started(module: RefCounted)
@@ -132,6 +134,29 @@ func is_on_main(call: String) -> bool:
 	return false
 
 
+## Whether a hook that the project set can no longer be called, and the console says so, once: a filter that was lost lets nothing
+## through (GD-013), and nobody would know why. `so` is what comes of it. Not for one that was never set.
+func is_gone(hook: Callable, name: String, so: String = "Nothing leaves") -> bool:
+	if hook.is_null() or hook.is_valid():
+		return false
+	if hook.get_object() != null:
+		warn("%s names no method of its object. %s until you set it again." % [name, so])
+	else:
+		warn("%s belongs to a node that was freed. %s until you set it again. Put it in an autoload." % [name, so])
+	return true
+
+
+## Names the options of a call that do not exist, which it leaves out, once. From any thread.
+func know(call: StringName, options: Dictionary, known: PackedStringArray) -> void:
+	var others: PackedStringArray = []
+	for option: Variant in options:
+		var name := str(option)
+		if not known.has(name):
+			others.append(name.left(40))
+	if not others.is_empty():
+		warn("%s has no option %s. It has %s." % [call, ", ".join(others.slice(0, 3)), ", ".join(known)])
+
+
 ## What a hook of the project gives (GD-013), or null when it broke: its object is gone, or a script failed in it, which only an
 ## editor run and a debug export can tell. An error within is never one of the game, or it would call the hook again. An object is
 ## no answer of a hook, and one that waits gives such, which the engine would let no function here pass on.
@@ -179,8 +204,10 @@ func _fits(hook: Callable, kind: int) -> bool:
 
 func _is_new(message: String) -> bool:
 	_told_lock.lock()
-	var is_new := not _told.has(message)
-	_told[message] = true
+	# A game may name something else each time.
+	var is_new := not _told.has(message) and _told.size() < MOST_TOLD
+	if is_new:
+		_told[message] = true
 	_told_lock.unlock()
 	return is_new
 

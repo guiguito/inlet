@@ -292,11 +292,11 @@ func test_what_is_said_from_other_threads() -> void:
 	for _i: int in 4:
 		threads.append(Thread.new())
 		threads[-1].start(func() -> void:
-			for number: int in 200:
+			for number: int in 90:
 				core._is_new("message %d" % number)
 			core.say("from a thread"))
 	for thread: Thread in threads:
 		thread.wait_to_finish()
 	await frames(2)
 	check_equal(threads_of, [OS.get_main_thread_id(), OS.get_main_thread_id(), OS.get_main_thread_id(), OS.get_main_thread_id()] as Array[int])
-	check_equal(core._told.size(), 200)
+	check_equal(core._told.size(), 90)
