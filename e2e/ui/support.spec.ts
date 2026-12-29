@@ -34,6 +34,12 @@ test('an Admin creates a support database and learns how to connect an applicati
   await expect(snippet).toContainText('getUserToken');
   await expect(snippet).toContainText('setUserId(null)');
   await expect(page.getByTestId('user-token-route-Node')).toContainText(`/v1/projects/${s.projectId}/user-tokens`);
+  // GD-093: and Godot, which follows the same question.
+  await page.getByRole('tab', { name: 'Godot', exact: true }).click();
+  const godot = page.getByTestId('support-snippet-Godot');
+  await expect(godot).toContainText(`#   support/database_id  ${databaseId}`);
+  await expect(godot).toContainText('get_user_token');
+  await page.getByRole('tab', { name: 'Browser', exact: true }).click();
   await expect(page.getByText('cannot read the answer on another')).toBeVisible();
 
   // The project page says how many wait for the team.

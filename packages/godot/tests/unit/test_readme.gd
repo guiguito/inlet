@@ -198,7 +198,9 @@ func test_the_reasons_and_errors_are_those_of_the_code() -> void:
 	check(FileAccess.get_file_as_string("res://addons/inlet/support/support.gd").contains("return \"images-lost\""), "images-lost")
 
 
-func test_every_gdscript_block_parses_and_runs() -> void:
+## Also the snippets of the Integrate places of Inlet's interface (GD-093), as `npm run godot:examples` wrote them from apps/web.
+## One test for both, since the autoload begins once in a process.
+func test_every_gdscript_block_and_snippet_parses_and_runs() -> void:
 	var blocks := _blocks()
 	check(blocks.size() > 10, "the blocks of the README are found")
 	var router := Router.new()
@@ -208,6 +210,15 @@ func test_every_gdscript_block_parses_and_runs() -> void:
 		var line: int = one[0]
 		var block: String = one[1]
 		await _run(block, "README.md line %d" % line)
+		await frames(2)
+	var setting := RegEx.create_from_string("(?m)^#   ([a-z_/]+)  ")
+	for one: Dictionary in examples("snippets"):
+		var code: String = one["in"]
+		var named: Array[RegExMatch] = setting.search_all(code)
+		check(named.size() >= 3, "%s says its settings" % one["name"])
+		for found: RegExMatch in named:
+			check(Settings.ALL.has(found.get_string(1)), "%s names the setting %s" % [one["name"], found.get_string(1)])
+		await _run(code, str(one["name"]))
 		await frames(2)
 	await _stop()
 

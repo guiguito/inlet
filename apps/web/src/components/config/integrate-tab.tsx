@@ -1,9 +1,10 @@
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { api, ApiError, type ConfigDatabase } from '@/lib/api';
+import { api, ApiError, configExportPath, type ConfigDatabase } from '@/lib/api';
 import { CONFIG_CONSENT_NOTE, configSnippets } from '@/lib/config-snippets';
 import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
 import { CopyField } from '@/components/copy-field';
+import { godotConfigSnippet } from '@/lib/godot-snippets';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -20,11 +21,12 @@ import { reachKey, sharePercent } from './history-tab';
 export function IntegrateTab({ database }: { database: ConfigDatabase }) {
   const credentials = useQuery({ queryKey: ['credentials', database.projectId], queryFn: () => api.listCredentials(database.projectId) });
   const publishable = (credentials.data ?? []).filter((credential) => credential.type === 'publishable' && !credential.revokedAt && credential.key);
-  const snippets = configSnippets({
+  const target = {
     baseUrl: window.location.origin,
     publishableKey: publishable[0]?.key ?? 'ipk_your_publishable_client_key',
     databaseId: database.id,
-  });
+  };
+  const snippets = [...configSnippets(target), godotConfigSnippet(target)];
   const defaults = useQuery({
     queryKey: ['config-export', database.id, database.activeVersion, 'ts'],
     queryFn: () => api.exportConfig(database.id, 'active', 'ts'),
@@ -108,7 +110,8 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           <CardTitle>Defaults for your code</CardTitle>
           <CardDescription>
             The active version’s defaults as a TypeScript object: save it as <code className="font-mono">inlet-config-defaults.ts</code> and pass it as{' '}
-            <code className="font-mono">defaults</code>, so your app reads sensible values before its first fetch and offline.
+            <code className="font-mono">defaults</code>, so your app reads sensible values before its first fetch and offline. A Godot game takes the same
+            values as a JSON file: save it in the project, and name it in the setting <code className="font-mono">config/defaults_file</code>.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -119,7 +122,14 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           ) : defaults.error || defaults.data === undefined ? (
             <p className="text-sm text-destructive">{defaults.error instanceof ApiError ? defaults.error.message : 'The defaults could not be read.'}</p>
           ) : (
-            <CodeBlock code={defaults.data} label="the defaults" testId="config-defaults-ts" />
+            <>
+              <CodeBlock code={defaults.data} label="the defaults" testId="config-defaults-ts" />
+              <Button variant="outline" size="sm" className="mt-3" asChild>
+                <a href={configExportPath(database.id, 'active', 'defaults')} download>
+                  Download as JSON for Godot
+                </a>
+              </Button>
+            </>
           )}
         </CardContent>
       </Card>

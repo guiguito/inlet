@@ -27,6 +27,7 @@ import { NotifyPanel } from '@/components/notify-panel';
 import { SharePanel } from '@/components/share-panel';
 import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
+import { godotFeedbackSnippet } from '@/lib/godot-snippets';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -630,10 +631,11 @@ function IntegrateTab({ databaseId, projectId }: { databaseId: string; projectId
   );
   const key = publishable?.key ?? 'ipk_your_publishable_client_key';
   const origin = window.location.origin;
+  const godot = godotFeedbackSnippet({ baseUrl: origin, publishableKey: key, databaseId });
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
-      <Card className="xl:sticky xl:top-19 xl:row-span-2">
+      <Card className="xl:sticky xl:top-19 xl:row-span-3">
         <CardHeader>
           <CardTitle>What your app needs</CardTitle>
           <CardDescription>
@@ -691,6 +693,16 @@ if (session.ok) {
             <code className="font-mono">storage: AsyncStorage</code>. Your application does not have
             to share an origin with this server.
           </p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Collect from a Godot game</CardTitle>
+          <CardDescription>{godot.note}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <CodeBlock label="the Godot snippet" testId="feedback-snippet-Godot" code={godot.code} />
         </CardContent>
       </Card>
 
