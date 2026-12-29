@@ -446,10 +446,42 @@ void main() {
       run.init();
       await settle();
       expect(run.probe.told, contains('session launch'));
-      expect(run.core.runs.takeDead(), isEmpty);
+      expect(run.core.runs.takeDead().map((run) => run.isWatched), [false]);
       before.told.clear();
       Harness.hide();
       expect(before.told, isEmpty);
+    });
+
+    test('a tab that wakes and was taken for dead is another before anything is written, and follows a no', () async {
+      final run = Harness(platform: 'web');
+      run.init();
+      await settle();
+      final id = run.core.runs.id;
+      run.platform.hidden!();
+      run.device
+        ..values.remove('run-$id')
+        ..values['run-other'] = '{"touches":1}'
+        ..values['claim-$id'] = '{"by":"other"}'
+        ..values.remove('installation-id')
+        ..values['analytics-opt-out'] = '{"optedOut":true}';
+      run.probe.during = (what) {
+        if (what.startsWith('shown')) run.probe.record('awake');
+      };
+      run.probe.told.clear();
+      run.platform.shown!();
+      expect(run.device.lines.keys.single, isNot(contains(id)));
+      expect(run.device.lines.values.single.single, isNot(contains('installation')));
+      expect(run.probe.told.indexOf('forget'), lessThan(run.probe.told.indexOf('shown 0')));
+    });
+
+    test('a phone’s run that is inactive alone is not in front of a person yet', () async {
+      final run = Harness(platform: 'ios');
+      run.init();
+      await settle();
+      Harness.go(const [AppLifecycleState.inactive]);
+      expect(run.core.isInFront, isFalse);
+      Harness.go(const [AppLifecycleState.resumed]);
+      expect(run.core.isInFront, isTrue);
     });
 
     test('a page that closes leaves, and one that comes back is there again', () async {
@@ -462,6 +494,30 @@ void main() {
       run.platform.shown!();
       expect(run.device.has('run-${run.core.runs.id}'), isTrue);
     });
+  });
+
+  test('a module is told that analytics went off because another window said no', () async {
+    final run = Harness();
+    run.init();
+    await settle();
+    run.device.values
+      ..remove('installation-id')
+      ..['analytics-opt-out'] = '{"optedOut":true}';
+    run.probe.told.clear();
+    await run.clock.pass(minute);
+    expect(run.probe.told, ['analytics false', 'forget']);
+  });
+
+  test('what hears the page may fail, and nothing of a page is heard under a test', () async {
+    final run = Harness(platform: 'web');
+    run.init();
+    run.core.listenToPage((_) => throw StateError('mine'));
+    run.platform.page!(const PageError(message: 'x', file: '', line: 0, column: 0, stack: ''));
+    await settle();
+    expect(run.said.where((text) => text.contains('StateError')), hasLength(1));
+    final muted = Harness(platform: 'web', isUnderTest: true)..init();
+    muted.core.listenToPage((_) {});
+    expect(muted.platform.page, isNull);
   });
 
   group('the zone of app', () {
@@ -479,6 +535,54 @@ void main() {
       }, (error, _) => around.add(error));
       expect(heard, hasLength(2));
       expect(around, hasLength(2));
+    });
+
+    test('one zone for the page: after close and init, and for an init inside app, an error is heard once and by the last', () async {
+      final heard = <String>[];
+      final around = <Object>[];
+      await runZonedGuarded(() async {
+        final run = Harness(platform: 'web');
+        run
+          ..hear = ((error, _) => heard.add('first $error'))
+          ..begin();
+        late Zone first;
+        run.init(app: () => first = Zone.current);
+        await settle();
+        first.scheduleMicrotask(() => throw 'a');
+        await settle();
+        final done = Inlet.close();
+        first.scheduleMicrotask(() => throw 'b');
+        await settle();
+        await done;
+        run.hear = (error, _) => heard.add('second $error');
+        first.run(() => run.init(app: () {
+          expect(Zone.current, same(first));
+          scheduleMicrotask(() => throw 'c');
+          throw 'd';
+        }));
+        await settle();
+        first.scheduleMicrotask(() => throw 'e');
+        await settle();
+      }, (error, _) => around.add(error));
+      expect(heard, ['first a', 'second d', 'second c', 'second e']);
+      expect(around, ['a', 'b', 'd', 'c', 'e']);
+    });
+
+    test('without app, what the SDK asks for runs in the zone of init, wherever it was touched before', () async {
+      final run = Harness();
+      Inlet.setUserId('a');
+      Zone? zone;
+      final mine = Zone.current.fork();
+      mine.run(() => Inlet.init(
+        baseUrl: 'https://inlet.example', publishableKey: 'ipk_x',
+        readRelease: () async {
+          zone = Zone.current;
+          return const InletRelease('1');
+        },
+      ));
+      await settle();
+      expect(run.probe.told, contains('opened'));
+      expect(zone, same(mine));
     });
 
     test('elsewhere, and under a test, app has the zone of the call', () async {

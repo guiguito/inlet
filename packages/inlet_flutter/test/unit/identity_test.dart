@@ -11,6 +11,8 @@ final class _Ears implements IdentityEars {
   @override
   void forgotten() => heard.add('forgotten');
   @override
+  void analyticsSwitched() {}
+  @override
   void identityChanged() {}
   @override
   void sessionStarted(InletSession session, SessionTrigger trigger) => heard.add(trigger.name);

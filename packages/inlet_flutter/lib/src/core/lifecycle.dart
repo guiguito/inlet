@@ -23,16 +23,19 @@ bool hasTestBinding() {
 
 /// What the binding tells of the application, everywhere but on the web.
 final class Lifecycle with WidgetsBindingObserver {
-  Lifecycle({required this.hidden, required this.shown, required this.left});
+  Lifecycle({required this.hidden, required this.shown, required this.resumed, required this.left});
 
   final void Function() hidden;
   final void Function() shown;
+  final void Function() resumed;
   final void Function() left;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
-      case AppLifecycleState.resumed || AppLifecycleState.inactive:
+      case AppLifecycleState.resumed:
+        resumed();
+      case AppLifecycleState.inactive:
         shown();
       case AppLifecycleState.hidden || AppLifecycleState.paused:
         hidden();

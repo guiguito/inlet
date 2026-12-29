@@ -257,11 +257,16 @@ final class Store {
   }
 
   /// Events first, then crash reports, the oldest before the others, and never what another run that lives is writing.
-  List<String> _evictable(String key) => [
-    for (final kind in const [events, report])
-      for (final one in keys('$kind-'))
-        if (one != key && (_device?.has(one) ?? false) && (runOf(one) == run || !has(markOf(runOf(one))))) one,
-  ];
+  List<String> _evictable(String key) {
+    final all = {...?_device?.sizes().keys}..removeAll(_memory.gone);
+    bool lives(String other) => all.contains(markOf(other)) || _memory.values.containsKey(markOf(other));
+    final sorted = all.toList()..sort();
+    return [
+      for (final kind in const [events, report])
+        for (final one in sorted)
+          if (one != key && one.startsWith('$kind-') && (runOf(one) == run || !lives(runOf(one)))) one,
+    ];
+  }
 
   bool _evict(String key) {
     _removeFromDevice(key);

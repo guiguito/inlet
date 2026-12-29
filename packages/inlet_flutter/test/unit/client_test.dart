@@ -63,6 +63,21 @@ void main() {
     expect(said.single, contains('redirect'));
   });
 
+  test('a redirect is named also when the first failure was for want of a network', () async {
+    platform.answer = (_) => HttpAnswer.none(HttpFailure.unclear);
+    await client.send('GET', '/x');
+    platform.answer = (ask) => HttpAnswer.none(ask.headers.isEmpty ? HttpFailure.redirect : HttpFailure.unclear);
+    await client.send('GET', '/x');
+    expect(said.single, contains('redirect'));
+  });
+
+  test('once health has answered it is not asked again whether it redirects', () async {
+    platform.answer = (ask) => ask.headers.isEmpty ? jsonAnswer(200, {}) : HttpAnswer.none(HttpFailure.unclear);
+    await client.send('GET', '/x');
+    await client.send('GET', '/x');
+    expect(platform.asked.where((ask) => ask.headers.isEmpty), hasLength(1));
+  });
+
   test('closed, it answers at once, also to what is on its way', () async {
     final answer = Completer<HttpAnswer>();
     platform.answer = (_) => answer.future;

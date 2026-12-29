@@ -10,6 +10,7 @@ import 'core/identity.dart';
 import 'core/module.dart';
 import 'core/platform.dart';
 import 'core/public.dart';
+import 'core/runs.dart';
 import 'core/store.dart';
 import 'crash/crash.dart';
 import 'feedback/feedback.dart';
@@ -43,6 +44,7 @@ abstract final class Inlet {
       // A test keeps nothing for the next one.
       isMuted ? Memory() : _memory,
       isMuted: isMuted,
+      current: () => _current,
       tell: _messages.add,
       makeModules: (core) => [
         CrashModule(core), AnalyticsModule(core), ConfigModule(core), FeedbackModule(core), SupportModule(core), ...?_probes?.call(core),
@@ -237,6 +239,7 @@ abstract final class Inlet {
     _probeOptions = probeOptions;
     _current = null;
     _closing.clear();
+    Runs.forgetLivingForTest();
   }
 
   /// Other options for the next `init` of the same run.

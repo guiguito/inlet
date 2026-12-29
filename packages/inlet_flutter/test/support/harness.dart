@@ -27,11 +27,14 @@ final class Harness {
   final memory = Memory();
   late final FakePlatform platform;
   final said = <String>[];
+
+  /// Before [begin].
+  void Function(Object, StackTrace)? hear;
   String databaseId = 'prb_one';
 
   /// The process begins, or a hot restart: nothing that Dart held is left.
   void begin() {
-    Inlet.restartForTest(platform, clock: clock, memory: memory, probes: (core) => [ProbeModule(core)], probeOptions: {'probe': ProbeOptions(databaseId: databaseId)});
+    Inlet.restartForTest(platform, clock: clock, memory: memory, probes: (core) => [ProbeModule(core, hear: hear)], probeOptions: {'probe': ProbeOptions(databaseId: databaseId)});
     final messages = Inlet.debugMessages.listen((message) => said.add(message.text));
     addTearDown(messages.cancel);
   }

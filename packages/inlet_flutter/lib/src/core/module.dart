@@ -88,6 +88,10 @@ abstract base class InletModule<O extends ModuleOptions> {
   /// `core.identity.userId` is another; or still null, as somebody signs out where nobody was signed in (SU-165).
   void userChanged() {}
 
+  /// `core.identity.isAnalyticsOn` is another: by your own call, or because another window was told to forget. Off, the analytics
+  /// module drops what waits, and writes nothing.
+  void analyticsSwitched() {}
+
   void crashFlagged(CrashFlag flag) {}
 
   /// A key of this module, or of another, went to make room (9.4).

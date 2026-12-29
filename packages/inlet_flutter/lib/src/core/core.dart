@@ -26,8 +26,9 @@ final class InletCore implements IdentityEars {
     Memory memory, {
     required void Function(InletMessage) tell,
     required List<AnyModule> Function(InletCore core) makeModules,
+    required InletCore? Function() current,
     this.isMuted = false,
-  }) : _tell = tell {
+  }) : _tell = tell, _current = current {
     store = Store(memory, say: say, evicted: (key) => _each(modules, (module) => module.evicted(key)));
     identity = Identity(clock, store, this, sharesSession: platform.os.platform == 'web');
     runs = Runs(clock, store, identity, isPhone: isPhone, process: platform.process, isDebug: platform.mode == BuildMode.debug);
@@ -43,6 +44,12 @@ final class InletCore implements IdentityEars {
   final InletPlatform platform;
   final InletClock clock;
   final void Function(InletMessage) _tell;
+
+  /// The core of the last `init`, whom the zone of the page asks.
+  final InletCore? Function() _current;
+
+  /// Marks the zone of the page, which outlives the core that made it.
+  static final _pageZone = Object();
 
   /// FL-010: under a test. Nothing is listened to, written or sent, and no timer runs; all else goes on as in a run.
   final bool isMuted;
@@ -264,12 +271,12 @@ final class InletCore implements IdentityEars {
   /// Runs [app], in a zone where the crash module asked for one, and looks for the binding it made. An error of [app] is the
   /// application's own.
   void runApp(FutureOr<void> Function()? app) {
+    _zone = Zone.current;
     if (app == null) {
       lookForBinding(orMake: true);
       return;
     }
     if (isMuted || hearUncaught == null || platform.os.platform != 'web') {
-      _zone = Zone.current;
       try {
         _await(app());
       } finally {
@@ -277,11 +284,17 @@ final class InletCore implements IdentityEars {
       }
       return;
     }
-    _zone = Zone.current.fork(specification: ZoneSpecification(handleUncaughtError: (_, parent, zone, error, stack) {
-      final hear = hearUncaught;
-      if (hear != null) safely(null, () => hear(error, stack));
-      parent.handleUncaughtError(zone, error, stack);
-    }));
+    if (_zone[_pageZone] == null) {
+      _zone = _zone.fork(
+        zoneValues: {_pageZone: true},
+        specification: ZoneSpecification(handleUncaughtError: (_, parent, zone, error, stack) {
+          final core = _current();
+          final hear = core?.hearUncaught;
+          if (core != null && hear != null) core.safely(null, () => hear(error, stack));
+          parent.handleUncaughtError(zone, error, stack);
+        }),
+      );
+    }
     _zone.runGuarded(() => _await(app()));
     lookForBinding();
   }
@@ -374,20 +387,27 @@ final class InletCore implements IdentityEars {
       if (_hiddenSince == null) _isHidden = false;
       runs.comeBack();
     }
-    identity.followTheDevice();
-    runs.touch();
+    _catchUp();
   });
+
+  /// Another run may have taken this one for dead, or been told to forget.
+  void _catchUp() {
+    runs.touch();
+    if (!isClosing) identity.followTheDevice();
+  }
 
   // --- What happens to the application ---
 
   void _listen(WidgetsBinding binding) {
-    _stopListening = platform.listenToVisibility(hidden: _hide, shown: _show, left: _leave);
+    _stopListening = platform.listenToVisibility(hidden: _hide, shown: _resume, left: _leave);
     if (_stopListening != null) return;
-    final lifecycle = Lifecycle(hidden: _hide, shown: _show, left: _leave);
+    final lifecycle = Lifecycle(hidden: _hide, shown: _show, resumed: _resume, left: _leave);
     binding.addObserver(lifecycle);
     _stopListening = () => binding.removeObserver(lifecycle);
     switch (binding.lifecycleState) {
-      case AppLifecycleState.resumed || AppLifecycleState.inactive:
+      case AppLifecycleState.resumed:
+        _resume();
+      case AppLifecycleState.inactive:
         _show();
       case AppLifecycleState.hidden || AppLifecycleState.paused:
         _hide();
@@ -404,16 +424,23 @@ final class InletCore implements IdentityEars {
     _each(_started, (module) => module.hidden());
   }
 
-  void _show() {
+  /// FL-021: in front of a person. A phone's application that is only `inactive` may not be yet.
+  void _resume() {
     _wasShown = true;
+    _show();
+  }
+
+  void _show() {
     if (_hasLeft) {
       _hasLeft = false;
       runs.comeBack();
     } else if (isPhone && _isHidden) {
       runs.rest(false);
     }
-    _isHidden = false;
     final since = _hiddenSince;
+    // Before a module writes under an ID that is another's by now.
+    if (since != null) _catchUp();
+    _isHidden = false;
     _hiddenSince = null;
     if (since != null) {
       health.hurry();
@@ -435,6 +462,10 @@ final class InletCore implements IdentityEars {
     runs.leave();
   }
 
+  /// FL-005: what the page itself tells of errors, on the web. Gives what ends it.
+  void Function() listenToPage(void Function(PageError) hear) =>
+      isMuted ? () {} : platform.listenToPage((error) => safely(null, () => hear(error)));
+
   // --- What the identity tells ---
 
   @override
@@ -446,6 +477,9 @@ final class InletCore implements IdentityEars {
 
   @override
   void crashFlagged(CrashFlag flag) => _each(_started, (module) => module.crashFlagged(flag));
+
+  @override
+  void analyticsSwitched() => _each(_started, (module) => module.analyticsSwitched());
 
   @override
   void identityChanged() => runs.touch();
@@ -498,6 +532,7 @@ final class InletCore implements IdentityEars {
       safely(null, module.stop);
       safely(null, module.leave);
     }
+    hearUncaught = null;
     // An application that ends here has left.
     runs.rest(true);
     return _finish();

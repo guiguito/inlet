@@ -98,12 +98,19 @@ final class Runs {
   /// In the order they were made, also within a millisecond: what one run left goes before what the next one writes.
   static String _newId(InletClock clock) => uuidV7(_lastId = max(clock.now(), _lastId + 1)).replaceAll('-', '');
 
+  /// Begun in this isolate, and not left: a hot restart forgets them, and `close` leaves one for two seconds.
+  static final _living = <String>{};
+
+  /// By a test alone, as a process begins.
+  static void forgetLivingForTest() => _living.clear();
+
   /// Of this run. It may be another after a time away: make a key with it as you write.
   String get id => _id;
 
   /// The mark, before anything else this run writes.
   void begin() {
     _isRunning = true;
+    _living.add(_id);
     _write();
   }
 
@@ -126,7 +133,9 @@ final class Runs {
 
   void _beAnother() {
     _claimed.clear();
+    _living.remove(_id);
     _store.run = _id = _newId(_clock);
+    if (_isRunning) _living.add(_id);
   }
 
   /// A phone keeps the application hidden, where ending it is ordinary; or `close` has begun.
@@ -139,6 +148,7 @@ final class Runs {
   void leave() {
     if (!_isRunning) return;
     _isRunning = false;
+    _living.remove(_id);
     for (final run in _claimed) {
       _store.remove(_claimOf(run));
     }
@@ -193,8 +203,10 @@ final class Runs {
     _clearClaims();
     if (isPhone) {
       for (final key in _others()) {
-        // One of the same process is left to the next start: it may live beside this one, in an engine of its own.
-        if (_store.read(key)?['process'] != process) _found(key);
+        // One of the same process is left to the next start: it may live beside this one, in an engine of its own. In a debug build
+        // it is what a hot restart left, which the next process would take for a crash.
+        final isElsewhere = _store.read(key)?['process'] != process;
+        if (isElsewhere || (isDebug && !_living.contains(Store.runOf(key)))) _found(key);
       }
       return;
     }

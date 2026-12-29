@@ -105,6 +105,38 @@ void main() {
     expect(overrides.made, 1);
   });
 
+  test('an application’s HttpOverrides that throw are no answer, and the next request goes when they do not', () async {
+    answer = (request) => say(request, 200);
+    expect((await platform.send(HttpAsk('GET', at('/x')))).status, 200);
+    for (final isLate in [false, true]) {
+      final overrides = _Broken(isLate: isLate);
+      Future<HttpAnswer> send() => HttpOverrides.runWithHttpOverrides(() => platform.send(HttpAsk('GET', at('/x'))), overrides);
+      expect((await send()).failure, HttpFailure.network);
+      expect((await send()).failure, HttpFailure.network, reason: 'never by the client from before');
+      overrides.isReady = true;
+      expect((await send()).status, 200);
+    }
+  });
+
+  test('a redirect and a body that never ends leave no connection open', () async {
+    for (final status in ['302 Found\r\nLocation: /y', '200 OK']) {
+      final raw = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final closed = Completer<void>();
+      raw.listen((socket) {
+        // The rest never comes.
+        socket.write('HTTP/1.1 $status\r\nContent-Length: 10\r\n\r\na');
+        socket.listen((_) {}, onDone: () {
+          socket.destroy();
+          closed.complete();
+        }, onError: (Object _) {});
+      });
+      final result = await platform.send(HttpAsk('GET', Uri.parse('http://127.0.0.1:${raw.port}/x'), timeout: const Duration(milliseconds: 200)));
+      expect(result.failure, status.startsWith('302') ? HttpFailure.redirect : HttpFailure.timeout);
+      await expectLater(closed.future.timeout(const Duration(seconds: 3)), completes, reason: status);
+      await raw.close();
+    }
+  });
+
   test('a permission that is missing is told from a network that is', () async {
     expect(await platform.mayUseNetwork(), isTrue);
     expect([1, 13, 61, 111, null].map(IoPlatform.isForbidden), [true, true, false, false, false]);
@@ -119,6 +151,26 @@ void main() {
     expect(platform.process, pid);
     expect(localeTag, anyOf(isNull, matches(r'^[a-z]{2,8}(-[A-Za-z0-9]+)*$')));
   });
+}
+
+final class _Broken extends HttpOverrides {
+  _Broken({required this.isLate});
+
+  /// Its client is made, and refuses a setter.
+  final bool isLate;
+  bool isReady = false;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    if (isReady) return super.createHttpClient(context);
+    if (isLate) return _Refusing();
+    throw StateError('the certificate is not loaded');
+  }
+}
+
+final class _Refusing implements HttpClient {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('${invocation.memberName}');
 }
 
 final class _Overrides extends HttpOverrides {

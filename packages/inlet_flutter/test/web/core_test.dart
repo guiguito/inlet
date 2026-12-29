@@ -88,6 +88,32 @@ void main() {
     expect(told, isNull);
   });
 
+  test('in a release, a second application on the page leaves the first one its listeners', () {
+    var heard = 0;
+    final end = WebPlatform(isDebug: false).listenToPage((_) => heard += 1);
+    WebPlatform(isDebug: false);
+    web.window.dispatchEvent(web.ErrorEvent('error', web.ErrorEventInit(message: 'x')));
+    expect(heard, 1);
+    end();
+  });
+
+  test('a page that is loaded or brought back behind another is not shown', () {
+    var shown = 0;
+    final end = WebPlatform().listenToVisibility(hidden: () {}, shown: () => shown += 1, left: () {});
+    final document = web.document as JSObject;
+    void see(String state) => globalContext
+        .getProperty<JSObject>('Object'.toJS)
+        .callMethod('defineProperty'.toJS, document, 'visibilityState'.toJS, {'configurable': true, 'value': state}.jsify());
+    see('hidden');
+    web.window.dispatchEvent(web.Event('pageshow'));
+    expect(shown, 0);
+    see('visible');
+    web.window.dispatchEvent(web.Event('pageshow'));
+    expect(shown, 1);
+    document.delete('visibilityState'.toJS);
+    end?.call();
+  });
+
   test('a request to nobody is unclear, a late one timed out, and more than 60 KiB do not leave with the page', () async {
     final platform = WebPlatform();
     final answer = await platform.send(HttpAsk('GET', Uri.parse('http://127.0.0.1:1/x')));

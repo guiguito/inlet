@@ -12,6 +12,8 @@ final class _Deaf implements IdentityEars {
   @override
   void forgotten() => runs?.forget();
   @override
+  void analyticsSwitched() {}
+  @override
   void identityChanged() => runs?.touch();
   @override
   void sessionStarted(InletSession session, SessionTrigger trigger) {}
@@ -133,6 +135,18 @@ void main() {
     final last = run(isDebug: true, process: 3);
     await looks(last.runs, alive: after.runs);
     expect(last.runs.takeDead().map((run) => (run.id, run.isWatched)), [(another.runs.id, true)]);
+  });
+
+  test('a hot restart on a phone is no crash for the next process, and a run that still closes keeps what it has', () {
+    final before = run(isPhone: true, isDebug: true);
+    // What Dart held is gone.
+    Runs.forgetLivingForTest();
+    final closing = run(isPhone: true, isDebug: true);
+    final after = run(isPhone: true, isDebug: true)..runs.look();
+    expect(after.runs.takeDead().map((run) => (run.id, run.isWatched)), [(before.runs.id, false)]);
+    expect(after.runs.mayTake('events-${closing.runs.id}-q-x'), isFalse);
+    closing.runs.leave();
+    expect(after.runs.mayTake('events-${closing.runs.id}-q-x'), isTrue);
   });
 
   test('a run that slept, and was taken for dead, goes on as another', () async {

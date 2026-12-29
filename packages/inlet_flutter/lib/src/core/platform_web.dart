@@ -19,7 +19,9 @@ import 'platform.dart';
 InletPlatform platformHere() => WebPlatform();
 
 final class WebPlatform implements InletPlatform {
-  WebPlatform() {
+  WebPlatform({bool isDebug = kDebugMode}) {
+    // Two applications may be on one page, and no release is restarted so.
+    if (!isDebug) return;
     // A hot restart begins Dart anew in the page that is there: what the run before listened to ends here (FL-008).
     const name = 'inlet_flutter';
     final before = web.window.getProperty<JSAny?>(name.toJS);
@@ -153,7 +155,9 @@ final class WebPlatform implements InletPlatform {
       _listen(web.document, 'visibilitychange', (_) => web.document.visibilityState == 'hidden' ? hidden() : shown()),
       // Safari closes a page without the event before, and may bring it back as it was.
       _listen(web.window, 'pagehide', (_) => left()),
-      _listen(web.window, 'pageshow', (_) => shown()),
+      _listen(web.window, 'pageshow', (_) {
+        if (web.document.visibilityState == 'visible') shown();
+      }),
     ];
     if (web.document.visibilityState == 'hidden') hidden();
     return () {

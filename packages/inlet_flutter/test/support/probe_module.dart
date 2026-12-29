@@ -11,7 +11,10 @@ final class ProbeOptions extends ModuleOptions {
 /// A module that writes down what it is told, and has a queue as the real ones: rows of `events` with who and when, sent one key
 /// at a time.
 final class ProbeModule extends InletModule<ProbeOptions> {
-  ProbeModule(super.core) : super(name: 'probe', prefix: 'prb_');
+  ProbeModule(super.core, {this.hear}) : super(name: 'probe', prefix: 'prb_');
+
+  /// What the zone of `app` hears, as the crash module asks for it.
+  final void Function(Object, StackTrace)? hear;
 
   final told = <String>[];
   final sent = <Object?>[];
@@ -51,7 +54,10 @@ final class ProbeModule extends InletModule<ProbeOptions> {
   ];
 
   @override
-  void start() => _note('start');
+  void start() {
+    if (hear != null) core.hearUncaught = hear;
+    _note('start');
+  }
 
   @override
   void opened() {
@@ -92,6 +98,11 @@ final class ProbeModule extends InletModule<ProbeOptions> {
 
   @override
   void userChanged() => _note('user ${core.identity.userId}');
+
+  @override
+  void analyticsSwitched() {
+    if (!core.identity.isAnalyticsOn) _note('analytics false');
+  }
 
   @override
   void crashFlagged(CrashFlag flag) => _note('flag ${flag.kind}');

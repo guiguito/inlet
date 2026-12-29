@@ -206,6 +206,18 @@ void main() {
     expect(one.write(Store.optOut, {'optedOut': true}), isTrue);
   });
 
+  test('room is made with a few looks at the folder, however many runs are dead', () {
+    final device = FakeDevice()..most = 8000;
+    for (var i = 100; i < 200; i += 1) {
+      device.lines['events-$i-q-x'] = ['{"text":"${'x' * 60}"}'];
+    }
+    final one = store(device)..run = 'me';
+    device.looks = 0;
+    one.append('events-me-q-x', [{'text': 'x' * 1500}]);
+    expect(evicted.first, 'events-100-q-x');
+    expect(device.looks, lessThan(5));
+  });
+
   test('a full device gives its oldest events for the person’s no', () {
     final device = _Full();
     final one = store(device)

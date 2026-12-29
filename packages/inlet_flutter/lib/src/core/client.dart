@@ -49,6 +49,7 @@ final class Client {
   /// It has answered, or why it does not was said.
   bool _isExplained = false;
   bool _isRedirectAsked = false;
+  Future<void>? _askingRedirect;
   bool _isPermissionAsked = false;
   int _failures = 0;
   final _open = <HttpAsk>{};
@@ -160,8 +161,13 @@ final class Client {
   /// FL-031: a browser tells a redirect for a request without headers of its own.
   Future<void> _askWhetherRedirected() async {
     if (_isRedirectAsked || _isExplained) return;
-    _isRedirectAsked = true;
+    await (_askingRedirect ??= _askHealth().whenComplete(() => _askingRedirect = null));
+  }
+
+  Future<void> _askHealth() async {
     final answer = await _platform.send(HttpAsk('GET', Uri.parse('$_baseUrl$health')));
+    // Without a network it says nothing: the next failure asks again.
+    _isRedirectAsked = answer.failure == null || answer.failure == HttpFailure.redirect;
     if (answer.failure == HttpFailure.redirect) _redirected();
   }
 

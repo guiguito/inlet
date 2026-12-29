@@ -62,6 +62,7 @@ final class CrashFlag {
 abstract interface class IdentityEars {
   void sessionStarted(InletSession session, SessionTrigger trigger);
   void userChanged();
+  void analyticsSwitched();
   void crashFlagged(CrashFlag flag);
 
   /// AN-225: the installation ID leaves everything that waits.
@@ -264,6 +265,7 @@ final class Identity {
     _installation = isOn && _store.isOpen ? _storedOrMade() : null;
     if (isOn && _current != null) _writeSessionIfNone();
     _ears.identityChanged();
+    _ears.analyticsSwitched();
     if (!isOn) return;
     final deferred = _deferred;
     _deferred = [];

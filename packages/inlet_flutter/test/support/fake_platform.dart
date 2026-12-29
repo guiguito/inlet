@@ -14,6 +14,9 @@ final class FakeDevice implements StoreBackend {
   bool isFull = false;
   bool keepsAll = false;
 
+  /// How often it was listed or asked for a key: a page's storage is listed whole for either.
+  int looks = 0;
+
   /// Everything that is written, one after the other.
   final log = <String>[];
 
@@ -63,13 +66,19 @@ final class FakeDevice implements StoreBackend {
   }
 
   @override
-  bool has(String key) => values.containsKey(key) || lines.containsKey(key);
+  bool has(String key) {
+    looks += 1;
+    return values.containsKey(key) || lines.containsKey(key);
+  }
 
   @override
-  Map<String, int> sizes() => {
+  Map<String, int> sizes() {
+    looks += 1;
+    return {
     for (final MapEntry(:key, :value) in values.entries) key: measure(value),
     for (final MapEntry(:key, :value) in lines.entries) key: value.fold(0, (sum, line) => sum + measure(line) + 1),
-  };
+    };
+  }
 
   @override
   void sweep({required bool all}) {}

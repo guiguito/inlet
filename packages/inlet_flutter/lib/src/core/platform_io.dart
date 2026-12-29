@@ -38,15 +38,24 @@ final class IoPlatform implements InletPlatform {
 
   @override
   Future<HttpAnswer> send(HttpAsk ask) async {
-    // An application may set its own at any time (FL-030).
-    final overrides = HttpOverrides.current;
-    if (_client == null || !identical(overrides, _madeUnder)) {
-      _client?.close();
-      _madeUnder = overrides;
-      _client = HttpClient()..idleTimeout = const Duration(seconds: 10);
+    try {
+      return await _Exchange(_clientOfNow(), ask).answer;
+    } on Object {
+      // An application's own HttpOverrides failed. Never by another client than the one it asks for.
+      return HttpAnswer.none(HttpFailure.network);
     }
-    final exchange = _Exchange(_client!, ask);
-    return exchange.answer;
+  }
+
+  /// An application may set its own HttpOverrides at any time (FL-030).
+  HttpClient _clientOfNow() {
+    final overrides = HttpOverrides.current;
+    final before = _client;
+    if (before != null && identical(overrides, _madeUnder)) return before;
+    final made = HttpClient()..idleTimeout = const Duration(seconds: 10);
+    _client = made;
+    _madeUnder = overrides;
+    before?.close();
+    return made;
   }
 
   @override
@@ -111,6 +120,7 @@ final class _Exchange {
   final _answer = Completer<HttpAnswer>();
   late final Timer _limit;
   HttpClientRequest? _request;
+  StreamSubscription<List<int>>? _reading;
 
   Future<HttpAnswer> get answer => _answer.future;
 
@@ -119,7 +129,10 @@ final class _Exchange {
     _limit.cancel();
     _ask.cancel = null;
     _answer.complete(answer);
-    if (answer.failure != null) _request?.abort();
+    if (answer.failure == null) return;
+    _request?.abort();
+    // Once an answer has begun, this is what closes the connection.
+    unawaited(_reading?.cancel().then<void>((_) {}, onError: (Object _) {}));
   }
 
   Future<void> _run(HttpClient client) async {
@@ -137,13 +150,15 @@ final class _Exchange {
         await request.addStream(_pieces());
       }
       final response = await request.close();
-      if (response.statusCode >= 300 && response.statusCode < 400) return _end(HttpAnswer.none(HttpFailure.redirect));
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response) {
-        if (_answer.isCompleted) return;
+      final whole = Completer<void>();
+      final reading = _reading = response.listen((chunk) {
         bytes.add(chunk);
-        if (bytes.length > _longest) return _end(HttpAnswer.none(HttpFailure.network));
-      }
+        if (bytes.length > _longest) _end(HttpAnswer.none(HttpFailure.network));
+      }, onError: (Object _) => _end(HttpAnswer.none(HttpFailure.network)), onDone: whole.complete);
+      if (_answer.isCompleted) return await reading.cancel();
+      if (response.statusCode >= 300 && response.statusCode < 400) return _end(HttpAnswer.none(HttpFailure.redirect));
+      await whole.future;
       _end(HttpAnswer(
         response.statusCode,
         headers: {
