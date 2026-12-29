@@ -12,6 +12,8 @@ import 'package:inlet_flutter/inlet_flutter.dart';
 const _url = String.fromEnvironment('INLET');
 const _key = String.fromEnvironment('KEY');
 const _host = String.fromEnvironment('TOLD');
+/// A simulator takes a debug build alone, which watches no unclean end by itself (FL-046).
+const _isWatched = bool.fromEnvironment('UNCLEAN');
 
 /// Which run of the process this is told apart from the one before.
 final _run = '$pid-${DateTime.now().microsecondsSinceEpoch}';
@@ -51,7 +53,7 @@ Future<void> main() async {
     publishableKey: _key,
     release: InletRelease(plan['version'] is String ? plan['version']! as String : '1.0.0', id: 'test.inlet.phone'),
     // Each report of each trial is counted.
-    crash: CrashOptions(databaseId: database('crash', const String.fromEnvironment('CRASH')), dedupe: plan['dedupe'] == true ? const DedupeOptions() : null),
+    crash: CrashOptions(databaseId: database('crash', const String.fromEnvironment('CRASH')), dedupe: plan['dedupe'] == true ? const DedupeOptions() : null, uncleanExit: _isWatched ? true : null),
     analytics: AnalyticsOptions(databaseId: database('analytics', const String.fromEnvironment('ANALYTICS'))),
     config: ConfigOptions(databaseId: database('config', const String.fromEnvironment('CONFIG')), defaults: const {'boss_health': 100}),
     feedback: FeedbackOptions(databaseId: database('feedback', const String.fromEnvironment('FEEDBACK'))),
@@ -108,15 +110,16 @@ Future<void> _do(String name, Map<Object?, Object?> command) async {
       // Pictures are never written: a message with one would not outlive its run.
       final talk = Inlet.support.openConversation(text: text, images: [if (command['picture'] == true) await _picture()]);
       talk.snapshot.addListener(() => unawaited(_tell('talk', [for (final entry in talk.snapshot.value.entries) entry.status.name])));
+    // A picture makes the intent, without which nothing can wait on the device.
     case 'session':
-      _session = (await Inlet.feedback.createSession()).value;
-    case 'submit':
-      final session = _session ?? (await Inlet.feedback.createSession()).value;
+      final session = _session = (await Inlet.feedback.createSession()).value;
       if (session == null) return _tell('submitted', 'no session');
       session.setAnswer('el_000000000002', {'optionId': 'op_aaaaaaaaaaaa'});
       final picture = await session.addScreenshot('el_000000000006', await _picture());
-      final result = await session.submit();
-      await _tell('submitted', [picture.error?.code, result.status.name]);
+      await _tell('pictured', picture.error?.code);
+    case 'submit':
+      if (_session == null) await _do('session', command);
+      await _tell('submitted', (await _session?.submit())?.status.name);
     case 'forget':
       Inlet.analytics.setEnabled(false, forget: true);
     case 'enable':
@@ -202,6 +205,7 @@ class _Screen extends StatefulWidget {
 }
 
 class _ScreenState extends State<_Screen> {
+  var _hides = 0;
   late final AppLifecycleListener _listener;
 
   @override
@@ -209,7 +213,11 @@ class _ScreenState extends State<_Screen> {
     super.initState();
     // Registered after the SDK's own, so that it is called after it.
     _listener = AppLifecycleListener(
-      onHide: () => Inlet.analytics.track('put_away'),
+      onHide: () {
+        Inlet.analytics.track('put_away');
+        // Numbered: what an application says as it is hidden can arrive once it is shown again.
+        unawaited(_tell('put_away', _hides += 1));
+      },
       onStateChange: (state) => unawaited(_tell('state', state.name)),
     );
   }
@@ -231,7 +239,7 @@ class _ScreenState extends State<_Screen> {
               Till.payOnTap();
             }, child: const ColoredBox(color: Color(0xFF204060), child: SizedBox.expand())),
         ),
-        ValueListenableBuilder<bool>(valueListenable: _Screen.isBroken, builder: (_, isBroken, _) => isBroken ? const Broken() : const SizedBox(height: 10)),
+        ValueListenableBuilder<bool>(valueListenable: _Screen.isBroken, builder: (_, isBroken, _) => SizedBox(height: 10, child: isBroken ? const Broken() : null)),
       ],
     ),
   );
