@@ -290,21 +290,28 @@ func test_words_that_wait_leave_errors_their_room() -> void:
 	check(crash._catcher._list.any(func(one: Dictionary) -> bool: return one.has("error_type")), "dropped")
 
 
+func _deep(depth: int, words: String) -> void:
+	if depth > 0:
+		_deep(depth - 1, words)
+	else:
+		push_error(words)
+
+
+## Each of its own words, kept and sent, from thirty functions deep: the most that one error costs.
 func test_a_flood_takes_a_millisecond_of_a_frame() -> void:
 	expected_errors = ["flood"]
-	await start()
+	await start({"dedupe": false, "redaction": InletRedaction.by_pattern})
 	inlet._core.each_frame_no_more(crash._look)
 	for number: int in 60:
-		push_error("flood " + String.num_int64(number, 26, false).to_lower() + "x")
-	var worst := 0
+		_deep(30, "flood " + String.num_int64(number, 26, false))
 	var took: Array[int] = []
-	while crash._catcher.has_some:
+	while crash._catcher.has_some or crash._queue.size() > 0:
 		var began := Time.get_ticks_usec()
 		crash._look()
 		took.append(Time.get_ticks_usec() - began)
-		worst = maxi(worst, took[-1])
 		await tree.process_frame
 	inlet._core.each_frame(crash._look)
-	print("      the worst frame of a flood: %.2f ms, of %d" % [worst / 1000.0, took.size()], took)
-	# 9.5 says 2 ms; this machine does other things meanwhile.
-	check(worst < 6000, str(took))
+	took.sort()
+	print("      a flood: %.2f ms at worst, %.2f in the middle, of %d frames" % [took[-1] / 1000.0, took[took.size() / 2] / 1000.0, took.size()], took.slice(-8))
+	# 9.5 says 2 ms. The worst is left to what else this machine does.
+	check(took[-4] < 2000, str(took.slice(-8)))
