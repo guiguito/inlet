@@ -28,6 +28,8 @@ var intent_lasts := 1800.0
 ## The submissions, by intent.
 var stored: Dictionary[String, Dictionary] = {}
 var intents := 0
+## In place of the time an intent ends, as a text.
+var intent_expires_at: Variant = null
 var uploads: Array[Dictionary] = []
 
 
@@ -56,7 +58,7 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 	elif path.ends_with("/submission-intents"):
 		intents += 1
 		answer["status"] = 201
-		answer["body"] = {"intentId": "int_%d" % intents, "token": "tok_%d" % intents, "formVersion": 1, "expiresAt": Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system() + intent_lasts)) + ".000Z"}
+		answer["body"] = {"intentId": "int_%d" % intents, "token": "tok_%d" % intents, "formVersion": 1, "expiresAt": intent_expires_at if intent_expires_at != null else Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system() + intent_lasts)) + ".000Z"}
 	elif path.ends_with("/attachments"):
 		uploads.append({"intent": path.get_slice("/", 5), "length": body.size(), "headers": headers})
 		answer["status"] = 201

@@ -123,5 +123,12 @@
 {"name": "a key of a typed dictionary", "in": "Invalid access to property or key 'zoe' on a base object of type 'Dictionary[String, int]'.", "out": "Invalid access to property or key <str> on a base object of type 'Dictionary[String, int]'."},
 {"name": "a number in a dictionary", "in": "Invalid access to property or key '1987' on a base object of type 'Dictionary'.", "out": "Invalid access to property or key <str> on a base object of type 'Dictionary'."},
 {"name": "a key set in a dictionary that is read only", "in": "Cannot set value into property \"zoe\" (on base \"Dictionary\") because it is read-only.", "out": "Cannot set value into property <str> (on base \"Dictionary\") because it is read-only."},
-{"name": "a key of nobody knows what", "in": "Error setting property 'zoe' with value of type int.", "out": "Error setting property <str> with value of type int."}
+{"name": "a key of nobody knows what", "in": "Error setting property 'zoe' with value of type int.", "out": "Error setting property <str> with value of type int."},
+{"name": "a method on null", "in": "Cannot call method 'get_name' on a null value.", "out": "Cannot call method 'get_name' on a null value."},
+{"name": "a method on a freed instance", "in": "Cannot call method 'queue_free' on a previously freed instance.", "out": "Cannot call method 'queue_free' on a previously freed instance."},
+{"name": "a method of a name a player typed", "in": "Cannot call method 'Zoé Smith' on a null value.", "out": "Cannot call method <str> on a null value."},
+{"name": "the next of an iterator", "in": "There was an error calling \"_iter_next\" on iterator object of type \"RefCounted\".", "out": "There was an error calling \"_iter_next\" on iterator object of type \"RefCounted\"."},
+{"name": "the get of an iterator, which shows the object", "in": "There was an error calling \"_iter_get\" on iterator object of type \"bob@example.com\".", "out": "There was an error calling \"_iter_get\" on iterator object of type \"<str>\"."},
+{"name": "an iterator that is gone", "in": "Unable to obtain iterator object of type 'Object' (but was obtained on first iteration?).", "out": "Unable to obtain iterator object of type 'Object' (but was obtained on first iteration?)."},
+{"name": "a signal during await", "in": "Error connecting to signal: pressed during await.", "out": "Error connecting to signal: pressed during await."}
 ]

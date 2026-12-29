@@ -12,6 +12,8 @@ const Identity := preload("../core/identity.gd")
 const Pacer := preload("../core/pacer.gd")
 
 const STANDARD := "standard"
+## What `track` takes in its options (AN-222).
+const OPTIONS: PackedStringArray = ["category", "params", "timestamp", "attribution", "experiments"]
 const LONGEST_EXPERIMENT := 40
 const MOST_BATCH := 100
 ## Of a batch body: what the server takes (AN-010), less what goes around the events.
@@ -99,6 +101,7 @@ func track(name: String, options: Dictionary = {}) -> void:
 	if not _is_started:
 		_core.warn.call_deferred("analytics.track was called, and does nothing: analytics has not started.")
 		return
+	_core.know(&"analytics.track", options, OPTIONS)
 	var at := _core.clock.now()
 	if OS.get_thread_caller_id() == OS.get_main_thread_id():
 		_track(name, options, at)
@@ -272,7 +275,11 @@ func _page_hidden() -> void:
 		return
 	var pending: Array[Dictionary] = _queue.items.filter(func(one: Dictionary) -> bool: return not _leaving_with_page.has(one))
 	while not pending.is_empty():
-		var batch := _batch(pending, _core.page.MOST_ON_THE_WAY - 1024, 1 << 30)
+		# What the reports, or an earlier hiding, have on their way counts against the same 60 KiB.
+		var room := _core.page.MOST_ON_THE_WAY - _core.page._on_the_way - 1024
+		if room <= 0:
+			return
+		var batch := _batch(pending, room, 1 << 30)
 		_resolve(batch)
 		var generation := _generation
 		var came := func(status: int) -> void:
@@ -630,6 +637,7 @@ func _accept(one: Dictionary) -> void:
 	var generation := _generation
 	var made: Dictionary = one["event"]
 	var event := _checked(made)
+	_core.is_gone(before_send, "analytics before_send")
 	if not event.is_empty() and not before_send.is_null():
 		var id: String = event["eventId"]
 		var given: Variant = _core.ask(before_send, Json.snake(event, OPAQUE))

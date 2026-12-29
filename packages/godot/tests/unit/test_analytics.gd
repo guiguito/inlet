@@ -689,3 +689,17 @@ func test_what_the_game_tracks_as_a_phone_puts_it_away_is_written_and_sent_witho
 	inlet.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	analytics.track("back_again")
 	check(await until(func() -> bool: return analytics._queue.items.is_empty()), "all of it leaves")
+
+
+func test_a_freed_hook_and_an_option_that_is_not_there_are_said_once() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	await start()
+	var scene := Label.new()
+	analytics.before_send = scene.set_text
+	scene.free()
+	analytics.track("a", {"level": 3})
+	analytics.track("b", {"level": 4})
+	OS.remove_logger(console)
+	check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains("analytics before_send belongs")).size(), 1, str(console.warnings))
+	check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains("analytics.track has no option level")).size(), 1, str(console.warnings))

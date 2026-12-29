@@ -11,6 +11,8 @@ const Fingerprint := preload("fingerprint.gd")
 const Pacer := preload("../core/pacer.gd")
 
 const DEDUPE := "dedupe"
+## What `capture_error` and `capture_message` take in their options.
+const OPTIONS: PackedStringArray = ["kind", "handled", "tags", "context", "fingerprint"]
 ## GD-045.
 const AT_A_FRAME := 5
 const MOST_WAITING := 200
@@ -81,11 +83,13 @@ static func can_watch(has_feature: Callable) -> bool:
 ## An error the game found itself: a name for its kind, words, and the call stack of here. `options`: `kind`, `handled`,
 ## `tags`, `context`, `fingerprint`. Gives the report's ID, or nothing when the module is off. From any thread.
 func capture_error(type: String, message: String, options: Dictionary = {}) -> String:
+	_core.know(&"crash.capture_error", options, OPTIONS)
 	return _capture({"kind": "exception", "type": type, "message": message, "traces": Engine.capture_script_backtraces(false)}, options)
 
 
 ## Words alone, without a call stack. From any thread.
 func capture_message(message: String, options: Dictionary = {}) -> String:
+	_core.know(&"crash.capture_message", options, OPTIONS)
 	return _capture({"kind": "message", "type": "Message", "message": message, "traces": []}, options)
 
 
@@ -443,6 +447,7 @@ func _redacted(message: String) -> String:
 		# At a space: half of an address would no longer look like one.
 		text = text.left(LONGEST_MESSAGE)
 		text = text.left(maxi(text.rfind(" "), 0)) if text.contains(" ") else text
+	_core.is_gone(redaction, "crash redaction", "Messages leave as <redacted>")
 	var given: Variant = _core.ask(redaction, text)
 	return given if given is String else InletRedaction.REDACTED
 
@@ -467,6 +472,7 @@ func _judge(whole: Dictionary, run: Dictionary) -> void:
 		_drop(id, "bounds", problem)
 		if not ends_a_session or not Envelope.is_crash(envelope):
 			return
+	_core.is_gone(before_send, "crash before_send")
 	if not before_send.is_null():
 		var given: Variant = _core.ask(before_send, envelope)
 		var left: Dictionary = given if given is Dictionary else {}
@@ -570,6 +576,14 @@ func _is_new(fingerprint: String) -> bool:
 	if is_new:
 		_core.store.write(_dedupe_key(), _dedupe)
 	return is_new
+
+
+## The "once a day" of a report that did not arrive (CR-099). Its place among the five of the hour stays.
+func _forget_mark(text: String) -> void:
+	var read: Variant = Json.read(text)
+	var envelope: Dictionary = read if read is Dictionary else {}
+	if not envelope.is_empty() and Json.dictionary_of(_dedupe, "by_fingerprint").erase(Fingerprint.of(envelope)):
+		_core.store.write(_dedupe_key(), _dedupe)
 
 
 func _dedupe_key() -> String:
@@ -743,6 +757,9 @@ func _hear(answer: Dictionary, batch: Dictionary[String, String], pacer: Pacer) 
 				"is_new_group": Json.yes_of(result, "isNewGroup"), "is_regression": Json.yes_of(result, "isRegression"),
 			}, envelope)
 		else:
+			# A request refused whole, for its key or its database: once that is set right, the same error is to leave.
+			if status in [400, 401, 403, 404]:
+				_forget_mark(batch[key])
 			_drop(_id_of(key), "refused", result.get("error"))
 	if is_heard:
 		pacer.answered()
@@ -757,7 +774,10 @@ func _page_hidden() -> void:
 	_take_in_all()
 	if not _may_send():
 		return
-	var batch := _batch(_core.page.MOST_ON_THE_WAY - 1024, INF)
+	var room := _core.page.MOST_ON_THE_WAY - _core.page._on_the_way - 1024
+	if room <= 0:
+		return
+	var batch := _batch(room, INF)
 	if batch.is_empty():
 		return
 	_core.page.send_and_leave(_path(batch), {}, _body(batch), func(status: int) -> void:

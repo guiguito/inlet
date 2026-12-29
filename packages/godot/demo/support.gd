@@ -130,7 +130,7 @@ func _show_entry(entry: Dictionary) -> void:
 	who.modulate.a = 0.7
 	who.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var is_reply: bool = entry.get("kind") == "reply"
-	who.text = str(entry["author"]) if is_reply else "You"
+	who.text = (str(entry["author"]) if entry.get("author") != null else "The team") if is_reply else "You"
 	var status := str(entry["status"])
 	if status != "sent":
 		who.text += " · " + status + (": " + str(entry["reason"]) if entry.get("reason") != null else "")

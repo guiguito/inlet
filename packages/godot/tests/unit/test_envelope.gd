@@ -459,3 +459,37 @@ func test_a_page_that_is_hidden_sends_what_waits_within_its_event() -> void:
 	page.answered.call(201)
 	check_equal(inlet._core.store.keys("report-").size(), 0)
 	inlet._core.page = null
+
+
+func test_a_report_the_server_refused_leaves_no_mark_of_it() -> void:
+	await start({"dedupe": {"per_hour": 100}})
+	# Words that differ, since numbers do not count in a fingerprint.
+	for case: Array in [[401, "front"], [403, "back"], [404, "side"], [400, "trap"]]:
+		var status: int = case[0]
+		var door: String = case[1]
+		server.next = [{"status": status, "body": {"error": {"code": "no"}}}]
+		crash.capture_error(door, "shut")
+		await until(func() -> bool: return not drops.is_empty() and drops[-1][1] == "refused")
+		await frames(10)
+		drops.clear()
+		# The key was set right: the same error leaves.
+		var before := server.bodies.size()
+		crash.capture_error(door, "shut")
+		check(await until(func() -> bool: return server.bodies.size() > before, 3.0), "%d: %s" % [status, drops])
+		await frames(10)
+
+
+func test_freed_hooks_and_options_that_are_not_there_are_said_once() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	await start()
+	var scene := Label.new()
+	crash.redaction = scene.set_text
+	crash.before_send = scene.set_text
+	scene.free()
+	crash.capture_error("Door", "shut", {"level": 3})
+	crash.capture_message("hi", {"param": 1})
+	await frames(5)
+	OS.remove_logger(console)
+	for text: String in ["crash before_send belongs", "crash redaction belongs", "crash.capture_error has no option level", "crash.capture_message has no option param"]:
+		check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains(text)).size(), 1, "%s: %s" % [text, console.warnings])

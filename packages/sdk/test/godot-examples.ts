@@ -3,6 +3,7 @@ import { ANALYTICS_LIMITS, PLACEHOLDER_USER_IDS, isPlaceholderUserId, validateEv
 import { validateAnswers, type AnswersInput, type FormDefinition } from '@inlet/shared/feedback-core';
 import { parseReply, type ReplyInline } from '@inlet/shared/support-markdown';
 import { normalizeUuid, sha256Hex, truncateText } from '@inlet/shared/text';
+import { ConfigReader, type StoredAnswer } from '../src/config/client.js';
 import { redactPatterns } from '../src/crash/redaction.js';
 import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippets } from '../../../apps/web/src/lib/godot-snippets.js';
 
@@ -161,4 +162,19 @@ const snippets = (): Example[] => {
   ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null }));
 };
 
-export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
+/** RC-112, GD-062: what each read gives for a remote value and an in-app default of each type. A null default or remote is none. */
+const CONFIG_VALUES: unknown[] = [undefined, true, false, 0, 5, 5.5, -3, '', 'a', '5', 'true', [], [1], {}, { a: 1 }];
+const config = (): Example[] => CONFIG_VALUES.flatMap((standing) => [null, ...CONFIG_VALUES].map((remote) => {
+  const defaults = standing === undefined ? {} : { key: standing as never };
+  const values = remote === undefined ? {} : { key: remote as never };
+  const answer: StoredAnswer = { version: 1, values, experiments: {}, live: [], etag: 'e', fetchedAt: 0, app: { version: '1' }, userId: null };
+  const reader = () => new ConfigReader(defaults, answer);
+  const { value, source } = reader().getDetails('key' as never) as { value: unknown; source: string };
+  return {
+    name: `default ${JSON.stringify(standing) ?? 'none'}, remote ${JSON.stringify(remote) ?? 'none'}`,
+    in: { defaults, values },
+    out: { value: value ?? null, source, bool: reader().getBoolean('key', false), number: reader().getNumber('key', 0), string: reader().getString('key', ''), json: reader().getJson('key', null) },
+  };
+}));
+
+export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), config: config(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });

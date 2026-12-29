@@ -96,3 +96,33 @@ func test_a_screenshot_that_is_removed_is_released() -> void:
 	await one.remove_screenshot("el_000000000006", Json.text_of(Json.dictionary_of(added, "value"), "attachment_id"))
 	one.set_answer("el_000000000002", {"option_id": "op_aaaaaaaaaaaa"})
 	check_equal((await one.submit())["status"], "accepted")
+
+
+func test_an_intent_that_expired_is_replaced_with_its_pictures_and_an_8k_one_is_made_to_fit() -> void:
+	var one := await answered_door()
+	var image := Image.create_empty(7680, 4320, false, Image.FORMAT_RGB8)
+	image.fill(Color.GREEN)
+	var added: Dictionary = await one.add_screenshot("el_000000000006", image)
+	check_equal(added["ok"], true, str(added))
+	var first := str(one._intent["intent_id"])
+	# As the thirty minutes going by: the next call renews, and sends the picture again.
+	one._let_the_intent_expire(first)
+	var result: Dictionary = await one.submit()
+	check_equal(result["status"], "accepted", str(result))
+	check(str(one._intent["intent_id"]) != first, "the same intent")
+	var stored := await _stored(Json.text_of(result, "submission_id"))
+	var answers := Json.dictionary_of(stored, "answers")
+	var ids := Json.list_of(Json.dictionary_of(answers, "el_000000000006"), "attachmentIds")
+	check_equal(ids.size(), 1)
+	var files := Json.list_of(stored, "attachments")
+	check_equal(files.size(), 1, str(stored.keys()))
+	if files.size() == 1:
+		var file: Dictionary = files[0]
+		check(Json.whole_of(file, "width") > 0 and Json.whole_of(file, "width") * Json.whole_of(file, "height") <= 25_000_000, str(file))
+
+
+func answered_door() -> InletFeedbackSession:
+	var one := await session()
+	one.set_answer("el_000000000002", {"option_id": "op_bbbbbbbbbbbb"})
+	check(one.next(), str(one.get_snapshot()["validation"]))
+	return one
