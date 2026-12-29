@@ -572,7 +572,8 @@ A message is in the snapshot at once as `sending`, is kept until the server has 
 <!-- dart: top -->
 ```dart
 class ConversationScreen extends StatefulWidget {
-  const ConversationScreen({super.key, required this.id});
+  // The key makes another conversation another screen.
+  ConversationScreen({required this.id}) : super(key: ValueKey(id));
 
   final String id;
 
@@ -597,16 +598,14 @@ class _ConversationScreenState extends State<ConversationScreen> {
       valueListenable: isShown ? conversation.snapshot : AlwaysStoppedAnimation(conversation.snapshot.value),
       builder: (context, now, _) {
         if (isShown) conversation.markRead(); // the team sees that the reply was read
-        return ListView(
-          children: [
-            for (final entry in now.entries)
-              switch (entry) {
-                SentEntry(:final markdown?) => Text.rich(replySpan(markdown, onLink: openLink)),
-                SentEntry(:final text) => Text(text),
-                PendingEntry(:final text, reason: null) => Text('$text (sending)'),
-                PendingEntry(:final text) => Text('$text (not sent)'),
-              },
-          ],
+        return ListView.builder(
+          itemCount: now.entries.length,
+          itemBuilder: (context, index) => switch (now.entries[index]) {
+            SentEntry(:final markdown?) => Text.rich(replySpan(markdown, onLink: openLink)),
+            SentEntry(:final text) => Text(text),
+            PendingEntry(:final text, reason: null) => Text('$text (sending)'),
+            PendingEntry(:final text) => Text('$text (not sent)'),
+          },
         );
       },
     );

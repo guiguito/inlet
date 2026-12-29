@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting
 
 import '../config/answer.dart' show frozen;
 import '../core/client.dart';
+import '../core/core.dart';
 import '../core/json.dart';
 import '../core/late_notifier.dart';
 import '../core/module.dart';
@@ -138,7 +139,10 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
   Future<FeedbackResult<T>> _public<T>(String call, Future<FeedbackResult<T>> Function() body) async {
     if (!may(call)) return FeedbackResult.failed(_closed);
     return core.safelyLater(FeedbackResult.failed(_closed), () async {
-      if (!await _opened.future) return FeedbackResult.failed(_closed);
+      // Not for ever: an application that awaits it in `app`, before it makes its binding, would never open.
+      final isOpened = await core.within(InletCore.flushTimeout, () => _opened.future);
+      if (isOpened == null) return const FeedbackResult.failed(FeedbackError('network_unavailable', 'The SDK is not ready yet: Flutter has no binding, or the version is not known.'));
+      if (!isOpened) return FeedbackResult.failed(_closed);
       if (!isStarted) return FeedbackResult.failed(_closed);
       return body();
     });

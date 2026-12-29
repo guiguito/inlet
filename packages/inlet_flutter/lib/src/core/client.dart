@@ -12,7 +12,7 @@ import 'text.dart';
 
 /// What a server said, or why nobody did.
 final class Answer {
-  const Answer(this.status, {this.reason = '', this.body, required this.bytes, this.retryAfter = Duration.zero});
+  const Answer(this.status, {this.reason = '', this.body, required this.bytes, this.mediaType = '', this.retryAfter = Duration.zero});
 
   /// 0 when there is none, with a [reason]. Look at it first.
   final int status;
@@ -23,6 +23,9 @@ final class Answer {
   /// What the JSON says; null when it says nothing.
   final Object? body;
   final Uint8List bytes;
+
+  /// What the bytes are said to be, in lower case and without its parameters.
+  final String mediaType;
   final Duration retryAfter;
 
   bool get isOk => status >= 200 && status < 300;
@@ -109,7 +112,8 @@ final class Client {
     switch (answer.failure) {
       case null:
         _isExplained = true;
-        final isJson = answer.headers['content-type']?.toLowerCase().contains('json') ?? false;
+        final type = (answer.headers['content-type'] ?? '').toLowerCase();
+        final isJson = type.contains('json');
         final seconds = int.tryParse(answer.headers['retry-after'] ?? '') ?? 0;
         final body = !isJson ? null : answer.bytes.length > _much ? await compute(readJsonBytes, answer.bytes) : readJsonBytes(answer.bytes);
         _sayWhatWasRefused(answer.status, body, path);
@@ -117,6 +121,7 @@ final class Client {
           answer.status,
           body: body,
           bytes: answer.bytes,
+          mediaType: type.split(';').first.trim(),
           // Past a day it is a mistake.
           retryAfter: Duration(seconds: seconds.clamp(0, 86400)),
         );

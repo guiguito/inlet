@@ -41,11 +41,14 @@ final class DeviceSecret {
 
   static bool isOne(Object? value) => value is String && _form.hasMatch(value);
 
-  /// The one that the server has just made. False when another window has one of its own there, so that this is of the run alone.
+  /// The one that the server has just made. False when there is one already that stays where it is, so that this is of the run alone.
   bool keep(String secret, String owner) {
     final stored = _stored(_key);
     // Of somebody who is signed in there while nobody is here, or of the same person: neither loses theirs.
-    final isBeside = stored != null && stored.secret != secret && (owner.isEmpty || owner == stored.owner);
+    final isBeside = stored == null
+        // One that cannot be read, maybe for a moment, is not replaced (SU-165).
+        ? _store.has(_key)
+        : stored.secret != secret && (owner.isEmpty || owner == stored.owner);
     if (isBeside || !_isKept) {
       _own = (secret: secret, owner: owner);
       return !isBeside;

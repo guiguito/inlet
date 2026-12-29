@@ -13,7 +13,8 @@ void openLink(Uri address) => opened.add(address);
 
 // --- As in the README, which the first test compares
 class ConversationScreen extends StatefulWidget {
-  const ConversationScreen({super.key, required this.id});
+  // The key makes another conversation another screen.
+  ConversationScreen({required this.id}) : super(key: ValueKey(id));
 
   final String id;
 
@@ -38,29 +39,20 @@ class _ConversationScreenState extends State<ConversationScreen> {
       valueListenable: isShown ? conversation.snapshot : AlwaysStoppedAnimation(conversation.snapshot.value),
       builder: (context, now, _) {
         if (isShown) conversation.markRead(); // the team sees that the reply was read
-        return ListView(
-          children: [
-            for (final entry in now.entries)
-              switch (entry) {
-                SentEntry(:final markdown?) => Text.rich(replySpan(markdown, onLink: openLink)),
-                SentEntry(:final text) => Text(text),
-                PendingEntry(:final text, reason: null) => Text('$text (sending)'),
-                PendingEntry(:final text) => Text('$text (not sent)'),
-              },
-          ],
+        return ListView.builder(
+          itemCount: now.entries.length,
+          itemBuilder: (context, index) => switch (now.entries[index]) {
+            SentEntry(:final markdown?) => Text.rich(replySpan(markdown, onLink: openLink)),
+            SentEntry(:final text) => Text(text),
+            PendingEntry(:final text, reason: null) => Text('$text (sending)'),
+            PendingEntry(:final text) => Text('$text (not sent)'),
+          },
         );
       },
     );
   }
 }
 // ---
-
-class ListView extends StatelessWidget {
-  const ListView({super.key, required this.children});
-  final List<Widget> children;
-  @override
-  Widget build(BuildContext context) => Column(children: children);
-}
 
 void main() {
   test('it is the screen of the README', () {
@@ -113,5 +105,34 @@ void main() {
     expect(await readsIn(minute), greaterThan(8));
     await tester.pumpWidget(const SizedBox());
     expect(await readsIn(minute), 0);
+  });
+
+  testWidgets('another ID is another conversation, and of many replies those in sight are read', (tester) async {
+    Harness.show();
+    final app = App();
+    final server = SupportServer(app);
+    app.support(const SupportOptions(databaseId: 'sup_one'));
+    await tester.runAsync(() async {
+      await settle();
+      Inlet.support
+        ..openConversation(text: 'one')
+        ..openConversation(text: 'two');
+      await app.clock.pass(const Duration(seconds: 3));
+    });
+    final [two, one] = Inlet.support.snapshot.value.conversations;
+    Future<void> show(String id) async {
+      await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: ConversationScreen(id: id)));
+      await tester.runAsync(() => app.clock.pass(const Duration(seconds: 6)));
+      await tester.pump();
+    }
+    await show(one.id);
+    expect(find.text('one'), findsOneWidget);
+    for (var i = 0; i < 300; i += 1) {
+      server.reply(two.id, 'reply $i');
+    }
+    await show(two.id);
+    expect([find.text('one').evaluate().length, find.text('two').evaluate().length], [0, 1]);
+    expect(find.byType(Text).evaluate().length, inInclusiveRange(10, 100));
+    await tester.pumpWidget(const SizedBox());
   });
 }

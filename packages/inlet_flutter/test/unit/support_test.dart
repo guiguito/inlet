@@ -578,6 +578,98 @@ void main() {
     }
   });
 
+  test('no future waits for ever for a store that is not there yet, as in an app that awaits before its binding', () async {
+    final (app, _) = process();
+    app.platform.folder = Completer();
+    app.init(support: plain, config: const ConfigOptions(databaseId: 'cfg_one'), feedback: const FeedbackOptions(databaseId: 'fdb_one'));
+    final ended = <String>[];
+    final calls = <String, Future<Object?> Function()>{
+      'forget': Inlet.support.forget, 'support.refresh': Inlet.support.refresh, 'support.flush': Inlet.support.flush, 'config.refresh': Inlet.config.refresh,
+      'ready': Inlet.config.ready, 'getForm': Inlet.feedback.getForm, 'refreshForm': Inlet.feedback.refreshForm, 'createSession': Inlet.feedback.createSession,
+      'flush': Inlet.flush,
+    };
+    for (final MapEntry(:key, :value) in calls.entries) {
+      unawaited(value().then((_) => ended.add(key)));
+    }
+    await app.clock.pass(const Duration(seconds: 6));
+    expect(ended.toSet(), calls.keys.toSet());
+  });
+
+  test('what an earlier run wrote before it knew the version leaves as its person is back, before what they write then', () async {
+    final (app, server) = process();
+    app.support(plain, userId: 'ana', readRelease: () => Completer<InletRelease>().future);
+    Inlet.support.openConversation(text: 'first');
+    await settle();
+    app.kill();
+    await started(device: app.device, clock: app.clock, beside: server);
+    await app.clock.pass(const Duration(minutes: 4));
+    Inlet.setUserId('ana');
+    Inlet.support.conversation(list.conversations.single.id).send('second');
+    await app.clock.pass(const Duration(seconds: 2));
+    expect(server.texts, ['first', 'second']);
+  });
+
+  test('what a closed window left is taken by one that stays open', () async {
+    final (app, server) = await started();
+    server.isOff = true;
+    Inlet.support.openConversation(text: 'left');
+    await settle();
+    app.kill();
+    await started(device: app.device, clock: app.clock, beside: server);
+    // It still lives: its mark moves each minute.
+    final mark = app.device.values.keys.firstWhere((key) => key.startsWith('run-') && !key.endsWith(Inlet.coreForTest.runs.id));
+    server.isOff = false;
+    for (var i = 0; i < 5; i += 1) {
+      app.device.values[mark] = jsonEncode({'touches': i, 'at': app.clock.now()});
+      await app.clock.pass(const Duration(minutes: 1));
+    }
+    expect(server.texts, isEmpty);
+    app.device.remove(mark);
+    await app.clock.pass(const Duration(minutes: 1, seconds: 2));
+    expect(server.texts, ['left']);
+  });
+
+  test('a secret that cannot be read for a moment is not written over', () async {
+    final (app, server) = await started();
+    final key = 'support-participant-${Inlet.coreForTest.ending('sup_one')}';
+    app.device.values[key] = '{"secr';
+    final one = Inlet.support.openConversation(text: 'Hello')..snapshot.addListener(nothing);
+    await app.clock.pass(second);
+    one.send('again');
+    await app.clock.pass(second);
+    expect([app.device.values[key], server.conversations.length, shown(one)], ['{"secr', 1, ['sent Hello', 'sent again']]);
+  });
+
+  test('a picture on its way holds the others for as long as it may take', () async {
+    final (app, server) = await started();
+    server.travel = (_) => Completer<void>().future;
+    Inlet.support.openConversation(text: 'with', images: [png]);
+    await settle();
+    expect(server.uploads, hasLength(1));
+    app.kill();
+    server.travel = null;
+    await started(device: app.device, clock: app.clock, beside: server);
+    Inlet.support.openConversation(text: 'next');
+    await app.clock.pass(const Duration(seconds: 100));
+    expect(server.texts, isEmpty);
+    await app.clock.pass(const Duration(seconds: 25));
+    expect(server.texts, ['next']);
+  });
+
+  test('a page that answers for the server is no file', () async {
+    final (app, server) = await started();
+    final one = Inlet.support.openConversation(text: 'Hello')..snapshot.addListener(nothing);
+    await app.clock.pass(second);
+    server.files['sat_1'] = png;
+    server.reply(server.conversations.single.id, 'see', attachments: [{'id': 'sat_1', 'name': 'x', 'type': null, 'bytes': 7, 'width': null, 'height': null}]);
+    await app.clock.pass(const Duration(seconds: 6));
+    server.next['/sat_1'] = HttpAnswer(200, headers: const {'content-type': 'text/html'}, bytes: utf8.encode('<html>'));
+    final page = await one.loadImage('sat_1');
+    expect([page.bytes, page.reason], [null, SupportErrorReason.network]);
+    server.next['/sat_1'] = HttpAnswer(200, headers: const {'content-type': 'Application/octet-stream; x=y'}, bytes: png);
+    expect((await one.loadImage('sat_1')).bytes, png);
+  });
+
   group('two runs', () {
     test('close and init in one turn send each message once, to its own database', () async {
       final (app, server) = await started();

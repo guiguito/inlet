@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import '../analytics/analytics.dart';
 import '../core/client.dart';
+import '../core/core.dart';
 import '../core/context.dart';
 import '../core/late_notifier.dart';
 import '../core/module.dart';
@@ -381,10 +382,16 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     return core.safelyLater(false, () async {
       core.health.hurry();
       // The launch's fetch is this one until it has begun.
-      final isOk = await Future.any([if (_isOpened) _fetch() else _settled.future.then((_) => _isFresh), _closed.future]);
+      final isOk = await Future.any([if (_isOpened) _fetch() else _untilSettled(), _closed.future]);
       if (activate && isStarted) this.activate();
       return isOk;
     });
+  }
+
+  /// Not for ever: an application that awaits it in `app`, before it makes its binding, would never open.
+  Future<bool> _untilSettled() async {
+    await core.within(InletCore.flushTimeout, () => _settled.future);
+    return _isFresh;
   }
 
   @override

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import '../core/client.dart';
 import '../core/context.dart';
+import '../core/core.dart';
 import '../core/json.dart';
 import '../core/late_notifier.dart';
 import '../core/module.dart';
@@ -95,6 +96,9 @@ const _longestComment = 1000;
 const _mostImages = 5;
 const _largestImage = 10 * 1024 * 1024;
 const _mostPixels = 25000000;
+
+/// What the server gives a file as. Any other answer is of something in front of it, as a network that asks to sign in.
+const _fileTypes = {'image/webp', 'application/octet-stream'};
 
 /// What goes on the wire beside `messageId` and `attachmentIds` (section 9.1). The server refuses any other field.
 const _fields = ['text', 'subject', 'email', 'name', 'context', 'attributes', 'userId', 'sessionId', 'installationId'];
@@ -216,7 +220,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   late final _notifier = LateNotifier(const SupportSnapshot(), onListened: (isListenedTo) => _listened(null, isListenedTo: isListenedTo));
   final _errors = StreamController<SupportError>.broadcast();
   final _dice = Random();
-  final _opening = Completer<void>();
+  final _opening = Completer<bool>();
   bool _isOpened = false;
 
   /// Who came and left before the store could be read, to be told to what is found there.
@@ -324,7 +328,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   Future<void> refresh() async {
     if (!may('refresh') || core.isMuted) return;
     await core.safelyLater(null, () async {
-      await _opening.future;
+      await _untilOpened();
       if (!_isActive) return;
       _sendNow();
       await Future.wait([for (final key in [_list, ..._shownKeys]) _ask(key)]);
@@ -351,8 +355,11 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
       _reset();
       _tellTheClosing(null);
     });
-    await _opening.future;
+    await _untilOpened();
   }
+
+  /// Not for ever: an application that awaits this in `app`, before it makes its binding, would never open.
+  Future<void> _untilOpened() => core.within(InletCore.flushTimeout, () => _opening.future);
 
   // --- The module's life ---
 
@@ -387,7 +394,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     }
     _early.clear();
     _passWhatIsRaw();
-    if (!_opening.isCompleted) _opening.complete();
+    if (!_opening.isCompleted) _opening.complete(true);
     _changed();
     _kick();
   }
@@ -395,7 +402,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   @override
   void refused() {
     // What was written stays on the device: a later run knows its version.
-    if (!_opening.isCompleted) _opening.complete();
+    if (!_opening.isCompleted) _opening.complete(false);
   }
 
   @override
@@ -477,7 +484,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     }
     _reset();
     if (!isStarted || !_isOpened) return;
-    _outbox.load(owner, ending);
+    if (_outbox.load(owner, ending)) _passWhatIsRaw();
     _changed();
     _sendNow();
     _look();
@@ -714,7 +721,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     final status = answer.status;
     if (status == 0) return _Said.no(answer.reason == 'timeout' ? SupportErrorReason.timeout : SupportErrorReason.network, wait: _later);
     if (answer.isOk) {
-      final isAnswer = status == 204 || answer.body is Map<String, Object?> || (isLarge && method == 'GET');
+      final isAnswer = status == 204 || answer.body is Map<String, Object?> || (isLarge && method == 'GET' && _fileTypes.contains(answer.mediaType));
       return isAnswer ? _Said(body: answer.body, bytes: answer.bytes) : _Said.no(SupportErrorReason.network, status: status, wait: _later);
     }
     final code = switch (answer.body) {
@@ -737,18 +744,18 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   ///
   /// ponytail: a value in the store, which the tabs of a browser do not take in one step. The second then has a secret for its page
   /// alone; Web Locks would close it.
-  Future<_Said> _proven(int turn, Future<_Said> Function() go) async {
+  Future<_Said> _proven(int turn, Future<_Said> Function() go, {bool isLarge = false}) async {
     final proof = await _authorize(turn);
     if (!proof.isOk) return proof;
     if (turn != _turn) return _Said.left;
     if (proof.token.isNotEmpty || proof.secret.isNotEmpty) return go();
     final lock = 'support-lock-$ending';
     final by = '${core.runs.id} $hashCode';
-    while (!core.store.create(lock, {'by': by, 'at': core.clock.now()})) {
+    while (!core.store.create(lock, {'by': by, 'at': core.clock.now(), 'isLarge': isLarge})) {
       final held = core.store.read(lock);
       final age = switch (held?['at']) { final int at => core.clock.now() - at, _ => null };
       // One request long at most: whoever has it for longer was killed, or is asleep.
-      if (age == null || age < 0 || age > _timeout.inMilliseconds) {
+      if (age == null || age < 0 || age > _timeout.inMilliseconds * (held?['isLarge'] == true ? 6 : 1)) {
         core.store.remove(lock);
         continue;
       }
@@ -768,7 +775,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   void _keepSecret(Object? secret) {
     if (!DeviceSecret.isOne(secret) || secret is! String) return;
     if (!_secret.keep(secret, _person.owner)) {
-      core.say('Another window has a secret of its own: what is written here is read in this run alone.');
+      core.say('The secret that is on the device stays there: what is written here is read in this run alone.');
     }
   }
 
@@ -797,8 +804,8 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   Item? get _next {
     final waiting = <String>{};
     for (final item in _outbox.items) {
-      if (_failureOf(item) != null || item.isRaw || waiting.contains(item.conversation)) continue;
-      if (!_isPaused(_routeOf(item))) return item;
+      if (_failureOf(item) != null || waiting.contains(item.conversation)) continue;
+      if (!item.isRaw && !_isPaused(_routeOf(item))) return item;
       waiting.add(item.conversation);
     }
     return null;
@@ -1249,7 +1256,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
           }
         }
         return answer;
-      });
+      }, isLarge: true);
     }
     if (said.isLeft) return said;
     if (!said.isOk) {

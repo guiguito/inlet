@@ -505,7 +505,7 @@ void main() {
       ..['analytics-opt-out'] = '{"optedOut":true}';
     run.probe.told.clear();
     await run.clock.pass(minute);
-    expect(run.probe.told, ['analytics false', 'forget']);
+    expect(run.probe.told, ['analytics false', 'forget', 'looked']);
   });
 
   test('what hears the page may fail, and nothing of a page is heard under a test', () async {

@@ -388,6 +388,8 @@ final class InletCore implements IdentityEars {
       runs.comeBack();
     }
     _catchUp();
+    // What a window that was closed meanwhile left. One that has left itself takes nothing.
+    if (!_hasLeft) lookAtWhatIsFree();
   });
 
   /// Another run may have taken this one for dead, or been told to forget.
