@@ -146,7 +146,8 @@ static func problem(envelope: Dictionary) -> String:
 			return "context nests deeper than %d levels" % (DEEPEST - 1)
 		if Json.write(envelope["context"]).to_utf8_buffer().size() > MOST_CONTEXT_BYTES:
 			return "context exceeds 16 KiB"
-	if Json.write(envelope).to_utf8_buffer().size() > MOST_BYTES:
+	# Without these it cannot be as long, and to write it takes as long as all the rest.
+	if (envelope.has("context") or envelope.has("tags")) and Json.write(envelope).to_utf8_buffer().size() > MOST_BYTES:
 		return "the envelope exceeds 64 KiB"
 	return ""
 

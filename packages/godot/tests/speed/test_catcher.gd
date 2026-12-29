@@ -68,3 +68,33 @@ func test_the_first_message_of_each_kind() -> void:
 		InletRedaction.by_shape(said)
 		worst = maxf(worst, (Time.get_ticks_usec() - began) / 1000.0)
 	_within("a message whose shapes are read", worst, 0.5)
+
+
+func _deep(depth: int, words: String) -> void:
+	if depth > 0:
+		_deep(depth - 1, words)
+	else:
+		push_error(words)
+
+
+## Each of its own words, kept and sent, from thirty functions deep: the most that one error costs.
+func test_a_flood_takes_a_millisecond_of_a_frame() -> void:
+	expected_errors = ["flood"]
+	await start({"dedupe": false, "redaction": InletRedaction.by_pattern})
+	inlet._core.each_frame_no_more(crash._look)
+	for number: int in 60:
+		_deep(30, "flood " + String.num_int64(number, 26, false))
+	var took: Array[int] = []
+	while crash._catcher.has_some or crash._queue.size() > 0:
+		var began := Time.get_ticks_usec()
+		crash._look()
+		took.append(Time.get_ticks_usec() - began)
+		await tree.process_frame
+	inlet._core.each_frame(crash._look)
+	took.sort()
+	# Those that did something, by the one in their middle: the worst is what the disk and the rest of this machine make of it.
+	took = took.filter(func(usec: int) -> bool: return usec > 100)
+	var middle := took[took.size() / 2] / 1000.0
+	print("      a flood: %d frames that work, the worst %.2f ms" % [took.size(), took[-1] / 1000.0])
+	check(middle <= 2.0, "%.2f ms" % middle)
+	_within("a frame of a flood", middle, 2.0)

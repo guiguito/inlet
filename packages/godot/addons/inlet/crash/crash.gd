@@ -478,16 +478,17 @@ func _judge(whole: Dictionary, run: Dictionary) -> void:
 		if not _is_enabled:
 			_drop(id, "disabled")
 			return
+		# CR-096: again, on what will be sent.
+		if problem == "":
+			problem = Envelope.problem(envelope)
+			if problem != "":
+				_drop(id, "bounds", problem)
 	if ends_a_session and Envelope.is_crash(envelope):
 		_flag(envelope, run)
 	if problem != "":
 		return
 	if not is_sampled:
 		_drop(id, "sampled")
-		return
-	problem = Envelope.problem(envelope)
-	if problem != "":
-		_drop(id, "bounds", problem)
 		return
 	if _core.is_muted():
 		_core.say("A crash report, not sent from the editor.", envelope)

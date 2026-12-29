@@ -12,9 +12,10 @@ func _init() -> void:
 
 
 func send(_method: HTTPClient.Method, path: String, _headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
-	var asked: Dictionary = Json.read(body.get_string_from_utf8())
 	var tree: SceneTree = Engine.get_main_loop()
 	await tree.process_frame
+	# Not in the frame that sends, whose time some tests look at.
+	var asked: Dictionary = Json.read(body.get_string_from_utf8())
 	bodies.append(asked)
 	paths.append(path)
 	if not next.is_empty():
