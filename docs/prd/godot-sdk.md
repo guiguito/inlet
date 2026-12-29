@@ -107,7 +107,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-021:** A session shall begin at every process start. On the web, a load of the game is a process start, and two tabs of one game are two sessions: a game is loaded and played, where a site is left and returned to with every link.
 - **GD-022:** Playing is activity. Besides the activity of FD-016, the session shall be extended by the player's input to the game's window, whether or not a node has dealt with it, noticed at most once a minute, or twice in the session's timeout where that is shorter, so that two hours in one level are one session. The movement of an axis counts beyond half of its course, so that a worn stick keeps no session alive. An error that the crash module captures by itself is no activity, or a game left on its menu with a script that fails would never end its session. Only the time is kept, in memory: which key, button or place was pressed is not read.
 - **GD-023:** The SDK shall never read `OS.get_unique_id`, the model of the device, the names of its processor and graphics card, its accounts, its network addresses or an advertising identifier. Every ID is random, from the engine's cryptographic generator.
-- **GD-024:** Without an enabled analytics module, no identity shall be written to the device, apart from the installation ID of the config module, which `config/installation_id` off prevents (Remote Config RC-119), and what a queued report, submission or message carries. While analytics is disabled, its opt-out choice is the only thing it writes. `set_enabled(false, true)` forgets, as AN-225 says, for every module; the config module makes a new installation ID at its next fetch unless it is told not to, as in `inlet-sdk`.
+- **GD-024:** Without an enabled analytics module, no identity shall be written to the device, apart from the installation ID of the config module, which `config/installation_id` off prevents (Remote Config RC-119), and what a queued report, submission or message carries. What tells whose the stored config answers are is a hash of the user ID, never the ID. While analytics is disabled, its opt-out choice is the only thing it writes. `set_enabled(false, true)` forgets, as AN-225 says, for every module; the config module makes a new installation ID at its next fetch unless it is told not to, as in `inlet-sdk`.
 - **GD-025:** Where the device refuses to store, as a browser may in a page inside another site's frame, the SDK shall keep everything in memory, say so through `debug_message`, and mark its events `ephemeral`. A private window that stores until it is closed cannot be told from another, and counts as a new installation.
 
 ### 6.4 Transport and Storage
@@ -129,7 +129,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-045:** An error repeated at every frame shall cost the game nothing it can feel. The logger's own call, which comes from any thread, only copies the error into a list of at most 64, and drops one of the same type, text and first frame of the game as one seen in the last minute. Everything else happens at the next frame, for at most five errors and one millisecond. The limits of the client (CR-099) apply after. The SDK never logs from there, and an error that its own code or its requests cause is not captured.
 
 **The end of a run**
-- **GD-046:** In an exported build other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default, unlike in Electron, because nothing else in Godot sees the engine die. `inlet/crash/unclean_exit` turns it off. Each run keeps a file of its own, touched every minute and removed when the run leaves, and one is taken for dead when it was not touched between two looks, the first as the game starts and the second three minutes later, or seventy seconds later for one that is over an hour old: two games open on one machine are no crash, and one started again at once is still reported. The time alone never decides, since a machine may have slept or its clock been moved. What a run saw is kept on the device, so that a game which dies soon after each start is reported all the same: a mark that two earlier runs saw unchanged, the first of them over three minutes ago, is taken for dead at the first look. The watch is lifted while the system keeps a mobile game in the background, where ending it is ordinary, and starts again when it returns; what such a run left to send, the next start takes at once. It is off in an export with the feature `dedicated_server`, which is stopped from outside. The report goes to the database of the build that ended, not of the one that found it. What the file holds of the identity follows CR-119.
+- **GD-046:** In an exported build other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default, unlike in Electron, because nothing else in Godot sees the engine die. `inlet/crash/unclean_exit` turns it off. Each run keeps a file of its own, touched every minute and removed when the run leaves, and one is taken for dead when it was not touched between two looks, the first as the game starts and the second three minutes later, or seventy seconds later for one that is over an hour old: two games open on one machine are no crash, and one started again at once is still reported. The time alone never decides, since a machine may have slept or its clock been moved; an open game whose machine slept for over an hour may still be taken for dead by one started in the minute after it wakes. What a run saw is kept on the device, so that a game which dies soon after each start is reported all the same: a mark that two earlier runs saw unchanged, the first of them over three minutes ago, is taken for dead at the first look. The watch is lifted while the system keeps a mobile game in the background, where ending it is ordinary, and starts again when it returns; what such a run left to send, the next start takes at once. It is off in an export with the feature `dedicated_server`, which is stopped from outside. The report goes to the database of the build that ended, not of the one that found it. What the file holds of the identity follows CR-119.
 - **GD-047:** `app_started` shall say `crashReporting` true only when the crash module is enabled and GD-046 watches the run. A web build, which has no such watch, therefore reads "not measured" rather than wrongly crash-free.
 - **GD-048:** An envelope shall carry the platform `other`, the runtime `godot` with its version, the operating system with its version and architecture (section 9.3), and the release. Nothing below is ever added by itself: the engine's log, printed lines, the values of variables, node names and paths, the scene, the command line, environment variables and paths outside `res://`.
 
@@ -185,7 +185,7 @@ The SDK names itself `inlet-godot` in the field where `inlet-sdk` names itself.
 
 ## 8. User Interface
 ### 8.1 Inlet
-- **Integrate**, of feedback, crash, analytics, config and support databases, wherever it shows a snippet today, gains Godot: the settings to fill in, then the lines of code, analytics off until the player agrees. For config it offers the defaults as the JSON file GD-061 reads, which History exports today.
+- **Integrate**, of feedback, crash, analytics, config and support databases, wherever it shows a snippet today, gains Godot: the settings to fill in, then the lines of code, analytics off until the player agrees. For config it offers the defaults as the JSON file GD-061 reads, `inlet-<database>-active-defaults.json`, which History exports today.
 - A crash report, an event and a profile show the runtime `godot` and its version where they show one today. The crash page's list of platforms is unchanged.
 
 ### 8.2 The Godot Editor
@@ -272,7 +272,7 @@ On the slowest device of the checklist (GD-102), in a release export:
 | The logger's call for a repeated error | 0.02 ms |
 | Any one frame of the SDK's work, a flush of 50 events included | 2 ms |
 | Start, with 1 MB waiting | 30 ms |
-| The addon in an export | 300 KB |
+| The addon in an export | 350 KB |
 
 Making a picture ready to send (GD-071) is outside them, since the web has no other thread for it: the README gives its time for a picture of 1080 lines, and advises to do it while a menu is open.
 
@@ -396,7 +396,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 - The engine's request node holds the main thread at its time limit and when the game quits, also when it uses a thread (measured: 2.5 seconds).
 - On Windows, a rename over an existing file deletes it first, hence the two files of GD-032.
 
-**To try on real engines before building** — what neither the documentation nor the source settles
+**To try on real engines before building** — what neither the documentation nor the source settles. Tried on December 29, 2026, with the answers in `docs/plans/godot-sdk-release-16-engine.md`; still open are the exceptions of C#, what call stacks cost on a phone, and iOS
 
 | Question | If the answer is no |
 | --- | --- |
@@ -471,3 +471,9 @@ What the research changed in this PRD:
 | The browser's name and version | Sent | Not known, and not sent | 9.3 |
 | Queues | One for an application's crashes, and one for its events | One for each database | 9.4 |
 | An image that cannot be loaded | `loadImage` rejects | It gives a reason | 9.6 |
+| Hooks and properties after `close` | A new client starts without them | They stay; attributes do not | 9.1 |
+| `flush` in the first frame | Waits for its store | Waits for the frame, within its time | 9.6 |
+| Several tabs of a page | One asks for all, of config and of support | Each asks for itself, but for config at a launch | GD-063, GD-080 |
+| `submit` while a picture is on its way | Sent without it | Waits for it, and fails with its reason | GD-073 |
+| A submission pushed out of a full queue | Its session stays as it was | Its session has failed, with `network_unavailable` | GD-070 |
+| Options that do not exist | Told by TypeScript | Told once in the console | GD-013 |

@@ -93,6 +93,26 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A comment of a rating is in no webhook | A program that needs it reads the conversation |
 | A program that presses the button of the rating page and hides what it is records an answer | It can be changed, and at worst a conversation is open for the team |
 
+## The Godot SDK
+
+| Gap | What it means |
+| --- | --- |
+| Not run on a real phone, nor on Windows and Linux with a display | An Android emulator and three browsers were used, and macOS. [What to try](godot-release-checklist.md) before the first release. Godot has no simulator library for the iPhone simulators of today |
+| C# was never tried with a .NET build of Godot | The README says so. What a C# error looks like was read in Godot's source |
+| An engine crash has no stack trace | The end of the run is reported at the next start, not its place (GD-046) |
+| A second open window hears of a forget within a minute | And not at all when the player says yes again within that minute: it then keeps the old ID until it is closed |
+| A game that is open while its machine sleeps for over an hour may be taken for dead | By one started in the minute after it wakes. One report too many |
+| How long a killed game had lasted is known to the minute | One killed after 40 seconds says that it lasted none |
+| Two windows that write their first message of all at the same moment make two devices | After both are closed, one of the two conversations is found |
+| A message written without a network by somebody who then signed out waits while that window is open | It leaves when they sign in there again, or once the window is closed |
+| On the web, a large config answer and the encoding of a picture hold a frame | The page has one thread. The README gives the times and says when to do it |
+| The worst frame of a flood of different errors is 4 ms on a Mac, when every one is kept | With the usual five an hour, 1 ms |
+| What `push_error` says while a phone has put the game away is written when it returns | It is lost if the system ends the game there |
+| A module closed before the first frame, and never started again, loses what it held | A game that closes Inlet in its first frame |
+| A hook written as a lambda of a wrong shape looks like one that drops everything | Godot does not tell the shape of a lambda. A method is checked |
+| After a sign-out without a network, the next start shows the config values of who was signed in | Until the first answer. `inlet-sdk` does the same |
+| What a game must declare to the App Store and to Google Play is our reading | The owner of the game checks it |
+
 ## Email
 
 | Gap | What it means |
