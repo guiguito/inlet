@@ -46,6 +46,8 @@ const pages = (folder) => listen((request, response) => {
 /** Inlet's rules for other origins (apps/api/src/app.ts), and what arrived. */
 const arrived = [];
 let redirects = false;
+/** Whether health lists analytics and config, which the server then answers as Inlet does. */
+let listed = false;
 const elsewhere = await listen((request, response) => {
   arrived.push({ elsewhere: true, url: request.url });
   response.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end('{}');
@@ -58,7 +60,11 @@ const inlet = await listen((request, response) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After' };
     if (redirects) return response.writeHead(307, { ...cors, location: `http://127.0.0.1:${elsewhere.address().port}${request.url}` }).end();
     if (request.method === 'OPTIONS') return response.writeHead(204, { ...cors, 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token' }).end();
-    response.writeHead(request.url === '/v1/health' ? 200 : 201, { ...cors, 'content-type': 'application/json', 'retry-after': '7' }).end(JSON.stringify({ capabilities: [], length: body.length }));
+    const answer = !listed ? { capabilities: [], length: body.length }
+      : request.url.endsWith('/fetch') ? { version: 1, values: { greeting: 'hello' }, experiments: {}, live: [], etag: 'e1', refreshIntervalSeconds: 600, warnings: [] }
+      : request.url.endsWith('/batch') ? { accepted: 0, duplicates: 0, rejected: [], warnings: [] }
+      : { capabilities: ['analytics', 'config'] };
+    response.writeHead(request.url === '/v1/health' || listed ? 200 : 201, { ...cors, 'content-type': 'application/json', 'retry-after': '7' }).end(JSON.stringify(answer));
   });
 });
 const inletUrl = `http://127.0.0.1:${inlet.address().port}`;
@@ -96,6 +102,22 @@ function trials(browser, origin, kind) {
   };
 
   return {
+    'of two tabs one fetches the configuration for both, and they are one session': () => isolated(async (context) => {
+      listed = true;
+      arrived.length = 0;
+      try {
+        const one = await (await open(context, { do: 'tabs' })).next();
+        const two = await (await open(context, { do: 'tabs' })).next();
+        assert.deepEqual([one.ready, one.greeting, two.ready, two.greeting], [true, 'hello', true, 'hello']);
+        assert.ok(one.session);
+        assert.equal(two.session, one.session);
+        assert.equal(arrived.filter(({ url }) => url.endsWith('/fetch')).length, 1);
+        const events = arrived.filter(({ url }) => url.endsWith('/batch')).flatMap(({ body }) => JSON.parse(body).events);
+        assert.deepEqual(events.map(({ name }) => name), ['app_installed', 'app_started']);
+      } finally {
+        listed = false;
+      }
+    }),
     'two pages of one origin are one session and one installation, and lose nothing of each other’s': () => isolated(async (context) => {
       const first = await open(context, { do: 'write', name: 'one' });
       const one = await first.next();

@@ -13,6 +13,7 @@ void tell(Map<String, Object?> what) => Zone.root.print('TRIAL ${jsonEncode(what
 
 void main() {
   final asked = Uri.base.queryParameters;
+  if (asked['do'] == 'tabs') return unawaited(tabs(asked['url'] ?? ''));
   final messages = <String>[];
   Inlet.restartForTest(null, probes: (core) => [ProbeModule(core)], probeOptions: {'probe': const ProbeOptions(databaseId: 'prb_one')});
   Inlet.debugMessages.listen((message) => messages.add(message.text));
@@ -72,4 +73,19 @@ void main() {
         tell({'heard': heard..sort(), 'told': told.length});
     }
   }());
+}
+
+/// Analytics and config as an application starts them, to be opened in two tabs.
+Future<void> tabs(String url) async {
+  Inlet.init(
+    baseUrl: url,
+    publishableKey: 'ipk_x',
+    release: const InletRelease('1.0.0'),
+    analytics: const AnalyticsOptions(databaseId: 'adb_one'),
+    config: const ConfigOptions(databaseId: 'cfg_one'),
+    app: () => runApp(const SizedBox()),
+  );
+  final isReady = await Inlet.config.ready(timeout: const Duration(seconds: 20));
+  await Inlet.flush();
+  tell({'ready': isReady, 'session': Inlet.analytics.getSessionId(), 'greeting': Inlet.config.getString('greeting')});
 }

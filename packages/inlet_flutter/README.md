@@ -4,6 +4,8 @@ Crash reports, UX analytics, remote config, feedback and customer support for Fl
 
 - [Install](#install)
 - [Identity](#identity)
+- [UX analytics](#ux-analytics)
+- [Remote config](#remote-config)
 - [Delivery](#delivery)
 - [On the web](#on-the-web)
 - [On phones](#on-phones)
@@ -130,6 +132,110 @@ if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: 
   try? folder.setResourceValues(values)
 }
 ```
+
+## UX analytics
+
+```dart
+analytics: const AnalyticsOptions(databaseId: 'adb_…'),
+```
+
+```dart
+Inlet.analytics.track('level_done', category: 'game', params: {'level': 3, 'won': true});
+Inlet.analytics.screen('home');
+```
+
+A param is a `bool`, a finite number or a `String` of at most 256 characters: an enumeration is not turned into its name for you. An event has a name of up to 64 letters, digits, `_ . : -`, and at most 25 params. What the server would refuse is dropped on the device and told to `Inlet.analytics.dropped`, with the reason `disabled`, `bounds`, `beforeSend`, `queue-full`, `refused` or `missing-identity`.
+
+**Sent by itself:** `app_installed`, `app_updated` and `app_started` (turn each off with `standardEvents`; without `app_started` there are no sessions, retention or crash-free sessions), and `session_crashed` for a session that ended in a crash. On a phone they wait for the application to be in front of a person. No screen is sent by itself: a route's name may hold an order's number or a person's. To send the names you choose:
+
+```dart
+final class ScreenObserver extends NavigatorObserver {
+  static const screens = {'/': 'home', '/basket': 'basket'};
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    final name = screens[route.settings.name];
+    if (name != null) Inlet.analytics.screen(name);
+  }
+}
+```
+
+and give it to `MaterialApp` as `navigatorObservers: [ScreenObserver()]`.
+
+**Consent.** To send nothing until the person agrees, start with `enabled: false`, and once your own screen has their answer, on this launch and on each later one, pass it on:
+
+```dart
+analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
+```
+
+```dart
+if (theirStoredAnswer) Inlet.analytics.setEnabled(true);
+```
+
+While off, nothing but the choice is written. `Inlet.analytics.setEnabled(false)` keeps the choice for the next launch; `setEnabled(false, forget: true)` also deletes the installation, and what waits.
+
+`setAttribution` and `setExperiment` hold on every later event, at most five experiments. `getInstallationId()` and `getSessionId()` give what is sent.
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseId` | required | `adb_…` |
+| `enabled` | the person's choice, on if none | `true` overrides a stored no |
+| `attribution`, `experiments` | none | on every event |
+| `sessionTimeout` | 30 minutes | 1 to 240 minutes |
+| `flushInterval` | 10 s, 5 s on the web | |
+| `batchSize`, `queueSize` | 50, 1,000 | past the queue, the oldest go |
+| `timeout` | 20 s | of one request |
+| `standardEvents` | all | |
+| `beforeSend` | none | changes or drops an event |
+
+## Remote config
+
+```dart
+config: const ConfigOptions(databaseId: 'cfg_…', defaults: {'greeting': 'Hello', 'boss_health': 240, 'shop_open': true}),
+```
+
+```dart
+final greeting = Inlet.config.getString('greeting');
+final health = Inlet.config.getInt('boss_health', 240);
+```
+
+A read never waits and never fails: the active value of the server, else the default, else what you give. A remote value of another type than the default is left out, with `type-mismatch` on `errors`. `getInt` takes 5.0 and refuses 5.5.
+
+**When a new value applies.** A launch starts on the answer of the launch before, and what it fetches waits for the next one, so that nothing changes under a person's eyes. The first answer of a launch applies at once when nothing was read yet: to wait for it on the first screen, before anything is read,
+
+```dart
+app: () async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Inlet.config.ready(timeout: const Duration(milliseconds: 1500));
+  runApp(const MyApp());
+},
+```
+
+A read before it, `ready` excepted, leaves the answer for `activate()` or the next launch. A live parameter and `activation: ConfigActivation.immediate` apply on arrival, and a widget follows them with `values`:
+
+```dart
+ValueListenableBuilder(
+  valueListenable: Inlet.config.values,
+  builder: (context, values, _) => values['shop_open'] == true ? const Shop() : const SizedBox(),
+)
+```
+
+A phone's application that returns after thirty minutes is a launch again, and fetches. After a sign-in, a sign-out or `setAttributes`, the SDK fetches within a second, and a new user's values apply on arrival; `await Inlet.config.refresh()` if you want them before you draw.
+
+**The installation ID** is sent with each fetch, so that percentages and experiments hold. It is a persistent identifier stored on the device: whether it needs consent is yours to say. `installationId: false` sends none until `setInstallationIdEnabled(true)`. An application that withdraws consent with analytics' `forget` also calls `setInstallationIdEnabled(false)`, or a new ID is made at the next fetch.
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseId` | required | `cfg_…` |
+| `defaults` | none | |
+| `attributes` | none | at most 20 |
+| `installationId` | `true` | |
+| `activation` | `ConfigActivation.launch` | or `immediate` |
+| `refreshInterval` | 5 minutes | at least; the server's is used when longer |
+| `timeout` | 10 s | of one request |
+| `locale` | the person's | |
+
+`errors` tells `network`, `timeout`, `rate-limited`, `refused`, `not-found`, `capability-missing` and `type-mismatch`; after `refused` or `not-found` nothing is fetched until the next launch. `updates` tells the keys staged and activated.
 
 ## Delivery
 

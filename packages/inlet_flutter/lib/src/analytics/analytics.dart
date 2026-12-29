@@ -210,7 +210,6 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   void track(String name, {String? category, Map<String, Object?>? params, DateTime? timestamp, String? attribution, Map<String, String>? experiments}) {
     if (!may('track')) return;
     core.safely(null, () {
-      _followOptOut();
       if (_isRefusedNow) return _drop(AnalyticsDropReason.disabled, name: name);
       // Activity first: a session that is over begins anew, so its `app_started` is queued ahead of this event (AN-229).
       final session = _isOn ? core.identity.sessionId(isActivity: true) : null;
@@ -386,7 +385,7 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     if (core.identity.isAnalyticsOn || !_isOn) return;
     _isOn = false;
     _dropHeld();
-    _queue?.clear();
+    _dropQueue();
   }
 
   @override
@@ -440,11 +439,21 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   /// Before the store is open, whether what is tracked now is refused.
   bool get _isRefusedNow => _isOpened
       ? !_isOn
-      : !(_choice ?? options?.enabled ?? !(core.store.isOpen && core.store.has(Store.optOut)));
+      : !(_choice ?? options?.enabled ?? !(core.store.isOpen && _hasOptedOut));
 
-  /// A no that another window wrote.
+  /// Read, not looked for: a page's storage is listed whole to say that a key is not there.
+  bool get _hasOptedOut => core.store.read(Store.optOut) != null;
+
+  /// A no that another window wrote, seen where something is written or sent, not at each event. What waits is dropped.
   void _followOptOut() {
-    if (_isOn && core.store.has(Store.optOut)) _turnOff();
+    if (!_isOn || !_hasOptedOut) return;
+    _turnOff();
+    _dropQueue();
+  }
+
+  void _dropQueue() {
+    final queue = _queue;
+    queue?.remove(queue.items.toList());
   }
 
   void _turnOff() {
