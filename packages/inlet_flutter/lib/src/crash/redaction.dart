@@ -67,9 +67,9 @@ final _sentences = [
   // Calls, casts and values.
   'Null check operator used on a null value',
   // The longer before the shorter, which it ends as.
-  "type '{type}' is not a subtype of type '{type}' in type cast",
-  "type '{type}' is not a subtype of type '{type}' of '{name}'",
-  "type '{type}' is not a subtype of type '{type}'",
+  for (final first in const ['t', 'T'])
+    for (final rest in const [' in type cast', " of '{name}'", ''])
+      "${first}ype '{type}' is not a subtype of type '{type}'$rest",
   "{skip}type '{type}' is not a subtype of type '{type}'",
   'Runtime type check failed (details omitted due to --{api})',
   'RangeError (details omitted due to --{api})',
@@ -173,13 +173,14 @@ final _sentences = [
     'Illegal IPv6 address, {x}', 'Illegal IPv4 address, invalid character', 'Illegal IPv4 address, {x}', 'Empty IP address', 'Invalid percent escape',
     "Does not start with 'data:'", 'Invalid MIME type', "Expecting '='", 'Invalid HTTP header field value: {x}', "Invalid character in cookie name, code unit: '{n}'",
     'Filter error, bad data', 'Message corrupted', 'Invalid envelope',
-    // Patterns.
+  ])
+    '$what${what.endsWith('{x}') ? '' : '{at}'}',
+  // Of patterns. Here as there, some versions have the text on the same line.
+  for (final what in const [
     'Unterminated group', 'Nothing to repeat', 'Invalid group', 'Unterminated character class', 'Incomplete quantifier', "Unmatched ')'", 'Invalid escape',
     r'\ at end of pattern', 'Invalid named reference', 'Lone quantifier brackets', 'numbers out of order in {} quantifier', 'Range out of order in character class',
     'Duplicate capture group name', 'Invalid capture group name', 'Invalid property name',
-  ])
-    '$what${what.endsWith('{x}') ? '' : '{at}'}',
-  // WebAssembly has the text on the same line.
+  ]) ...[what, '$what {x}'],
   'Invalid double {x}',
   'Invalid value in input: {n}',
   'Illegal RegExp pattern ({args)}',
@@ -221,6 +222,7 @@ final _sentences = [
   'Unable to load asset: {x}',
   'HTTP request failed, statusCode: {n}, {x}',
   'Invalid image data',
+  'Could not determine content type of image from data',
   'Invalid image dimensions.',
   'Codec failed to produce an image, possibly due to invalid image data.',
   'Failed to detect image file format using the file header.',
@@ -256,6 +258,8 @@ final _sentences = [
   'BoxConstraints forces an infinite width and infinite height.',
   'RenderBox was not laid out: {x}',
   'Incorrect use of ParentDataWidget.',
+  '{type} does not support returning intrinsic dimensions.',
+  'Table contains irregular row lengths.',
   'Duplicate keys found.',
   'Duplicate GlobalKey detected in widget tree.',
   'Multiple widgets used the same GlobalKey.',

@@ -389,6 +389,17 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 
 **From Task 4.** `test/support/app.dart` is one process with the real modules (`App`, on a `FakeDevice`), and `test/support/real_inlet.dart` what a contract test needs (`env`, `team` with the secret key, `start`, `OnDisk`, `testFolder`). `FakePlatform.leaveBudget` refuses what does not fit a closing page. In `tool/web.mjs`, `listed = true` makes the server list analytics and config and answer them. Analytics alone writes segments of the kind `events`, under `events-<run>-q<N>-<ending>` and `events-<run>-held-<ending>`, and its `forgetInstallation` removes those of every database. A module that records something before the folder is known holds it in memory too: what is held is not acted on until `opened`, where the stored no is read. The review added: the hook `returning(away)`, before a session that is over begins anew; `Health.untilNext`, for who arms a timer; `Store.writeText`, for JSON made once; and `Store.open` writes no held rows over a stored no.
 
+### From Task 3, crash
+
+- `core.runs.isWatched` is what `crashReporting` says: the module is on, and the end of this run would be told of. There is no `isWatching`.
+- **What it captures by itself is never said as `disabled`,** at most 30 different errors a minute are looked at, and the same one is told to `dropped` once: whoever listens and throws comes to an end. A module with a stream of its own for what was dropped has the same trap.
+- `ioErrorName(error)` in the platform files names an error of `dart:io` where names were replaced. `areNamesReplaced` in `redaction.dart` tells such a build.
+- The report's context has the coded trace under `flutter`: `{buildId, architecture, trace}` (FL-052). Task 7's block on the crash page shows `context.flutter.trace`, and the command in the README's "Builds without names".
+- **Sentences.** `_sentences` in `redaction.dart` are what Dart, Flutter and browsers say. `test/support/provoke.dart` makes every mistake; `tool/obfuscated.mjs shapes` runs it in releases and debug builds on an emulator and in three browsers, and writes `dart_shapes.json`, which the unit tests read. For a new version of Flutter: run it with `--flutter=`, and add what `what Dart and Flutter say of a mistake is still told` finds.
+- `tool/obfuscated.mjs` without `shapes`, under `with-server.mjs`, is the acceptance of FL-052 on an emulator that adb sees, and prints what a repeated error costs. It is not in CI. It installs `test.inlet.obfuscated`, and removes it.
+- `test/support/crash_case.dart` is a run with the crash module alone, whose server takes everything: `reports`, `kept` on the device, `again()` for the next process.
+- `flutter pub get` of 3.50 writes into the package's `analysis_options.yaml`. Run it in a copy, as `tool/test.mjs` does.
+
 ### From Task 5, feedback
 
 - `lib/src/feedback/pictures.dart`: `fitPicture(image, mostBytes:, mostPixels:)` gives PNG bytes or null, and clones the image within the call, so its owner may dispose it at once; `sniffMediaType(bytes)` gives `image/png`, `image/jpeg`, `image/webp` or nothing.

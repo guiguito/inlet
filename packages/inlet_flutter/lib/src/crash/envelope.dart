@@ -208,6 +208,8 @@ Told tellOf(Object error, {required bool areNamesReplaced}) {
     final own = _ofJavaScript.firstMatch(text)?[1];
     if (own != null) return (type: own, words: text);
   }
+  // As the engine of Flutter 3.41 throws what later ones give an Exception for.
+  if (error is String && text.startsWith('Exception: ')) return (type: 'Exception', words: _wordsOf(text, 'Exception'));
   final private = _byText.firstMatch(text);
   var type = '';
   if (private != null) type = private[3] ?? '${private[1]}${private[2]}';

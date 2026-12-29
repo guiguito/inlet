@@ -23,6 +23,8 @@ if (versions.length === 0) versions.push(VERSIONS[0], VERSIONS.at(-1));
 const root = mkdtempSync(path.join(tmpdir(), 'inlet-flutter-release-'));
 const home = fileURLToPath(new URL('..', import.meta.url));
 const APP = 'test.inlet.obfuscated';
+/** Of this machine, that the device reaches as its own. Ours alone are given back: the device may be others' too. */
+const ports = [];
 const adb = (...args) => execFileSync(path.join(process.env.ANDROID_HOME ?? path.join(homedir(), 'Library/Android/sdk'), 'platform-tools/adb'), args, { encoding: 'utf8', maxBuffer: 1 << 28 });
 
 /** An application of its own, with the package and what the tests share beside it. */
@@ -71,6 +73,8 @@ async function onAndroid(version, cwd, target, defines, how) {
   const symbols = path.join(root, version, 'symbols');
   await flutter(version, ['build', 'apk', how === 'debug' ? '--debug' : '--release', '--target-platform=android-arm64', `--target=${target}`, ...(how === 'obfuscated' ? ['--obfuscate', `--split-debug-info=${symbols}`] : []), ...Object.entries(defines).map(([key, value]) => `--dart-define=${key}=${value}`)], cwd);
   adb('install', '-r', path.join(cwd, 'build/app/outputs', `flutter-apk/app-${how === 'debug' ? how : 'release'}.apk`));
+  // Each time: whoever else uses the device may have taken them away.
+  for (const one of ports) adb('reverse', `tcp:${one}`, `tcp:${one}`);
   adb('shell', 'am', 'start', '-W', '-n', `${APP}/.MainActivity`);
   return symbols;
 }
@@ -120,8 +124,6 @@ function keep(found) {
   writeFileSync(file, `[\n${[...rows.values()].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : a.on[0] < b.on[0] ? -1 : 1).map((row) => JSON.stringify(row)).join(',\n')}\n]\n`);
 }
 
-/** Ours alone, of what may be others' device. */
-let port = 0;
 async function shapes() {
   const kinds = asked.slice(1).filter((one) => !one.startsWith('--'));
   const wants = (kind) => kinds.length === 0 || kinds.includes(kind);
@@ -133,8 +135,7 @@ async function shapes() {
       const cwd = await project(version);
       if (wants('web')) for (const kind of ['js', 'wasm']) await inBrowsers(version, cwd, 'lib/shapes/main.dart', defines, kind, listen.next, (browser, texts) => heard(`${kind} ${version}, ${browser}`, texts));
       if (wants('android')) {
-        port = listen.port;
-        adb('reverse', `tcp:${port}`, `tcp:${port}`);
+        ports.push(listen.port);
         for (const how of ['obfuscated', '', 'debug']) {
           await onAndroid(version, cwd, 'lib/shapes/main.dart', defines, how);
           heard(`android ${version}${how && `, ${how}`}`, await listen.next());
@@ -174,9 +175,8 @@ async function report(version) {
   const cwd = await project(version);
   const listen = await listener();
   try {
-    port = listen.port;
-    for (const one of [port, new URL(env('URL')).port]) adb('reverse', `tcp:${one}`, `tcp:${one}`);
-    const symbols = await onAndroid(version, cwd, 'lib/shapes/report.dart', { INLET: env('URL'), KEY: env('PUBLISHABLE'), CRASH: database, TOLD: `http://127.0.0.1:${port}` }, 'obfuscated');
+    ports.push(listen.port, new URL(env('URL')).port);
+    const symbols = await onAndroid(version, cwd, 'lib/shapes/report.dart', { INLET: env('URL'), KEY: env('PUBLISHABLE'), CRASH: database, TOLD: `http://127.0.0.1:${listen.port}` }, 'obfuscated');
     const pid = adb('shell', 'pidof', APP).trim();
     const cost = await listen.next();
     const found = [];
@@ -185,7 +185,8 @@ async function report(version) {
       for (const one of all) found.push(await api(`/crash-databases/${database}/reports/${one.id}`));
     }
     const envelopes = found.map((one) => one.envelope ?? one);
-    assert.equal(envelopes.length, 3, JSON.stringify(envelopes));
+    // The one of 200 frames is that of 300 again.
+    assert.equal(envelopes.length, 2, JSON.stringify(envelopes));
     const all = JSON.stringify(envelopes);
     assert.doesNotMatch(all, /quill|zoe/i);
     assert.doesNotMatch(all, /\bpid\b|\btid\b/);
@@ -210,7 +211,6 @@ async function report(version) {
     console.log(`  ok    ${version}: ${envelopes.length} reports, and Dart's decoder names Till.payFor and Till.deeper with their lines. An error of 200 frames costs ${cost.first.toFixed(2)} ms, and ${cost.repeated.toFixed(3)} ms each time after`);
   } finally {
     listen.close();
-    adb('reverse', '--remove', `tcp:${new URL(env('URL')).port}`);
   }
 }
 
@@ -218,7 +218,7 @@ try {
   if (asked[0] === 'shapes') await shapes();
   else for (const version of versions) await report(version);
 } finally {
-  if (port !== 0) for (const end of [['uninstall', APP], ['reverse', '--remove', `tcp:${port}`]]) {
+  if (ports.length > 0) for (const end of [['uninstall', APP], ...ports.map((one) => ['reverse', '--remove', `tcp:${one}`])]) {
     try {
       adb(...end);
     } catch {
