@@ -413,3 +413,11 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 - **The example.** Copy `ConversationScreen` of the README, which `support_screen_test.dart` compares and runs: covered by a route or a tab, it stops asking. `replySpan` for `SentEntry.markdown`, `Text` for all else.
 - **Core.** `InletModule.hearsOfEveryUser` tells `userChanged` also to a module that has not started or is closed. `InletPlatform.openChannel` is what the tabs of an origin tell one another, in memory alone; null outside the web.
 - **Tests.** `test/support/support_server.dart` is an Inlet in memory with the rules a client can meet (`travel` holds an answer back, `always` answers another thing); give its `serve` to a second `App` for another process beside the same server.
+
+### From Task 7b, the example and the README
+
+- `node tool/test.mjs example [--flutter=all]` analyses and tests `example/`. CI does not run it yet. Its tests take the fake device and the Inlets in memory of `test/support`.
+- `test/unit/readme_test.dart` analyses and runs every Dart block of the README and of the interface (`flutter-snippets.json`), and holds the option tables to the constructors. A new block needs its `<!-- dart: … -->` line.
+- The example keeps what was typed in `.inlet_example.json` (`lib/kept_io.dart`), or in `localStorage` under `inlet_example`: for `tool/web.mjs` on the example and `phone.mjs`, write it and load again. A person's words are drawn by `Words` (`lib/private.dart`), which `find.byType(RichText)` passes over.
+- On the web with the semantics tree on, an error thrown by a tap leaves Flutter's pointer handling broken: a script presses "Throw in a button" last.
+- On Xcode 27, Flutter 3.41.9 builds no iOS application and no macOS release, a blank one included ("does not contain architectures"). macOS debug, the web and Android build.
