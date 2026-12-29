@@ -46,7 +46,7 @@ export const EMAIL_NOTIFICATION_KINDS = [
 export type EmailNotificationKind = (typeof EMAIL_NOTIFICATION_KINDS)[number];
 
 /** Customer Support SU-130, SU-132. The others are added with what they announce. */
-export const SUPPORT_NOTIFICATION_KINDS = ['support_conversation_opened', 'support_person_replied', 'support_assigned', 'support_unassigned', 'support_proposals_waiting', 'support_held', 'support_channel_problem'] as const;
+export const SUPPORT_NOTIFICATION_KINDS = ['support_conversation_opened', 'support_person_replied', 'support_assigned', 'support_unassigned', 'support_proposals_waiting', 'support_held', 'support_channel_problem', 'support_webhook_disabled', 'support_late'] as const;
 export type SupportNotificationKind = (typeof SUPPORT_NOTIFICATION_KINDS)[number];
 
 export const NOTIFICATION_LIMITS = {

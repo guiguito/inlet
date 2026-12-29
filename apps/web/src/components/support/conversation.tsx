@@ -306,6 +306,7 @@ export function Conversation({
             <span className="numeric">Conversation {conversation.number}</span>
             <span className="font-medium text-foreground">{STATE_WORDS[state]}</span>
             {conversation.awaitingSince ? <span>Waits {ageWords(conversation.awaitingSince)}</span> : null}
+            {conversation.isLate ? <Badge variant="destructive">Late</Badge> : null}
             {conversation.priority === 'urgent' ? <Badge variant="destructive">Urgent</Badge> : null}
             <TagBar databaseId={database.id} conversationId={id} tags={conversation.tags} editable={editable} />
           </div>

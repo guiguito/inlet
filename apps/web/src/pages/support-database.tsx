@@ -17,6 +17,7 @@ import type { SupportPanelProps } from '@/components/support/parts';
 // Each is loaded when it is shown, as the groups of an email database are.
 const HoldBanner = lazy(() => import('@/components/support/hold').then(({ SupportHoldBanner }) => ({ default: SupportHoldBanner })));
 const InboxPanel = lazy(() => import('@/components/support/inbox'));
+const ReportsPanel = lazy(() => import('@/components/support/reports'));
 const CHANNELS: Record<string, ComponentType<SupportPanelProps>> = {
   app: lazy(() => import('@/components/support/channels')),
   email: lazy(() => import('@/components/support/channel-email')),
@@ -27,12 +28,14 @@ const SETTINGS: Record<string, ComponentType<SupportPanelProps>> = {
   replies: lazy(() => import('@/components/support/settings-replies')),
   keys: lazy(() => import('@/components/support/settings-keys')),
   blocked: lazy(() => import('@/components/support/settings-blocked')),
+  webhooks: lazy(() => import('@/components/support/settings-webhooks')),
   activity: lazy(() => import('@/components/support/activity')),
 };
 
-/** One support database (Customer Support 8.1). The first entry is where the page opens; Reports comes with its stage. */
+/** One support database (Customer Support 8.1). The first entry is where the page opens. */
 const TABS = [
   { value: 'inbox', label: 'Inbox' },
+  { value: 'reports', label: 'Reports' },
   { value: 'channels', label: 'Channels' },
   { value: 'settings', label: 'Settings' },
 ] as const;
@@ -48,6 +51,7 @@ const PANELS = [
   { value: 'keys', label: 'Keys and agents' },
   { value: 'blocked', label: 'Blocked' },
   { value: 'notifications', label: 'Notifications' },
+  { value: 'webhooks', label: 'Webhooks' },
   { value: 'access', label: 'Access' },
   { value: 'activity', label: 'Activity' },
 ] as const;
@@ -136,6 +140,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
               ))}
             </TabsList>
             <TabsContent value="inbox" className="mt-0">{withRole(InboxPanel)}</TabsContent>
+            <TabsContent value="reports">{withRole(ReportsPanel)}</TabsContent>
             <TabsContent value="channels">
               <Tabs value={way} onValueChange={(next) => show('channels', next)}>
                 <TabsList aria-label="Channels">

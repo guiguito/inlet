@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   EMAIL_NOTIFICATION_KINDS,
   NOTIFICATION_LIMITS,
@@ -32,6 +32,7 @@ import {
   supportActivity,
   supportConversations,
   supportDatabases,
+  supportWebhookEndpoints,
   users,
   type SlackNotificationRow,
 } from '../db/schema.js';
@@ -45,6 +46,7 @@ import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-
 import { buildSupportSlackMessage, type ChannelProblem, type SupportDatabaseNews } from './support-slack-message.js';
 import type { Principal } from './access.js';
 import { recordSupportActivity } from './support/activity.js';
+import { isLateSql, lateSql } from './support/inbox.js';
 import { endOf, shareDatabase } from './support/timeline.js';
 
 /**
@@ -752,7 +754,7 @@ async function renderSendingEnd(ctx: AppContext, kind: EmailNotificationKind, ac
   return { url: settings.webhookUrl!, message: buildSendingEndedMessage(kind, { databaseName, databaseUrl: emailUrl(ctx, sending.emailDatabaseId), settings, sending, end: { ...end, state: sending.state, bounced: bouncedHard + bouncedSoft + bouncedSuppressed } }) };
 }
 
-type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned'>;
+type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned' | 'support_late'>;
 
 type ActivityKind = Exclude<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied'>;
 
@@ -764,7 +766,7 @@ const sends = ({ enabled, webhookUrl, mutedKinds }: SlackNotificationRow, kind: 
 /**
  * Customer Support SU-131: from the conversation as it stands, or the one it was merged into (SU-017). Nothing is said of one that
  * is in Filtered since (SU-063), nor of an
- * assignment once the conversation was merged or given to another: it would name somebody it was not about. What the person wrote is read only when it may be sent:
+ * assignment once the conversation was merged or given to another: it would name somebody it was not about. Nor of a long wait that has ended since (SU-124). What the person wrote is read only when it may be sent:
  * what opened the conversation when that is announced, else their last message. Of one that nothing proves to be theirs, not a word.
  */
 async function renderConversation(ctx: AppContext, kind: ConversationKind, conversationId: string, assignedTo: string | null, databaseId: string): Promise<'nothing' | { url: string; message: SlackMessage }> {
@@ -777,6 +779,8 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
       settings: slackNotifications,
       databaseName: supportDatabases.name,
       assigneeId: c.assigneeId,
+      isLate: lateSql(ctx.now()),
+      targetHours: supportDatabases.replyTargetHours,
       assignee: users.displayName,
       announced: sql<number>`(select a.number from support_conversations a where a.id = ${conversationId})`,
       tags: sql<string[]>`array(select g.name from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id} order by g.name_key)`,
@@ -790,7 +794,8 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
     .leftJoin(users, eq(users.id, c.assigneeId))
     .where(and(eq(c.id, endOf(databaseId, conversationId)), isNull(c.filteredReason)));
   if (!found || !sends(found.settings, kind) ) return 'nothing';
-  const { id, announced, number, assigneeId, settings, ...about } = found;
+  const { id, announced, number, assigneeId, isLate, settings, ...about } = found;
+  if (kind === 'support_late' && !isLate) return 'nothing';
   if (kind === 'support_assigned' && (id !== conversationId || assigneeId === null || assigneeId !== assignedTo)) return 'nothing';
   return {
     url: settings.webhookUrl!,
@@ -798,19 +803,19 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
   };
 }
 
-/** SU-130: how many wait is counted now, and nothing is said once none does. What a departure left or a selection gave is counted as it was then. */
+/** SU-130: how many wait is counted now, and nothing is said once none does. Of Late, those alone that this message is about. What a departure left or a selection gave is counted as it was then. */
 async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ activity: supportActivity.kind, details: supportActivity.details, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
+    .select({ activity: supportActivity.kind, details: supportActivity.details, subjectId: supportActivity.subjectId, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
     .from(supportActivity)
     .innerJoin(supportDatabases, eq(supportDatabases.id, supportActivity.supportDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, supportActivity.supportDatabaseId))
     .leftJoin(users, eq(users.id, supportActivity.subjectId))
     .where(eq(supportActivity.id, activityId));
   if (!found || !sends(found.settings, kind)) return 'nothing';
-  const { activity, details, subject, databaseId, databaseName, settings } = found;
+  const { activity, details, subjectId, subject, databaseId, databaseName, settings } = found;
   const send = (view: string, about: SupportDatabaseNews) =>
-    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : 'channels'), settings }) };
+    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : kind === 'support_webhook_disabled' ? 'settings' : 'channels'), settings }) };
   const c = supportConversations;
   const mine = eq(c.supportDatabaseId, databaseId);
   switch (kind) {
@@ -820,6 +825,15 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
       return send('&view=unassigned', { kind, count: Number(details.count), accessRemoved: details.reason === 'access_removed' });
     case 'support_held':
       return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
+    case 'support_late': {
+      const [target] = await ctx.db.select({ hours: supportDatabases.replyTargetHours }).from(supportDatabases).where(eq(supportDatabases.id, databaseId));
+      return target?.hours ? send('&view=to_answer', { kind, targetHours: target.hours, count: await ctx.db.$count(c, and(mine, isLateSql(ctx.now()), sql`${c.awaitingSince} between ${String(details.since)}::timestamptz and ${String(details.until)}::timestamptz`)) }) : 'nothing';
+    }
+    case 'support_webhook_disabled': {
+      // One that was resumed or deleted since is no news.
+      const [webhook] = await ctx.db.select({ name: supportWebhookEndpoints.name }).from(supportWebhookEndpoints).where(and(eq(supportWebhookEndpoints.id, subjectId ?? ''), isNotNull(supportWebhookEndpoints.disabledAt)));
+      return webhook ? send('&panel=webhooks', { kind, webhook: webhook.name, since: new Date(String(details.since)) }) : 'nothing';
+    }
     case 'support_channel_problem':
       return send('&panel=email', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
     case 'support_proposals_waiting':

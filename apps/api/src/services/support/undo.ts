@@ -60,9 +60,9 @@ export function without(now: ReplySituation, { before, after }: ReplyUndo, { ans
       const { state, stateSince, solvedAt, timesReopened } = before;
       Object.assign(left, { state, stateSince, solvedAt, timesReopened });
     }
-  } else if (!inherited && after.solvedAt !== before.solvedAt && now.solvedAt === after.solvedAt) {
-    // It solved the conversation, and whatever opened it again reopened nothing (SU-121).
-    left.solvedAt = before.solvedAt;
+  } else if (!inherited && after.solvedAt !== before.solvedAt && now.timesReopened > after.timesReopened) {
+    // It solved the conversation, and whatever opened it again reopened nothing (SU-121), also when it was solved once more since.
+    if (now.solvedAt === after.solvedAt) left.solvedAt = before.solvedAt;
     left.timesReopened -= 1;
   }
   if (now.assigneeId === after.assigneeId) left.assigneeId = before.assigneeId;

@@ -9243,6 +9243,100 @@ Each of the 179 emails of a run became one entry, at the first try. Of some 14,8
 - **The email databases are held before the ledger by the deletions too.** That of a project holds them alone from the start: a lock that is shared first and taken alone later would wait for others who share it and wait for the ledger.
 - **A provider that is not reached is `provider_refused`, with its name**, and no internal error: nothing says that what a person entered is wrong.
 
+### 38.54 Stage D: measures, reports and Late (SU-120 to SU-124, SU-130, SU-132)
+
+- **A measure is made anew from the timeline**, by a worker, and never by whoever changes a state. A reply that is taken back takes its activities with it, so it leaves nothing in the figures. A reopening counts after a solution that still stands, and of two solutions without a reopening between, the last one does. `times_reopened` of the conversation follows the same rule now.
+- **What is to be measured is known by `updated_at`**, compared with the one that was measured and with no clock. Every 30 seconds the worker looks at the last 15 minutes, by an index, in about a millisecond; when it starts and every hour, at everything (50 ms for 200,000). So a pass that stopped, or the image before writing meanwhile, loses nothing but a conversation that was both opened and deleted by that image.
+- **The pass waits for nobody**: the database, then a hundred conversations, `for key share` and passing over what is held. While it holds one nobody deletes it, so a deletion finds the measure or writes it. `purgeWhole` measures once more under its own locks, since the last pass may be from before the last change.
+- **A measure leads to nobody.** Times are cut to the quarter of an hour, on which every time zone has its midnight, and durations are whole minutes: beside the log of a mail server, an exact time is a name. All of them, always, or the figures would change at a deletion. It has no key of its own, whose order would tell which conversation it was. The foreign key sets the ID to null, also when the image before deletes.
+- **Every answer to the rating is kept, by the time of its solution**, in `rated_yes_at` and `rated_no_at`, and not the last one alone (SU-123 says "rating"): a No opens the conversation again, and the next Yes would hide it.
+- **Which day**: what was opened, solved or opened again, the day it was. The time to first reply, the day the conversation was opened; the time to solution, that of its last solution; an answer, that of the solution it is about. Days are the reader's, their midnights computed by the API and given to PostgreSQL, whose time zones may be others.
+- **Who opened it is read from the first entry**, a reply or a message, so that a merge of both kinds is counted as it began. One without a word, as an opening that was taken back, is none.
+- **The percentiles are taken in Node.** PostgreSQL groups by day and by what the report is split by, and hands over the seconds. Its own percentiles sorted everything again for each grouping: 400 to 600 ms.
+- **A report has two places in the server, ten seconds, and 366 days at most.** Crash-free sessions are asked for after it, without a connection held, for one second; when the event store does not answer, the report says so and is there. A database the reader cannot read is not mentioned.
+- **Who is not an Admin sees themselves, nobody, and the others together** (SU-123), decided in the query. A secret key has the role of an Admin.
+- **Late is of `new` and `open`.** A member who sets `waiting` without a reply has said whose turn it is, though the wait of SU-124 goes on. It is computed when it is read, so a new target holds at once.
+- **One announcement a pass for each database**: the conversation itself, or how many when they are several. This makes one message of those that wait already when a target is set, and also when it is shortened, when Slack is switched on or when the server was off. *Rejected*: remembering when the target was set, which tells the first of these apart only. `late_told_for` holds the wait that was told, so a reply taken back, or a merge, announces nothing again. What was answered since is not sent. *Known*: a message that would leave during the ten seconds of a reply that is then taken back is not sent, and not queued again.
+
+**Measured** on a laptop with other work on it, December 28, 2026, 200,000 conversations over 200 days (`test/load/support-reports-budget.test.ts`), 95th percentile of 20 through the API: 76 ms for 30 days, 134 split by tag; 118 and 253 for 90 days; 141 and 285 for all of them (budget 300). Measuring the 200,000 for the first time takes 6 to 16 s, three milliseconds or so for each hundred.
+
+### 38.55 Stage D: the outbound webhooks (SU-004, SU-130, SU-132, SU-133, SU-142, section 11, FD-034, FD-035)
+
+- **One sender and one set of routes for both types, and one worker for each.** What differs is a `WebhookKind` (its tables, its secrets, what a restore holds, who is told of three days of failures) and a `WebhookType` (its events, its log, its locks). Each type has a `WebhookSender` of its own, with its own hundred requests: ten receivers of support that are down take no place from Email's.
+- **What a reply on its way does is told when it leaves.** The state it made and whom it assigned stand in the conversation for ten seconds, and may be taken back. So nothing is told where the state is written: what the receivers know is computed under the lock (`standingsOf`), before the work of a transaction and after it, and the difference is told (`tellChanges`). *Rejected*: an event beside each `state_changed` of the timeline, which would announce what is undone, and twice what a member and a reply both did.
+- **`conversation.opened` carries the message it began with, and `message.received` is of the others**: a tracker needs one event to open an issue, and nobody receives a text twice.
+- **One brought back from Filtered is told as opened, once.** It is known by its times: one that was filtered as it opened has `filtered_at` equal to `created_at`. One that had been told of before says that its state changed. What came while it was in Filtered is not told afterwards (SU-133).
+- **One that the team opens is told once its first reply has left**, since taking that back deletes it.
+- **A merge says of the conversation that is no more that it is `solved`, with `mergedInto`**, or whoever follows it would wait for ever; and of the other its new state and the tags it gained.
+- **`senderVerified` is the verdict on an email, and null for what came another way**, where `addressVerified` and `userIdVerified` say what is proven of the person: a conversation from a form proves nothing. **A message of a stranger carries the address of the requester and `fromRequester: false`**, whatever the verdict on it, and not the address of the stranger, which SU-133 does not name; so does a `conversation.opened` that begins with one. What a robot sends, what comes from a blocked sender and what is folded as spam cause nothing, as in Slack. Inlet's own words on a mail it could not read are no text: `text` is null.
+- **`addressVerified` is what SU-055 and SU-035 call verified**: an address that a backend vouches for, or a member gave, is false.
+- **`reply.failed` is of one reply and one person**, with the reason of its delivery, and never what the provider said, which holds the address. A reply to an address already suppressed is told as failed when it leaves. One that was read in the application did not fail.
+- **An erasure deletes the deliveries, sent or not**, by the conversation, by a keyed hash of the address, and by the user ID and the entries, for what a conversation of somebody else had told. A request under way at that instant leaves, and its answer is written nowhere.
+- **Nothing is sent until the support database and the email database it is linked to are both released**, as section 11 says.
+- **Whoever writes how an endpoint does asks for the database's row first, and passes over it when it is being deleted**: the cascade holds the endpoints for up to a minute, and eighty answers that waited would hold every connection of the process.
+- The hash of the address is `derived` of `reply-address.ts` and not `addressHash` of Email: `timeline.ts` imports `webhook-events.ts`, which must lead back to it by no way.
+
+### 38.56 Stage D: ratings (SU-125, SU-017, SU-039, SU-066, SU-141, SU-142, SU-162, SU-169)
+
+- **What is asked about is a solution, known by its time** (`solved_at`), as the person knows it (`toldState`): not one of a reply on its way, which may be taken back. Who solved it is read from the `state_changed` written with it: a member or a key asks, Inlet does not. A reply that says "solved" of a conversation that solved itself changes no state, and asks nothing.
+- **An application sends back the solution that it showed**, so that a No pressed offline, or in another tab, is never taken for one about a later solution. It meets `rating_closed` (409, new).
+- **One rule says until when.** A first answer is taken for the 30 days of SU-013, also once the conversation is open again, where a No changes no state. A change is taken for seven days from the first answer. Both end with the next solution, which has its own question: a No about an earlier one would open nothing, and the person would think it had.
+- **A No opens the conversation once**: not when No was the answer already, nor where the person knows it as open. One that another reply has followed since, and that waits for the person, is opened as well, whether that reply has left or is on its way: nothing else tells the team of a No.
+- **The link is `/s/r/<conversation>.<solution>.<keyed hash>`, and nothing is stored of it**: it ends with its conversation or its database. The hash has the form of a reply address (`secretWord`), so `withoutReplyAddresses` takes it out of all that quotes the email, whatever the encoding: the answer of the person, its HTML, its original, what a provider says. What an email asks is frozen beside it in `support_emails.asks`, without the hash, since a batch in doubt goes again with the same bytes. The column is in `0005`, generated again.
+- **It leads to the deployment's own address, and not to the link domain of the email database**: the proxies of the domains there are pass `/e/`, `/m/` and `/n/` alone, and would answer 404.
+- **A press is a form that names its button, from something that does not say it is a program** (`isMachine`, as for clicks). GET and HEAD record nothing. *Accepted*: a scanner that presses a button and hides what it is. Nothing tells it apart without a script or a cookie, the answer can be changed, and at worst a conversation is open for the team to see. *Rejected*: a second press to confirm, which costs every person one and stops no such scanner.
+- **Whoever has the link can answer**, as somebody the email was forwarded to. The page shows the public name and nothing else: neither the subject, nor what was answered, nor the comment. `by` is `email`, which the API and the exports explain. Ten answers an hour for one link.
+- **Who is blocked is refused in the application (`support_blocked`), and told on the page that the question is closed**, as somebody who is too late.
+- **The question is in the email whose reply solved it**, for the requester alone, computed again each time a reply joins that email. A solution without a reply is asked about in the application only.
+- **A comment stays with its answer.** The same answer without one keeps it; the other answer does not take it over. It is in no webhook, no log and no notification.
+- **In the SDK, `rate` is one attempt that says what became of it**, and is in no queue: an answer that leaves days later is about something the person has forgotten. The same answer again changes nothing. Two presses leave in their order. In Electron a window sends the answer and the comment, and main gives the solution.
+
+### 38.57 Stage D: the screens (SU-120 to SU-125, SU-133, 8.1)
+
+- **Reports keeps its range, split and chosen days in the address**, is read again every minute, and is loaded on its own with the charts of UX Analytics. A refused report is not asked again by itself. A day without a time has no point, and each chart of times takes the unit of its longest.
+- **Each definition is a disclosure under its figure**, so that it is one press away by pointer and keyboard alike. A share of ratings below ten answers is words, never a figure.
+- **A split by assignee is ordered by name**, with "Unassigned" and the others last: an order by figures would be a ranking (SU-123). The other splits keep the server's order.
+- **The webhooks are the panel of Email** with what differs in a `WebhookKind` (the routes, the events, the words, no filters), inside the provider of People with the support database's ID. *Rejected*: a second panel.
+- **A rating stands in the timeline where it was first given**, and is no entry: it has no position and counts for nothing that is read. A long comment is folded to four lines. One given by the link of an email says who else may have pressed.
+
+### 38.58 Stage D: the tools, the acceptance and the load (SU-150 to SU-153, section 12, 9.4)
+
+- **The tools of webhooks of support are their own, not those of Email with another path**: what was delivered is what strangers wrote, so they stand behind the mark of SU-153, and a page of long deliveries is asked for again with fewer.
+- **`get_support_report` leaves out `days` when the answer would be too long**, and says so: a year by day is many times what a client takes. The figures of the whole range stay.
+- **The acceptance moves times in PostgreSQL** (a wait of five hours, a silence of two days), as it already did for the 31 days of SU-013, and makes a webhook of a backup due again. Everything else goes through public routes.
+- **A webhook over plain HTTP may name the loopback alone**, so for the load in a container `support-load-ses.mjs` carries a port of the loopback to the script's receiver. Nothing of the product changes.
+
+### 38.58 Stage D: the load measured, and going back a version (sections 9.4 and 12)
+
+On December 28, 2026: the workload of 38.52, with a reply target, ratings, a webhook for every event, and five members who each ask a report every ten seconds. Two runs of 11 minutes on a quiet machine (load 1 to 6). One before them, during which another project ran its tests on the same machine, is not counted.
+
+| 95th percentile | Run 1 | Run 2 | Budget |
+| --- | --- | --- | --- |
+| A view with its counts, all together | 20 ms | 20 ms | 300 ms |
+| Email, from the provider's event to an open inbox | 4.9 s | 5.0 s | 10 s |
+| The one of 40 MB, slowest member | 5.8 s | 5.2 s | 10 s |
+| A search for an ordinary word | 255 ms | 95 ms | 1 s |
+| Message from the application stored | 19 ms or less | 30 ms or less | 150 ms |
+| Client request with nothing new, on the server | 0.5 ms | 0.5 ms | 10 ms |
+| The slowest part of the context panel, usage | 90 ms | 88 ms | 1 s |
+| A report on 30 days among 200,000 conversations, the slowest split | 300 ms | 265 ms | 300 ms, ours |
+| A webhook, from its event to its arrival | 0.7 s | 0.9 s | none |
+| Peak memory of Inlet, over all the runs | 542 MB | 542 MB | |
+
+All 2,231 and 2,129 webhooks arrived, at the first try. A report is at its limit with 200,000 conversations: more of them, or a longer range, takes longer.
+
+**Late is found by its index.** Its condition stood inside a `coalesce`, through which PostgreSQL finds none: each pass read the 200,000 conversations, in 76 ms. It takes 10 ms now, and reads those of To answer alone.
+
+**The version of stage C runs on the database of this one**: it started on it, read, answered, solved and deleted. Back on this version, what had been solved meanwhile was measured within 45 seconds, and the deleted conversation had left no measure that names it.
+
+### 38.59 A time limit is not made with `AbortSignal.any`
+
+The end-to-end suite on Linux failed at another place each time. `e2e/server-watch.mjs`, made for it and kept, showed why: the server stood still 31 times in a run, for 1 to 16 seconds and for longer each time, at work and not waiting for a disk, in no function of Inlet.
+
+A profile named Node's own code. `AbortSignal.any([AbortSignal.timeout(ms), stopping])` puts each signal in a set that `stopping` holds until it is collected, and for each one collected Node walks over all that are left. `stopping` lives as long as the process, and every reading of a provider's queue made one. With 60,000 of them, of which those with a listener stay the longest, one collection holds the thread for 0.7 seconds on a fast machine.
+
+`timeLimit` (`lib/time-limit.ts`) makes the same signal and lets go of `stopping` when its time is over: 60,000 leave nothing. A unit test refuses `AbortSignal.any` in the code of email. *Kept* where the other signal is of one request (`gone`), and ends with it. The release with Email has the fault as well; a deployment with one or two connections should make too few to notice, which was not measured.
+
 ## 39. Release 11: Newsletters and Campaigns
 
 ### 39.1 Every table of sendings, in a migration that only adds

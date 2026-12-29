@@ -19,7 +19,7 @@ const TABLE: Record<SupportCause, [SupportState, SupportState, SupportState, Sup
   snooze_ended: ['new', 'open', 'open', 'solved'],
   group_regressed: ['new', 'open', 'open', 'open'],
   auto_solved: ['new', 'open', 'solved', 'solved'],
-  rated_no: ['new', 'open', 'waiting', 'open'],
+  rated_no: ['new', 'open', 'open', 'open'],
   restored: ['new', 'new', 'new', 'new'],
   merged_for_team: ['open', 'open', 'open', 'open'],
 };

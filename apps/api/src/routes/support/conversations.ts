@@ -159,6 +159,7 @@ const conversationRowSchema = z.object({
   lastPersonAt: z.date().nullable(),
   lastRepliedAt: z.date().nullable(),
   solvedAt: z.date().nullable().describe('The last time it was solved, kept when it is opened again.'),
+  isLate: z.boolean().describe('SU-124: it is `new` or `open`, not snoozed, and the person has waited for longer than the reply target of the settings.'),
   assignee: z.object({ id: z.string(), name: z.string() }).nullable(),
   requester: requesterSchema,
   tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),
@@ -188,6 +189,9 @@ const participantSchema = z.object({
 });
 const participantParams = conversationParams.extend({ participantId: z.string().min(1) });
 const personMayReadAll = z.boolean().default(false).describe('Whoever asks knows that the person will read all of the conversation in the application.');
+const ratingsSchema = z
+  .array(z.object({ solution: z.date().describe('When it was solved, as it was asked about.'), answer: z.enum(['yes', 'no']), comment: z.string().nullable().describe('Written by a person.'), by: z.enum(['app', 'email']).describe('`email`: by the link of an email, which somebody it was forwarded to may have followed.'), createdAt: z.date(), changedAt: z.date() }))
+  .describe('SU-125: what was answered to “Did this solve your problem?”, one for each solution, in their order.');
 const conversationViewSchema = conversationRowSchema.extend({
   mergedFrom: z.object({ id: z.string(), number: z.int() }).nullable().describe('SU-017: the conversation asked for, when it was merged into this one.'),
   continues: z.string().nullable().describe('SU-013: the earlier conversation it follows.'),
@@ -201,6 +205,7 @@ const conversationViewSchema = conversationRowSchema.extend({
   entries: z.array(entryViewSchema).describe('The latest, or those before `before`, in their order: 200, or `limit`.'),
   before: z.int().nullable().describe('Pass it as `before` to read the entries before these. Null when there are none.'),
   readTo: z.int().nullable().describe('SU-112: the last position the reader marked as read. Null for an API key.'),
+  ratings: ratingsSchema,
   proposal: proposalSchema.nullable().describe('SU-152: a reply that waits for a member to send it.'),
   draft: z.object({ kind: z.enum(['reply', 'note']), markdown: z.string(), updatedAt: z.date() }).nullable().describe('The reader’s own unsent text.'),
 });
@@ -277,6 +282,7 @@ const personConversationSchema = personHeldSchema.extend({
     )
     .describe('What is held of them there. Several after a merge.'),
   entries: z.array(toldEntrySchema),
+  ratings: ratingsSchema,
   unproven: z.object({ why: z.string(), messages: z.array(toldEntrySchema) }).describe('What came by email under their address without a proof that they wrote it.'),
 });
 const personExportSchema = z.object({

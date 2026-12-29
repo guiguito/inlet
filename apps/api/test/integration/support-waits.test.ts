@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { crashGroups, projects, slackNotifications, supportDatabases, supportDevices } from '../../src/db/schema.js';
 import { forgetDevice } from '../../src/services/support/proof.js';
 import { asAdmin, createDatabase, createIntent, finalize, publish, saveDraft } from '../setup/api.js';
+import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
 import { createHarness, ids, referenceAnswers, referenceDefinition, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
 import { addMember, message, setupSupport, type Member, type Opened, type SupportSetup } from '../setup/support.js';
@@ -19,7 +20,7 @@ describe('while a support database is being deleted', () => {
   let picture: Buffer;
 
   beforeAll(async () => {
-    h = await createHarness();
+    h = await createHarness({ INLET_ENCRYPTION_KEY: TEST_ENCRYPTION_KEYS[0], INLET_WEBHOOK_ORIGINS: 'https://hooks.example.com' });
     picture = await png(20, 20);
   });
   afterAll(() => h.close());
@@ -75,6 +76,7 @@ describe('while a support database is being deleted', () => {
     const intent = await createIntent(h, s.key, feedbackDatabaseId);
     const { submissionId } = (await finalize(h, s.key, feedbackDatabaseId, intent, { formVersion: 1, answers: referenceAnswers(f) })).json();
     const { id: rule } = (await admin('POST', '/rules', { feedbackDatabaseId })).json();
+    const { id: hook } = (await admin('POST', '/webhooks', { name: 'x', url: 'https://hooks.example.com/x', events: ['*'] })).json();
     const writes: Record<string, () => PromiseLike<{ statusCode: number; json: () => any; body: string; headers: Record<string, unknown> }>> = {
       open: () => s.client('POST', '/conversations', message()),
       openWithToken: () => s.client('POST', '/conversations', message(), { token }),
@@ -120,6 +122,14 @@ describe('while a support database is being deleted', () => {
       fromSubmission: () => admin('POST', '/conversations', { from: 'submission', feedbackDatabaseId, submissionId }),
       addRule: () => admin('POST', '/rules', { feedbackDatabaseId }),
       deleteRule: () => admin('DELETE', `/rules/${rule}`),
+      addWebhook: () => admin('POST', '/webhooks', { name: 'y', url: 'https://hooks.example.com/y', events: ['*'] }),
+      changeWebhook: () => admin('PATCH', `/webhooks/${hook}`, { name: 'y' }),
+      rotateWebhook: () => admin('POST', `/webhooks/${hook}/rotate`),
+      pauseWebhook: () => admin('POST', `/webhooks/${hook}/pause`),
+      resumeWebhook: () => admin('POST', `/webhooks/${hook}/resume`),
+      testWebhook: () => admin('POST', `/webhooks/${hook}/test`),
+      sendWebhookAgain: () => admin('POST', `/webhooks/${hook}/deliveries/whd_none/redeliver`),
+      deleteWebhook: () => admin('DELETE', `/webhooks/${hook}`),
       deleteItsEmailDatabase: () => asAdmin(h, 'DELETE', `/v1/email-databases/${emailDatabaseId}`),
     };
     await whileDeleting(async () => {

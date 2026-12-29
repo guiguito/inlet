@@ -68,6 +68,16 @@ export const sv: Words = {
     openingSubject: 'Ett meddelande från {sender}',
     opening: 'Det här är ett meddelande från {sender}. Det du svarar visas i den konversationen. Om det inte är avsett för dig ska du inte svara.',
   },
+  ratingPage: {
+    question: 'Löste detta ditt problem?',
+    link: 'Svara Ja eller Nej',
+    yes: 'Ja',
+    no: 'Nej',
+    comment: 'Kommentar (valfritt)',
+    saved: 'Ditt svar har sparats. Om du vill ändra det öppnar du länken igen inom sju dagar.',
+    closedTitle: 'Den här frågan är stängd.',
+    closedBody: 'Om du fortfarande behöver hjälp kan du svara på mejlet som ledde dig hit.',
+  },
   preferencesPage: {
     title: 'Dina e-postinställningar',
     intro: 'Valen gäller för {email}.',

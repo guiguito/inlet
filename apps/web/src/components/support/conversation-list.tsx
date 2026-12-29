@@ -105,6 +105,11 @@ function Row({ row, open, userId, nameOf, selected, onSelect }: { row: SupportCo
               Urgent
             </Badge>
           ) : null}
+          {row.isLate ? (
+            <Badge variant="destructive" className="border-destructive/50 bg-card">
+              Late
+            </Badge>
+          ) : null}
           {row.proposal ? <Badge variant="primary">{row.proposal.stale ? 'Reply to review, out of date' : 'Reply to review'}</Badge> : null}
           {repeats && others ? <span className="flex min-w-0 gap-1 font-medium text-primary"><WhoElse who={others} /></span> : <span>{row.filteredReason ? (FILTERED_WORDS[row.filteredReason] ?? 'Filtered') : STATE_WORDS[row.state]}</span>}
           {snooze ? (

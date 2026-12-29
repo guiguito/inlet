@@ -73,8 +73,8 @@ describe('links to crash groups', () => {
 
     // SU-141: their IDs, in both files. The words are the crash database's.
     const csv = (await ana.call('GET', '/export')).body.trimEnd().split('\r\n');
-    expect(csv[0]).toMatch(/,crash_groups$/);
-    expect(csv[1]).toMatch(new RegExp(`,${open} ${fixed}$`));
+    expect(csv[0]).toMatch(/,crash_groups,rating,rating_comment$/);
+    expect(csv[1]).toMatch(new RegExp(`,${open} ${fixed},,$`));
     const json = (await ana.call('GET', '/export?format=json')).body;
     expect(JSON.parse(json).conversations[0].crashGroups).toEqual([open, fixed]);
     expect(csv.join() + json).not.toMatch(/TypeError|Desktop crashes/);

@@ -1,6 +1,6 @@
 import { ANALYTICS_LIMITS as A, ANALYTICS_PLATFORMS, canonicalLocale, CONFIG_ATTRIBUTE_KEY_PATTERN, identityUuidSchema } from '@inlet/shared';
 import { emailAddressSchema } from '@inlet/shared/email';
-import type { ClientConversation, ClientEntry } from '@inlet/shared/support-core';
+import type { ClientConversation, ClientEntry, ClientRating } from '@inlet/shared/support-core';
 import { resetSharedIdentity } from '../src/identity.js';
 import { json } from './analytics-helpers.js';
 
@@ -15,7 +15,7 @@ export const DATABASE = 'sup_9rdayr4rstbv';
 export const KEY = 'ipk_test';
 
 type Device = { id: string; secret: string; used: boolean; claimedBy: string | null };
-type Conversation = { id: string; number: number; subject: string; owner: string; state: ClientConversation['state']; closed: boolean; held: boolean; continues: string | null; epoch: number; read: number; entries: ClientEntry[]; mergedInto: string | null; claimedUserId: string | null };
+type Conversation = { id: string; number: number; subject: string; owner: string; state: ClientConversation['state']; closed: boolean; held: boolean; continues: string | null; epoch: number; read: number; entries: ClientEntry[]; mergedInto: string | null; claimedUserId: string | null; rating?: ClientRating | null };
 type Stored = { owner: string; messageId: string; hash: string; conversationId: string; entry: ClientEntry; continues: string | null };
 type Upload = { id: string; owner: string; name: string; used: boolean; at: number };
 export type Asked = { method: string; path: string; headers: Record<string, string>; body: any };
@@ -63,6 +63,8 @@ type Kind = 'open' | 'message' | 'upload' | 'read';
 
 export class FakeSupport {
   caps = ['feedback', 'support'];
+  /** A server from before SU-125 says nothing of it. */
+  asksNothing = false;
   offline = false;
   /** Stores what arrives and loses the answer, for this many requests that write. */
   loseAnswers = 0;
@@ -107,6 +109,13 @@ export class FakeSupport {
     const c = this.end(conversationId)!;
     c.entries.push({ id: this.id('ent'), position: c.entries.length + 1, kind: 'reply', at: this.at(), text, markdown: text, author: 'Sam', messageId: null, attachments: [] });
     c.state = state;
+  }
+  /** SU-125: the team solves it, and asks whether that helped. */
+  solve(conversationId: string): string {
+    const c = this.end(conversationId)!;
+    c.state = 'solved';
+    c.rating = { solution: this.at(), canRate: true, answer: null, comment: null };
+    return c.rating.solution;
   }
   /** SU-081: with an image, whose ID it returns. */
   replyWithImage(conversationId: string, text: string): string {
@@ -174,10 +183,23 @@ export class FakeSupport {
     if (!id) return asked.method === 'GET' ? this.list(owner, cursor) : this.open(owner, asked.body);
     if (asked.method === 'GET') return this.read(owner, id, cursor);
     if (action === 'messages') return this.send(owner, id, asked.body);
+    if (action === 'rating') return this.rate(owner, id, asked.body);
     if (!strict({ position: (value) => Number.isInteger(value) && value >= 0 })(asked.body) || asked.body.position === undefined) throw new Refusal(400, 'validation_failed');
     const c = this.own(owner, id);
     if (c.id === id) c.read = Math.max(c.read, asked.body.position);
     return null;
+  }
+
+  private rate(owner: string | null, id: string, body: any): unknown {
+    const known = strict({ solution: (value) => !Number.isNaN(Date.parse(value)), answer: (value) => value === 'yes' || value === 'no', comment: text(1_000) })(body);
+    if (!known || !body.solution || !body.answer) throw new Refusal(400, 'validation_failed');
+    const c = this.own(owner, id);
+    if (this.blocked.has(owner!)) throw new Refusal(403, 'support_blocked');
+    if (!c.rating?.canRate || c.rating.solution !== body.solution) throw new Refusal(409, 'rating_closed');
+    const comment = body.comment === undefined ? (c.rating.answer === body.answer ? c.rating.comment : null) : body.comment || null;
+    if (body.answer === 'no' && c.rating.answer !== 'no' && c.state === 'solved') c.state = 'open';
+    c.rating = { ...c.rating, answer: body.answer, comment };
+    return { conversation: this.view(c.id) };
   }
 
   private proof(headers: Record<string, string>): string | null {
@@ -322,7 +344,7 @@ export class FakeSupport {
   }
   private view(id: string): ClientConversation {
     const c = this.end(id)!;
-    return { id: c.id, number: c.number, subject: c.subject, state: c.state, writable: !c.closed && !this.blocked.has(c.owner), createdAt: this.at(0), unread: c.entries.filter((e) => e.kind === 'reply' && e.position > c.read).length, continues: c.continues, lastEntry: c.entries.at(-1) ?? null };
+    return { id: c.id, number: c.number, subject: c.subject, state: c.state, writable: !c.closed && !this.blocked.has(c.owner), createdAt: this.at(0), unread: c.entries.filter((e) => e.kind === 'reply' && e.position > c.read).length, continues: c.continues, lastEntry: c.entries.at(-1) ?? null, ...(this.asksNothing ? {} : { rating: c.rating ?? null }) } as ClientConversation;
   }
   private readonly polls = { shownSeconds: 5, foregroundSeconds: 60 };
   private list(owner: string | null, cursor: string | null): unknown {
@@ -333,7 +355,7 @@ export class FakeSupport {
   }
   private read(owner: string | null, id: string, cursor: string | null): unknown {
     const c = this.own(owner, id);
-    const at = `${c.epoch}.${c.entries.length}.${c.state}-${c.read}-${c.closed}`;
+    const at = `${c.epoch}.${c.entries.length}.${c.state}-${c.read}-${c.closed}-${c.rating?.solution}-${c.rating?.answer}-${c.rating?.comment}`;
     if (cursor === at) return { notModified: true, polls: this.polls };
     const [epoch, position] = (cursor ?? '-1.0').split('.').map(Number);
     const restart = epoch !== c.epoch;

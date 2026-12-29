@@ -906,7 +906,7 @@ test('restored from a backup: nothing leaves, an Admin releases it, and a person
       await page.goto(at(s, search));
       await page.evaluate((value) => localStorage.setItem('inlet-theme', value), theme);
       await page.reload();
-      await expect(banner.getByRole('heading', { name: 'No reply leaves by email: this support database was restored from a backup' })).toBeVisible();
+      await expect(banner.getByRole('heading', { name: 'Nothing leaves: this support database was restored from a backup' })).toBeVisible();
       await expect(banner).toContainText('1 reply');
       await page.waitForLoadState('networkidle');
       expect(await page.evaluate(unreadable), `${theme} ${width} ${search}`).toEqual([]);

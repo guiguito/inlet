@@ -21,6 +21,7 @@ import { deviceOwner, holdDeviceOf, userOwner } from './proof.js';
 import { isReplyLocal, withoutReplyAddresses } from './reply-address.js';
 import { appendActivity, appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, type MailEntry } from './timeline.js';
 import { isBlocked, readersOf, type FilteredReason } from './triage.js';
+import { queueSupportEvents, standingsOf, tellChanges, type SupportEvent } from './webhook-events.js';
 
 /**
  * What arrives by email becomes an entry (SU-054 to SU-064): whose conversation it is, what of it is shown to whom, and what it changes.
@@ -284,9 +285,10 @@ async function deal(ctx: AppContext, tx: Db, mail: Mail, said: Said, { databaseI
   });
   touched.add(opened.id);
   await write(ctx, tx, opened, said, { participantId: requester.id, isOwn: true, folded: null });
-  await tag(tx, opened, tagIds);
+  const tagged = await tag(tx, opened, tagIds);
   if (filteredReason) return filtered(tx, opened, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', opened.id);
+  await queueSupportEvents(tx, databaseId, [{ event: 'conversation.opened', conversationId: opened.id }, ...tagged]);
   await answer(ctx, tx, opened, mail, said, requester.id);
   return 'opened';
 }
@@ -322,13 +324,14 @@ async function write(ctx: AppContext, tx: Db, conversation: SupportConversationR
 }
 
 /** Given to what the address receives (SU-052). One that is deleted at this moment is waited for, and left out. */
-async function tag(tx: Db, conversation: SupportConversationRow, tagIds: string[]): Promise<void> {
-  if (tagIds.length === 0) return;
+async function tag(tx: Db, conversation: SupportConversationRow, tagIds: string[]): Promise<SupportEvent[]> {
+  if (tagIds.length === 0) return [];
   const t = supportTags;
   const tags = await tx.select({ id: t.id, name: t.name }).from(t).where(and(eq(t.supportDatabaseId, conversation.supportDatabaseId), inArray(t.id, tagIds))).orderBy(t.id).for('key share');
-  if (tags.length === 0) return;
+  if (tags.length === 0) return [];
   await tx.insert(supportConversationTags).values(tags.map(({ id }) => ({ conversationId: conversation.id, tagId: id }))).onConflictDoNothing();
   for (const { id, name } of tags) await appendActivity(tx, conversation, { kind: 'inlet' }, 'tag_added', { tagId: id, name });
+  return [{ event: 'conversation.tagged', conversationId: conversation.id, added: tags.map(({ id }) => id), removed: [] }];
 }
 
 /** Not of whom a member added: they are somebody else, and read nothing in the application (SU-058). After a merge both requesters are one person (SU-017). */
@@ -362,6 +365,7 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
     return goOn(ctx, tx, conversation, all, sender, mail, said, arriving, author, { why: counts ? null : 'conversation_full', noRoom, touched, channelClosed: reply?.closed ?? false });
   }
 
+  const before = await standingsOf(tx, databaseId, [conversation.id]);
   const { id: entryId } = await write(ctx, tx, conversation, said, author, { limit });
   if (author.folded !== null || said.automatic) return author.folded === 'blocked' ? BLOCKED : 'added';
   await announceMessage(tx, conversation);
@@ -371,6 +375,8 @@ async function add(ctx: AppContext, tx: Db, conversation: SupportConversationRow
   // What waits for them goes to the address that is now the surest (SU-065).
   if (counts && (await prove(tx, sender, said))) await followAddresses(tx, conversation);
   if (reply?.closed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
+  await queueSupportEvents(tx, databaseId, [{ event: 'message.received', conversationId: conversation.id, entryId }]);
+  await tellChanges(tx, databaseId, before);
   return 'added';
 }
 
@@ -409,6 +415,7 @@ async function goOn(ctx: AppContext, tx: Db, earlier: SupportConversationRow, pa
   if (channelClosed) await appendActivity(tx, conversation, { kind: 'inlet' }, 'channel_closed');
   if (filteredReason) return filtered(tx, conversation, filteredReason);
   await announceConversation(tx, databaseId, 'support_conversation_opened', conversation.id);
+  await queueSupportEvents(tx, databaseId, [{ event: 'conversation.opened', conversationId: conversation.id }]);
   // Of somebody else who takes part, it is not the one who opens it.
   if (author.isOwn && participantId !== null) await answer(ctx, tx, conversation, mail, said, participantId);
   return 'opened';

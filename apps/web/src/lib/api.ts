@@ -484,6 +484,10 @@ export type SupportDatabase = {
   retentionBounds: { min: number; max: number };
   /** SU-065. */
   emailDelayMinutes: number;
+  /** SU-124: hours somebody may wait before their conversation is Late; null when off. */
+  replyTargetHours: number | null;
+  /** SU-125. */
+  ratings: boolean;
   /** Section 11: restored from a backup, and not released. */
   hold: { label: string; since: string | null } | null;
   /** SU-083: in place of the members' own. Markdown, as the acknowledgements. */
@@ -495,7 +499,7 @@ export type SupportDatabase = {
   updatedAt: string;
 };
 export type SupportDatabasePatch = Partial<
-  Pick<SupportDatabase, 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements'>
+  Pick<SupportDatabase, 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements' | 'replyTargetHours' | 'ratings'>
 >;
 /** `addresses`: those of support, to which mailboxes may go on forwarding (SU-004). */
 export type SupportDeletionImpact = { conversations: number; waitingForTeam: number; attachments: number; addresses: string[]; notice: string };

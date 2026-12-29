@@ -1508,7 +1508,7 @@ already, so none of it is sent by itself. [DEPLOYMENT.md](DEPLOYMENT.md) says ho
 
 A support database holds the conversations people open in your application or [by email](#writing-with-people-by-email). Create one from the project page with **New support
 database**: it opens on **Channels**, which has the code for whoever builds your application. The first message shows in the **Inbox** within
-seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code, and lists what is not built yet: there are no figures.
+seconds. [SUPPORT.md](SUPPORT.md) is the page for whoever writes that code.
 
 ### Answering
 
@@ -1534,6 +1534,12 @@ If a colleague or the person wrote while you were typing, or a colleague changed
 | Join two conversations of one person | Merge them. It cannot be undone, and is refused for two different people. You are warned when the person will then read more in your application than before |
 
 Over the reply box you read who will receive your answer, and how: in your application, by email, or by email if they have not read it after some minutes. Without email set up, people read it when they open your application, and not before.
+
+### Figures, the reply target, ratings and webhooks
+
+- **Reports**, beside the inbox, shows what was opened, solved and reopened, how long people waited and whether they said they were helped, against the days before. [SUPPORT.md](SUPPORT.md#reports) says what each figure counts.
+- **Settings, General, Reply target** marks a conversation **Late** when its person has waited too long, and tells Slack once. **Settings, General, Ratings** asks people whether your answer solved their problem. Both are off until you switch them on ([the target](SUPPORT.md#the-reply-target), [ratings](SUPPORT.md#ratings)).
+- **Settings, Webhooks** tells your own programs what happens ([webhooks](SUPPORT.md#webhooks)).
 
 ### Writing with people by email
 
@@ -1574,7 +1580,7 @@ Agents cannot write to people by themselves unless an Admin allows it in **Setti
 | --- | --- | --- | --- |
 | Read, search and export | Yes | Yes | Yes |
 | Reply, write first, send again, write notes, assign, tag, snooze, merge, block, mark spam; add people, change an address; open a conversation from a response; write tags and saved replies; test a support address | | Yes | Yes |
-| Delete a conversation; download the original of an email; change what people see, retention, user tokens, key replies; link email (an Admin of the email database too), add support addresses and rules for forms; release after a restore; delete the database | | | Yes |
+| Delete a conversation; download the original of an email; change what people see, retention, user tokens, key replies, the reply target and ratings; add webhooks; link email (an Admin of the email database too), add support addresses and rules for forms; release after a restore; delete the database | | | Yes |
 
 ## Honouring an erasure request
 
@@ -1701,7 +1707,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 270 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
+It authenticates with a secret server key and exposes 277 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 
@@ -1711,5 +1717,5 @@ as a member, and then act as a person: give it to nobody you would not make an A
 
 **When a key may have leaked**, do this in this order: (1) revoke it; (2) remove the members and open invitations you do not recognise, in the project and in each of its databases;
 (3) revoke every secret key of the project, your own too, and give your servers new ones; (4) look at the members and invitations again, and while somebody is new there, remove them and do (3) and (4) again;
-(5) end the user tokens; (6) check where each database sends things, the Slack webhook and the webhooks of email databases, and that key replies are as you left them.
+(5) end the user tokens; (6) check where each database sends things, the Slack webhook and the webhooks of email and support databases, and that key replies are as you left them.
 [Who should hold a secret key](SUPPORT.md#who-should-hold-a-secret-key) says why.

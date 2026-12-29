@@ -5,11 +5,12 @@ import type { Db } from '../../db/index.js';
 import { supportAttachments, supportDatabases, supportEmails, supportEntries, type SupportConversationRow } from '../../db/schema.js';
 import type { ContentSource } from '../email/outgoing.js';
 import { grouped } from '../email/suppressions.js';
+import { ratingToken } from './ratings.js';
 import { replyAddress, withoutReplyAddresses } from './reply-address.js';
 
 /**
  * What an email of a conversation says (SU-066, SU-081): the replies it names, read from the timeline when it leaves, under what was frozen
- * in `support_emails` when it was queued. Nothing of the earlier exchange, no tracking, no link of Inlet's. The email side asks through `supportSource`.
+ * in `support_emails` when it was queued. Nothing of the earlier exchange, no tracking, and no link of Inlet's but that of a rating (SU-125). The email side asks through `supportSource`.
  */
 
 type Header = { name: string; value: string };
@@ -61,12 +62,15 @@ export function threadHeaders(messageIds: readonly string[]): Header[] {
 
 // --- What is written when it leaves -----------------------------------------------------------------------
 
+/** SU-125: the question at the foot, and where it is answered. */
+type Question = { question: string; link: string; address: string };
 /** HTML and text of the same nodes. `dir="auto"`: each reply may be in a language of its own. */
-export function bodyOf(line: string | null, replies: readonly string[]): { html: string; text: string } {
-  const said = [...(line === null ? [] : [`<p dir="auto">${escapeHtml(line)}</p>`]), ...replies.map((markdown) => `<div dir="auto">${replyHtml(markdown)}</div>`)];
+export function bodyOf(line: string | null, replies: readonly string[], asks: Question | null = null): { html: string; text: string } {
+  const foot = asks === null ? [] : [`<p dir="auto" style="margin-top:2em">${escapeHtml(asks.question)}<br><a href="${escapeHtml(asks.address)}">${escapeHtml(asks.link)}</a></p>`];
+  const said = [...(line === null ? [] : [`<p dir="auto">${escapeHtml(line)}</p>`]), ...replies.map((markdown) => `<div dir="auto">${replyHtml(markdown)}</div>`), ...foot];
   return {
     html: `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="font-family:sans-serif;font-size:15px;line-height:1.5">${said.join('')}</body></html>`,
-    text: [...(line === null ? [] : [line]), ...replies.map(replyText)].join('\n\n'),
+    text: [...(line === null ? [] : [line]), ...replies.map(replyText), ...(asks === null ? [] : [`${asks.question}\n${asks.link}: ${asks.address}`])].join('\n\n'),
   };
 }
 
@@ -90,15 +94,17 @@ export const supportSource: ContentSource = {
     // Replies that have left their ten seconds, and never a note.
     const entries = new Map((await db.select({ id: e.id, markdown: e.markdown, signature: e.signature }).from(e).where(and(inArray(e.id, ids), eq(e.kind, 'reply'), isNotNull(e.releasedAt)))).map(({ id, markdown, signature }) => [id, { markdown: markdown!, signature }]));
     const files = grouped(await db.select({ entryId: a.entryId, storageKey: a.storageKey, name: a.name, storedType: a.storedType, bytes: a.bytes }).from(a).where(inArray(a.entryId, ids)).orderBy(asc(a.position), asc(a.id)), ({ entryId }) => entryId!);
-    return new Map(emails.flatMap(({ email: { messageId, kind, entryIds, participantId, replyDomain, sender, subject, headers, text: line }, secret }) => {
+    return new Map(emails.flatMap(({ email: { messageId, kind, entryIds, participantId, replyDomain, sender, subject, headers, text: line, asks }, secret }) => {
       // Whole or not at all: with a reply missing it would be another email than the one that was attempted.
       if (participantId === null || replyDomain === null || (kind === 'reply' ? entryIds.length === 0 : line === null) || entryIds.some((id) => !entries.has(id))) return [];
+      // Not once the reply that solved it was read in the application, and is in it no more.
+      const question = asks && entryIds.includes(asks.entryId) ? { ...asks, address: `${asks.address}${ratingToken({ secret }, asks.conversationId, new Date(asks.solution))}` } : null;
       return [[messageId, {
         from: sender,
         replyTo: replyAddress({ secret }, participantId, replyDomain),
         subject, headers,
         // SU-061: an acknowledgement is what an Admin wrote, and nothing else.
-        ...(kind === 'reply' ? bodyOf(line, signed(entryIds.map((id) => entries.get(id)!))) : bodyOf(null, [line!])),
+        ...(kind === 'reply' ? bodyOf(line, signed(entryIds.map((id) => entries.get(id)!)), question) : bodyOf(null, [line!])),
         files: entryIds.flatMap((id) => files.get(id) ?? []).map((file) => ({ storageKey: file.storageKey, bytes: file.bytes, filename: nameOf(file), contentType: file.storedType })),
       }] as const];
     }));

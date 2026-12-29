@@ -741,6 +741,8 @@ test('the view, its filters and the open conversation are in the address, and la
   await page.goto(inbox(s, `&conversation=${a.id}`));
   await expect(page.getByLabel('View').getByRole('option', { name: /^All/ })).toHaveText('All (about 12,000)');
   await expect(page.getByLabel('View').getByRole('option', { name: /^Waiting/ })).toHaveText('Waiting for the person (1,000)');
+  // The list is asked for again every few seconds: one that is on its way ends with the page.
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
   await ana.close();
   await ben.close();
 });

@@ -2,7 +2,7 @@ import { and, asc, eq, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { emailDatabases, supportConversations, supportDatabases, supportDeliveries, supportEntries } from '../../db/schema.js';
+import { emailDatabases, supportConversations, supportDatabases, supportDeliveries, supportEntries, supportWebhookDeliveries } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal } from '../access.js';
 import { personOnly } from '../email/databases.js';
@@ -19,7 +19,7 @@ import { databaseNotFound, lockSoon } from './timeline.js';
  * a reply that a person sends again meanwhile included. It may have left, so the release makes it `unknown`, which only a person sends again (SU-069). What came since is put in no
  * queue, and its day (SU-050) does not pass, until both are released. What was in doubt in the backup already, and that the provider may have told of since, has the mark too.
  *
- * Stage D: the webhooks of support ask `isHeld` too.
+ * No webhook leaves either, until both are released (`released` of webhooks.ts): what waits then goes under the ID it had.
  */
 
 const d = supportDeliveries;
@@ -33,8 +33,8 @@ const released = (label: string, databaseId: SQL | PgColumn): SQL => sql`exists 
   select 1 from support_databases hs left join email_databases he on he.id = hs.email_database_id
    where hs.id = ${databaseId} and hs.released_hold_label = ${label} and (he.id is null or he.released_hold_label = ${label}))`;
 
-/** Of a support database: neither it nor the email database it is linked to is held. */
-export const emailMayLeave = ({ env }: Pick<AppContext, 'env'>, databaseId: PgColumn): SQL => (env.INLET_EMAIL_HOLD === '' ? sql`true` : released(env.INLET_EMAIL_HOLD, databaseId));
+/** Of a support database: neither it nor the email database it is linked to is held. Its webhooks wait for both too. */
+export const emailMayLeave = ({ env }: { env: Pick<AppContext['env'], 'INLET_EMAIL_HOLD'> }, databaseId: SQL | PgColumn): SQL => (env.INLET_EMAIL_HOLD === '' ? sql`true` : released(env.INLET_EMAIL_HOLD, databaseId));
 
 /** For as long as either is held, a reply that is in no message yet has been due for an hour at most, whatever the time: its day begins when both are released. */
 export async function keepDue({ db, env }: Pick<AppContext, 'db' | 'env'>): Promise<void> {
@@ -74,7 +74,7 @@ export async function beginSupportHold(ctx: AppContext): Promise<void> {
   // The server may have been stopped for days, and the passes that give up run at once.
   await keepDue(ctx);
   const held = await ctx.db.$count(supportDatabases, sql`${supportDatabases.releasedHoldLabel} is distinct from ${label}`);
-  if (held > 0) ctx.log.warn({ label, held }, 'INLET_EMAIL_HOLD is set: no reply leaves by email from a support database that is held, until an Admin releases it');
+  if (held > 0) ctx.log.warn({ label, held }, 'INLET_EMAIL_HOLD is set: no reply leaves by email and no webhook is sent from a support database that is held, until an Admin releases it');
 }
 
 async function hold(tx: Db, id: string, label: string): Promise<void> {
@@ -109,7 +109,7 @@ export async function doubtRestored(tx: Db, databaseId: string): Promise<void> {
 // --- What a person reads ----------------------------------------------------------------------------------------
 
 const HELD_NOTICE =
-  'This support database was restored from a backup, or its server was started as if it had been. No reply leaves it by email. Those that waited when the backup was taken may have left since, so releasing marks them as unknown and sends none of them: a person looks at each, and sends it again or solves its conversation. Replies written since the restart leave at the release. What people wrote by email after the last activity in the backup may be missing, since the mail provider deletes what Inlet took: ask them to write again if they mention a message you do not have.';
+  'This support database was restored from a backup, or its server was started as if it had been. No reply leaves it by email, and no webhook is sent. Those that waited when the backup was taken may have left since, so releasing marks them as unknown and sends none of them: a person looks at each, and sends it again or solves its conversation. Replies written since the restart leave at the release, and so do the webhooks that wait, under the IDs they had: a receiver that has one already drops it. What people wrote by email after the last activity in the backup may be missing, since the mail provider deletes what Inlet took: ask them to write again if they mention a message you do not have.';
 
 const CONVERSATIONS_SHOWN = 50;
 
@@ -135,6 +135,7 @@ export async function readSupportHold(ctx: AppContext, databaseId: string) {
   const [counts] = (await ctx.db.execute<{ backup: number; since: number }>(sql`
     select count(distinct d.entry_id) filter (where d.state = 'waiting' and d.reason = ${RESTORED})::int as backup, count(distinct d.entry_id) filter (where d.state = 'waiting' and d.reason is distinct from ${RESTORED})::int as since
       from support_deliveries d where d.support_database_id = ${databaseId} and d.channel = 'email'`)).rows as [{ backup: number; since: number }];
+  const webhooks = held ? await ctx.db.$count(supportWebhookDeliveries, sql`${supportWebhookDeliveries.status} = 'pending' and ${supportWebhookDeliveries.endpointId} in (select id from support_webhook_endpoints where support_database_id = ${databaseId})`) : 0;
   const asked = await ctx.db
     .select({ id: c.id, number: c.number, subject: c.subject, entryIds: sql<string[]>`array_agg(distinct ${e.id})`, replies: sql<number>`(sum(count(distinct ${e.id})) over ())::int` })
     .from(d).innerJoin(e, eq(e.id, d.entryId)).innerJoin(c, eq(c.id, e.conversationId))
@@ -143,7 +144,7 @@ export async function readSupportHold(ctx: AppContext, databaseId: string) {
   return {
     held, label, since: was ? row.holdSince : null, lastActivityAt: was ? row.holdLastActivityAt : null,
     mailMissing: was && row.holdLastActivityAt && row.holdSince ? { from: row.holdLastActivityAt, until: row.holdSince } : null,
-    waiting: held ? { fromBackup: counts.backup, acceptedSince: counts.since } : null,
+    waiting: held ? { fromBackup: counts.backup, acceptedSince: counts.since, webhooks } : null,
     toDecide: { replies: asked[0]?.replies ?? 0, conversations: asked.map(({ replies: _, ...one }) => one) },
     emailDatabaseHeld: email !== null && isHeld(ctx, email),
     notice: held ? HELD_NOTICE : null,

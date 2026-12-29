@@ -17,10 +17,10 @@ test('an Admin creates a support database and learns how to connect an applicati
   await page.getByRole('dialog').getByLabel('Name').fill('Web support');
   await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
 
-  // 5.1: it opens on Channels. Reports is not built, so it is not named.
+  // 5.1: it opens on Channels.
   await expect(page.getByRole('heading', { name: 'Web support' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Channels' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Reports' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Reports' })).toBeVisible();
   const databaseId = new URL(page.url()).pathname.split('/').pop()!;
   expect(databaseId).toMatch(/^sup_/);
   const snippet = page.getByTestId('support-snippet-Browser');
@@ -429,12 +429,15 @@ test('every screen reads at AA in both themes, fits a phone, and is reached by k
   await page.goto(`/support-databases/${s.databaseId}?tab=inbox`);
   await page.getByRole('tab', { name: 'Inbox' }).focus();
   await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Reports' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('tab', { name: 'Channels' })).toBeFocused();
   await expect(page.getByRole('radio', { name: 'No' })).toBeVisible();
   // The panel, the ways of reaching the team, the way that is open, and what is in it.
   for (let i = 0; i < 4; i += 1) await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: 'No' })).toBeFocused();
-  // As long as a finger does: Radix chooses while the key is down.
-  await page.keyboard.press('ArrowUp', { delay: 50 });
+  // Radix chooses while the key is down, so it is held until it has.
+  await page.keyboard.down('ArrowUp');
   await expect(page.getByTestId('user-token-route-Node')).toBeVisible();
+  await page.keyboard.up('ArrowUp');
 });

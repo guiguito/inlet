@@ -68,6 +68,16 @@ export const no: Words = {
     openingSubject: 'En melding fra {sender}',
     opening: 'Dette er en melding fra {sender}. Det du svarer, vises i den samtalen. Hvis den ikke er til deg, må du ikke svare.',
   },
+  ratingPage: {
+    question: 'Løste dette problemet ditt?',
+    link: 'Svar Ja eller Nei',
+    yes: 'Ja',
+    no: 'Nei',
+    comment: 'Kommentar (valgfritt)',
+    saved: 'Svaret ditt er lagret. Åpne lenken igjen innen sju dager for å endre det.',
+    closedTitle: 'Dette spørsmålet er lukket.',
+    closedBody: 'Hvis du fortsatt trenger hjelp, kan du svare på e-posten som førte deg hit.',
+  },
   preferencesPage: {
     title: 'E-postinnstillingene dine',
     intro: 'Valgene gjelder for {email}.',

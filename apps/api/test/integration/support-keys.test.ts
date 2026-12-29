@@ -155,6 +155,14 @@ describe('keys, proposals and conversations the team opens', () => {
         [`DELETE ${B}/addresses/{addressId}`]: { of: { addressId: 'sad_none' }, answer: 'insufficient_scope' },
         [`POST ${B}/rules`]: { body: () => ({ feedbackDatabaseId: 'fdb_none' }), answer: 'insufficient_scope' },
         [`DELETE ${B}/rules/{ruleId}`]: { of: { ruleId: 'srl_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks`]: { body: () => ({ name: markdown, url: 'https://hooks.example.com/x', events: ['*'] }), answer: 'insufficient_scope' },
+        [`PATCH ${B}/webhooks/{webhookId}`]: { of: { webhookId: 'whk_none' }, body: () => ({ name: markdown }), answer: 'insufficient_scope' },
+        [`DELETE ${B}/webhooks/{webhookId}`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/rotate`]: { of: { webhookId: 'whk_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks/{webhookId}/pause`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/resume`]: { of: { webhookId: 'whk_none' }, answer: 'insufficient_scope' },
+        [`POST ${B}/webhooks/{webhookId}/test`]: { of: { webhookId: 'whk_none' }, answer: 'not_found' },
+        [`POST ${B}/webhooks/{webhookId}/deliveries/{deliveryId}/redeliver`]: { of: { webhookId: 'whk_none', deliveryId: 'whd_none' }, answer: 'not_found' },
         // To an address of the team's own.
         [`POST ${B}/addresses/{addressId}/test`]: { of: { addressId: 'sad_none' }, answer: 'not_found' },
         // With its true name, nothing would be left to look at below.
@@ -169,6 +177,7 @@ describe('keys, proposals and conversations the team opens', () => {
         [`POST ${B}/client/conversations`]: { body: own, answer: 201 },
         [`POST ${C.replace(B, `${B}/client`)}/messages`]: { body: own, answer: 'conversation_not_found' },
         [`POST ${C.replace(B, `${B}/client`)}/read`]: { body: () => ({ position: 1 }), answer: 'conversation_not_found' },
+        [`POST ${C.replace(B, `${B}/client`)}/rating`]: { body: () => ({ solution: new Date().toISOString(), answer: 'no' }), answer: 'conversation_not_found' },
       };
       const { paths } = h.app.swagger() as { paths: Record<string, Record<string, unknown>> };
       const writing = Object.entries(paths).flatMap(([path, methods]) => (path.startsWith(B) ? Object.keys(methods).filter((method) => method !== 'get').map((method) => `${method.toUpperCase()} ${path}`) : []));

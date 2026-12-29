@@ -60,7 +60,7 @@ describe('the PostgreSQL migrations', () => {
   it('a later migration only adds', () => {
     for (const statement of ['DROP INDEX "a"', 'DROP TABLE "a"', 'ALTER TABLE "a" DROP COLUMN "b"', 'ALTER TABLE "a" RENAME COLUMN "b" TO "c"', 'ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE bigint', 'ALTER TABLE "a" ALTER COLUMN "b" SET NOT NULL', 'ALTER TABLE "a" ADD COLUMN "b" text NOT NULL;']) expect(refused(statement)).toEqual([statement]);
     const later = files.slice(1);
-    expect(later).toEqual(expect.arrayContaining(['0001_support.sql', '0002_support_links.sql', '0003_newsletters_and_campaigns.sql', '0004_support_email.sql']));
+    expect(later).toEqual(expect.arrayContaining(['0001_support.sql', '0002_support_links.sql', '0003_newsletters_and_campaigns.sql', '0004_support_email.sql', '0005_support_figures.sql']));
     for (const name of later) expect(refused(read(name), files.slice(0, files.indexOf(name)).map(read).join('--> statement-breakpoint\n')), name).toEqual([]);
   });
 

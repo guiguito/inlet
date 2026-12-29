@@ -4,7 +4,7 @@ import type { Sender } from '@inlet/shared/email';
 import type { SupportState, TagColor } from '@inlet/shared/support-core';
 import { feedbackDatabases, projects, users } from './schema.js';
 import { emailDatabases, emailReceivingDomains, emailSenders } from './schema-email.js';
-import { roleEnum } from './schema-enums.js';
+import { deliveryStatusEnum, roleEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
 // Customer Support (Customer Support PRD section 9.3). Release 13. A deleted database takes its rows
@@ -55,6 +55,10 @@ export const supportDatabases = pgTable(
     keyReplyName: text('key_reply_name'),
     /** SU-140. Null: without limit. Stored as set; a read applies the operator's current bounds (FD-032). */
     retentionMonths: integer('retention_months').default(24),
+    /** SU-124: how long somebody may wait before their conversation is Late. Null: off. */
+    replyTargetHours: integer('reply_target_hours'),
+    /** SU-125: whether people are asked if they were helped. */
+    ratings: boolean('ratings').notNull().default(false),
     /** The number the next conversation takes. */
     nextNumber: integer('next_number').notNull().default(1),
     /** SU-041: how many held conversations were deleted because there were too many. */
@@ -195,6 +199,8 @@ export const supportConversations = pgTable(
     snoozedGroup: text('snoozed_group'),
     /** SU-124: the first message of the person since the last reply. Null: nobody waits for the team. */
     awaitingSince: timestamp('awaiting_since', { withTimezone: true }),
+    /** The `awaiting_since` it was announced as Late for: once for each wait, also when a reply that ended it is taken back. */
+    lateToldFor: timestamp('late_told_for', { withTimezone: true }),
     firstRepliedAt: timestamp('first_replied_at', { withTimezone: true }),
     lastRepliedAt: timestamp('last_replied_at', { withTimezone: true }),
     /** The last time it was solved, kept when it is reopened (SU-121). Of SU-013's 30 days only while `state` is `solved`. */
@@ -237,6 +243,8 @@ export const supportConversations = pgTable(
     index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply} or ${table.snoozedGroup} is not null`),
     // Those that wait for a crash group, whatever the database: the worker asks for them every few seconds.
     index('support_conversations_snoozed_group_idx').on(table.snoozedGroup).where(sql`${table.snoozedGroup} is not null`),
+    // What changed of late, whatever the database: `measureChanged` asks every 30 seconds.
+    index('support_conversations_updated_idx').on(table.updatedAt),
     index('support_conversations_subject_idx').using('gin', sql`to_tsvector('simple', ${table.subject})`),
   ],
 );
@@ -667,6 +675,11 @@ export const supportEmails = pgTable(
     introduces: boolean('introduces').notNull().default(false),
     /** Words that are in no entry: of an acknowledgement or a test, all of them; of a reply that `introduces`, its first line. */
     text: text('text'),
+    /**
+     * SU-125: the question at its foot, frozen with the rest, while it holds the reply `entryId` that solved the conversation. The address is without the
+     * token of the link, which is stored nowhere and made of the two IDs each time (ratings.ts).
+     */
+    asks: jsonb('asks').$type<{ entryId: string; conversationId: string; solution: string; question: string; link: string; address: string }>(),
     /** SU-056: the `Message-ID` between its brackets, where an event of the provider told it; else the provider's ID, which it begins with at Amazon SES, copied by the pass since the log forgets its own. */
     providerMessageId: text('provider_message_id'),
     /** When the message last changed state, until the pass has carried the news to `support_deliveries`. Null: nothing new. */
@@ -777,6 +790,121 @@ export const supportSubmissionLinks = pgTable(
   ],
 );
 
+// --- Figures, ratings and webhooks (stage D) --------------------------------------
+
+/**
+ * SU-123: what the reports count of one conversation, and all that is left of it once it is gone. Written by services/support/measures.ts alone, from
+ * the conversation and its activities, and never by whoever changes one.
+ *
+ * **It leads to nobody.** The times are cut to the quarter of an hour, which every time zone has its midnight on, and the two durations are whole
+ * minutes: an exact time would find the same person in the log of a mail server. It has no key of its own either, whose order would tell which conversation it was.
+ */
+export const supportMeasures = pgTable(
+  'support_measures',
+  {
+    /** Null once it is gone. By a foreign key too, for the version before, which deletes conversations and knows nothing of this. */
+    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'set null' }),
+    supportDatabaseId: databaseId(),
+    openedAt: timestamp('opened_at', { withTimezone: true }).notNull(),
+    /** Each time it was solved, and each time it was opened again after. */
+    solvedAt: timestamp('solved_at', { withTimezone: true }).array().notNull().default([]),
+    reopenedAt: timestamp('reopened_at', { withTimezone: true }).array().notNull().default([]),
+    /** SU-121. Null: not yet, or never. */
+    firstReplySeconds: integer('first_reply_seconds'),
+    solutionSeconds: integer('solution_seconds'),
+    /** The team wrote first: it is in neither time. */
+    byTeam: boolean('by_team').notNull(),
+    channel: supportChannelEnum('channel').notNull(),
+    /** Of `support_tags`, without a foreign key: one that is deleted is passed over. */
+    tagIds: text('tag_ids').array().notNull().default([]),
+    appVersion: text('app_version'),
+    /** Without a foreign key, as an actor. */
+    assigneeId: text('assignee_id'),
+    /** SU-125: when what was rated was solved, one for each answer. Not the last answer alone: a No opens the conversation again, and the next answer would hide it. */
+    ratedYesAt: timestamp('rated_yes_at', { withTimezone: true }).array().notNull().default([]),
+    ratedNoAt: timestamp('rated_no_at', { withTimezone: true }).array().notNull().default([]),
+    /** The `updated_at` of the conversation when it was measured. The conversation has another one by now: it is measured again. Null once it is gone. */
+    measuredAt: timestamp('measured_at', { withTimezone: true }),
+  },
+  (table) => [uniqueIndex('support_measures_conversation_idx').on(table.conversationId), index('support_measures_db_idx').on(table.supportDatabaseId, table.openedAt)],
+);
+
+/** SU-125: one answer for each time the team solved it. A merge moves it with the conversation. */
+export const supportRatings = pgTable(
+  'support_ratings',
+  {
+    conversationId: conversationId(),
+    /** `solved_at` of the conversation, as it was asked about. */
+    solution: timestamp('solution', { withTimezone: true }).notNull(),
+    answer: text('answer').$type<'yes' | 'no'>().notNull(),
+    comment: text('comment'),
+    by: text('by').$type<'app' | 'email'>().notNull(),
+    createdAt,
+    changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.conversationId, table.solution] }),
+    check('support_ratings_answer', sql`${table.answer} in ('yes', 'no') and ${table.by} in ('app', 'email')`),
+  ],
+);
+
+/** FD-034, SU-133: as `email_webhook_endpoints`, whose sender serves both. */
+export const supportWebhookEndpoints = pgTable(
+  'support_webhook_endpoints',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    name: text('name').notNull(),
+    url: text('url').notNull(),
+    /** Of SU-133, or `*`. */
+    events: text('events').array().notNull(),
+    secretEncrypted: text('secret_encrypted').notNull(),
+    secretHint: text('secret_hint').notNull(),
+    previousSecretEncrypted: text('previous_secret_encrypted'),
+    previousSecretUntil: timestamp('previous_secret_until', { withTimezone: true }),
+    pausedAt: timestamp('paused_at', { withTimezone: true }),
+    disabledAt: timestamp('disabled_at', { withTimezone: true }),
+    failingSince: timestamp('failing_since', { withTimezone: true }),
+    lastDeliveryAt: timestamp('last_delivery_at', { withTimezone: true }),
+    createdBy: text('created_by'),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [index('support_webhook_endpoints_db_idx').on(table.supportDatabaseId)],
+);
+
+/** FD-034: as `email_webhook_deliveries`, without a foreign key for the same reasons. */
+export const supportWebhookDeliveries = pgTable(
+  'support_webhook_deliveries',
+  {
+    id: text('id').primaryKey(),
+    endpointId: text('endpoint_id').notNull(),
+    event: text('event').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    /** Carries the text, the address and the user ID: whatever deletes the conversation or erases the person deletes the row. */
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    /** Whose it is, in place of the contact of Email's. */
+    conversationId: text('conversation_id'),
+    /** Of the address in `data`, null when there is none. */
+    addressHash: text('address_hash'),
+    status: deliveryStatusEnum('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    responseStatus: integer('response_status'),
+    durationMs: integer('duration_ms'),
+    responseText: text('response_text'),
+    createdAt,
+  },
+  (table) => [
+    index('support_webhook_deliveries_due_idx').on(table.endpointId, table.nextAttemptAt).where(sql`${table.status} = 'pending'`),
+    index('support_webhook_deliveries_endpoint_idx').on(table.endpointId, table.createdAt),
+    index('support_webhook_deliveries_failed_idx').on(table.endpointId, table.createdAt).where(sql`${table.status} = 'failed'`),
+    index('support_webhook_deliveries_address_idx').using('hash', table.addressHash).where(sql`${table.addressHash} is not null`),
+    index('support_webhook_deliveries_conversation_idx').on(table.conversationId).where(sql`${table.conversationId} is not null`),
+  ],
+);
+
 const { search: _search, ...entryColumns } = getTableColumns(supportEntries);
 /** What every query takes of an entry: its search index is for `where` alone, and as long as its text. */
 export const supportEntryColumns = entryColumns;
@@ -794,4 +922,8 @@ export type SupportEmailRow = typeof supportEmails.$inferSelect;
 export type SupportDeliveryRow = typeof supportDeliveries.$inferSelect;
 export type SupportSubmissionRuleRow = typeof supportSubmissionRules.$inferSelect;
 export type SupportSubmissionLinkRow = typeof supportSubmissionLinks.$inferSelect;
+export type SupportMeasureRow = typeof supportMeasures.$inferSelect;
+export type SupportRatingRow = typeof supportRatings.$inferSelect;
+export type SupportWebhookEndpointRow = typeof supportWebhookEndpoints.$inferSelect;
+export type SupportWebhookDeliveryRow = typeof supportWebhookDeliveries.$inferSelect;
 export type SupportEntryRow = Omit<typeof supportEntries.$inferSelect, 'search'>;

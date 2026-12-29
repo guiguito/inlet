@@ -1,5 +1,5 @@
 import { uuidV4 } from '@inlet/shared/text';
-import type { ConversationSnapshot, OpenConversationInput, SupportErrorReason, SupportImage, SupportSnapshot } from './types.js';
+import type { ConversationSnapshot, OpenConversationInput, RatingInput, SupportErrorReason, SupportImage, SupportResult, SupportSnapshot } from './types.js';
 
 /**
  * `inlet-sdk/support/electron-renderer` (Customer Support SU-169, Crash Reports CR-111), browser-safe (CR-109).
@@ -34,9 +34,10 @@ export type RendererSupportMessage =
   | { op: 'loadImage'; at: string; id: string; request: string }
   | { op: 'discard'; at: string; messageId: string }
   | { op: 'read'; at: string }
+  | { op: 'rate'; at: string; answer: 'yes' | 'no'; comment?: string; request: string }
   | { op: 'release'; at: string };
 
-/** The answer to a `request`: nothing for a `refresh`, and for a `loadImage` its bytes, or why there are none. */
+/** The answer to a `request`: nothing for a `refresh`, for a `loadImage` its bytes, or why there are none, and for a `rate` why it did not arrive, or nothing. */
 export type SupportReply = { reply: string; type?: string; bytes?: Uint8Array; reason?: SupportErrorReason };
 /** What main sends: the whole of what changed. `id`: what the conversation is taken by. `hello`: it has just been installed. */
 export type SupportState = { list: SupportSnapshot } | { at: string; id: string; conversation: ConversationSnapshot } | SupportReply | { hello: true };
@@ -55,7 +56,7 @@ type Post = (message: RendererSupportMessage) => boolean;
 type Ask = (message: (request: string) => RendererSupportMessage) => Promise<SupportReply | null>;
 
 const NOTHING_LISTED: SupportSnapshot = { conversations: [], unread: 0, canWrite: true, status: 'idle' };
-const NOTHING_SHOWN: ConversationSnapshot = { conversation: null, entries: [], images: [], status: 'idle' };
+const NOTHING_SHOWN: ConversationSnapshot = { conversation: null, entries: [], images: [], canRate: false, rating: null, status: 'idle' };
 
 /** A snapshot main sends, and those who listen to it. */
 class Watched<T> {
@@ -153,6 +154,13 @@ export class ElectronSupportConversation {
 
   markRead(): void {
     this.say({ op: 'read', at: this.at });
+  }
+
+  /** SU-125: whether the solution helped, while the snapshot says `canRate`. Main knows which it is about. It never rejects. */
+  async rate(input: RatingInput): Promise<SupportResult> {
+    const { answer, comment } = input ?? {};
+    const said = await this.#ask((request) => ({ op: 'rate', at: this.at, answer, ...(comment !== undefined && { comment }), request }));
+    return said && !said.reason ? { ok: true } : { ok: false, reason: said?.reason ?? 'network' };
   }
 
   /** No longer shown. Its images that were not sent are taken back, unless another window shows it. */

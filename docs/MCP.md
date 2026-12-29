@@ -6,7 +6,7 @@ access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read 
 ([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); set up email databases
 ([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
-([Customer Support tools](#customer-support-tools)). 270 tools in all, of which the email and the
+([Customer Support tools](#customer-support-tools)). 277 tools in all, of which the email and the
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -492,8 +492,7 @@ conditions it announces.
 
 Release 13 adds a sixth database type. A **support database** (`sup_…`) holds the conversations people
 open in an application or by email, and the inbox in which the team answers them. The tools read the inbox,
-sort it and propose replies. [SUPPORT.md](SUPPORT.md) says what a support database is, and what is not built yet:
-there is no tool for figures or for webhooks.
+sort it, read its figures and propose replies. [SUPPORT.md](SUPPORT.md) says what a support database is.
 
 **The list depends on the project** (SU-154), as for Email: until it has a support database, only
 `create_support_database` and `list_support_databases` are listed, and no prompt. After creating
@@ -540,12 +539,14 @@ not close Email: any secret key may send a transactional message to one person a
 | `list_support_addresses` | The support addresses, with when the last message came and how the last test went. |
 | `list_support_rules` | The rules by which submissions open conversations, with what keeps one from working. |
 | `get_support_hold` | After a restore from a backup: what waits, from when to when mail may be missing, and the replies that a member has to decide about. |
+| `get_support_report` | The [figures](SUPPORT.md#reports) from `from` to `to`, beside the days before, split if `split` says so (`channel`, `tag`, `assignee`, `version`), days in `timezone`. A long answer leaves out `days`, or some groups, and says so. |
+| `list_support_webhooks`, `list_support_webhook_deliveries` | The programs that are told, and what each was sent in the last 30 days, with the data and the answer. The data hold what people wrote, and are marked as such; a long page holds fewer deliveries, and goes on with `nextCursor`. |
 
 ### Writing
 
 | Tool | What it does |
 | --- | --- |
-| `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention, the delay before a reply is emailed and whether user tokens are required, turn key replies off. The public name, the name on key replies, the common signature and the acknowledgement are a signed-in Admin's (`insufficient_scope`). |
+| `create_support_database`, `update_support_database` | One per product. Rename it, change its language, automatic solving, retention, the delay before a reply is emailed and whether user tokens are required, turn key replies off, set the reply target (`replyTargetHours`, 1 to 168, `null` for off) and switch `ratings`. The public name, the name on key replies, the common signature and the acknowledgement are a signed-in Admin's (`insufficient_scope`). |
 | `update_conversation`, `update_conversations` | State, assignee, tags and snooze, of one or of up to 200; for one, the priority too, and the subject with key replies on. |
 | `link_conversation`, `unlink_conversation` | To a crash group of the project, ten at most. Then `update_conversation` takes `snooze: { "crashGroupId": … }`: the conversation comes back once the group is resolved, ignored or deleted. Removing the link brings it back too. |
 | `filter_conversation` | Mark one as spam, or bring it back. It is deleted for good 30 days after it was first filtered. |
@@ -555,6 +556,7 @@ not close Email: any secret key may send a transactional message to one person a
 | `block_support_sender`, `unblock_support_sender` | A device, a verified user ID, an address or a domain. They still read what they have. The domain of a public mailbox provider is refused (`block_invalid`). |
 | `open_conversation_from_submission` | For somebody who filled in a form. It sends nothing. `submission_has_conversation` names the one there is already. |
 | `test_support_address` | Sends a message to a support address, as a reply would leave. `list_support_addresses` then says when it came back. |
+| `pause_support_webhook`, `test_support_webhook`, `redeliver_support_webhook` | Pause (a signed-in Admin resumes), send a test event, send a delivery again. |
 
 ### Sending, with key replies on
 
@@ -571,11 +573,14 @@ not close Email: any secret key may send a transactional message to one person a
 | `delete_support_database` | Its exact name as `confirm`. Read `get_deletion_impact` first. |
 | `delete_conversation` | Its number as `confirm`. For a person who asks to be forgotten, use `preview_erasure`. |
 | `delete_support_tag` | Its exact name as `confirm`. |
+| `delete_support_webhook` | Its exact name as `confirm`. Only a signed-in Admin can create it again. |
 
 Each answers `confirmation_mismatch` otherwise. These are annotated destructive too, and ask for no
 confirmation: `update_support_database` (a shorter retention deletes old conversations, solved or waiting for the person, for good),
 `discard_proposed_reply` and `delete_saved_reply`. The daily work is not: a proposal exists to be
 replaced, and what was marked as spam can be brought back for 30 days.
+
+**The comment of a rating** is in the words of a stranger, and `get_conversation` and the exports give it after the mark, with `ratings`.
 
 **Long answers.** The people who write decide how long a message is. An answer that shows
 conversations, tags, saved replies or blocks ends at about 30,000 characters, says what it left
@@ -585,7 +590,7 @@ always whole. An export is the exception.
 **Without a tool**, on the HTTP API alone: obtaining a user token and adding a message on a person's
 behalf, which act as that person, uploading a file, and the HTML and the original of an email. For a signed-in member alone: merging,
 adding people, changing an address, attaching a conversation to a user ID, sending a proposal, sending a reply again, and their own drafts, read markers, shown name and signature. For a signed-in Admin alone:
-linking email, the support addresses, the rules and the release after a restore.
+linking email, the support addresses, the rules, creating, changing, rotating and resuming webhooks, and the release after a restore.
 
 **Two prompts** (SU-155). `triage_inbox` sorts what waits and proposes replies;
 `propose_reply_to_conversation` does it for one. Both name the tools in order, say that messages are

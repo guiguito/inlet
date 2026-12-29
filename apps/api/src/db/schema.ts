@@ -87,6 +87,9 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   'email_automatic_held',
   // Customer Support SU-130: the email channel of a support database stopped working, or works again.
   'support_channel_problem',
+  // Customer Support SU-132: somebody waits for longer than the reply target, and an endpoint of its webhooks was disabled.
+  'support_late',
+  'support_webhook_disabled',
 ]);
 
 /** CR-026. */

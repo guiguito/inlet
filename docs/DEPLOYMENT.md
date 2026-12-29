@@ -189,7 +189,7 @@ Inlet also looks up the DNS of sending and receiving domains, with the resolver 
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_EMAIL_HOLD` | — | A label, at most 64 letters, digits and `. : _ -`. While it is set, no message and no webhook leaves an email database, and no reply leaves a support database by email, until an Admin releases each for this label. Set a new one before you start Inlet on a restored backup: see [Restoring a backup](#restoring-a-backup). |
+| `INLET_EMAIL_HOLD` | — | A label, at most 64 letters, digits and `. : _ -`. While it is set, no message and no webhook leaves an email database, and no reply by email and no webhook leaves a support database, until an Admin releases each for this label. A support database waits for the email database it is linked to as well. Set a new one before you start Inlet on a restored backup: see [Restoring a backup](#restoring-a-backup). |
 
 ### Encryption of stored credentials
 
@@ -219,20 +219,20 @@ put it back.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `INLET_WEBHOOK_ORIGINS` | — | Comma-separated list of the exact origins an email database may send [webhooks](EMAIL.md#telling-your-own-programs-webhooks) to, such as `https://hooks.example.com,https://crm.example.com:8443`. Unset, webhooks go nowhere and none can be created. |
+| `INLET_WEBHOOK_ORIGINS` | — | Comma-separated list of the exact origins an email database or a support database may send webhooks to ([email](EMAIL.md#telling-your-own-programs-webhooks), [support](SUPPORT.md#webhooks)), such as `https://hooks.example.com,https://crm.example.com:8443`. Unset, webhooks go nowhere and none can be created. |
 
-Webhooks carry the addresses of your contacts, and make this server send requests, so you say where they may go, and an
+Webhooks carry the addresses of your contacts, those of support also what people and your team wrote, and make this server send requests, so you say where they may go, and an
 Admin of a project cannot. The origin is compared when a webhook is saved and again before each request: take one off the list, restart, and nothing more goes
 there. Redirects are not followed. An entry is a scheme, a host and a port: a wildcard, a missing `https://` or plain HTTP to another machine stops the server at startup.
 
 **A name on the list may lead anywhere your DNS says, a private address included.** Inlet does not look at what it resolves to, as for
 Slack: listing `https://crm.internal.example` is how you allow a program of your own network, and a host that is not listed never receives a request,
 whatever it resolves to. So list only names whose DNS you trust, and never a service that forwards requests for anybody.
-An Admin of an email database chooses the path, and reads the first 500 characters of each answer: list no program whose answers to a `POST` they may not read.
+An Admin of an email or support database chooses the path, and reads the first 500 characters of each answer: list no program whose answers to a `POST` they may not read.
 
 Webhooks also need `INLET_ENCRYPTION_KEY`, above. Each event costs one insert where it happens. Its row is kept for 30 days and takes about 0.8 KB with its indexes: an
 endpoint of all events, at 2,000,000 messages a month with two events each, is 3.3 GB. An endpoint that needs only
-bounces and unsubscribes is a few megabytes.
+bounces and unsubscribes is a few megabytes. A support event holds the text it is about, so its row is as large as that text.
 
 ### Limits and lifecycles
 
@@ -507,6 +507,21 @@ location /e/ {
 ```
 
 Tracked links in messages already sent go through this path, so they stop while Inlet is down.
+
+**And `/s/`**, the page on which the person says whether they were helped, from the foot of the email that solved their conversation ([ratings](SUPPORT.md#ratings)). Put no sign-in,
+no bot check and no cache in front of it, and let `POST` through. Each address holds a token that answers for that person, so **leave the path out of the proxy's access log**, as Inlet leaves it out of its own:
+
+```nginx
+location /s/ {
+    access_log off;
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+The link leads to the address in `INLET_PUBLIC_URL`, and not to a [link domain](#link-domains-for-email). Where that address is private and only a link domain is public, the link leads nowhere for the person: leave ratings off there.
 
 **And `/n/`**, the pages of newsletters: anybody may open them, and any site may post its subscribe form there. Put no sign-in in front of them, let `POST` through, let a cache that keeps them ask again each time, as `Cache-Control: no-cache` says (views are counted here), and
 add no `X-Frame-Options` or `Content-Security-Policy` of the proxy's own: Inlet sends those that let the embed stand in the sites you chose. The location of the interface above passes
@@ -1050,6 +1065,8 @@ It applies those it does not have yet. The upgrade keeps every row and changes n
 
 Do not start it while a backup of PostgreSQL runs: [Upgrading](#upgrading) says what you see then.
 
+**The version you start has the figures, ratings and webhooks of support too**: read [their section](#to-the-release-with-figures-ratings-and-webhooks-of-support) as well, above all for `/s/` on your proxy.
+
 Nothing is sent or received by email for support until an Admin [sets it up](SUPPORT.md#answering-by-email). To receive through Amazon SES, an access key made before needs [two more parts of the policy](EMAIL.md#receiving-domains).
 
 #### Going back from it
@@ -1116,6 +1133,24 @@ where c.id = l.conversation_id and c.merged_into is not null
   and not exists (select 1 from support_crash_links o where o.conversation_id = c.merged_into and o.crash_group_id = l.crash_group_id);
 commit;
 ```
+
+### To the release with figures, ratings and webhooks of support
+
+For a deployment that runs Customer Support already, or gets it by the same upgrade. It upgrades itself when the new version starts, by one added migration: it adds tables for the figures, the ratings and the webhooks of support, two settings of a support database, both off, a column or two, and two kinds of Slack announcement. It changes no row. Nothing is sent until an Admin adds a webhook or switches ratings on.
+
+The figures of what was there before are made after the start, by the worker: a few seconds for 200,000 conversations, and nothing waits for it.
+
+To let people rate from an email, pass `/s/` through your proxy ([Behind a reverse proxy](#behind-a-reverse-proxy)). Webhooks need `INLET_WEBHOOK_ORIGINS` and `INLET_ENCRYPTION_KEY`.
+
+#### Going back from it
+
+The previous version runs on the upgraded database, and everything it knows works. It ignores the new tables. While it runs:
+
+- No webhook of support is sent. Those that waited leave when the new version is back. What happens meanwhile is never told.
+- Nobody is told that a conversation is Late, and nobody is asked for a rating. A rating link already sent leads to the sign-in page of Inlet, and an application that rates is told that the address does not exist.
+- Ratings that were given stay. Whatever the previous version deletes takes its ratings and keeps its figures. A conversation that it opens **and** deletes is in no report.
+- Its erasures and deletions do not know the log of the webhooks: what that log holds of the person stays until the new version removes it, 30 days at most after it was queued. So **erase again, when the new version is back, whoever was erased meanwhile.**
+- A Slack announcement of Late, or of a webhook that stopped, that was waiting when you went back may not be sent.
 
 ### To the release with Email
 
@@ -1269,7 +1304,7 @@ whose screenshot is missing renders a broken image. Neither corrupts the other. 
 
 **If Inlet sends email, a restore is not only a copy back.** The backup holds messages that have left since it was taken, and does not know who unsubscribed
 since. Started as it is, Inlet would send those messages a second time. So it is started with a *hold*: no message and no webhook leaves an email
-database, and no reply leaves a support database by email, until an Admin releases it. Each database of the two types is held apart and released apart. Without any, skip steps 1, 6 and 7; the label does no harm.
+database, and no reply by email and no webhook leaves a support database, until an Admin releases it. Each database of the two types is held apart and released apart. Without any, skip steps 1, 6 and 7; the label does no harm.
 
 1. **Choose a label that was never used**, such as the date, and write it in `.env`, in place of the one of an earlier restore:
 
@@ -1325,7 +1360,7 @@ database, and no reply leaves a support database by email, until an Admin releas
    ```
 
 7. **Release each support database too**, as an Admin of it who is signed in, from the panel over its pages. The order of steps 6 and 7 does not matter: a reply leaves by email once its support database and the email database it is linked to
-   are both released. One that is not linked to email is held as well, and loses nothing by it; release it so that the number of `/v1/health` goes to 0. With the API, the routes are the same under `/v1/support-databases/sup_…/hold`.
+   are both released. One that is not linked to email is held as well: until you release it, none of its webhooks is sent, and nobody is told in Slack that a conversation is Late. A webhook that waits for more than 30 days is deleted unsent. With the API, the routes are the same under `/v1/support-databases/sup_…/hold`.
 
 What the release does:
 
@@ -1333,14 +1368,14 @@ What the release does:
 - Messages accepted after the restart leave.
 - **Issues and campaigns** that were scheduled, under way, paused or held have been held since the start of step 5, and stay so. On the page of each, a signed-in person says whether it had left since the backup: if so it ends, and if not it goes on ([how](EMAIL.md#after-a-backup-is-restored)). One that was paused in the backup then leaves at once, and does not go back to its pause: its page says that it was paused, and by whom. Leave it unanswered to keep it waiting.
 - **Replies of support** that waited to leave by email in the backup become `unknown`, and none is sent by itself. The panel goes on listing their conversations until a member has decided about each: **Send again** if the person should have it, even twice, or solve the conversation to say no. Replies written since the restore leave.
-- Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it.
+- Webhooks that were waiting leave, under the IDs they had: a receiver that has one already recognises it. Those of a support database wait for it and for the email database it is linked to.
 - The suppression lists of your mail providers are read again, once when the server starts, which the release waits for, and once at the release.
 
 What nobody can give back, and you should do:
 
 - **Unsubscribes made after the backup are lost**, and no provider keeps them. If your own programs received them by [webhook](EMAIL.md#telling-your-own-programs-webhooks), import them as suppressions before the release.
 - **What people wrote to support by email after the backup may be missing.** The mail provider deletes what Inlet took from Amazon SES. The panel says between which times. Ask whoever mentions a message you do not have to write again.
-- **Slack messages that were waiting in the backup are sent again.** The hold is for email and its webhooks only.
+- **Slack messages that were waiting in the backup are sent again.** The hold is for email and webhooks only.
 - **People erased after the backup are back.** Keep a list of the erasure requests of the last weeks, as long as you keep backups, and erase them again.
 - A program that repeats a request made after the backup, with its `Idempotency-Key`, sends a second message: the key is not known any more.
 

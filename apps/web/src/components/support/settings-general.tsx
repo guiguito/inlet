@@ -20,6 +20,8 @@ import { OnlyAdmins, canEdit, useSupportUpdate, type SupportPanelProps } from '.
 /** SU-019, SU-140: what a switch proposes when it is turned on. */
 const SOLVE_AFTER = 7;
 const KEEP_MONTHS = 24;
+/** SU-124. */
+const TARGET_HOURS = 24;
 
 /** A number that may be off, edited as a switch and a text. */
 const asDraft = (value: number | null, proposed: number) => ({ on: value !== null, text: String(value ?? proposed) });
@@ -45,11 +47,17 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
     setShortening(false);
   });
 
+  const target = useEdits(asDraft(database.replyTargetHours, TARGET_HOURS));
+  const saveTarget = useSupportUpdate(database, 'The reply target is saved.', target.reset);
+
+  const rating = useSupportUpdate(database, (patch) => (patch.ratings ? 'Ratings are on.' : 'Ratings are off.'));
+
   const newName = name.draft.name.trim();
   const newFace = editsOf({ publicName: face.draft.publicName.trim(), defaultLanguage: face.draft.defaultLanguage.trim() }, storedFace);
   const days = asValue(solving.draft);
   const months = asValue(keeping.draft);
-  const dirty = { name: newName !== database.name, face: Object.keys(newFace).length > 0, solving: days !== database.autoSolveDays, keeping: months !== database.retentionMonths };
+  const hours = asValue(target.draft);
+  const dirty = { name: newName !== database.name, face: Object.keys(newFace).length > 0, solving: days !== database.autoSolveDays, keeping: months !== database.retentionMonths, target: hours !== database.replyTargetHours };
   const keepsLess = months !== null && months >= min && months <= max && months < (database.retentionMonths ?? Infinity);
 
   return (
@@ -181,10 +189,63 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </Field>
             ) : null}
             <Problem>{saveSolving.problem}</Problem>
-            <Button type="submit" aria-label="Save automatic solving" disabled={!isAdmin || saveSolving.isPending || !dirty.solving || solving.draft.text.trim() === ''}>
+            <Button type="submit" aria-label="Save automatic solving" disabled={!isAdmin || saveSolving.isPending || !dirty.solving || (solving.draft.on && solving.draft.text.trim() === '')}>
               Save
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Reply target</CardTitle>
+          <CardDescription>
+            How long somebody may wait for an answer. A longer wait is marked Late, comes first in To answer and is announced once. Nights and weekends count, and a snoozed conversation is left
+            alone. Those that have waited longer already are announced together, in one message.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form
+            className="space-y-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveTarget.mutate({ replyTargetHours: hours });
+            }}
+          >
+            <div className="flex items-center gap-3">
+              <Switch id="reply-target" checked={target.draft.on} disabled={!isAdmin} onCheckedChange={(on) => target.edit({ on })} />
+              <Label htmlFor="reply-target">Mark conversations Late</Label>
+            </div>
+            {target.draft.on ? (
+              <Field label="Hours somebody may wait" hint="1 to 168" className="w-52">
+                {(id, hint) => <Input id={id} type="number" inputMode="numeric" min={1} max={168} step={1} value={target.draft.text} disabled={!isAdmin} aria-describedby={hint} onChange={(event) => target.edit({ text: event.target.value })} />}
+              </Field>
+            ) : null}
+            <Problem>{saveTarget.problem}</Problem>
+            {isAdmin ? (
+              <Button type="submit" aria-label="Save the reply target" disabled={saveTarget.isPending || !dirty.target || (target.draft.on && target.draft.text.trim() === '')}>
+                Save
+              </Button>
+            ) : null}
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Ratings</CardTitle>
+          <CardDescription>
+            When your team solves a conversation, the person is asked “Did this solve your problem?”, with Yes, No and a comment if they wish: in your app, and at the foot of the email that solved
+            it. A No opens the conversation again. One that is solved by itself asks nothing.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center gap-3">
+            {/* Not disabled while it is saved, so that it keeps the focus. `useAct` drops a second press. */}
+            <Switch id="ratings" checked={database.ratings} disabled={!isAdmin} onCheckedChange={(on) => rating.mutate({ ratings: on })} />
+            <Label htmlFor="ratings">Ask whether it solved their problem</Label>
+          </div>
+          <Problem>{rating.problem}</Problem>
         </CardContent>
       </Card>
 
@@ -214,7 +275,7 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               <p className="text-[13px] text-muted-foreground">Conversations are kept without limit.</p>
             )}
             <Problem>{shortening ? null : saveKeeping.problem}</Problem>
-            <Button type="submit" aria-label="Save retention" disabled={!isAdmin || saveKeeping.isPending || !dirty.keeping || keeping.draft.text.trim() === ''}>
+            <Button type="submit" aria-label="Save retention" disabled={!isAdmin || saveKeeping.isPending || !dirty.keeping || (keeping.draft.on && keeping.draft.text.trim() === '')}>
               Save
             </Button>
           </form>

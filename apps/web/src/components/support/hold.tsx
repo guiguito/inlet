@@ -51,7 +51,7 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
   });
   const done = async (answer: SupportHold) => {
     setAsking(false);
-    toast.success(answer.emailDatabaseHeld ? 'Released. Replies leave once the email database is released too.' : 'Released. Replies written since the restore leave now.');
+    toast.success(answer.emailDatabaseHeld ? 'Released. Replies leave once the email database is released too.' : 'Released. What was written since the restore leaves now.');
     focusNext(answer.toDecide.replies > 0 ? title : place);
     await queryClient.invalidateQueries({ queryKey: ['support-database', database.id] });
   };
@@ -65,9 +65,9 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
           <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
             <div className="min-w-0 max-w-[84ch] flex-1 basis-80 space-y-1.5">
               <h2 id="support-hold-title" className="text-[15px] font-semibold">
-                No reply leaves by email: this support database was restored from a backup
+                Nothing leaves: this support database was restored from a backup
               </h2>
-              <p>Your team can answer, and people who use your app read it there. What should leave by email waits until an Admin releases it. Waiting loses nothing, so read what follows first.</p>
+              <p>Your team can answer, and people who use your app read it there. Until an Admin releases it, no reply leaves by email, no webhook is sent, and nobody is told that a conversation is Late. Nothing that waits is lost for 30 days, so read what follows first.</p>
             </div>
             {role === 'admin' ? (
               <Button size="sm" disabled={!now} onClick={() => setAsking(true)}>
@@ -98,6 +98,7 @@ export function SupportHoldBanner({ database, role, className }: { database: Sup
               <ul className="list-disc space-y-1 pl-5">
                 <li>{now.waiting.fromBackup === 0 ? 'No reply waited in the backup.' : `${replies(now.waiting.fromBackup)} that waited in the backup ${now.waiting.fromBackup === 1 ? 'is' : 'are'} not sent by this. ${now.waiting.fromBackup === 1 ? 'It' : 'Each'} may have left since, and a person decides afterwards.`}</li>
                 <li>{now.waiting.acceptedSince === 0 ? 'No reply was written since the restore.' : `${replies(now.waiting.acceptedSince)} written since the restore ${now.waiting.acceptedSince === 1 ? 'leaves' : 'leave'}${now.emailDatabaseHeld ? ', once the email database is released too' : ''}.`}</li>
+                {now.waiting.webhooks > 0 ? <li>{`${pluralize(now.waiting.webhooks, 'delivery', 'deliveries')} of webhooks ${now.waiting.webhooks === 1 ? 'waits, and leaves' : 'wait, and leave'} after the release${now.emailDatabaseHeld ? ', once the email database is released too' : ''}.`}</li> : null}
               </ul>
             ) : null}
             <p>It cannot be held again without restarting the server. What to type is the label the server was started with.</p>
@@ -125,6 +126,7 @@ function Facts({ hold: { waiting, lastActivityAt, mailMissing } }: { hold: Suppo
       {fact('The last activity in the backup', lastActivityAt ? formatDateTime(lastActivityAt) : 'Not known', mailMissing ? `What people wrote by email from then until ${formatDateTime(mailMissing.until)} may be missing: the mail provider deletes what Inlet took.` : 'What happened after it is not here.')}
       {fact('Waited in the backup', waiting && waiting.fromBackup > 0 ? replies(waiting.fromBackup) : 'No reply', waiting && waiting.fromBackup > 0 ? 'It may have left since, so nothing of it is sent.' : null)}
       {fact('Written since', waiting && waiting.acceptedSince > 0 ? replies(waiting.acceptedSince) : 'No reply', waiting && waiting.acceptedSince > 0 ? 'It leaves after the release.' : null)}
+      {waiting && waiting.webhooks > 0 ? fact('Webhooks', pluralize(waiting.webhooks, 'delivery', 'deliveries'), 'They leave after the release.') : null}
     </dl>
   );
 }

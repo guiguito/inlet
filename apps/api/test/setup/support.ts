@@ -94,12 +94,14 @@ export async function everyClientAnswer({ client, upload }: SupportSetup, proof:
     await client('POST', `${one}/messages`, message('Anyone?', { attachmentIds: [image.json().attachment.id] }), proof),
     await client('GET', `/attachments/${image.json().attachment.id}`, undefined, proof),
     await client('POST', `${one}/read`, { position: 1 }, proof),
+    await client('POST', `${one}/rating`, { solution: read.json().conversation.rating?.solution ?? new Date().toISOString(), answer: 'yes' }, proof),
     await client('POST', '/conversations', message('Something else'), proof),
     await client('GET', one, undefined, proof),
     await client('GET', '/conversations', undefined, proof),
   ];
   return answers.map((answer) => {
-    if (answer.statusCode >= 300) throw new Error(`a client route refused its owner: ${answer.statusCode} ${answer.body}`);
+    // Where nothing was asked, that is an answer too.
+    if (answer.statusCode >= 300 && !answer.body.includes('"rating_closed"')) throw new Error(`a client route refused its owner: ${answer.statusCode} ${answer.body}`);
     return `${JSON.stringify(answer.headers)}\n${answer.body}`;
   });
 }

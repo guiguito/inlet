@@ -27,12 +27,13 @@ function checkOf(code: (i: number) => number): number {
 }
 const checkCode = (check: number, i: number): number => BASE32.charCodeAt((check >>> (15 - 5 * i)) & 31);
 
-/** `r`, 110 bits under the secret of the database, and their check. */
-export function replyAddress(database: Holder, participantId: string, domain: string): string {
-  const keyed = derived(database, `reply:${participantId}`).slice(0, KEYED);
+/** `r`, 110 bits under the secret of the database, and their check. In this form whatever lets its holder act is found again, and taken out (`withoutReplyAddresses`): the token of a rating link has it too. */
+export function secretWord(database: Holder, what: string): string {
+  const keyed = derived(database, what).slice(0, KEYED);
   const check = checkOf((i) => keyed.charCodeAt(i));
-  return `r${keyed}${String.fromCharCode(...[0, 1, 2, 3].map((i) => checkCode(check, i)))}@${domain}`;
+  return `r${keyed}${String.fromCharCode(...[0, 1, 2, 3].map((i) => checkCode(check, i)))}`;
 }
+export const replyAddress = (database: Holder, participantId: string, domain: string): string => `${secretWord(database, `reply:${participantId}`)}@${domain}`;
 
 /** `support_participants.reply_hash`: of the local part alone, so that an answer finds its person when the receiving domain of the link has changed since. */
 export const replyHash = (localPart: string): string => sha256(localPart.toLowerCase());

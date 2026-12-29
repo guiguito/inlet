@@ -14,6 +14,7 @@ import { COUNTED_LIVE, rememberCount } from './live.js';
 import { participantsOf, type ParticipantView } from './participants.js';
 import { presenceOf } from './presence.js';
 import { proposalOf, staleSql, type ProposalView } from './proposals.js';
+import { ratingsOf, type RatingView } from './ratings.js';
 import { entryViews, findConversation, type EntryView } from './replies.js';
 import { inDatabase } from './timeline.js';
 
@@ -62,6 +63,15 @@ const held = sql`${c.filteredReason} is null and ${c.mergedInto} is null`;
 const filtered = sql`${c.filteredReason} is not null and ${c.mergedInto} is null`;
 /** SU-015: a snoozed one leaves the team's views. */
 const awake = sql`${c.snoozedUntil} is null and not ${c.snoozedUntilReply} and ${c.snoozedGroup} is null`;
+/**
+ * SU-124: somebody waits for the team for longer than the reply target. False, or null, without a target, and of one that is snoozed or in Filtered. One that
+ * a member set to `waiting` without a reply is not Late either: they said that it is the person's turn. The longest wait is the first
+ * of To answer, so those that are Late come before the others there.
+ */
+export const isLateSql = (now: number): SQL =>
+  sql`${held} and ${awake} and ${c.state} in ('new', 'open') and ${c.awaitingSince} < ${new Date(now).toISOString()}::timestamptz - (select d.reply_target_hours * interval '1 hour' from support_databases d where d.id = ${c.supportDatabaseId})`;
+/** The same as a column. Not for a `where`: no index is found through `coalesce`. */
+export const lateSql = (now: number): SQL<boolean> => sql<boolean>`coalesce(${isLateSql(now)}, false)`;
 const unsolved = sql`${c.state} in ('new', 'open', 'waiting')`;
 
 type View = { where: (reader: string | null) => SQL; at: PgColumn; longest?: true };
@@ -177,6 +187,8 @@ export type ConversationRowView = Pick<
   | 'id' | 'number' | 'subject' | 'state' | 'stateSince' | 'priority' | 'source' | 'sourceLabel' | 'language' | 'appVersion' | 'snoozedUntil' | 'snoozedUntilReply' | 'snoozedGroup'
   | 'awaitingSince' | 'filteredReason' | 'filteredAt' | 'createdAt' | 'lastEntryAt' | 'lastPersonAt' | 'lastRepliedAt' | 'solvedAt'
 > & {
+  /** SU-124. */
+  isLate: boolean;
   assignee: { id: string; name: string } | null;
   /** What is not verified is claimed (SU-103). */
   requester: Requester;
@@ -194,7 +206,7 @@ const requesterColumns = { id: p.id, name: p.name, email: p.email, emailCertaint
 /** SU-112: 0 for one who has not looked yet. */
 const markerOf = (reader: string) => sql<number>`coalesce((select ${m.position} from ${m} where ${m.conversationId} = ${c.id} and ${m.userId} = ${reader}), 0)`;
 
-const rowColumns = (reader: string | null) => ({
+const rowColumns = (reader: string | null, now: number) => ({
   id: c.id,
   number: c.number,
   subject: c.subject,
@@ -216,6 +228,7 @@ const rowColumns = (reader: string | null) => ({
   lastPersonAt: c.lastPersonAt,
   lastRepliedAt: c.lastRepliedAt,
   solvedAt: c.solvedAt,
+  isLate: lateSql(now),
   assignee: { id: users.id, name: users.displayName },
   requester: requesterColumns,
   tags: sql<ConversationRowView['tags']>`(select coalesce(json_agg(json_build_object('id', g.id, 'name', g.name, 'color', g.color) order by g.name_key), '[]') from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id})`,
@@ -230,9 +243,9 @@ const rowColumns = (reader: string | null) => ({
       : sql<boolean>`exists (select 1 from support_entries n where n.conversation_id = ${c.id} and n.position > ${markerOf(reader)} and n.kind <> 'activity' and n.user_id is distinct from ${reader})`,
 });
 
-export const rowsQuery = (db: Db, reader: string | null, ids: string[]) =>
+export const rowsQuery = (db: Db, reader: string | null, ids: string[], now: number) =>
   db
-    .select(rowColumns(reader))
+    .select(rowColumns(reader, now))
     .from(c)
     .innerJoin(p, and(eq(p.conversationId, c.id), eq(p.isRequester, true)))
     .leftJoin(users, eq(users.id, c.assigneeId))
@@ -241,7 +254,7 @@ export const rowsQuery = (db: Db, reader: string | null, ids: string[]) =>
 /** The conversations of these IDs, in their order. One deleted since is left out. */
 async function rowViews(ctx: AppContext, db: Db, reader: string | null, ids: string[]): Promise<ConversationRowView[]> {
   if (ids.length === 0) return [];
-  const rows = await rowsQuery(db, reader, ids);
+  const rows = await rowsQuery(db, reader, ids, ctx.now());
   const found = new Map(rows.map((row) => [row.id, { ...row, presence: reader === null ? [] : presenceOf(row.id, ctx.now()) }]));
   return ids.flatMap((id) => found.get(id) ?? []);
 }
@@ -333,6 +346,8 @@ export type ConversationView = Omit<ConversationRowView, 'requester' | 'proposal
     before: number | null;
     /** SU-112: the reader's marker. Null for a key. */
     readTo: number | null;
+    /** SU-125. */
+    ratings: RatingView[];
     /** SU-152. */
     proposal: ProposalView | null;
     draft: { kind: 'reply' | 'note'; markdown: string; updatedAt: Date } | null;
@@ -368,6 +383,7 @@ export function readConversation(ctx: AppContext, { database }: SupportDatabaseA
         before,
         readTo: more!.readTo,
         participants: await participantsOf(tx, row.id),
+        ratings: (await ratingsOf(tx, [row.id])).get(row.id) ?? [],
         proposal: await proposalOf(tx, row.id),
         draft: draft ?? null,
       };

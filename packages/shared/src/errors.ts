@@ -216,6 +216,8 @@ export const ERROR_STATUS = {
   support_blocked: 403,
   /** SU-037. */
   message_id_reused: 409,
+  /** SU-125: nothing is asked about that solution, or not any more. */
+  rating_closed: 409,
   /** SU-082: with the entries since. */
   conversation_changed: 409,
   /** SU-017. */

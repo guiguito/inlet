@@ -13,12 +13,14 @@ import { cancelRead, followAddresses } from './deliveries.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
+import { rate, ratingFacts, ratingOf, type RatingInput } from './ratings.js';
 import { appendEntry, applyCause, attachmentsSql, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
+import { queueSupportEvents, standingsOf, tellChanges } from './webhook-events.js';
 
 /**
- * What a person does from the application (SU-030 to SU-040): open, list, read, send, mark as read.
+ * What a person does from the application (SU-030 to SU-040, SU-125): open, list, read, send, mark as read, rate.
  *
  * Everything here starts from the owner of the request (`proofOf`), and a conversation that is not
  * theirs is `conversation_not_found`, as one that does not exist: found by one query that asks for both
@@ -163,6 +165,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition} and not r.read_before_merge)`,
       leaving: sql<ReplyUndo[] | null>`(select json_agg(r.undo order by r.position desc) from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null and r.undo is not null)`,
       unseen: unseenIn(c.id),
+      facts: ratingFacts(c.id),
       entry: seenColumns,
     })
     .from(p)
@@ -172,7 +175,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
     // By what the person saw last. `last_entry_at` moves with a note.
     .orderBy(desc(sql`coalesce(${e.releasedAt}, ${e.createdAt}, ${c.createdAt})`), desc(c.number))
     .limit(LISTED);
-  return rows.map(({ epoch, last, entry, blocked, leaving, unseen, ...row }) => {
+  return rows.map(({ epoch, last, entry, blocked, leaving, unseen, facts, ...row }) => {
     const told = stateToTell(row, leaving ?? [], unseen ?? []);
     return {
       epoch,
@@ -187,6 +190,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
         unread: row.unread,
         continues: row.continues,
         lastEntry: entry && clientEntry(entry, owner),
+        rating: ratingOf(facts, told, now, !blocked),
       },
     };
   });
@@ -398,6 +402,7 @@ async function begin(ctx: AppContext, tx: Db, { owner, proven, secretKeyId, addr
   });
   await write(ctx, tx, opened.conversation, opened.requester, { owner, proven, secretKeyId }, body, hash, earlier?.id);
   await (held ? announceHeld(tx, opened.conversation) : announceConversation(tx, owner.databaseId, 'support_conversation_opened', opened.conversation.id));
+  await queueSupportEvents(tx, owner.databaseId, [{ event: 'conversation.opened', conversationId: opened.conversation.id }]);
   return { id: opened.conversation.id, held };
 }
 
@@ -506,6 +511,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
+      const before = await standingsOf(tx, owner.databaseId, [conversation.id]);
       if (isClosed(await toldState(tx, conversation), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const known = asRequester(requester);
         const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...known, ...said(proof, body, known, keepsAddress(proof, conversation, requester)) }, conversation);
@@ -514,7 +520,7 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       }
 
       counted.push(spend(ctx, listKey(owner), 'message'));
-      await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
+      const { id: entryId } = await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
       await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
       const news = said(proof, body, requester, keepsAddress(proof, conversation, requester));
@@ -525,6 +531,8 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
         ...(body.attributes ? { attributes: body.attributes } : {}),
       };
       if (Object.keys(latest).length > 0) await tx.update(c).set(latest).where(eq(c.id, conversation.id));
+      await queueSupportEvents(tx, owner.databaseId, [{ event: 'message.received', conversationId: conversation.id, entryId }]);
+      await tellChanges(tx, owner.databaseId, before);
       return { ...(await written(tx, owner, now, conversation.id)), continues: null };
     });
     if (held) await trimHeld(ctx, owner.databaseId);
@@ -553,5 +561,31 @@ export async function markRead(ctx: AppContext, proof: SupportProof, conversatio
     });
   } finally {
     personSees([owner], conversationId);
+  }
+}
+
+/**
+ * SU-125, by the solution that the application showed (`rating.solution`): an answer that was given offline, or in another tab, is never taken for one about a
+ * later solution. Counted as a message: each change may open the conversation and is told to the webhooks.
+ */
+export async function rateOwn(ctx: AppContext, proof: SupportProof, conversationId: string, input: Omit<RatingInput, 'by'>): Promise<ClientConversation> {
+  const { owner } = proof;
+  if (!owner || !isConversationId(conversationId)) throw notFound();
+  const now = ctx.now();
+  const touched = [conversationId];
+  try {
+    return await counting(ctx, async (tx, counted) => {
+      counted.push(spend(ctx, listKey(owner), 'message'));
+      if (owner.kind === 'device') await holdDevice(tx, owner);
+      await refuseBlocked(tx, owner);
+      const { conversation, requester } = await lockOwn(tx, owner, conversationId);
+      touched.push(conversation.id);
+      const before = await standingsOf(tx, owner.databaseId, [conversation.id]);
+      if (!(await rate(tx, conversation, requester.id, { ...input, by: 'app' }, now))) throw apiError('rating_closed', 'Nothing is asked about that solution, or not any more. Read the conversation again: `rating` says what is.');
+      await tellChanges(tx, owner.databaseId, before);
+      return (await viewOf(tx, owner, now, conversation.id)).conversation;
+    });
+  } finally {
+    for (const id of touched) personSees([owner], id);
   }
 }

@@ -88,7 +88,15 @@ export type ConversationSnapshot = {
   entries: (SentEntry | PendingEntry)[];
   /** Those added for the next message; and, as `failed`, those that a message had to leave without (SU-041), until they are removed or another is sent. */
   images: { id: string; state: 'uploading' | 'uploaded' | 'failed' }[];
+  /** SU-125: whether to ask "Did this solve your problem?" now, or to let the answer be changed. False on a server without ratings. */
+  canRate: boolean;
+  /** What was answered about the last solution. Null: nothing yet. */
+  rating: { answer: 'yes' | 'no'; comment: string | null } | null;
   status: SupportSnapshot['status'];
 };
+/** `comment`: at most 1,000 characters. Left out, what was written with this same answer stays; empty, it goes. */
+export type RatingInput = { answer: 'yes' | 'no'; comment?: string };
+/** What `rate` resolves with. `refused`: nothing is asked, or not any more. */
+export type SupportResult = { ok: true } | { ok: false; reason: SupportErrorReason };
 export type SupportImage = Blob | Uint8Array | ReactNativeFile;
 export type OpenConversationInput = { text: string; images?: SupportImage[]; subject?: string; email?: string; name?: string };

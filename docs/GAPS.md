@@ -28,7 +28,7 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A message whose answer was lost comes back as a new conversation | When the application sends it again after its conversation was deleted or erased |
 | A note can be added twice after a lost answer | It has no idempotency key. The team alone sees it |
 | `GET /blocks` has no pages | At most 1,000 by default |
-| A reopening may be counted twice | After send and solve, a message, send and solve, and an undo within ten seconds. Settle it before the figures of stage D |
+| A reopening may be missing from the figures | After a reply that opens a solved conversation, a message, and the reply taken back, all within ten seconds, once it is solved again |
 | The inbox was not tried with a real screen reader, phone or Safari | Firefox passes; WebKit does not give the focus back after a click of the mouse |
 
 ## Customer Support, stage B
@@ -73,6 +73,25 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | A provider that cannot be reached while receiving is set up answers `internal_error` | It reads as a fault of Inlet. Look at the network of the server, then set up again: it goes on from what was made |
 | The dialogs that delete a crash, analytics, config or feedback database say "did not complete" when no answer came | It may be deleted all the same. Load the page again before trying once more. Those of support and email say so |
 | The replies that wait are not counted before a project is deleted | The refusal says how many there are |
+
+## Customer Support, stage D
+
+| Gap | What it means |
+| --- | --- |
+| A webhook does not tell what a team changed on a conversation while it was in Filtered | Its assignee and its tags from then are not told when it comes back. A program that needs them reads the conversation |
+| A figure may be of another day after a reply that was taken back within its ten seconds | When the conversation was solved just before, or opened again. The totals stay right |
+| Erasing an address may take the time to first reply of a conversation that stays out of past figures | When the person began it from that address, and a member changed it since |
+| A conversation snoozed at the moment its Late message leaves is not announced when the snooze ends | It is marked Late, and first in To answer |
+| Somebody who is blocked is asked in the email that solves their conversation, and told on the page that the question is closed | Their answer is not taken |
+| An answer to the question is not shown in the application while its conversation is in Filtered | It is there again once the conversation is brought back |
+| Deleting a tag tells no webhook | It leaves every conversation that had it. A program that copies tags removes it itself |
+| A webhook may give one text twice | When a key adds a message of the person to a conversation that the team opened, within its first ten seconds. The `entryId` is the same |
+| A conversation that the team opened, marked as spam before its first reply left and brought back, is never told as opened | Its later messages are |
+| A conversation opened and deleted by the version before, after going back to it, is in no report | It was never measured |
+| A Late announcement that would leave during the ten seconds of a reply that is then taken back is not sent, and not queued again | It stays marked Late |
+| A No starts no wait of the reply target, and announces nothing | The team sees an open conversation |
+| A comment of a rating is in no webhook | A program that needs it reads the conversation |
+| A program that presses the button of the rating page and hides what it is records an answer | It can be changed, and at worst a conversation is open for the team |
 
 ## Email
 

@@ -353,7 +353,15 @@ describe('the library of a support database', () => {
         channel_recovered: [{}, 'The email channel works again.'],
         rule_added: [{ options: 2 }, 'A rule was added: the new submissions with one of 2 answers of a feedback database open a conversation.'],
         rule_deleted: [{}, 'A rule was removed: submissions open no conversation by it any more.'],
+        conversations_late: [{ count: 2 }, '2 conversations had waited for longer than the reply target, and were announced together.'],
         restore_released: [{ unknown: 1 }, 'It was released after a restore. 1 reply may have left or not, and is sent again only by a person.'],
+        webhook_created: [{ name: 'Tracker' }, 'The webhook Tracker was added.'],
+        webhook_changed: [{ name: 'Tracker' }, 'The webhook Tracker was changed.'],
+        webhook_secret_rotated: [{ name: 'Tracker' }, 'The secret of the webhook Tracker was replaced.'],
+        webhook_paused: [{ name: 'Tracker' }, 'The webhook Tracker was paused.'],
+        webhook_resumed: [{ name: 'Tracker' }, 'The webhook Tracker was resumed.'],
+        webhook_deleted: [{ name: 'Tracker' }, 'The webhook Tracker was deleted.'],
+        webhook_disabled: [{ name: 'Tracker' }, 'The webhook Tracker had failed for three days, and was disabled.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
         expect(supportActivityWords(kind, examples[kind][0])).toBe(examples[kind][1]);

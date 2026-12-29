@@ -68,6 +68,16 @@ export const fr: Words = {
     openingSubject: 'Un message de {sender}',
     opening: 'Ceci est un message de {sender}. Ce que vous répondrez apparaîtra dans cette conversation. S’il ne vous est pas destiné, merci de ne pas répondre.',
   },
+  ratingPage: {
+    question: 'Votre problème est-il résolu\u00a0?',
+    link: 'Répondre par Oui ou Non',
+    yes: 'Oui',
+    no: 'Non',
+    comment: 'Commentaire (facultatif)',
+    saved: 'Votre réponse est enregistrée. Pour la modifier, ouvrez de nouveau le lien dans les sept jours.',
+    closedTitle: 'Cette question est close.',
+    closedBody: 'Si vous avez encore besoin d’aide, répondez à l’e-mail qui vous a mené ici.',
+  },
   preferencesPage: {
     title: 'Vos préférences e-mail',
     intro: 'Ces choix s’appliquent à {email}.',

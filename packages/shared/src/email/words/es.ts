@@ -68,6 +68,16 @@ export const es: Words = {
     openingSubject: 'Un mensaje de {sender}',
     opening: 'Este es un mensaje de {sender}. Lo que conteste aparecerá en esa conversación. Si no es para usted, no conteste.',
   },
+  ratingPage: {
+    question: '¿Se ha resuelto su problema?',
+    link: 'Responder Sí o No',
+    yes: 'Sí',
+    no: 'No',
+    comment: 'Comentario (opcional)',
+    saved: 'Su respuesta se ha guardado. Para cambiarla, vuelva a abrir el enlace en un plazo de siete días.',
+    closedTitle: 'Esta pregunta está cerrada.',
+    closedBody: 'Si todavía necesita ayuda, responda al correo que le ha traído aquí.',
+  },
   preferencesPage: {
     title: 'Sus preferencias de correo',
     intro: 'Estas opciones se aplican a {email}.',

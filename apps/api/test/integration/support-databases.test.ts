@@ -87,7 +87,7 @@ describe('support databases', () => {
       expect(created.statusCode).toBe(201);
       expect(created.json()).toEqual({
         id: expect.stringMatching(/^sup_[0-9a-z]{12}$/), projectId, type: 'support', name: 'Mobile app', publicName: 'Mobile app', defaultLanguage: 'en',
-        userTokensRequired: false, autoSolveDays: null, keyReplies: false, keyReplyName: null, retentionMonths: 24, retentionBounds: { min: 1, max: 120 },
+        userTokensRequired: false, replyTargetHours: null, ratings: false, autoSolveDays: null, keyReplies: false, keyReplyName: null, retentionMonths: 24, retentionBounds: { min: 1, max: 120 },
         emailDelayMinutes: 10, commonSignature: null, acknowledges: false, acknowledgements: {}, hold: null,
         createdAt: expect.any(String), updatedAt: expect.any(String),
       });

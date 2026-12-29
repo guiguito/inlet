@@ -1414,6 +1414,34 @@ function onSignedOut() {
   `forget()`, `setUserId(null)` or a second person signing in meanwhile deletes the secret, so that nobody reads what is another's.
   Three starts within one read of the storage lose those conversations too, if `setUserId(null)` was called in the second one.
 
+## Asking whether it was solved
+
+Where an Admin has switched ratings on, `canRate` of a conversation's snapshot is true once your team has solved it: ask
+“Did this solve your problem?”, with Yes and No.
+
+```tsx
+const { canRate, rating } = useSyncExternalStore(subscribe, () => conversation.getSnapshot());
+const [failed, setFailed] = useState(false);
+const answer = async (answer: 'yes' | 'no') => setFailed(!(await conversation.rate({ answer })).ok);
+// …
+{canRate && (
+  <p>
+    Did this solve your problem?
+    <button aria-pressed={rating?.answer === 'yes'} onClick={() => answer('yes')}>Yes</button>
+    <button aria-pressed={rating?.answer === 'no'} onClick={() => answer('no')}>No</button>
+    {failed && 'Your answer did not arrive. Try again.'}
+  </p>
+)}
+```
+
+- **A No opens the conversation again.** `comment` takes at most 1,000 characters of plain text, with either answer; send it with the
+  answer, or later with the same one.
+- The answer may be changed for seven days, until the conversation is solved once more, which asks anew. `rating` is what was answered, or null.
+- **`rate` is not kept for later, as messages are.** It resolves with `{ ok: true }`, or `{ ok: false, reason }` with a reason of `onError`, and
+  never rejects. The same answer again changes nothing, so pressing again is safe.
+- Nothing is asked when a conversation was solved by itself, nor of a person your team blocked, nor by a server older than this module.
+- Somebody who reads your answer by email is asked there, by a link.
+
 ## Showing it
 
 `getSnapshot()` returns the same object until something changes, and `subscribe(listener)` returns what stops
@@ -1472,12 +1500,13 @@ export function useConversation(id: string) {
 
 | A conversation | |
 | --- | --- |
-| `getSnapshot()`, `subscribe(listener)` | `{ conversation, entries, images, status }`. An entry is `sent`, `sending` or `failed` with a `reason`; a reply has its `author`, and `markdown` beside its plain `text`. **Subscribing is what makes it shown**, and asked for every five seconds |
+| `getSnapshot()`, `subscribe(listener)` | `{ conversation, entries, images, canRate, rating, status }`. An entry is `sent`, `sending` or `failed` with a `reason`; a reply has its `author`, and `markdown` beside its plain `text`. **Subscribing is what makes it shown**, and asked for every five seconds |
 | `send({ text })` | At most 10,000 characters. It takes the images added before it |
 | `addImage(image)`, `removeImage(id)` | A `Blob` or `File`, a `Uint8Array`, or on React Native `{ uri, name, type }`; it is uploaded at once, for the next message. At most five a message |
 | `loadImage(attachmentId)` | The bytes of an image of an entry, as a `Blob`. See [Images your team sends](#images-your-team-sends) |
 | `discard(messageId)` | Takes a failed message away. To send it again, send its text again |
 | `markRead()` | What is shown was read. Your team then sees that the reply was read |
+| `rate({ answer, comment? })` | Whether a solution helped. See [Asking whether it was solved](#asking-whether-it-was-solved) |
 | `release()` | No longer shown, and images that were not sent are taken back |
 
 - A conversation that waits to be opened is in the list too, with `number` 0 and an ID that keeps
@@ -1534,7 +1563,7 @@ With a Content Security Policy, allow `blob:` in `img-src`. It works the same in
 | `inlet-sdk/support/react-native` | React Native 0.74 or later | The AsyncStorage-compatible store you give it |
 | `inlet-sdk/support` | Any other runtime with `fetch` | Memory, or the `store` you give it |
 
-**The browser entry is 16.3 KB minified and gzipped**, and the build fails past 17 KB. The module asks for
+**The browser entry is 16.6 KB minified and gzipped**, and the build fails past 17 KB. The module asks for
 nothing until the person writes, or until you subscribe or call `refresh` for somebody who has written or
 is signed in. It then asks every 5 seconds for a conversation that is shown and every 60 for the list, and not
 at all in the background.

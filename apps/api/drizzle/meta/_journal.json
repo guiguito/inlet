@@ -36,6 +36,13 @@
       "when": 1798411153213,
       "tag": "0004_support_email",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798474784146,
+      "tag": "0005_support_figures",
+      "breakpoints": true
     }
   ]
 }

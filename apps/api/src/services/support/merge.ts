@@ -9,10 +9,12 @@ import { invalidField } from '../email/databases.js';
 import { SESSIONS_KEPT } from './client.js';
 import { followAddresses, moveEmails } from './deliveries.js';
 import { personSees } from './live.js';
+import { moveRatings } from './ratings.js';
 import { requireWarned, showSubject, subjectToShow } from './participants.js';
 import { appendActivity, applyCause, endOf, endSnooze, endWait, forgetSnooze, joinEntries, leavingOf, lockForMerge, moveAuthor, toldState, updateConversation } from './timeline.js';
 import { conversationActor, readersOf } from './triage.js';
 import { stateToTell } from './undo.js';
+import { queueSupportEvents, standingsOf, tellChanges } from './webhook-events.js';
 
 /** SU-017: two conversations of one person become one. */
 
@@ -121,6 +123,7 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       const { from, into } = await lockForMerge(tx, database.id, fromId, intoId);
       if (from.id === into.id) throw apiError('merge_refused', 'These are one conversation already.');
       ids = [from.id, into.id];
+      const before = await standingsOf(tx, database.id, ids);
       const [gone, kept] = [await requesterOf(tx, from.id), await requesterOf(tx, into.id)];
       if (!gone || !kept || !samePerson(gone, kept)) throw apiError('merge_refused', 'Only conversations of the same person can be merged: the same verified user ID, the same device, or an address that is verified on both.');
       if (from.filteredReason || into.filteredReason) throw invalidField('into', 'One of the two is in Filtered. Bring it back to the inbox, then merge.');
@@ -148,17 +151,18 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await moveEmails(tx, from.id, into.id);
       const t = supportConversationTags;
       // Of the tags that are there: one being deleted at this moment is waited for, and left out.
-      await tx.execute(sql`
+      const { rows: gained } = await tx.execute<{ id: string }>(sql`
         insert into support_conversation_tags (conversation_id, tag_id)
-        select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing`);
+        select ${into.id}, g.id from support_tags g where g.id in (select tag_id from support_conversation_tags where conversation_id = ${from.id}) order by g.id for key share on conflict do nothing returning tag_id as id`);
       await tx.delete(t).where(eq(t.conversationId, from.id));
       await endWait(tx, from);
       await joinCrashLinks(tx, from.id, into.id);
       await tx.update(supportSubmissionLinks).set({ conversationId: into.id }).where(eq(supportSubmissionLinks.conversationId, from.id));
+      await moveRatings(tx, from.id, into.id);
       await joinDrafts(tx, from.id, into.id);
       await joinProposals(tx, from.id, into.id);
 
-      const { awaitingSince, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
+      const { awaitingSince, lateToldFor, firstRepliedAt, lastRepliedAt, lastPersonAt, latestContext, appVersion, attributes, number } = from;
       const newer = lastPersonAt !== null && (into.lastPersonAt === null || lastPersonAt > into.lastPersonAt);
       // Neither the team's nor anybody's any more: no view, count or reminder may find it.
       await updateConversation(tx, from, { mergedInto: into.id, state: 'solved', stateSince: new Date(), assigneeId: null, awaitingSince: null, snoozedUntil: null, snoozedUntilReply: false, snoozedGroup: null });
@@ -175,12 +179,18 @@ export async function mergeConversation(ctx: AppContext, { database }: SupportDa
       await appendActivity(tx, into, actor, 'merged', { from: from.id, number });
       if (waits) await openForTeam(tx, into, actor, told);
       // SU-124: the first message no reply answered, of the two. A solved conversation has none.
-      if (into.state !== 'solved') await updateConversation(tx, into, { awaitingSince: earliest(awaitingSince, into.awaitingSince) });
+      if (into.state !== 'solved') {
+        const wait = earliest(awaitingSince, into.awaitingSince);
+        // Announced as Late where it began, it is not again here.
+        await updateConversation(tx, into, { awaitingSince: wait, ...(wait === awaitingSince && { lateToldFor }) });
+      }
       // Either may have had the surer address (SU-065).
       await followAddresses(tx, into);
       // What left the queue there, or was not in it yet. What is with a provider keeps the row it was sent to.
       const d = supportDeliveries;
       for (const [aside, stays] of joined) await tx.update(d).set({ participantId: stays }).where(and(eq(d.participantId, aside), eq(d.state, 'waiting'), isNull(d.messageId)));
+      if (gained.length > 0) await queueSupportEvents(tx, database.id, [{ event: 'conversation.tagged', conversationId: into.id, added: gained.map(({ id }) => id), removed: [] }]);
+      await tellChanges(tx, database.id, before);
     });
   } finally {
     // Asked after the commit, as `changing` does.

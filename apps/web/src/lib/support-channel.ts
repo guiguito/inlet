@@ -44,7 +44,7 @@ export type SupportHold = {
   since: string | null;
   lastActivityAt: string | null;
   mailMissing: { from: string; until: string } | null;
-  waiting: { fromBackup: number; acceptedSince: number } | null;
+  waiting: { fromBackup: number; acceptedSince: number; /** Deliveries of webhooks, which leave after the release. */ webhooks: number } | null;
   /** The first 50 conversations. */
   toDecide: { replies: number; conversations: { id: string; number: number; subject: string; entryIds: string[] }[] };
   emailDatabaseHeld: boolean;

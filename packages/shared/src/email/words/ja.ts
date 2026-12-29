@@ -68,6 +68,16 @@ export const ja: Words = {
     openingSubject: '{sender}からのメッセージ',
     opening: 'このメールは、{sender}からのメッセージです。ご返信いただいた内容は、その会話に表示されます。お心当たりのない場合は、返信しないでください。',
   },
+  ratingPage: {
+    question: '問題は解決しましたか？',
+    link: '「はい」か「いいえ」で回答する',
+    yes: 'はい',
+    no: 'いいえ',
+    comment: 'コメント（任意）',
+    saved: '回答を保存しました。変更するには、7日以内にリンクをもう一度開いてください。',
+    closedTitle: 'この質問の受付は終了しました。',
+    closedBody: '引き続きサポートが必要な場合は、このページへのリンクが記載されたメールにご返信ください。',
+  },
   preferencesPage: {
     title: 'メール配信の設定',
     intro: 'この設定は {email} に適用されます。',

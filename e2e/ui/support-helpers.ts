@@ -43,6 +43,9 @@ export async function memberPage(browser: Browser, request: APIRequestContext, s
   return context.newPage();
 }
 
+/** Colours that are still on their way to those of the other theme are measured as neither. */
+export const still = (page: Page) => page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== 'running' || one.effect?.getComputedTiming().iterations === Infinity));
+
 /** In the page: what is wider than the screen, and every text under 4.5:1 on what is behind it. What is disabled or decorative is exempt (WCAG 1.4.3). */
 export function unreadable(): string[] {
   const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;

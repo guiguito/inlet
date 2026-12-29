@@ -10,7 +10,7 @@ Feedback, crash reports, analytics, remote config, and the first release of emai
 
 ## Built, not released yet
 
-These are on `main`, and go out together once Customer Support is finished.
+These go out together once Customer Support is on `main`.
 
 | What | Where it is described |
 | --- | --- |
@@ -18,6 +18,7 @@ These are on `main`, and go out together once Customer Support is finished.
 | Release 13, stage A: conversations from the application, and the inbox | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage B: what Inlet knows of the person beside a conversation, links to crashes, a conversation that waits for a fix | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
+| Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
 
 ## Being built
@@ -28,8 +29,7 @@ Nothing at the moment.
 
 | Order | What | Where it is described | Plan |
 | --- | --- | --- | --- |
-| 1 | Release 13, stage D: figures and a target for replies, ratings, webhooks. The last of Customer Support | [Customer Support](prd/customer-support.md) | Not written |
-| 2 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
+| 1 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
 | Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |

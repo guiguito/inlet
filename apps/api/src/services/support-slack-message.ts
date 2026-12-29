@@ -10,7 +10,7 @@ import type { SlackMessage } from './slack-message.js';
  * and no subject, which is the first line of what they wrote. `excerpt` is their text, which only the content level adds.
  */
 type AboutConversation = {
-  kind: Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned'>;
+  kind: Extract<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied' | 'support_assigned' | 'support_late'>;
   number: number;
   /** The number of the one it was merged into since. */
   mergedInto: number | null;
@@ -19,6 +19,8 @@ type AboutConversation = {
   /** The name their account shows to colleagues. */
   assignee: string | null;
   excerpt: string | null;
+  /** Of `support_late`: the reply target, in hours. */
+  targetHours?: number | null;
 };
 /** SU-130: what may be wrong with the email channel, for whoever reads the support database: no name of the email database, nor the words of its provider. */
 export const CHANNEL_PROBLEMS = {
@@ -35,6 +37,9 @@ export type SupportDatabaseNews =
   | { kind: 'support_unassigned'; count: number; accessRemoved: boolean }
   | { kind: 'support_proposals_waiting'; count: number }
   | { kind: 'support_held'; count: number; mail: boolean }
+  /** Several at once (SU-124). */
+  | { kind: 'support_late'; count: number; targetHours: number }
+  | { kind: 'support_webhook_disabled'; webhook: string; since: Date }
   /** Null: it works again. */
   | { kind: 'support_channel_problem'; problem: ChannelProblem | null };
 
@@ -52,6 +57,8 @@ export const SUPPORT_SLACK_HEADINGS: Record<SupportNotificationKind, string> = {
   support_proposals_waiting: 'Replies to review',
   support_held: 'Conversations held',
   support_channel_problem: 'Email channel',
+  support_webhook_disabled: 'Outbound webhook',
+  support_late: 'Late',
 };
 
 const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend', email: 'by email', submission: 'from a submission' };
@@ -62,6 +69,7 @@ const some = (count: number, noun: string, plural = `${noun}s`): string => `${co
 
 function words(input: AboutConversation | SupportDatabaseNews): string {
   if (input.kind === 'support_assigned' && 'count' in input) return `${some(input.count, 'conversation was', 'conversations were')} assigned to ${said(input.assignee, 80)}.`;
+  if (input.kind === 'support_late' && 'count' in input) return `${some(input.count, 'conversation has', 'conversations have')} waited for an answer for longer than ${some(input.targetHours, 'hour')}.`;
   switch (input.kind) {
     case 'support_unassigned':
       return `${some(input.count, 'conversation')} lost ${input.count === 1 ? 'its' : 'their'} assignee, who ${input.accessRemoved ? 'no longer has access' : 'may no longer reply'}. Nobody has ${input.count === 1 ? 'it' : 'them'}.`;
@@ -69,6 +77,8 @@ function words(input: AboutConversation | SupportDatabaseNews): string {
       return `${some(input.count, 'proposed reply waits', 'proposed replies wait')} for a member.`;
     case 'support_held':
       return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because ${input.mail ? 'too much mail arrived' : 'too many were opened'} at once.`;
+    case 'support_webhook_disabled':
+      return `the webhook ${said(input.webhook, 120)} has failed since ${input.since.toISOString().slice(0, 16).replace('T', ' ')} UTC, and is disabled. Its events wait, 30 days at most, until an Admin resumes it.`;
     case 'support_channel_problem':
       return input.problem === null ? 'the email channel works again.' : CHANNEL_PROBLEMS[input.problem];
     default: {
@@ -78,7 +88,8 @@ function words(input: AboutConversation | SupportDatabaseNews): string {
         FROM[input.source],
         ...(input.tags.length === 0 ? [] : [`tagged ${said(input.tags.join(', '), 200)}`]),
       ];
-      return `${about.join(', ')}. ${input.assignee === null ? 'Nobody has taken it.' : `Assigned to ${said(input.assignee, 80)}.`}`;
+      const waits = input.kind === 'support_late' && input.targetHours ? ` It has waited for an answer for longer than ${some(input.targetHours, 'hour')}.` : '';
+      return `${about.join(', ')}.${waits} ${input.assignee === null ? 'Nobody has taken it.' : `Assigned to ${said(input.assignee, 80)}.`}`;
     }
   }
 }

@@ -113,6 +113,8 @@ export function useSupportUpdate(database: SupportDatabase, success: string | ((
       await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
       toast.success(typeof success === 'string' ? success : success(patch));
     },
+    // Without an answer it may have been done: what holds is read again.
+    onError: () => queryClient.invalidateQueries({ queryKey: ['support-database', database.id] }),
   });
   return { ...update, problem: update.error ? errorText(update.error, 'The change did not complete. Try again.') : null };
 }

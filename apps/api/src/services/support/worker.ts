@@ -1,13 +1,17 @@
 import type { AppContext } from '../../context.js';
+import { forgetOldDeliveries, startWebhookSender } from '../email/webhook-sender.js';
 import { watchChannels } from './channel.js';
 import { solveSilent, tellRegressions, wakeForCrashGroups, wakeSnoozed } from './changes.js';
 import { carryNews, missedNews } from './delivery-news.js';
 import { forgetOldKeys } from './idempotency.js';
+import { announceLate } from './late.js';
+import { measureChanged } from './measures.js';
 import { releaseDueReplies } from './replies.js';
 import { runSupportRetention } from './retention.js';
 import { forgetLostWishes, openWishes } from './submissions.js';
 import { deleteFiltered } from './triage.js';
 import { pruneUploads } from './uploads.js';
+import { SUPPORT_WEBHOOKS } from './webhooks.js';
 
 /** The support worker: passes on timers in the API process, each running once at a time, as the config worker's. A pass that fails is logged and runs at its next tick. */
 
@@ -20,6 +24,9 @@ const passes: Pass[] = [
   { name: 'snoozes at their end', intervalMs: 30_000, run: (ctx) => wakeSnoozed(ctx) },
   { name: 'snoozes on a crash group', intervalMs: 5_000, run: (ctx) => wakeForCrashGroups(ctx) },
   { name: 'crashes that came back', intervalMs: 5_000, run: (ctx) => tellRegressions(ctx) },
+  { name: 'waits past the reply target', intervalMs: 30_000, run: (ctx) => announceLate(ctx) },
+  { name: 'figures of what changed', intervalMs: 30_000, run: (ctx) => measureChanged(ctx, new Date(Date.now() - 15 * 60_000)) },
+  { name: 'figures of whatever is left', intervalMs: 60 * 60_000, run: (ctx) => measureChanged(ctx) },
   { name: 'conversations from submissions', intervalMs: 2_000, run: (ctx) => openWishes(ctx, new Date(ctx.now())) },
   { name: 'submissions and support databases that are gone', intervalMs: 10 * 60_000, run: (ctx) => forgetLostWishes(ctx.db) },
   { name: 'email channels', intervalMs: 60_000, run: (ctx) => watchChannels(ctx) },
@@ -28,6 +35,7 @@ const passes: Pass[] = [
   { name: 'idempotency keys', intervalMs: 60 * 60_000, run: (ctx) => forgetOldKeys(ctx.db) },
   { name: 'filtered conversations', intervalMs: 10 * 60_000, run: (ctx) => deleteFiltered(ctx, new Date(ctx.now())) },
   { name: 'retention', intervalMs: 60 * 60_000, run: (ctx) => runSupportRetention(ctx) },
+  { name: 'log of outbound webhooks', intervalMs: 60_000, run: (ctx) => forgetOldDeliveries(ctx, undefined, SUPPORT_WEBHOOKS) },
 ];
 
 /** Every pass runs at once, then on its timer. What it returns stops them, and waits for those under way. */
@@ -46,8 +54,9 @@ export function startSupportWorker(ctx: AppContext): () => Promise<void> {
     tick(pass);
     return setInterval(() => tick(pass), pass.intervalMs).unref();
   });
+  const stopWebhooks = startWebhookSender(ctx, SUPPORT_WEBHOOKS);
   return async () => {
     for (const timer of timers) clearInterval(timer);
-    await Promise.all(running.values());
+    await Promise.all([...running.values(), stopWebhooks()]);
   };
 }

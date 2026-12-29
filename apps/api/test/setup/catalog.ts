@@ -20,11 +20,12 @@ export async function catalog(of: DbHandle): Promise<string[]> {
   return rows.map((row) => row.line);
 }
 
-/** The columns that 0004 (the email channel of Support) adds to a table there was: by table, since others have some of these names. */
+/** The columns that 0004 (the email channel of Support) and 0005 (its figures) add to a table there was: by table, since others have some of these names. */
 const ADDED_C: Record<string, string[]> = {
   email_connections: ['mail_read_at'],
   support_attachments: ['content_id'],
-  support_databases: ['email_database_id', 'email_sender_id', 'receiving_domain_id', 'email_delay_minutes', 'acknowledges', 'acknowledgements', 'common_signature', 'channel_problem', 'channel_problem_since', 'released_hold_label', 'hold_label', 'hold_since', 'hold_last_activity_at', 'hold_labels_in'],
+  support_databases: ['email_database_id', 'email_sender_id', 'receiving_domain_id', 'email_delay_minutes', 'acknowledges', 'acknowledgements', 'common_signature', 'channel_problem', 'channel_problem_since', 'released_hold_label', 'hold_label', 'hold_since', 'hold_last_activity_at', 'hold_labels_in', 'reply_target_hours', 'ratings'],
+  support_conversations: ['late_told_for'],
   support_entries: ['verdict', 'sender_address', 'mail_fault', 'automatic', 'folded_reason', 'folded_text', 'cc', 'html_key', 'inbound_id', 'email_message_id', 'left_out', 'signature'],
   support_members: ['signature'],
   support_participants: ['reply_hash', 'added_by', 'added_at', 'removed_at', 'merged_from'],
