@@ -15,7 +15,7 @@ on Windows, macOS, Linux, Android, iOS and the web. Use any module without the o
 It draws nothing. You make the screens. The demo project, in `packages/godot/demo` of the
 [Inlet repository](https://github.com/guiguito/inlet), has scenes you can copy.
 
-It adds about 285 KB to an export. All five modules are in it, used or not. You can leave the
+It adds about 295 KB to an export. All five modules are in it, used or not. You can leave the
 editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your export preset.
 
 ## Five steps to your first report
@@ -239,7 +239,8 @@ Inlet.crash.redaction = InletRedaction.by_shape # The default.
 drop it.
 
 **Set hooks in an autoload** (Project Settings > Globals > Autoload), below `Inlet`. A hook
-lives as long as the node that holds it. When that node is freed, nothing leaves any more.
+lives as long as the node that holds it. When that node is freed, nothing leaves any more, and
+the console says so.
 
 ```gdscript
 # res://inlet_hooks.gd, an autoload
@@ -1155,8 +1156,11 @@ with a .NET build of Godot yet: tell us what you find.
 - A call to a module that has not started does nothing, warns once, and returns what a
   disabled module returns. `capture_error`, `capture_message` and `track` may be called from
   any thread. Every other call belongs on the main thread.
-- An address that never answers, a redirect, a refused key, a database that is not there: the
-  console says it once, and the modules give their reason on their signals.
+- A redirect, a refused key, a database that is not there: the console says it once, and the
+  modules give their reason on their signals.
+- An address that has not answered at all is named once a run, at the first failure. A wrong
+  address and a player without a network look the same, so that line can be either.
+- A base URL that ends in `/v1` is refused. An option that does not exist is named once.
 - Nothing the SDK does raises an error in your game.
 
 ## Children
@@ -1203,7 +1207,7 @@ change: check them when you publish.
 
 | Subject | `inlet-sdk` (JavaScript) | Here |
 | --- | --- | --- |
-| Editor runs | Reported like any other | Crash and analytics send nothing |
+| Runs from the editor | Reported like any other | The same, but no unclean end |
 | Wrong configuration | Throws at `init` | Refuses, says why, does nothing |
 | Uncaught errors | Captured in every build | Script errors in debug exports only |
 | Crash of a session | Errors count | Only unclean ends |

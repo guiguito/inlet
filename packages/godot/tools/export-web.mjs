@@ -32,10 +32,12 @@ export async function exportWeb(to, scene, inlet = {}) {
   try {
     cpSync(project, copy, { recursive: true, filter: (from) => !/[\\/](\.godot|node_modules|build)$/.test(from) });
     writeFileSync(path.join(copy, 'export_presets.cfg'), PRESET);
-    if (scene) {
-      const settings = path.join(copy, 'project.godot');
-      writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^run\/main_scene=.*\n/m, '').replace('[application]', `[application]\nrun/main_scene="${scene}"`).replace('[editor_plugins]', `[inlet]\n\n${Object.entries(inlet).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join('\n')}\n\n[editor_plugins]`));
-    }
+    const file = path.join(copy, 'project.godot');
+    let settings = readFileSync(file, 'utf8');
+    if (scene) settings = settings.replace(/^run\/main_scene=.*\n/m, '').replace('[application]', `[application]\nrun/main_scene="${scene}"`);
+    const lines = Object.entries(inlet).map(([key, value]) => `${key}=${JSON.stringify(value)}`);
+    if (lines.length > 0) settings = settings.replace('[editor_plugins]', `[inlet]\n\n${lines.join('\n')}\n\n[editor_plugins]`);
+    writeFileSync(file, settings);
     mkdirSync(to, { recursive: true });
     const { stdout, stderr } = spawnSync(executable, ['--headless', '--path', copy, '--export-release', 'Web', path.resolve(to, 'index.html')], { encoding: 'utf8', timeout: 600_000 });
     // It ends with 0 also when it could not.

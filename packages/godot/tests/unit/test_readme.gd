@@ -132,7 +132,7 @@ func test_the_readme_keeps_development_apart() -> void:
 	var readme := "\n".join(_readme())
 	for setting: String in ["inlet/publishable_key.debug"] + Array(MODULES).map(func(module: String) -> String: return "inlet/%s/database_id.debug" % module):
 		check(readme.contains(setting), "the README does not show %s" % setting)
-	for gone: String in ["send_from_editor", "sends no report", "sends nothing from the editor", "editor run sends"]:
+	for gone: String in ["send_from_editor", "sends no report", "sends nothing from the editor", "editor run sends", "send nothing |", "enabling it by editing"]:
 		check(not readme.contains(gone), "the README still says: %s" % gone)
 	for one: Dictionary in examples("snippets"):
 		check(not str(one["in"]).contains("editor"), "a snippet still speaks of editor runs: %s" % one["name"])
