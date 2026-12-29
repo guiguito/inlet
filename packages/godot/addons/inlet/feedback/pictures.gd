@@ -68,7 +68,7 @@ static var _plain := PackedByteArray()
 ## in eight bits, and another picture is given back as it is. Not `Image.linear_to_srgb`, which before 4.8 takes eight bits alone,
 ## where the dark tones are lost already.
 static func to_srgb(image: Image) -> Image:
-	if image == null or image.get_format() < Image.FORMAT_RF or image.get_format() > Image.FORMAT_RGBE9995:
+	if not is_linear(image):
 		return image
 	var linear: Image = image.duplicate()
 	linear.clear_mipmaps()
@@ -96,6 +96,25 @@ static func to_srgb(image: Image) -> Image:
 		made[at] = _screen[one & 0xFFFF] | _screen[(one & 0xFFFF0000) >> 16] << 8 | _screen[(one & 0xFFFF00000000) >> 32] << 16 \
 			| _plain[(one >> 48) & 0xFFFF if one >= 0 else 0] << 24
 	return Image.create_from_data(linear.get_width(), linear.get_height(), false, Image.FORMAT_RGBA8, made.to_byte_array())
+
+
+static func is_linear(image: Image) -> bool:
+	return image != null and image.get_format() >= Image.FORMAT_RF and image.get_format() <= Image.FORMAT_RGBE9995
+
+
+## Coroutine: `to_srgb` on a thread where there are threads, since it takes many frames' time.
+static func to_srgb_apart(image: Image, jobs: Array[Apart]) -> Image:
+	if not is_linear(image) or OS.has_feature("web") and not OS.has_feature("threads"):
+		return to_srgb(image)
+	var job := Apart.new()
+	job.fitting = func(one: Image, _types: PackedStringArray, _most: int) -> Dictionary: return {"image": to_srgb(one)}
+	job.thread = Thread.new()
+	if job.thread.start(job.work.bind(image, PackedStringArray(), 0)) != OK:
+		return to_srgb(image)
+	jobs.append(job)
+	await job.ended
+	jobs.erase(job)
+	return job.result.get("image")
 
 
 static func _shrink(image: Image, by: float) -> void:

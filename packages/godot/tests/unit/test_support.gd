@@ -879,3 +879,14 @@ func test_what_a_project_gives_is_bounded_whatever_it_is() -> void:
 	check_equal(body(1)["attributes"], {"good": 1})
 	check_equal([str(body(1)["subject"]).length(), str(body(1)["name"]).length()], [200, 100])
 	loop.clear()
+
+
+func test_a_module_that_is_closed_leaves_no_picture_at_work() -> void:
+	await start()
+	var one := support.open_conversation("Look")
+	var image := Image.create_empty(3000, 2000, false, Image.FORMAT_RGB8)
+	one.add_image(image)
+	check_equal(support._jobs.size(), 1, "at work")
+	support.close()
+	await frames(2)
+	check(support._jobs.is_empty(), "let go")

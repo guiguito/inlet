@@ -153,3 +153,20 @@ func test_linear_light_is_given_as_the_screen_shows_it_down_to_the_darkest() -> 
 
 func test_a_stopped_picture_is_let_go() -> void:
 	check_equal(Pictures.fit(noise(64, 64), ALL, MOST, [true])["ok"], false)
+
+
+func test_linear_light_is_made_ready_apart_and_the_game_goes_on() -> void:
+	var image := noise(1600, 900)
+	image.convert(Image.FORMAT_RGBAH)
+	var jobs: Array[Pictures.Apart] = []
+	var given: Array[Image] = []
+	var ask := func() -> void: given.append(await Pictures.to_srgb_apart(image, jobs))
+	var began := Time.get_ticks_usec()
+	ask.call()
+	var held := Time.get_ticks_usec() - began
+	check_equal(jobs.size(), 1, "at work")
+	check(await until(func() -> bool: return given.size() == 1, 20.0), "it ends")
+	check(jobs.is_empty(), "nothing is left at work")
+	check(given[0].get_data() == Pictures.to_srgb(image).get_data(), "the same picture")
+	check(held < 50_000, "the main thread was held for %d us" % held)
+	check(await Pictures.to_srgb_apart(null, jobs) == null, "none is none")

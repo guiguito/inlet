@@ -36,6 +36,8 @@ var _modules: Array[Module] = [crash, analytics, config, feedback, support]
 var _new: Array[Module] = []
 var _is_past_first_frame := false
 var _is_running := false
+## Pictures at work on a thread: `take_screenshot` with `hdr_2d`.
+var _jobs: Array[Pictures.Apart] = []
 var _away_since: PackedFloat64Array = []
 var _sent_at := -INF
 
@@ -104,7 +106,7 @@ func flush(seconds: float = 5.0) -> void:
 func take_screenshot(hidden: Array[Node] = []) -> Image:
 	if not _core.is_on_main("take_screenshot") or not is_inside_tree() or DisplayServer.get_name() == "headless":
 		return null
-	return await hidden_while(hidden, get_tree(), _draw_now)
+	return await Pictures.to_srgb_apart(await hidden_while(hidden, get_tree(), _draw_now), _jobs)
 
 
 ## `draw` with these hidden, and they are as they were once it is done.
@@ -135,7 +137,7 @@ func _draw_now() -> Image:
 		return null
 	RenderingServer.force_draw(false)
 	var texture := get_viewport().get_texture()
-	return Pictures.to_srgb(texture.get_image()) if texture != null else null
+	return texture.get_image() if texture != null else null
 
 
 func _send_all() -> void:
@@ -300,6 +302,8 @@ func _exit_tree() -> void:
 	for module: Module in _started():
 		module._leave()
 	_is_running = false
+	for job: Pictures.Apart in _jobs.duplicate():
+		job.finish()
 	_core.requests.close()
 	_core.store.finish()
 	_core.runs.leave()

@@ -390,6 +390,11 @@ func _back(_seconds: float) -> void:
 func _leave() -> void:
 	_is_leaving = true
 	_shown.clear()
+	_finish_the_pictures()
+
+
+## Whoever waits for one is let go, and no thread outlives the module.
+func _finish_the_pictures() -> void:
 	for job: Pictures.Apart in _jobs.duplicate():
 		job.finish()
 
@@ -401,6 +406,7 @@ func _close() -> void:
 	_may_write = false
 	_client += 1
 	_person = Person.new(CLOSED)
+	_finish_the_pictures()
 	_composing.clear()
 	_reset()
 	_shown.clear()
