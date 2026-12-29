@@ -1,7 +1,7 @@
 /**
  * An exported game on an Android emulator or device that adb sees: the five modules, a game put away, killed there, killed in
  * front, and played without a network (GD-033, GD-046, GD-102).
- *   INLET_TEST_SLOT=3 node tools/with-server.mjs --built -- node tools/phone.mjs [--debug]
+ *   INLET_TEST_SLOT=3 node tools/with-server.mjs --built -- node tools/phone.mjs [--debug] [--offline]
  * About nine minutes, since a run is known to be dead after three.
  */
 import assert from 'node:assert/strict';
@@ -99,17 +99,20 @@ try {
   home();
   await sleep(6);
   check('what was tracked as it was put away has arrived', (await events(done.installation)).some(({ name }) => name === 'put_away'), (await events(done.installation)).slice(0, 5).map(({ name }) => name));
-  kill();
-  start();
-  await until('done');
-  await sleep(200);
-  check('a game that the system ended in the background is no crash', (await unclean()) === 0, await groups());
+  // --offline: the last trial alone.
+  if (!process.argv.includes('--offline')) {
+    kill();
+    start();
+    await until('done');
+    await sleep(200);
+    check('a game that the system ended in the background is no crash', (await unclean()) === 0, await groups());
 
-  kill();
-  start();
-  await until('done');
-  await sleep(200);
-  check('one that was killed in front is one unclean end', (await unclean()) === 1, await groups());
+    kill();
+    start();
+    await until('done');
+    await sleep(200);
+    check('one that was killed in front is one unclean end', (await unclean()) === 1, await groups());
+  }
 
   const before = (await events(done.installation)).filter(({ name }) => name === 'level_done').length;
   home();
@@ -125,7 +128,8 @@ try {
   await sleep(8);
   start();
   await until('done');
-  await sleep(100);
+  // Three minutes, after which the run before is known to be dead and what it left is taken.
+  await sleep(200);
   const after = (await events(done.installation)).filter(({ name }) => name === 'level_done').length;
   check('what was tracked without a network arrives once, by the run after', after - before === 2, { before, after });
 } finally {
