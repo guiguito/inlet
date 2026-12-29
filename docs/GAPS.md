@@ -113,6 +113,21 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | After a sign-out without a network, the next start shows the config values of who was signed in | Until the first answer. `inlet-sdk` does the same |
 | What a game must declare to the App Store and to Google Play is our reading | The owner of the game checks it |
 
+## The Flutter SDK
+
+| Gap | What it means |
+| --- | --- |
+| Not run on a real phone, nor on Windows and Linux with a display | An Android emulator, an iPhone simulator in debug, macOS and three browsers were used. [What to try](flutter-release-checklist.md) before the first release |
+| A crash of native code has no stack trace | The end of the run is reported at the next start, not its place (FL-046) |
+| An obfuscated build makes new groups with each release | The trace in the report is read with the symbols of that build |
+| WebAssembly keeps one of two functions with the same machine code | Errors in both count as one place |
+| Two tabs opened at the same instant, on a first visit, may count as two installations, and two first messages as two devices | `localStorage` has no lock |
+| A second window hears of a forget within a minute | As in the Godot SDK |
+| An application killed during its very first upload to support holds the next first message for up to two minutes | So that one person does not become two devices |
+| An iPhone copies the installation and the secret to a new one | Unless the application has the native line of the README |
+| A no said on a device whose disk is completely full may be lost | Nothing at all can be written there |
+| What an application must declare to the App Store and to Google Play is our reading | Its owner checks it |
+
 ## Email
 
 | Gap | What it means |

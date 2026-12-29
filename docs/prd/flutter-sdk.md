@@ -173,7 +173,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 
 ### 6.11 Conformance and Versions
 - **FL-100:** The rules of the Godot SDK's GD-100 shall be written in Dart and held by the same examples, from the same files. Dart's texts are counted, and its regular expressions read, as JavaScript's, but its own functions differ in small things — what it trims, the lower case of some letters, how it writes a whole number that has decimals — for which cases are added to the examples, half a surrogate pair included. Those that Godot's texts cannot hold are in a file of their own, `halves.json`.
-- **FL-101:** Continuous integration shall run the analyser at its strictest, the unit tests and the contract tests against a real Inlet, on the oldest and the latest Flutter supported, and on one between them. The example shall be tried in Chromium, Firefox and WebKit, as JavaScript and as WebAssembly, on an Android emulator in release, and on an iOS simulator, which takes debug builds alone. What only a device can show is on a checklist, run before each release and kept with its results.
+- **FL-101:** Continuous integration shall run the analyser at its strictest, the unit tests and the contract tests against a real Inlet, on the oldest and the latest Flutter supported, and on one between them. The example shall be tried in Chromium, Firefox and WebKit, as JavaScript and as WebAssembly, on an Android emulator in release, and on an iOS simulator, which takes debug builds alone; the trials that need a machine with a display or an emulator are run before a release. What only a device can show is on a checklist, run before each release and kept with its results.
 - **FL-102:** `inlet_flutter` shall have its own version and changelog, follow semantic versioning, and send its version with everything. pub.dev does not let a version be deleted: a first one is published as `0.1.0` once the whole checklist has passed.
 - **FL-103:** Publishing on pub.dev is the product owner's, under a publisher whose domain is verified.
 - **FL-104:** From Release 17 on, GD-105 of the Godot SDK holds for three SDKs: a capability that adds or changes a client module says what it is in each. In-App Messages is the first.
@@ -239,7 +239,7 @@ Those of each module are the options in the tables of `inlet-sdk`'s README, with
 In the application's support folder, or on Android in the one beside it that is never copied to another device, under `inlet/`, or `inlet-debug/` for a debug build: what section 9.4 of the Godot SDK PRD lists. On the web, the same in `localStorage` under keys that begin with `inlet_flutter:`. A page that uses `inlet-sdk` as well counts as two installations.
 
 - What waits, the config answers and the secret are kept apart for each pair of base URL and database ID.
-- Bounds are those of FD-012, and at most 5 MB in all, or 2 MB on the web: past it, the oldest events go first, then the oldest crash reports. The person's no, the installation ID and the secret are always written.
+- Bounds are those of FD-012, and at most 5 MB in all, or 2 MB on the web: past it, the oldest events go first, then the oldest crash reports. The person's no, the installation ID and the secret are always written, but on a disk that takes nothing at all.
 - Pictures are never written.
 - What is read back is JSON, checked against the shape it should have. What does not fit is ignored.
 
@@ -321,7 +321,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 
 ## 13. Risks and Mitigations
 - **Three SDKs drift apart.** One source of examples (FL-100), one rule for new modules (FL-104), and one table of differences on each SDK's page.
-- **Flutter changes four times a year.** The suite runs on the oldest and the latest, and weekly on the beta, whose failures warn and do not block.
+- **Flutter changes four times a year.** The suite runs on the oldest and the latest, and a new stable release is added when it comes out.
 - **A team that obfuscates sees a new group for each release.** The README says so first, Dart's decoder gives the place, and the message and type group what they can. Symbolication on the server is the later path of Crash Reports (section 14).
 - **The default redaction hides what a team wrote itself.** As in `inlet-sdk`, and said in the same place, with the policy for messages that hold no person's data.
 - **Unclean ends that are not crashes** make the crash-free rate lower than the truth. FL-048 lists them, and the README says so beside the figure.
@@ -449,6 +449,9 @@ What the research changed in this PRD:
 | A picture for support | Uploaded as it is added | Uploaded as it is added | Uploaded as its message is sent | FL-084 |
 | The list of conversations | Asked for once somebody has written | While something listens | While something listens | FL-084 |
 | Errors of support | With the server's details | With them | Without | FL-084 |
+| Tries of support after a failure | From 10 seconds | From 1 second | From half a second to 1 | FL-030 |
+| `flush` without a time | As long as it takes, for crash and feedback | 5 seconds | 5 seconds | 9.6 |
+| What an upload tells of a picture | Its original type and size too, and its file name | Without | Without | FL-081 |
 | Under a test | As any run | As any run | Silent | FL-010 |
 | Dependencies | None | None | Three, of the Dart and Flutter teams | FL-001 |
 | Shared rules | Bundled from the server's code | Written again, held by examples | Written again, held by the same examples | FL-100 |

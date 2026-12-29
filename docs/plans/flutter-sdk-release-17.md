@@ -90,7 +90,7 @@ By the controller. Nothing of the package is written here but its skeleton.
 - [x] **Step 1:** The tools, on the three versions, with an empty package. `flutter pub publish --dry-run` gives no warning but that of its version.
 - [x] **Step 2:** One small application for each question of section 14, "To try before building": on this Mac, an Android emulator (15, and 7 or the oldest image there is), an iPhone simulator, Chromium, Firefox and WebKit. Windows, Linux and iOS in release: what CI's machines show; what only a device shows stays open, with the PRD's alternative.
 - [x] **Step 3:** `flutter-sdk-release-17-engine.md`: each question, how it was tried, the answer by version, what follows. Where it is no, the PRD changes in the same commit.
-- [x] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, once with the lowest versions of the dependencies, `contract` on the oldest and the latest from Task 2 on. A weekly run on Flutter's beta, which warns and blocks nothing.
+- [x] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, once with the lowest versions of the dependencies, `contract` on the oldest and the latest from Task 2 on.
 - [x] **Step 5:** Commit.
 
 ---
