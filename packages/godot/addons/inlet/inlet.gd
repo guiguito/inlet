@@ -126,7 +126,9 @@ func _start_those_with_a_database() -> void:
 
 
 func _started_one(module: Module) -> void:
-	_new.append(module)
+	# Once, also when it was closed and started again within a frame.
+	if not _new.has(module):
+		_new.append(module)
 	if _is_past_first_frame and not get_tree().process_frame.is_connected(_welcome):
 		get_tree().process_frame.connect(_welcome, CONNECT_ONE_SHOT)
 

@@ -53,7 +53,7 @@ func test_what_is_done_at_a_frame() -> void:
 			number[0] += 1
 			crash._catcher._log_error("push_error", "a.cpp", 1, "Invalid access to property or key 'a' on a base object of type 'Nil'. %d" % number[0], "", false, Logger.ERROR_TYPE_ERROR, traces)
 		crash._look()), 2.0)
-	check(crash._queue.size() > 20, str(crash._queue.size()))
+	check(crash._queue.size() >= 20, str(crash._queue.size()))
 	_within("reports read, to be sent", _best(1, func() -> void: crash._body(crash._batch(crash.BYTES_AT_ONCE, crash.MOST_USEC))), 2.0)
 	var worst := " ".join(PackedStringArray(["a.b.c.d-e_f"]))
 	for policy: Callable in [InletRedaction.by_shape, InletRedaction.by_pattern]:

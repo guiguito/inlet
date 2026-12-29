@@ -77,7 +77,7 @@ static func normalize(message: String) -> String:
 	for one: Array in _normalizers:
 		var pattern: RegEx = one[0]
 		text = pattern.sub(text, str(one[1]), true)
-	return text.strip_edges()
+	return text.lstrip(Text.SPACES).rstrip(Text.SPACES)
 
 
 static func _basename(file: String) -> String:

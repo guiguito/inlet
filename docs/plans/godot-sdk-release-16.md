@@ -163,7 +163,7 @@ knows(capability: String) -> bool        # the same without asking
 id() -> String                           # this run's, 32 hexadecimal characters, in the name of every key it writes
 is_free(key: String) -> bool             # this run wrote it, or the one that did is gone
 is_watched: bool     release: Dictionary     dead: Array[Dictionary]
-signal found_dead(run: Dictionary)       # once for each: at the second look, after 70 s for a mark over an hour old, else after three minutes
+signal found_dead(run: Dictionary)       # once for each: at the second look, after 70 s for a mark over an hour old, else after three minutes; at the first, when two earlier runs saw it unchanged
 
 # core/identity.gd
 session_id(is_activity: bool) -> String  peek_session_id() -> String    current_user_id() -> String
@@ -426,10 +426,10 @@ Lines that a later task needs, added by each task as it ends.
 
 ### From Task 3
 
-- **Hooks.** `_core.ask(hook, value)` calls `before_send`, `redaction` or any synchronous hook: null when it broke, and nothing that goes wrong in it is captured. It gives null also for an object, which is what a coroutine returns: `get_user_token` needs its own call. A hook given as an option that is no function must let nothing through, not be left out (`_hook` in crash.gd).
+- **Hooks.** `_core.ask(hook, value)` calls `before_send`, `redaction` or any synchronous hook: null when it broke, and nothing that goes wrong in it is captured. It gives null also for an object, which is what a coroutine returns: `get_user_token` needs its own call. What a hook does after an `await` is not within `ask`, and its errors are captured as any of the game: the README says that these two may not wait. A hook given as an option that is no function must let nothing through, not be left out (`_hook` in crash.gd).
 - **Errors of the SDK.** An error whose first frame is in `res://addons/inlet/` is never captured. On a thread of its own, or where an engine error is to be expected, `Quiet.begin()` and `Quiet.end()` say so for a build without call stacks. Nothing that can fail comes between them. Never `push_error`.
 - **Signals** of a module that drops: `dropped(id, reason, detail)`, `id` empty when there is none.
-- **Reports** wait under `report-<run>-<number>_<id>-<ending>`. A capture by hand extends the session, an error captured by itself does not: a game that fails on its menu is not played.
+- **Reports** wait under `report-<run>-<number>_<id>-<ending>`. A capture by hand begins or extends the session; an error captured by itself has the current one, or none (`peek_session_id`): a game that fails on its menu is not played.
 - `Inlet.crash.is_watching()` is for `crashReporting` (GD-047). `runs.watched_for` keeps the end of a build with another crash database for that build.
 - To list the store's keys costs 0.6 ms for twenty files here: keep your own list of what waits, and read the folder in `_runs_looked_at`.
 - Tests: `tests/crash_case.gd` is an autoload whose module sends to `tests/fake_requests.gd`. `tests/mistakes.gd` makes the engine say what it says of mistakes; a new version of Godot is tried by `test_redaction.gd`, and its new sentences go to `SHAPES` in redaction.gd and to `godot-shapes.json`.

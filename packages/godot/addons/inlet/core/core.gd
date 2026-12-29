@@ -108,6 +108,12 @@ func warn(message: String) -> void:
 		push_warning("Inlet: " + message)
 
 
+## The same where warnings are silenced: in what the game prints, once.
+func say_plainly(message: String) -> void:
+	if _is_new(message):
+		print("Inlet: ", message)
+
+
 ## What keeps something from starting, once. Not `push_error`, which would be an error of the game to who captures them.
 func refuse(message: String) -> void:
 	if _is_new(message):
@@ -131,7 +137,10 @@ func ask(hook: Callable, with: Variant) -> Variant:
 	Quiet.begin()
 	# `call` with a function that takes no argument would end this function too, before the line after.
 	var given: Variant = hook.callv([with])
-	return null if Quiet.end() or given is Object else given
+	var is_broken := Quiet.end()
+	if given is Object:
+		warn("before_send and redaction may not wait, and give no object. What they were asked for does not leave.")
+	return null if is_broken or given is Object else given
 
 
 func _is_new(message: String) -> bool:

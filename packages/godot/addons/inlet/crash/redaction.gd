@@ -9,10 +9,12 @@ const REPLACED := "<str>"
 const Text := preload("../core/text.gd")
 
 ## What GDScript and the engine say, 4.5 to 4.8, with what they quote in it named by its kind:
-##   id    a name: stays when it is written like an identifier. A key of a dictionary may be what a player typed.
+##   id    a name: stays when it is written like an identifier.
+##   key   the same, where the sentence names what it was a key of, as `base`, and that is no dictionary: a game keeps its
+##         players' names there.
 ##   x     anything, a node's name or path among them: never stays.
 ##   path  stays under `res://`, which is the game's own.
-##   type  the engine's word for a kind of value, with the script's file.
+##   type, base  the engine's word for a kind of value, with the script's file.
 ##   call  a function of an object, as the engine writes a callable.
 ##   code  the engine's own source.    n  a number.
 ##   where, why, json    one of the lists below.
@@ -20,16 +22,16 @@ const Text := preload("../core/text.gd")
 ## tests/examples/godot-shapes.json has what the engine really said, and tests/mistakes.gd makes it say it again.
 const SHAPES: PackedStringArray = [
 	# GDScript, in the editor and in debug exports.
-	"Invalid access to property or key {id} on a base object of type '{type}'.",
-	"Invalid access of index {id} on a base object of type: '{type}'.",
-	"Invalid assignment of property or key {id} with value of type '{type}' on a base object of type '{type}'.",
+	"Invalid access to property or key {key} on a base object of type '{base}'.",
+	"Invalid access of index {key} on a base object of type: '{base}'.",
+	"Invalid assignment of property or key {key} with value of type '{type}' on a base object of type '{base}'.",
 	"Invalid assignment of property or key of type '{type}' with value of type '{type}' on a base object of type '{type}'.",
-	"Invalid assignment of index {id} (on base: '{type}') with value of type '{type}'.",
+	"Invalid assignment of index {key} (on base: '{base}') with value of type '{type}'.",
 	"Invalid assignment on read-only value (on base: '{type}').",
-	"Out of bounds get index {id} (on base: '{type}')",
-	"Out of bounds set index {id} (on base: '{type}')",
-	"Cannot set value into property {id} (on base \"{type}\") because it is read-only.",
-	"Error setting property {id} with value of type {type}.",
+	"Out of bounds get index {key} (on base: '{base}')",
+	"Out of bounds set index {key} (on base: '{base}')",
+	"Cannot set value into property {key} (on base \"{base}\") because it is read-only.",
+	"Error setting property {x} with value of type {type}.",
 	"Cannot access member without instance.",
 	"Invalid call. Nonexistent {where}.",
 	"Invalid call to {where}. Expected {n} argument(s).",
@@ -157,9 +159,9 @@ const SHAPES: PackedStringArray = [
 	"Can't get file as string from path {path}.",
 	"Cannot change current directory to {path}.",
 	"Could not create directory: {path}.",
-	"Couldn't find the given section {id} and key {id}, and no default was given.",
-	"Cannot erase nonexistent section {id}.",
-	"Cannot erase nonexistent key {id} from section {id}.",
+	"Couldn't find the given section {x} and key {x}, and no default was given.",
+	"Cannot erase nonexistent section {x}.",
+	"Cannot erase nonexistent key {x} from section {x}.",
 	"Request for nonexistent project setting: {x}.",
 	"Parse JSON failed. Error at line {n}: {json}",
 	"Converting circular structure to JSON.",
@@ -235,7 +237,7 @@ static var _rules: Dictionary[String, RegEx] = {
 ## around its kinds, and its kinds.
 static var _by_start: Dictionary[String, Array] = {}
 static var _inner: Dictionary[String, Array] = {}
-static var _kind := RegEx.create_from_string("\\{(id|x|path|type|class|call|code|op|n|where|why|json)\\}")
+static var _kind := RegEx.create_from_string("\\{(id|key|base|x|path|type|class|call|code|op|n|where|why|json)\\}")
 const START := 5
 
 ## CR-117, as `redactPatterns`. tests/examples/patterns.json holds both to it.
@@ -325,7 +327,7 @@ static func _held_against(message: String, shape: Array) -> String:
 		return message if message == texts[0] else ""
 	if not message.begins_with(texts[0]):
 		return ""
-	var kept := texts[0]
+	var parts: PackedStringArray = []
 	var at := texts[0].length()
 	for number: int in kinds.size():
 		var next := texts[number + 1]
@@ -333,8 +335,13 @@ static func _held_against(message: String, shape: Array) -> String:
 		var end := message.length() - next.length() if is_last else message.find(next, at)
 		if end < at or (is_last and not message.ends_with(next)):
 			return ""
-		kept += _of_kind(kinds[number], message.substr(at, end - at)) + next
+		parts.append(_of_kind(kinds[number], message.substr(at, end - at)))
 		at = end + next.length()
+	var base := kinds.find("base")
+	var kept := texts[0]
+	for number: int in kinds.size():
+		var is_a_players := kinds[number] == "key" and (parts[base] == REPLACED or parts[base].begins_with("Dictionary"))
+		kept += (REPLACED if is_a_players else parts[number]) + texts[number + 1]
 	return kept
 
 
@@ -349,6 +356,7 @@ static func _of_kind(kind: String, value: String) -> String:
 			if kept != "":
 				return kept
 		return REPLACED
+	kind = {"key": "id", "base": "type"}.get(kind, kind)
 	var bare := value
 	if kind in ["id", "path"] and value.length() > 1 and value[0] in "'\"" and value.ends_with(value[0]):
 		bare = value.substr(1, value.length() - 2)

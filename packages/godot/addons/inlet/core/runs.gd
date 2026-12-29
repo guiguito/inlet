@@ -14,6 +14,9 @@ const LOOK_AGAIN_AFTER := 180.0
 ## For a mark over an hour old: longer than a run that lives and has just woken takes to touch its own.
 const LOOK_AT_THE_OLD_AFTER := 70.0
 const OLD_AFTER_MS := 3600 * 1000
+## What the runs before this one saw of the others: `{run: {touches, since, by}}`, `by` being how many. No identity is in it.
+const SEEN := "runs-seen"
+const ENOUGH := 2
 
 ## A run that ended without leaving, once for each and for one run alone: `{id, is_watched, watched_for, release, identity, started_at,
 ## last_seen_at, uptime_ms}`, the last three -1 when they could not be read, times in milliseconds. `id` read as a UUID is the
@@ -70,17 +73,35 @@ func begin() -> void:
 	_identity.analytics_switched.connect(touch)
 
 
-## Once the modules have started. No run is taken for dead yet (GD-046): the machine may have slept, or its clock been moved.
+## Once the modules have started. No run is taken for dead yet by its age (GD-046), since the machine may have slept or its clock
+## been moved, but one that two earlier runs saw unchanged is: a game that dies soon after each start never looks again.
 func look() -> void:
+	var before := _store.read(SEEN)
+	var now := {}
 	for key: String in _others():
 		var mark := _store.read(key)
 		if Json.yes_of(mark, "is_resting"):
 			# A phone put it away and ended it, which is ordinary. It cannot be there still: a phone runs one of a game.
 			_store.remove(key)
+			continue
+		var run := Store.run_of(key)
+		var touches := Json.whole_of(mark, "touches")
+		var last := Json.dictionary_of(before, run)
+		var since := Json.whole_of(last, "since")
+		# A time that is still to come is of a clock that was set back: the count begins again.
+		var is_as_it_was := Json.whole_of(last, "touches") == touches and since >= 0 and since <= _clock.now()
+		var by := Json.whole_of(last, "by") if is_as_it_was else 0
+		if by >= ENOUGH and _clock.now() - since > int(LOOK_AGAIN_AFTER * 1000.0):
+			_found(key)
 		else:
-			_seen[key] = Json.whole_of(mark, "touches")
+			now[run] = {"touches": touches, "since": since if is_as_it_was else _clock.now(), "by": maxi(by, 0) + 1}
+			_seen[key] = touches
 			if Json.whole_of(mark, "at") >= 0 and _clock.now() - Json.whole_of(mark, "at") > OLD_AFTER_MS:
 				_old.append(key)
+	if not now.is_empty():
+		_store.write(SEEN, now)
+	elif not before.is_empty():
+		_store.remove(SEEN)
 	looked.emit()
 
 

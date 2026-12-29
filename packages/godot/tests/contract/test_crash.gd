@@ -76,7 +76,7 @@ func test_every_kind_is_accepted_in_one_batch() -> void:
 	crash.capture_report({"kind": "save-lost", "context": {"slot": 1}})
 	await frames(3)
 	crash._pacer.answered()
-	crash._rested()
+	crash._rested(crash._client)
 	check(await until(func() -> bool: return sent.size() + drops.size() == 5), "five answers")
 	check_equal(drops, [])
 	check_equal((await _groups()).size(), 5)

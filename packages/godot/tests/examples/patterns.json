@@ -57,6 +57,8 @@
 {"name":"#42","in":"#42","out":"#42"},
 {"name":"٣ 3","in":"٣ 3","out":"٣ 3"},
 {"name":"x y 3 z","in":"x y 3 z","out":"x y 3 z"},
+{"name":"\u0001 bell \u0007","in":"\u0001 bell \u0007","out":"\u0001 bell \u0007"},
+{"name":"\u000b\ttabs\u001f","in":"\u000b\ttabs\u001f","out":"tabs\u001f"},
 {"name":"Invalid access to property or key 'speed' on a base object of type 'Nil'.","in":"Invalid access to property or key 'speed' on a base object of type 'Nil'.","out":"Invalid access to property or key 'speed' on a base object of type 'Nil'."},
 {"name":"Node not found: \"Player/Weapon\" (relative to \"/root/Main\").","in":"Node not found: \"Player/Weapon\" (relative to \"/root/Main\").","out":"Node not found: \"Player/Weapon\" (relative to \"<path>\")."},
 {"name":"token AbCdEfGhIjKlMnOpQrStUvWx12 leaked","in":"token AbCdEfGhIjKlMnOpQrStUvWx12 leaked","out":"token <token> leaked"},

@@ -127,6 +127,24 @@ async function ends(game, mode) {
   console.log(`  ok    ${game.name}: ${mode === 'die' ? 'two runs that died, one of its engine' : 'a killed run'}, one unclean end, with ${found[0].envelope.exit.lastUptimeMs} ms`);
 }
 
+/** A game that dies soon after each start: no run of it looks again, and the fourth knows what two before it saw. */
+async function atEachStart(game) {
+  for (let start = 0; start < 3; start += 1) {
+    const run = play(game, 'stay');
+    await run.until('started');
+    await sleep(2000);
+    run.child.kill('SIGKILL');
+    await run.ended;
+  }
+  assert.equal((await reports(game)).filter(({ envelope }) => envelope.kind === 'unclean-exit').length, 0);
+  await sleep(180_000);
+  const last = play(game, 'stay');
+  assert.equal((await last.until('sent', 10)).kind, 'unclean-exit', last.out);
+  last.child.kill('SIGKILL');
+  await last.ended;
+  console.log(`  ok    ${game.name}: died after two seconds, three times, and the fourth start reports it at once`);
+}
+
 let code = 1;
 try {
   const long = [];
@@ -140,9 +158,9 @@ try {
     await errors(none, ['PushedError push_error <external>'], 1);
     await errors(debug, [lost, ...pushed, `ScriptError _read_the_handle ${HERE}`], 0);
     await everything(none);
-    if (!isQuick) long.push([kept, 'kill'], [none, 'die']);
+    if (!isQuick) long.push(() => ends(kept, 'kill'), () => ends(none, 'die'), () => atEachStart(debug));
   }
-  await Promise.all(long.map(([game, mode]) => ends(game, mode)));
+  await Promise.all(long.map((trial) => trial()));
   code = 0;
 } catch (error) {
   console.error(error);

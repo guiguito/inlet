@@ -88,7 +88,7 @@ func test_an_exception_of_csharp_has_its_own_name_and_frames() -> void:
 	crash._catcher._log_error("void Godot.NativeInterop.ExceptionUtils.LogException(System.Exception)", "/root/godot/ExceptionUtils.cs", 113, text, "", false, Logger.ERROR_TYPE_ERROR, [])
 	var report := (await reports(1))[0]
 	check_equal(exception(report), {"type": "System.InvalidOperationException", "message": "<redacted>", "handled": true, "frames": [
-		{"function": "Game.Door.Open", "inApp": true}, {"function": "Godot.Node.InvokeGodotClassMethod", "inApp": false},
+		{"function": "Game.Door.Open", "file": "Door.cs", "line": 12, "inApp": true}, {"function": "Godot.Node.InvokeGodotClassMethod", "file": "<external>", "line": 0, "inApp": false},
 	]})
 
 

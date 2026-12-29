@@ -350,7 +350,7 @@ func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id
 	var after_it: String = text.call()
 	check_equal(after_it.count(installation), 0)
 	crash._pacer.answered()
-	crash._rested()
+	crash._rested(crash._client)
 	var report := (await reports(1))[0]
 	check(report.has("sessionId") and not report.has("installationId"), str(report.keys()))
 

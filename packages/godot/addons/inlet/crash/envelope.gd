@@ -34,7 +34,7 @@ const FRAME := {"function": 128, "file": 128, "line": -1, "col": -1}
 static var _kind := RegEx.create_from_string("\\A[a-z0-9]+(?:-[a-z0-9]+)*\\z")
 static var _time := RegEx.create_from_string("\\A\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])T(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d{1,9})?)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)\\z")
 static var _exception := RegEx.create_from_string("\\A(?:Unhandled exception\\r?\\n)?([A-Za-z_][\\w.+`]*(?:Exception|Error))(?:: ([^\\r\\n]*))?(?:\\r?\\n|\\z)")
-static var _method := RegEx.create_from_string("(?m)^   at ([^\\r\\n(]{1,300})\\(")
+static var _method := RegEx.create_from_string("(?m)^   at ([^\\r\\n(]{1,300})\\([^\\r\\n]*?\\)(?: in ([^\\r\\n]{1,1000}):line (\\d{1,9}))?\\r?$")
 
 
 ## A copy with the fields the server knows, each of its kind and cut to its length (CR-096). What a project or a hook gives
@@ -96,8 +96,13 @@ static func _fit_exception(given: Dictionary) -> Dictionary:
 			frames.append(fitted)
 	return {
 		"type": Text.truncate(Json.text_of(given, "type"), 128), "message": Text.truncate(Json.text_of(given, "message"), LONGEST_MESSAGE),
-		"handled": given.get("handled") != false, "frames": frames,
+		"handled": not _is_no(given.get("handled")), "frames": frames,
 	}
+
+
+## A value of another kind cannot be compared with `false`.
+static func _is_no(value: Variant) -> bool:
+	return value is bool and value == false
 
 
 static func _block(given: Dictionary, bounds: Dictionary) -> Dictionary:
@@ -164,42 +169,54 @@ static func _is_deeper(value: Variant, levels: int) -> bool:
 static func is_crash(envelope: Dictionary) -> bool:
 	var kind := Json.text_of(envelope, "kind")
 	if kind == "exception":
-		return Json.dictionary_of(envelope, "exception").get("handled") == false
+		return _is_no(Json.dictionary_of(envelope, "exception").get("handled"))
 	return kind in ["unhandled-rejection", "native", "unclean-exit", "renderer-gone"]
 
 
-## GD-043: the frames of the language that failed, the SDK's own left out; a file that is not of the game loses its name.
+## GD-043: the frames of the language that failed, the SDK's own left out. A trace that has only those is of nobody: C# calls
+## the addon through the engine.
 static func frames(traces: Array[ScriptBacktrace], language: String, catcher: Catcher) -> Array[Dictionary]:
 	var found: Array[Dictionary] = []
 	var chosen: ScriptBacktrace = null
 	for trace: ScriptBacktrace in traces:
-		if not trace.is_empty() and (chosen == null or trace.get_language_name() == language):
+		var is_ours := range(trace.get_frame_count()).all(func(at: int) -> bool: return trace.get_frame_file(at).begins_with(Catcher.ADDON))
+		if not is_ours and (chosen == null or trace.get_language_name() == language):
 			chosen = trace
 	for at: int in chosen.get_frame_count() if chosen != null else 0:
 		if found.size() == MOST_FRAMES:
 			break
 		var file := chosen.get_frame_file(at)
 		if not file.begins_with(Catcher.ADDON):
-			found.append(frame(chosen.get_frame_function(at), file, chosen.get_frame_line(at), catcher))
+			found.append(frame(chosen.get_language_name(), chosen.get_frame_function(at), file, chosen.get_frame_line(at), catcher))
 	return found
 
 
-static func frame(function: String, file: String, line: int, catcher: Catcher) -> Dictionary:
+static func frame(language: String, function: String, file: String, line: int, catcher: Catcher) -> Dictionary:
 	var is_in_app := catcher.is_in_app(file)
-	return {"function": function, "file": file if is_in_app else EXTERNAL, "line": maxi(line, 0), "in_app": is_in_app}
+	if language != Catcher.CSHARP or function == "push_error":
+		return {"function": function, "file": file if is_in_app else EXTERNAL, "line": maxi(line, 0), "in_app": is_in_app}
+	var method := Catcher.method_of(function)
+	var found := {"function": method, "file": EXTERNAL, "line": maxi(line, 0), "in_app": is_in_app or Catcher.is_method_of_the_game(method)}
+	if is_in_app:
+		found["file"] = file
+	elif found["in_app"]:
+		# The folder is of the machine that built the game, and never leaves.
+		var name := file.replace("\\", "/").get_file()
+		if name.ends_with(".cs"):
+			found["file"] = name
+		else:
+			found.erase("file")
+	return found
 
 
 ## GD-041: an exception of C# that nothing caught, which the engine logs as the text .NET has for it: `{type, message, frames}`,
-## or nothing when the text is none. Its frames are in the text, those of the backtrace being of who logged it. A build has no
-## file for them: a method is the game's when it is neither of .NET nor of Godot.
-static func of_csharp(text: String) -> Dictionary:
+## or nothing when the text is none. Its frames are in the text, those of the backtrace being of who logged it.
+static func of_csharp(text: String, catcher: Catcher) -> Dictionary:
 	var found := _exception.search(text)
 	if found == null or not text.contains("\n   at "):
 		return {}
 	var methods: Array[Dictionary] = []
 	for one: RegExMatch in _method.search_all(text):
-		var name := one.get_string(1)
-		var is_in_app := not (name.begins_with("System.") or name.begins_with("Microsoft.") or name.begins_with("Godot."))
 		if methods.size() < MOST_FRAMES:
-			methods.append({"function": name, "in_app": is_in_app})
+			methods.append(frame(Catcher.CSHARP, one.get_string(1), one.get_string(2), one.get_string(3).to_int(), catcher))
 	return {"type": found.get_string(1), "message": found.get_string(2), "frames": methods}

@@ -179,3 +179,71 @@ func test_a_mark_that_cannot_be_read_is_still_a_run_that_ended() -> void:
 	check_equal(found.size(), 1)
 	check_equal(found[0]["identity"], {})
 	check_equal(found[0]["uptime_ms"], -1)
+
+
+## A game that dies ten seconds into each start: no run of it ever looks again.
+func test_a_game_that_dies_soon_after_each_start_is_found_at_the_first_look() -> void:
+	var died := _run()
+	var found: Array[Dictionary] = []
+	for _start: int in 2:
+		clock.pass_time(100.0)
+		_run(found)
+	check_equal(found.size(), 0, "one run saw it unchanged for less than three minutes")
+	clock.pass_time(100.0)
+	_run(found)
+	check_equal(found.size(), 1)
+	check_equal(found[0]["id"], died.id())
+
+
+func test_one_earlier_look_is_not_enough_nor_two_within_three_minutes() -> void:
+	_run()
+	var found: Array[Dictionary] = []
+	_run(found)
+	clock.pass_time(1000.0)
+	_run(found)
+	check_equal(found.size(), 0, "one")
+	store = Store.new()
+	_run()
+	for _start: int in 4:
+		clock.pass_time(40.0)
+		_run(found)
+	check_equal(found.size(), 0, "within three minutes")
+
+
+func test_a_run_that_lives_is_not_found_by_what_earlier_ones_saw() -> void:
+	var lives := _run()
+	var found: Array[Dictionary] = []
+	for _start: int in 5:
+		clock.pass_time(100.0)
+		lives.touch()
+		_run(found)
+	check_equal(found.filter(func(run: Dictionary) -> bool: return run["id"] == lives.id()).size(), 0)
+
+
+## Set back a day after the first look: the time it was seen is still to come, and counts for nothing.
+func test_a_clock_set_back_between_two_starts_begins_the_count_again() -> void:
+	_run()
+	var found: Array[Dictionary] = []
+	_run(found)
+	clock.ms -= 24 * 3600 * 1000
+	_run(found)
+	clock.pass_time(200.0)
+	_run(found)
+	check_equal(found.size(), 0, "seen once since")
+	_run(found)
+	check(found.size() >= 1, "and then found, without waiting a day")
+
+
+func test_what_was_seen_holds_no_identity_and_no_run_that_is_gone() -> void:
+	var identity := Identity.new(clock, store)
+	identity.set_analytics_on(true)
+	var installation := identity.installation_id_for(&"crash")
+	var first := Runs.new(clock, store, identity)
+	first.begin()
+	var next := _run()
+	var seen := str(store.read(Runs.SEEN))
+	check(seen.contains(first.id()) and not seen.contains(installation) and not seen.contains(next.id()), seen)
+	first.leave()
+	next.leave()
+	_run()
+	check(not store.has(Runs.SEEN), str(store.read(Runs.SEEN)))

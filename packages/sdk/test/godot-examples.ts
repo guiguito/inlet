@@ -27,6 +27,7 @@ const MESSAGES = [
   'mail alice.b+c@mail.example.org bounced', 'at 2026-12-29T10:11:12.345Z', 'at 2026-12-29 10:11', 'at 2026-12-29T10:11:12+01:00', UUID, UUID.toLowerCase(), 'from 192.168.1.20', '1.2.3.4.5', '/home/alice/a.txt gone', 'open /a', 'C:\\Users\\alice\\b.txt gone', '\\\\share\\x y', 'a/b/c', '(/tmp/x)', '=/tmp/x:3',
   'at 0xDEADBEEF', '0x12', 'deadbeef00', 'deadbeef', 'decade', 'abc1234567', '12345678', 'retry 3 of 10', '-5 and 5.5 and v2', 'a-5', '3px 4 px', '<n> stays', 'x3 y 4', '1e5', '1,000', '  many \t spaces\n here ', 'été 3 à "Zoé"', 'é5 5é', 'é@example.org', 'алиса 12 @example.org', `${EMOJI} 7 ${EMOJI}7`, '中文 12 文字', '', 'a "open', "'", '99.', '.5', '5.', '1.2.3', 'id=42', 'id:42', '#42', '٣ 3',
   'x\u00a0y 3\u2003z',
+  '\u0001 bell \u0007', '\u000b\ttabs\u001f',
   "Invalid access to property or key 'speed' on a base object of type 'Nil'.", 'Node not found: "Player/Weapon" (relative to "/root/Main").', 'token AbCdEfGhIjKlMnOpQrStUvWx12 leaked', 'token_with_24_characters__ x', "('/a/b') and </a/b>", '2026/09/22 and 3/4', '/a', '/a/b c/d', 'file:///a/b', 'x@y', 'x@y.z',
 ];
 

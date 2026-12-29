@@ -57,6 +57,8 @@
 {"name":"message: #42","in":"#42","out":"#<n>"},
 {"name":"message: ٣ 3","in":"٣ 3","out":"٣ <n>"},
 {"name":"message: x y 3 z","in":"x y 3 z","out":"x y <n> z"},
+{"name":"message: \u0001 bell \u0007","in":"\u0001 bell \u0007","out":"\u0001 bell \u0007"},
+{"name":"message: \u000b\ttabs\u001f","in":"\u000b\ttabs\u001f","out":"tabs\u001f"},
 {"name":"message: Invalid access to property or key 'speed' on a base object of type 'Nil'.","in":"Invalid access to property or key 'speed' on a base object of type 'Nil'.","out":"Invalid access to property or key <str> on a base object of type <str>."},
 {"name":"message: Node not found: \"Player/Weapon\" (relative to \"/root/Main\").","in":"Node not found: \"Player/Weapon\" (relative to \"/root/Main\").","out":"Node not found: <str> (relative to <str>)."},
 {"name":"message: token AbCdEfGhIjKlMnOpQrStUvWx12 leaked","in":"token AbCdEfGhIjKlMnOpQrStUvWx12 leaked","out":"token AbCdEfGhIjKlMnOpQrStUvWx12 leaked"},
