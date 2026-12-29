@@ -31,8 +31,8 @@ test('says that nothing is sent, what waits and what is lost, and an Admin relea
   const { id: messageId } = await sent.json();
   const connected = await request.post(`${at}/connections`, { data: { name: 'Amazon SES', provider: 'ses', settings: { region: REGION, accessKeyId: 'AKIAE2ETEST000000001', secretAccessKey: 'e2eSecretOfNobody0123456789abcdefghijkl' } } });
   expect(connected.status(), await connected.text()).toBe(201);
-  // Its suppression list is long to read again.
-  ses.slowMs = 6_000;
+  // Its suppression list is long to read again: two a page and a second between pages, so for as long as this test may take.
+  ses.suppressed = Array.from({ length: 1_000 }, (_, i) => ({ EmailAddress: `gone-${i}@example.org`, Reason: 'BOUNCE', LastUpdateTime: 1_700_000_000 }));
 
   held = spawn('node', ['--import', './e2e/server-fakes.mjs', 'apps/api/dist/server.js'], { env: { ...process.env, ...serverEnv(), INLET_PORT: String(PORT), INLET_PUBLIC_URL: ORIGIN, INLET_EMAIL_HOLD: LABEL }, stdio: 'ignore' });
   await expect.poll(async () => (await fetch(`${ORIGIN}/v1/health`).catch(() => null))?.status, { timeout: 40_000 }).toBe(200);
@@ -71,7 +71,6 @@ test('says that nothing is sent, what waits and what is lost, and an Admin relea
   await expect(banner.getByRole('button', { name: 'Release it' })).toBeDisabled();
   await expect(banner).toContainText('Once the lists below are read');
   ses.denied.add('ses:ListSuppressedDestinations');
-  ses.slowMs = 0;
   await expect(banner).toContainText('The suppression list of Amazon SES could not be read', { timeout: 45_000 });
   await expect(banner).toContainText('Whoever it holds could be written to again.');
   await page.getByRole('button', { name: 'Release it' }).click();
