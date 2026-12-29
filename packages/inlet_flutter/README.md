@@ -841,6 +841,8 @@ A hot restart is a new run. A hot reload is not.
 
 **Offline for weeks.** What waits is bounded, so the oldest goes: past 1,000 events, 200 crash reports, or 5 MB in all (2 MB on the web). The server also refuses events older than the database accepts, 30 days by default; a crash report older than 30 days is kept and dated when it arrives. Feedback submissions and support messages are dropped after seven days, and at most 20 of each wait. Config keeps the last values it had, however old.
 
+**What it weighs.** A module that you give no options is left out of your build. Compressed, a web build grows by about 54 KB with crash reports alone, 34 KB with config alone, and 100 KB with all five modules. A release for Android grows by about 1.5 MB with all five. Starting with a thousand events and a hundred reports waiting takes pieces of about 4 ms on a Mac; a phone is slower.
+
 ## On the web
 
 - **Give `app` to `init`.** On the web Flutter tells nobody of an error in a timer or a future, so the SDK runs `app` in a zone that hears of them. **Without `app`, such an error is heard by the page alone, and arrives as an `Error` without its type or message.** A binding that was made before `init` is outside it, and most errors are then not heard: call `WidgetsFlutterBinding.ensureInitialized()` inside `app`, or not at all.

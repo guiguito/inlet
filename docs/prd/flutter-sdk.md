@@ -1,7 +1,7 @@
 # Inlet — Flutter SDK PRD
 
 ## Document Status
-**Status:** Specified, not built. Release 17 (section 15).
+**Status:** Built, not published. Release 17 (section 15). What only a device can show is still to be tried (`docs/flutter-release-checklist.md`).
 **Product:** Inlet — `inlet_flutter`, the client SDK for applications made with Flutter
 **Language:** English
 **Foundations:** Keys, the SDK's packaging and transport (FD-010 to FD-014), the cross-origin routes (FD-015), the shared SDK identity (FD-016), the proof of who a person is (FD-036), deployment and brand are on the Foundations PRD and are not repeated here.
@@ -253,8 +253,8 @@ On the slowest device of the checklist, in a release build:
 | Any one piece of the SDK's work on the main isolate, a flush of 50 events included | 4 ms |
 | An error that repeats | 0.5 ms |
 | While nothing happens | No timer that repeats, but the mark's each minute and those of SU-167 and RC-116 |
-| Added to an arm64 release | 1 MB |
-| Added to a web build, compressed | 60 KB |
+| Added to an arm64 release, all five modules, with what `path_provider` brings | 1.5 MB |
+| Added to a web build, compressed: crash alone; all five modules | 60 KB; 100 KB |
 
 ### 9.6 What Calls Give
 Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createSession` and `addScreenshot` a result with its value or an error of `code` and `message`; `submit` a `SubmitResult` with the status `accepted`, `duplicate`, `pending`, `invalid` or `failed`; `rate` and `loadImage` a result with a reason. `captureException` and its like give the report's ID at once, or an empty text when the module is off. `flush` ends when all has left or the time is over, and `close` within two seconds and a half.
@@ -327,7 +327,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 - **Unclean ends that are not crashes** make the crash-free rate lower than the truth. FL-048 lists them, and the README says so beside the figure.
 - **A dependency that asks for a newer Dart than the oldest supported.** Ranges are wide, and continuous integration resolves the lowest versions once.
 - **An identity copied by a backup.** FL-026.
-- **The size of a third client.** Five modules for one package are asked of everybody: Dart leaves out what is not reached, so a module without options costs little, which the budget is measured with.
+- **The size of a third client.** Five modules for one package are asked of everybody: a module that is given no options is left out of the build, so an application carries what it uses.
 
 ## 14. Decisions
 **Confirmed with the product owner**
