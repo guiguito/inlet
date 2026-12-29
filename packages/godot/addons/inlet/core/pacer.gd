@@ -12,6 +12,8 @@ const PAUSE := 60.0
 
 var _clock: Clock
 var _failures := 0
+## Its own: a game that sets a seed counts on what the engine's dice give next.
+var _dice := RandomNumberGenerator.new()
 var _until := 0.0
 
 
@@ -31,12 +33,12 @@ func seconds_left() -> float:
 ## every game does not come back at once to a server that does.
 func failed() -> void:
 	_failures += 1
-	_until = _clock.ticks() + minf(LONGEST, pow(2.0, mini(_failures, 20) - 1)) * randf_range(0.5, 1.0)
+	_until = _clock.ticks() + minf(LONGEST, pow(2.0, mini(_failures, 20) - 1)) * _dice.randf_range(0.5, 1.0)
 
 
 ## `Retry-After`, of a `429` or a `503`. Up to a tenth more, for the same reason.
 func paused(seconds: float) -> void:
-	_until = _clock.ticks() + (seconds if seconds > 0.0 else PAUSE) * randf_range(1.0, 1.1)
+	_until = _clock.ticks() + (seconds if seconds > 0.0 else PAUSE) * _dice.randf_range(1.0, 1.1)
 
 
 func answered() -> void:
