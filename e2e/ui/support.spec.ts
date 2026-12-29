@@ -436,7 +436,8 @@ test('every screen reads at AA in both themes, fits a phone, and is reached by k
   // The panel, the ways of reaching the team, the way that is open, and what is in it.
   for (let i = 0; i < 4; i += 1) await page.keyboard.press('Tab');
   await expect(page.getByRole('radio', { name: 'No' })).toBeFocused();
-  // As long as a finger does: Radix chooses while the key is down.
-  await page.keyboard.press('ArrowUp', { delay: 50 });
+  // Radix chooses while the key is down, so it is held until it has.
+  await page.keyboard.down('ArrowUp');
   await expect(page.getByTestId('user-token-route-Node')).toBeVisible();
+  await page.keyboard.up('ArrowUp');
 });

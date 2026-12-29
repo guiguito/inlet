@@ -5,7 +5,7 @@ import { FakeDns } from '../../apps/api/test/setup/fake-dns';
 import { domainOf, FakeResend, FULL_KEY } from '../../apps/api/test/setup/fake-resend';
 import { FakeSes, REGION } from '../../apps/api/test/setup/fake-ses';
 import { E2E } from '../env';
-import { signIn, unreadable } from './support-helpers';
+import { signIn, still, unreadable } from './support-helpers';
 
 /**
  * Receiving domains in the browser (EM-247, EM-289, EM-297): from nothing to mail that arrives, through the real server, with local
@@ -588,6 +588,7 @@ test('pictures of what comes by an act, in both themes, wide and on a phone', as
         await expect(of.locator('main .animate-pulse')).toHaveCount(0);
         await of.evaluate(() => window.scrollTo(0, 0));
         await of.waitForTimeout(300);
+        await still(of);
         problems.push(...(await of.evaluate(unreadable)).map((one) => `${name}, ${colorScheme}, ${width}: ${one}`));
         await of.screenshot({ path: test.info().outputPath(`${width}-${colorScheme}-act-${name}.png`), fullPage: true, animations: 'disabled' });
       }

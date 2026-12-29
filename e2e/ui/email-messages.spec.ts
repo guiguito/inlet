@@ -365,6 +365,15 @@ test('writes a template from nothing with every block, in two languages, publish
 });
 
 test('writes, moves, duplicates, deletes and undoes with the keyboard alone', async ({ page, request }) => {
+  // The menu is open before the first letter, and has followed the letters before it is told yes.
+  const fromMenu = async (word: string) => {
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem').first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="menu"]') !== null)).toBe(true);
+    await page.keyboard.type(word, { delay: 60 });
+    await expect(page.getByRole('menuitem', { name: new RegExp(`^${word}`) }).first()).toBeFocused();
+    await page.keyboard.press('Enter');
+  };
   const s = await seed(request, 'Keyboard');
   const { id } = await s.api('/templates', { name: 'Keys', purpose: 'transactional' });
   await signIn(page);
@@ -408,28 +417,20 @@ test('writes, moves, duplicates, deletes and undoes with the keyboard alone', as
   await pick('Callout');
   expect(await order()).toEqual(['blocks.0:text', 'blocks.1:text', 'blocks.2:callout', 'blocks.2.blocks.0:text']);
   await editor(page).getByRole('button', { name: 'What to do with Text, block 2' }).focus();
-  await keyboard.press('Enter');
-  await keyboard.type('Move down', { delay: 60 });
-  await keyboard.press('Enter');
+  await fromMenu('Move down');
   await expect.poll(order).toEqual(['blocks.0:text', 'blocks.1:callout', 'blocks.1.blocks.0:text', 'blocks.2:text']);
   await editor(page).getByRole('button', { name: 'What to do with Text, block 3' }).focus();
-  await keyboard.press('Enter');
-  await keyboard.type('Move into', { delay: 60 });
-  await keyboard.press('Enter');
+  await fromMenu('Move into');
   await expect.poll(order).toEqual(['blocks.0:text', 'blocks.1:callout', 'blocks.1.blocks.0:text', 'blocks.1.blocks.1:text']);
   await expect(editor(page).getByRole('textbox', { name: 'Text' }).last()).toBeFocused();
   await keyboard.press('Alt+Shift+ArrowDown');
   await expect.poll(order).toEqual(['blocks.0:text', 'blocks.1:callout', 'blocks.1.blocks.0:text', 'blocks.2:text']);
 
   await editor(page).getByRole('button', { name: 'What to do with Text, block 3' }).focus();
-  await keyboard.press('Enter');
-  await keyboard.type('Dup', { delay: 60 });
-  await keyboard.press('Enter');
+  await fromMenu('Dup');
   await expect.poll(async () => (await order()).length).toBe(5);
   await editor(page).getByRole('button', { name: 'What to do with Callout, block 2' }).focus();
-  await keyboard.press('Enter');
-  await keyboard.type('Del', { delay: 60 });
-  await keyboard.press('Enter');
+  await fromMenu('Del');
   await expect(editor(page).getByRole('status')).toContainText('Callout deleted.');
   await expect.poll(async () => (await order()).length).toBe(3);
   await expect(editor(page).getByRole('status').getByRole('button', { name: 'Undo' })).toBeFocused();
