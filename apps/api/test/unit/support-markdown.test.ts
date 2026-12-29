@@ -132,7 +132,8 @@ describe('the Markdown of a reply (SU-081)', () => {
       const source = unit.repeat(Math.ceil(20_000 / unit.length)).slice(0, 20_000);
       const start = performance.now();
       replyText(source);
-      expect(performance.now() - start).toBeLessThan(1_000);
+      // 1,006 ms were seen on a slow machine of CI; one that runs away takes minutes.
+      expect(performance.now() - start).toBeLessThan(5_000);
     },
   );
 });
