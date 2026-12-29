@@ -7,6 +7,7 @@ Crash reports, UX analytics, remote config, feedback and customer support for Fl
 - [Crash reports](#crash-reports)
 - [UX analytics](#ux-analytics)
 - [Remote config](#remote-config)
+- [Feedback](#feedback)
 - [Delivery](#delivery)
 - [On the web](#on-the-web)
 - [On phones](#on-phones)
@@ -358,6 +359,102 @@ A phone's application that returns after thirty minutes is a launch again, and f
 | `locale` | the person's | |
 
 `errors` tells `network`, `timeout`, `rate-limited`, `refused`, `not-found`, `capability-missing` and `type-mismatch`; after `refused` or `not-found` nothing is fetched until the next launch. `updates` tells the keys staged and activated.
+
+## Feedback
+
+A form that the team makes and publishes in Inlet, drawn by your application with its own widgets.
+
+```dart
+feedback: const FeedbackOptions(databaseId: 'fdb_…'),
+```
+
+```dart
+final made = await Inlet.feedback.createSession();
+final session = made.value;
+if (session == null) return; // made.error!.code is form_not_published, network_unavailable, …
+
+session.setAnswer(ratingId, {'optionId': goodId});
+session.setAnswer(wordsId, {'value': 'The map is great.'});
+final result = await session.submit();
+```
+
+A session is one person's pass through the form that was active as it began. `session.snapshot` is a `ValueListenable` of what to show: the page and its `elements`, the answers, what is wrong, the pictures and the status. A listener is never called inside the call that changed something, so that `setAnswer` in `initState` harms nothing. `next()`, `back()` and `validatePage()` check the answers with the server's own rules, without a request. Draw an element by its `type` (`title`, `subtitle`, `body_text`, `choice`, `text`, `email`, `screenshot`) and draw nothing for a type you do not know.
+
+```dart
+ValueListenableBuilder(
+  valueListenable: session.snapshot,
+  builder: (context, now, _) => Column(
+    children: [
+      for (final element in now.page.elements) ...[
+        Text(element.text ?? element.label),
+        if (element.type == 'choice')
+          for (final option in element.options)
+            TextButton(
+              onPressed: () => session.setAnswer(element.id, {'optionId': option.id}),
+              child: Text(option.emoji ?? option.label),
+            ),
+        if (element.type == 'text' || element.type == 'email')
+          TextField(onChanged: (value) => session.setAnswer(element.id, {'value': value})),
+        if (now.validation[element.id] case final wrong?) Text(wrong.message),
+      ],
+      TextButton(
+        onPressed: now.isLastPage ? session.submit : session.next,
+        child: Text(now.isLastPage ? 'Send' : 'Next'),
+      ),
+    ],
+  ),
+)
+```
+
+A choice of several takes `{'optionIds': [a, b]}`. Call `session.dispose()` when the screen is left: a submission that was asked for still leaves. `session.abandon()` forgets the answers.
+
+### Pictures
+
+`addScreenshot` takes the bytes of a PNG, JPEG or WebP, which are checked and sent as they are, or a `ui.Image`, which is encoded as PNG and made smaller until it fits the question and 25 million pixels. Bytes that are too many are refused (`file_too_large`): Flutter has no encoder for the smaller formats. Ask the picker to shrink them. A phone's HEIC photo is no accepted type.
+
+With [`image_picker`](https://pub.dev/packages/image_picker):
+
+```dart
+final picture = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 2000, imageQuality: 85);
+if (picture != null) await session.addScreenshot(questionId, await picture.readAsBytes());
+```
+
+With [`file_picker`](https://pub.dev/packages/file_picker):
+
+```dart
+final file = await FilePicker.pickFile(type: FileType.image);
+if (file != null) await session.addScreenshot(questionId, await file.readAsBytes());
+```
+
+A picture of your application itself: put a `RepaintBoundary` with a key around it, and
+
+```dart
+final boundary = screenKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+final image = await boundary.toImage(pixelRatio: 2);
+final adding = session.addScreenshot(questionId, image);
+image.dispose(); // at once: the SDK has its own
+await adding;
+```
+
+What the system draws is not in it: a map, a web page or a video.
+
+While a picture uploads, `now.screenshots[questionId]` says its progress, 0 to 1 (on the web 0, then 1), how many more the question takes, and in `lost` how many to ask for again. `removeScreenshot` takes one back. A `submit` waits for the uploads, and sends nothing if one of them failed.
+
+### When it does not go
+
+`submit` gives `accepted`, `duplicate` (both a success), `pending`, `invalid` (the snapshot is on the page that is wrong) or `failed`. `pending` means the submission is on the device and leaves when the server answers, also after a restart, once: at most 20 wait, for seven days, and the server keeps its intent for thirty minutes by default. **A person with no network at all cannot begin:** the form and the intent come from the server, and a submission whose intent ran out before it was received fails as `intent_expired`; `submit` again makes a new one, with the pictures.
+
+A submission carries the session and, when set, the user, and the installation while analytics is on. `identity: false` sends none of them.
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseId` | required | `fdb_…` |
+| `clientContext` | none | merged into every submission, at most 16 KiB |
+| `beforeSend` | none | changes a submission, or drops it with `null` |
+| `identity` | `true` | |
+| `timeout` | 20 s | of one request, uploads excepted |
+
+`createSession` also takes `formVersion`, `clientContext` (merged over the options') and `retainScreenshotBytes` (`true`: kept in memory to upload again should an intent run out). `flush` sends what waits.
 
 ## Delivery
 

@@ -48,6 +48,14 @@ const arrived = [];
 let redirects = false;
 /** Whether health lists analytics and config, which the server then answers as Inlet does. */
 let listed = false;
+/** Whether a submission of the feedback trial finds the server failing. */
+let isFailing = false;
+/** A form, an intent, a picture and a submission, as Inlet answers them. */
+const feedbackAnswer = (url) => url.endsWith('/form')
+  ? { feedbackDatabaseId: 'fdb_web', formVersionId: 'fv_1', formVersion: 1, publishedAt: '', pages: [{ id: 'p', elements: [{ id: 'words', type: 'text', label: 'W', maxLength: 100 }, { id: 'shot', type: 'screenshot', label: 'S', maxCount: 1, maxFileBytes: 60000, acceptedMediaTypes: ['image/png'] }] }] }
+  : url.endsWith('/submission-intents') ? { intentId: 'int_1', token: 'tok', formVersion: 1, expiresAt: new Date(Date.now() + 1_800_000).toISOString() }
+  : url.endsWith('/attachments') ? { attachmentId: 'att_1', mediaType: 'image/webp', width: 1, height: 1, bytes: 1 }
+  : { submissionId: 'sub_1', status: 'accepted', formVersion: 1, createdAt: '' };
 const elsewhere = await listen((request, response) => {
   arrived.push({ elsewhere: true, url: request.url });
   response.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end('{}');
@@ -60,7 +68,9 @@ const inlet = await listen((request, response) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After' };
     if (redirects) return response.writeHead(307, { ...cors, location: `http://127.0.0.1:${elsewhere.address().port}${request.url}` }).end();
     if (request.method === 'OPTIONS') return response.writeHead(204, { ...cors, 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token' }).end();
-    const answer = request.url.endsWith('/reports') ? { reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false }
+    if (isFailing && request.url.endsWith('/submit')) return response.writeHead(500, cors).end();
+    const answer = request.url.includes('/fdb_web/') ? feedbackAnswer(request.url)
+      : request.url.endsWith('/reports') ? { reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false }
       : request.url.endsWith('/reports/batch') ? { results: JSON.parse(body).reports.map((_, index) => ({ ok: true, index, reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false })) }
       : !listed ? { capabilities: [], length: body.length }
       : request.url.endsWith('/fetch') ? { version: 1, values: { greeting: 'hello' }, experiments: {}, live: [], etag: 'e1', refreshIntervalSeconds: 600, warnings: [] }
@@ -104,6 +114,27 @@ function trials(browser, origin, kind) {
   };
 
   return {
+    'a form with a picture of the application is submitted, and what did not go leaves from the next page, once': () => isolated(async (context) => {
+      arrived.length = 0;
+      isFailing = true;
+      try {
+        const { page, next } = await open(context, { do: 'feedback' });
+        const told = await next();
+        assert.deepEqual([told.added, told.status], [null, 'pending']);
+        const upload = arrived.find(({ url }) => url.endsWith('/attachments'));
+        assert.ok(upload.body.includes(Buffer.from([0x89, 0x50, 0x4e, 0x47])) && upload.body.length < 62000, `${upload.body.length}`);
+        isFailing = false;
+        arrived.length = 0;
+        await page.goto(`${origin}/?${new URLSearchParams({ url: inletUrl, do: 'feedback', later: 'yes' })}`);
+        await next();
+        await until(() => arrived.some(({ url }) => url.endsWith('/submit')), () => 'the submission never left');
+        const sent = arrived.filter(({ url }) => url.endsWith('/submit'));
+        assert.equal(sent.length, 1);
+        assert.deepEqual(JSON.parse(sent[0].body).answers, { words: { value: 'from a page' }, shot: { attachmentIds: ['att_1'] } });
+      } finally {
+        isFailing = false;
+      }
+    }),
     'of two tabs one fetches the configuration for both, and they are one session': () => isolated(async (context) => {
       listed = true;
       arrived.length = 0;
