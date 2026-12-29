@@ -36,6 +36,15 @@ Future<Uint8List?> fitPicture(ui.Image image, {required int mostBytes, required 
   }
 }
 
+/// The type of the bytes of a picture, by their beginning, or nothing.
+String sniffMediaType(Uint8List bytes) {
+  bool starts(List<int> head, [int at = 0]) => bytes.length >= at + head.length && Iterable<int>.generate(head.length).every((i) => bytes[at + i] == head[i]);
+  if (starts(const [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
+  if (starts(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (starts(const [0x52, 0x49, 0x46, 0x46]) && starts(const [0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp';
+  return '';
+}
+
 Future<Uint8List?> _png(ui.Image source, int width, int height) async {
   var made = source;
   if (width != source.width || height != source.height) {

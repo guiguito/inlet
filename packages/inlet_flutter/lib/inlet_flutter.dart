@@ -7,6 +7,26 @@ export 'src/config/config.dart'
 export 'src/core/public.dart' show InletMessage, InletRelease;
 export 'src/crash/crash.dart' show CrashOptions, DedupeOptions, DropReason, DroppedReport, InletCrash, SentReport;
 export 'src/crash/redaction.dart' show RedactionPolicy, defaultRedaction, keepMessages, redactExcept, redactPatterns;
-export 'src/feedback/feedback.dart' show FeedbackOptions, InletFeedback;
+export 'src/feedback/feedback.dart'
+    show
+        FeedbackAttachment,
+        FeedbackBeforeSend,
+        FeedbackDetail,
+        FeedbackElement,
+        FeedbackError,
+        FeedbackOption,
+        FeedbackOptions,
+        FeedbackPage,
+        FeedbackPayload,
+        FeedbackResult,
+        FeedbackSession,
+        FeedbackSnapshot,
+        FeedbackStatus,
+        InletFeedback,
+        PublishedForm,
+        ScreenshotState,
+        ScreenshotUpload,
+        SubmitResult,
+        SubmitStatus;
 export 'src/inlet.dart' show Inlet;
 export 'src/support/support.dart' show InletSupport, SupportOptions;
