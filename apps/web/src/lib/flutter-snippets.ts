@@ -97,7 +97,7 @@ Future<String?> getUserToken() async => null;
 
 // At every start, as soon as you know, and at every sign-in and sign-out.
 void onSignedIn(String userId) => Inlet.setUserId(userId);
-void onSignedOut() => Inlet.setUserId(null);
+void onSignedOut() => Inlet.reset();
 
 `
     : '';
@@ -108,9 +108,8 @@ void onSignedOut() => Inlet.setUserId(null);
 void write(String text) {
   final conversation = Inlet.support.openConversation(text: text);
   conversation.snapshot.addListener(() {
-    for (final entry in conversation.snapshot.value.entries) {
-      debugPrint(entry.text);
-    }
+    final entries = conversation.snapshot.value.entries; // draw them
+    debugPrint('\${entries.length} messages');
   });
 }`,
   });
