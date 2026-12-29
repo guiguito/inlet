@@ -235,6 +235,8 @@ jobs:
       - run: node packages/inlet_flutter/tool/test.mjs unit --lowest
         if: matrix.flutter == '3.41.9'
 
+      - run: node packages/inlet_flutter/tool/test.mjs example
+
       # In a browser, where the analyser does not see all that the compiler refuses.
       - run: node packages/inlet_flutter/tool/test.mjs web
 
