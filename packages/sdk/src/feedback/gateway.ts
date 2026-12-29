@@ -86,14 +86,14 @@ export class HttpGateway implements FeedbackGateway {
    *
    * A refusal the server gave is cached too — a form that is not published stays
    * unpublished for longer than a respondent's visit — and `refreshForm` is how a
-   * long-lived application asks again. A request that never completed is not cached: an
-   * application that starts while the network is down would otherwise never see its form
-   * again, however long it ran.
+   * long-lived application asks again. A request that never completed, a server that
+   * failed or a proxy that answered in its place is not cached: an application that starts
+   * at that moment would otherwise never see its form again, however long it ran.
    */
   async getForm(): Promise<Result<PublishedForm>> {
     if (!this.form) this.form = this.readForm();
     const result = await this.form;
-    if (!result.ok && result.error.code === 'network_unavailable') this.form = null;
+    if (!result.ok && /^(network_unavailable|internal_error|rate_limited|http_\d+)$/.test(result.error.code)) this.form = null;
     return result;
   }
 

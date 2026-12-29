@@ -94,6 +94,16 @@ describe('the form', () => {
     const second = await client.getForm();
     expect(second.ok).toBe(true);
   });
+
+  it.each([502, 503, 404])('does not cache the %i of a proxy while Inlet is replaced', async (status) => {
+    const server = new FakeInlet();
+    let isReplaced = true;
+    const through = server.fetch;
+    const { client } = make(server, { fetch: ((url, init) => (isReplaced ? Promise.resolve(new Response('no such page', { status })) : through(url, init))) as typeof fetch });
+    expect((await client.getForm()).ok).toBe(false);
+    isReplaced = false;
+    expect((await client.getForm()).ok).toBe(true);
+  });
 });
 
 describe('the controller', () => {
