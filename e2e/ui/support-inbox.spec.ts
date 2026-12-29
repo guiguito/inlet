@@ -544,6 +544,8 @@ test('a saved reply is found with a key, comes in the person’s language, and i
   await signIn(page);
   await page.goto(inbox(s, `&conversation=${id}`));
   await expect(reply(page)).toBeVisible();
+  // Neither the button nor the key does anything until it is known whom a reply reaches.
+  await expect(page.getByRole('button', { name: 'Saved replies' })).toBeEnabled();
   await page.keyboard.press(';');
   await page.getByRole('combobox', { name: 'Name or shortcut' }).fill('refund');
   await expect(page.getByRole('option')).toHaveCount(1);
