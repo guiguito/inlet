@@ -6,6 +6,7 @@ config_version=5
 config/name="Inlet demo"
 config/version="1.0.0"
 config/features=PackedStringArray("4.5")
+run/main_scene="res://demo/main.tscn"
 
 [autoload]
 
@@ -22,6 +23,13 @@ gdscript/warnings/unsafe_cast=2
 gdscript/warnings/unsafe_call_argument=2
 gdscript/warnings/return_value_discarded=0
 gdscript/warnings/inference_on_variant=2
+
+[display]
+
+window/size/viewport_width=720
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [editor_plugins]
 

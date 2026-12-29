@@ -1,0 +1,74 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://demo/errors.gd" id="1"]
+
+[node name="Errors" type="VBoxContainer"]
+script = ExtResource("1")
+
+[node name="Intro" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+text = "Each button raises one kind of error. A released game reports no script error. An editor run sends nothing unless you allowed it on the first screen."
+
+[node name="Push" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "push_error"
+size_flags_horizontal = 3
+
+[node name="Engine" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "An engine error: a node that is not there"
+size_flags_horizontal = 3
+
+[node name="Script" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "A script error: a call on null"
+size_flags_horizontal = 3
+
+[node name="Shader" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "A shader that does not compile"
+size_flags_horizontal = 3
+
+[node name="Capture" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "capture_error"
+size_flags_horizontal = 3
+
+[node name="Words" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "capture_message"
+size_flags_horizontal = 3
+
+[node name="Kill" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 44)
+autowrap_mode = 3
+text = "End the game without leaving (an unclean end)"
+size_flags_horizontal = 3
+
+[node name="State" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+autowrap_mode = 3
+text = ""
