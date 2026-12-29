@@ -448,7 +448,7 @@ What the research changed in this PRD:
 | A picture lost as an intent is renewed | Sent without it | Fails the call | `failed` with `screenshot_lost`; the next `submit` sends without it | FL-080 |
 | A picture for support | Uploaded as it is added | Uploaded as it is added | Uploaded as its message is sent | FL-084 |
 | The list of conversations | Asked for once somebody has written | While something listens | While something listens | FL-084 |
-| Errors of support | With the server's details | Without | Without | FL-084 |
+| Errors of support | With the server's details | With them | Without | FL-084 |
 | Under a test | As any run | As any run | Silent | FL-010 |
 | Dependencies | None | None | Three, of the Dart and Flutter teams | FL-001 |
 | Shared rules | Bundled from the server's code | Written again, held by examples | Written again, held by the same examples | FL-100 |
