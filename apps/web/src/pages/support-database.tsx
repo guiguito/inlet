@@ -15,8 +15,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { SupportPanelProps } from '@/components/support/parts';
 
 // Each is loaded when it is shown, as the groups of an email database are.
+const HoldBanner = lazy(() => import('@/components/support/hold').then(({ SupportHoldBanner }) => ({ default: SupportHoldBanner })));
 const InboxPanel = lazy(() => import('@/components/support/inbox'));
-const ChannelsPanel = lazy(() => import('@/components/support/channels'));
+const CHANNELS: Record<string, ComponentType<SupportPanelProps>> = {
+  app: lazy(() => import('@/components/support/channels')),
+  email: lazy(() => import('@/components/support/channel-email')),
+  forms: lazy(() => import('@/components/support/channel-forms')),
+};
 const SETTINGS: Record<string, ComponentType<SupportPanelProps>> = {
   general: lazy(() => import('@/components/support/settings-general')),
   replies: lazy(() => import('@/components/support/settings-replies')),
@@ -30,6 +35,12 @@ const TABS = [
   { value: 'inbox', label: 'Inbox' },
   { value: 'channels', label: 'Channels' },
   { value: 'settings', label: 'Settings' },
+] as const;
+/** Of Channels (8.1): how people reach the team. */
+const WAYS = [
+  { value: 'app', label: 'In your app' },
+  { value: 'email', label: 'Email' },
+  { value: 'forms', label: 'Forms' },
 ] as const;
 const PANELS = [
   { value: 'general', label: 'General' },
@@ -51,6 +62,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
   // What Slack is told is a Creator's to read and to change (7.3).
   const panels = PANELS.filter(({ value }) => value !== 'notifications' || role !== 'viewer');
   const panel = panels.find(({ value }) => value === params.get('panel'))?.value ?? 'general';
+  const way = WAYS.find(({ value }) => value === params.get('panel'))?.value ?? 'app';
   // The inbox takes the height there is: the name stands above it already, in the switcher. And on a phone, a conversation
   // is a page of its own, with its way back: the tabs would take room from it.
   const inInbox = tab === 'inbox';
@@ -63,7 +75,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
   useEffect(() => {
     // Braces: recent browsers answer a promise, which React would take for a clean-up.
     void document.querySelector('main [role="tabpanel"] [role="tab"][aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }, [tab, panel, Boolean(database.data)]);
+  }, [tab, panel, way, Boolean(database.data)]);
 
   /** Until the role is known, an Admin would read that only an Admin may do this. */
   const withRole = (Panel: ComponentType<SupportPanelProps>) =>
@@ -113,6 +125,7 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
           ) : (
             <PageHeader module="support" title={database.data.name} className="mb-3" meta={<span className="font-mono text-xs">{database.data.id}</span>} />
           )}
+          {members.isLoading ? null : <LazyPanel fallback={null}><HoldBanner database={database.data} role={role} className={alone ? 'max-md:hidden' : undefined} /></LazyPanel>}
           <Tabs value={tab} onValueChange={(next) => show(next)}>
             <TabsList look="line" className={cn(BLEED, inInbox && '-mt-4', alone && 'max-md:hidden')}>
               {TABS.map(({ value, label }) => (
@@ -123,7 +136,22 @@ export function SupportDatabasePage({ user }: { user: CurrentUser }) {
               ))}
             </TabsList>
             <TabsContent value="inbox" className="mt-0">{withRole(InboxPanel)}</TabsContent>
-            <TabsContent value="channels">{withRole(ChannelsPanel)}</TabsContent>
+            <TabsContent value="channels">
+              <Tabs value={way} onValueChange={(next) => show('channels', next)}>
+                <TabsList aria-label="Channels">
+                  {WAYS.map(({ value, label }) => (
+                    <TabsTrigger key={value} value={value} onClick={() => value === way && params.has('open') && show('channels', value)}>
+                      {label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                {Object.entries(CHANNELS).map(([value, Panel]) => (
+                  <TabsContent key={value} value={value} className="mt-5">
+                    {withRole(Panel)}
+                  </TabsContent>
+                ))}
+              </Tabs>
+            </TabsContent>
             <TabsContent value="settings">
               <Tabs orientation="vertical" className={SETTINGS_LAYOUT} value={panel} onValueChange={(next) => show('settings', next)}>
                 <TabsList look="side">

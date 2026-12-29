@@ -36,10 +36,12 @@ const UNITS: Record<string, [string, string?]> = {
   webhookDeliveries: ['webhook delivery', 'webhook deliveries'],
   importFiles: ['imported file'],
   customEvents: ['custom event'],
+  receivedMail: ['received email'],
   conversations: ['conversation'],
   claimedConversations: ['conversation that only claims the ID', 'conversations that only claim the ID'],
   installationConversations: ['conversation from before they signed in', 'conversations from before they signed in'],
-  images: ['image'],
+  otherConversations: ['conversation of somebody else that the address is taken out of', 'conversations of others that the address is taken out of'],
+  images: ['file'],
   devices: ['device'],
   blocks: ['block'],
 };

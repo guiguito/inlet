@@ -1,9 +1,11 @@
 import { and, asc, eq, getTableColumns, inArray, isNotNull, sql, type SQL } from 'drizzle-orm';
 import { sanitizeText } from '@inlet/shared';
+import { isAnyOf } from '../../db/any.js';
 import type { Db } from '../../db/index.js';
-import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, type EmailMessageRow } from '../../db/schema.js';
+import { emailConfirmationsSent, emailDatabases, emailMessageEvents, emailMessages, emailRecipients, supportEmails, type EmailMessageRow } from '../../db/schema.js';
 import { COPIED_TYPES } from './analytics-link.js';
 import { moveCounters, REFUSED_BY_LIST, type Tally } from './counters.js';
+import { forgetMessagesInEventStore } from './event-store.js';
 import { goalsSinceAcceptance, holdEndingGoals } from './goals.js';
 import type { Outcome, ProviderEvent } from './providers/contract.js';
 import { addressHash } from './suppressions.js';
@@ -70,7 +72,7 @@ export type MessageChange = { before: MessageFacts; patch: MessagePatch };
 /** The messages of these IDs, locked in the order of their IDs. Those that are gone are missing. */
 export async function lockMessages(tx: Db, ids: readonly string[]): Promise<MessageFacts[]> {
   if (ids.length === 0) return [];
-  return tx.select(FACTS).from(emailMessages).where(inArray(emailMessages.id, [...ids])).orderBy(asc(emailMessages.id)).for('update');
+  return tx.select(FACTS).from(emailMessages).where(isAnyOf(emailMessages.id, ids)).orderBy(asc(emailMessages.id)).for('update');
 }
 
 const LEFT = new Set<MessageState>(['accepted', 'delivered', 'bounced', 'failed', 'canceled', 'skipped']);
@@ -131,6 +133,10 @@ export async function writeMessages(tx: Db, changes: readonly MessageChange[], a
   const said = written.filter(({ before, after }) => before.bounceClass === 'undetermined' && after.bouncedAt === null).map(({ before }) => before.id);
   if (said.length > 0) await tx.execute(sql`update email_message_events set type = 'informational', bounce_class = null, copied_to_event_store = false where message_id = any(${sql.param(said)}::text[]) and type = 'bounced' and bounce_class = 'undetermined'`);
   await tellOutcomes(tx, written);
+  // SU-068: whoever holds a message never asks for a conversation, so a mark is left, which support carries to its replies. Nor does it wait for a deletion, which holds the row until
+  // its cascade has ended: it is passed over. If that deletion is then undone the news is lost, and the pass of support finds it by comparing now and then. Whoever else writes to one holds its message first (`services/support/deliveries.ts`).
+  const moved = written.filter(({ before, after }) => after.sendingKind === 'support' && (after.state !== before.state || after.providerMessageId !== before.providerMessageId)).map(({ before }) => before.id);
+  if (moved.length > 0) await tx.execute(sql`update support_emails set moved_at = ${at.toISOString()}::timestamptz where message_id in (select message_id from support_emails where message_id = any(${sql.param(moved)}::text[]) for update skip locked)`);
   await rememberRecipients(tx, written);
   await moveCounters(tx, written, also);
   return written.map(({ after }) => after);
@@ -453,12 +459,18 @@ export async function recordMessageEvents(tx: Db, events: readonly MessageEvent[
  * A test that shows the contact's values to somebody else goes with them.
  *
  * `whose` in place of a contact, for an erasure (EM-146): any condition over `email_messages`. Answers how many there were.
+ *
+ * `support`: messages of Customer Support that go with what they were of (SU-018, SU-142), by their IDs, in the one statement that holds them all. What waits is canceled, for
+ * the reason given, and nothing of them stays in the event store, where no contact would find it.
  */
-export async function forgetRecipient(tx: Db, whose: string | SQL): Promise<number> {
-  const held = await tx.execute<{ id: string; state: MessageState; kind: MessageFacts['sendingKind'] }>(sql`select id, state, sending_kind as kind from email_messages where ${typeof whose === 'string' ? sql`(contact_id = ${whose} or shows_contact_id = ${whose})` : whose} order by id for update`);
+export async function forgetRecipient(tx: Db, whose: string | SQL, support: { ids: readonly string[]; reason: string } = { ids: [], reason: '' }): Promise<number> {
+  const condition = typeof whose === 'string' ? sql`(contact_id = ${whose} or shows_contact_id = ${whose})` : whose;
+  const held = await tx.execute<{ id: string; state: MessageState; kind: MessageFacts['sendingKind'] }>(sql`select id, state, sending_kind as kind from email_messages where ${support.ids.length === 0 ? condition : sql`(${condition} or id = any(${sql.param([...support.ids])}::text[]))`} order by id for update`);
   if (held.rows.length === 0) return 0;
+  const ofSupport = new Set(support.ids);
   await changeMessages(tx, held.rows.filter(({ state: now }) => now === 'pending' || now === 'queued' || now === 'sending').map((row) => row.id), (message) =>
-    message.state === 'sending' && !notAttempted(message) ? null : { state: 'skipped', stateReason: 'contact_deleted', leaseExpiresAt: null });
+    message.state === 'sending' && !notAttempted(message) ? null : { ...(ofSupport.has(message.id) ? { state: 'canceled', stateReason: support.reason } : { state: 'skipped', stateReason: 'contact_deleted' }), leaseExpiresAt: null });
+  if (ofSupport.size > 0) await forgetMessagesInEventStore(tx, support.ids);
   await rememberConfirmations(tx, held.rows.filter(({ kind }) => kind === 'confirmation').map((row) => row.id));
   const ids = sql`${sql.param(held.rows.map((row) => row.id))}::text[]`;
   await tx.execute(sql`

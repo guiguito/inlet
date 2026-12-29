@@ -1,12 +1,14 @@
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowDownIcon, ImageOffIcon, StickyNoteIcon } from 'lucide-react';
-import { inboxApi, type SupportConversation, type SupportEntry, type SupportImage } from '@/lib/support-inbox';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ArrowDownIcon, DownloadIcon, ImageOffIcon, StickyNoteIcon } from 'lucide-react';
+import { inboxApi, isImage, type SupportConversation, type SupportEntry, type SupportFile, type SupportImage } from '@/lib/support-inbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { formatDateTime, pluralize } from '@/lib/format';
+import { formatBytes, formatDateTime, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { MailMessage, Received, type MailActs } from './email-entry';
 import { activityWords, authorOf } from './entry-words';
-import { CLAIMED } from './parts';
+import { isMovedSince } from './participants';
+import { CLAIMED, senderWords, withoutDirection } from './parts';
 import { ReplyMarkdown } from './reply-markdown';
 import { isNewTo, usePageSeen, useStill } from './use-conversation';
 
@@ -40,6 +42,8 @@ export function Timeline({
   claimed,
   nameOf,
   crashOf,
+  editable,
+  mail,
   newAfter,
   seen,
   gap,
@@ -61,6 +65,9 @@ export function Timeline({
   nameOf: (id: string) => string;
   /** The title of a crash group, to who can read it. */
   crashOf: (groupId: string) => string | null;
+  editable: boolean;
+  /** What may be done with a message that came by email. */
+  mail: MailActs;
   newAfter: number;
   seen: number;
   /** Something after `seen` is not on the page yet. */
@@ -76,7 +83,11 @@ export function Timeline({
   children?: ReactNode;
 }) {
   const { entries, before } = conversation;
-  const note = useStill(region);
+  /** As of the last drawing, for what outlives it. */
+  const looks = useRef(() => {});
+  const note = useStill(region, { onMoved: () => looks.current() });
+  /** Up to where the end of an entry was on screen. */
+  const readUpTo = useRef(0);
   const atEnd = useRef(true);
   const strip = useRef<HTMLDivElement>(null);
   /** The first of what is still to be read is on screen, but not its end. */
@@ -95,13 +106,14 @@ export function Timeline({
     const all = [...box.querySelectorAll<HTMLElement>('[data-position]')];
     const read = all.findLast((row) => row.getBoundingClientRect().bottom <= foot);
     // What came between is still to be read, and to be shown: nothing after it counts as seen (SU-112).
-    if (read && !gap) onSeen(Number(read.dataset.position));
+    if (read && !gap) {
+      readUpTo.current = Math.max(readUpTo.current, Number(read.dataset.position));
+      onSeen(Number(read.dataset.position));
+    }
     const upTo = Math.max(seen, Number(read?.dataset.position ?? 0));
     const next = all.find((row) => Number(row.dataset.position) > upTo);
     setCut(next !== undefined && next.getBoundingClientRect().top < foot - 24);
   };
-  /** As of the last drawing, for the observer that outlives it. */
-  const looks = useRef(look);
   looks.current = look;
   const place = (top: number, looking = true) => {
     region.current!.scrollTop = top;
@@ -133,7 +145,11 @@ export function Timeline({
       }
       // Not on the way there: the end of a long message was never on screen.
       if (ready) look();
-    } else if (reveal.current && show(reveal.current)) reveal.current = null;
+      return;
+    }
+    // What was to be shown because it was not read, and was read since: the reader is not taken back to it.
+    if ((entries.find(({ id }) => id === reveal.current)?.position ?? Infinity) <= readUpTo.current) reveal.current = null;
+    if (reveal.current && show(reveal.current)) reveal.current = null;
     else look();
   });
   useEffect(look, [pageSeen]);
@@ -152,6 +168,10 @@ export function Timeline({
     return () => observer.disconnect();
   }, []);
 
+  /** What an entry says of who takes part: the same object for as long as it says the same. */
+  const about = useMemo(() => ({ id: conversation.id, subject: conversation.subject, requester: conversation.requester, participants: conversation.participants, filteredReason: conversation.filteredReason }), [conversation.id, conversation.subject, conversation.requester, conversation.participants, conversation.filteredReason]);
+  const addressOf = (id: string) => conversation.participants.find((one) => one.id === id && !one.isRequester)?.email ?? null;
+
   const said = useArrivals(entries, userId, personName);
   const newId = newAfter > 0 ? entries.find((entry) => entry.position > newAfter && isNewTo(userId, entry))?.id : undefined;
 
@@ -159,7 +179,7 @@ export function Timeline({
   let changes: SupportEntry[] = [];
   let today = '';
   const flush = () => {
-    if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} crashOf={crashOf} />);
+    if (changes.length > 0) items.push(<Changes key={changes[0]!.id} entries={changes} userId={userId} personName={personName} nameOf={nameOf} crashOf={crashOf} addressOf={addressOf} />);
     changes = [];
   };
   for (const entry of entries) {
@@ -184,7 +204,7 @@ export function Timeline({
     if (entry.kind === 'activity') changes.push(entry);
     else {
       flush();
-      items.push(<Entry key={entry.id} databaseId={databaseId} entry={entry} userId={userId} personName={personName} claimed={claimed} />);
+      items.push(<Entry key={entry.id} databaseId={databaseId} entry={entry} userId={userId} personName={personName} claimed={claimed} about={about} editable={editable} mail={mail} movedSince={entry.deliveries.length > 0 && isMovedSince(entry, entries)} />);
     }
   }
   flush();
@@ -243,7 +263,7 @@ function useArrivals(entries: SupportEntry[], userId: string, personName: string
     const latest = came.at(-1);
     if (!latest) return;
     const what = { message: 'New message from', reply: 'New reply from', note: 'New note from', activity: '' }[latest.kind];
-    setSaid(`${came.length > 1 ? `${came.length} new entries. ` : ''}${what} ${authorOf(latest, userId, personName)}: ${(latest.text ?? '').slice(0, 140)}`);
+    setSaid(`${came.length > 1 ? `${came.length} new entries. ` : ''}${what} ${authorOf(latest, userId, personName)}${latest.email && senderWords(latest.email) ? ` (${senderWords(latest.email)})` : ''}${latest.email?.folded ? ', folded' : `: ${(latest.text ?? '').slice(0, 140)}`}`);
   }, [last]);
   return said;
 }
@@ -256,10 +276,10 @@ const At = ({ at }: { at: string }) => (
 
 /** Many changes in a row take one line until they are asked for. */
 const SHOWN = 3;
-function Changes({ entries, userId, personName, nameOf, crashOf }: { entries: SupportEntry[]; userId: string; personName: string; nameOf: (id: string) => string; crashOf: (groupId: string) => string | null }) {
+function Changes({ entries, userId, personName, nameOf, crashOf, addressOf }: { entries: SupportEntry[]; userId: string; personName: string; nameOf: (id: string) => string; crashOf: (groupId: string) => string | null; addressOf: (participantId: string) => string | null }) {
   const line = (entry: SupportEntry) => (
     <p key={entry.id} className="break-words" dir="auto">
-      {activityWords(entry, userId, personName, nameOf, crashOf)} <span className="ms-1">
+      {activityWords(entry, userId, personName, nameOf, crashOf, addressOf)} <span className="ms-1">
         <At at={entry.createdAt} />
       </span>
     </p>
@@ -279,9 +299,24 @@ function Changes({ entries, userId, personName, nameOf, crashOf }: { entries: Su
 }
 
 /** Three kinds, told apart by side, by label and by colour (8.1); a note also by its frame and its icon. */
-const Entry = memo(function Entry({ databaseId, entry, userId, personName, claimed }: { databaseId: string; entry: SupportEntry; userId: string; personName: string; claimed: boolean }) {
-  const { kind, createdAt, text, markdown, status, attachments, shownName, preparedByLabel } = entry;
+type About = Pick<SupportConversation, 'id' | 'subject' | 'requester' | 'participants' | 'filteredReason'>;
+const Entry = memo(function Entry({ databaseId, entry, userId, personName, claimed, about: conversation, editable, mail, movedSince }: { databaseId: string; entry: SupportEntry; userId: string; personName: string; claimed: boolean; about: About; editable: boolean; mail: MailActs; movedSince: boolean }) {
+  const { kind, createdAt, text, markdown, status, attachments, shownName, preparedByLabel, email } = entry;
+  // Of an email, what is to be known of its sender stands under this line, in words of its own.
+  const about = !email && claimed && !preparedByLabel ? CLAIMED : null;
   const who = authorOf(entry, userId, personName);
+  const files = (
+    <>
+      {attachments.some(isImage) ? <Images databaseId={databaseId} images={attachments.filter(isImage)} /> : null}
+      {attachments.some((file) => !isImage(file)) ? <Files databaseId={databaseId} files={attachments.filter((file) => !isImage(file))} /> : null}
+    </>
+  );
+  // What a person wrote is text, whatever it looks like (section 11).
+  const words = text ? (
+    <p dir="auto" className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+      {text}
+    </p>
+  ) : null;
   return (
     <li
       data-still={entry.id}
@@ -302,27 +337,50 @@ const Entry = memo(function Entry({ databaseId, entry, userId, personName, claim
           <strong className="font-semibold text-foreground" dir="auto">
             {who}
           </strong>
-          {kind === 'message' ? (claimed && !preparedByLabel ? ` (${CLAIMED}) wrote` : ' wrote') : kind === 'reply' ? ' replied' : null}
+          {kind === 'message' ? `${about ? ` (${about})` : ''} wrote${email ? ' by email' : ''}` : kind === 'reply' ? ' replied' : null}
           {kind === 'reply' && shownName ? <Fragment> as {shownName}</Fragment> : null}
           {preparedByLabel ? <Fragment>{kind === 'message' ? ', added by the key ' : ', prepared by the key '}{preparedByLabel}</Fragment> : null}
         </span>
         <span className="ms-auto flex gap-2 whitespace-nowrap ps-2">
-          {status ? <span>{STATUS[status]}</span> : null}
+          {/* By email, each has a state of their own below: one word for all would claim that somebody was reached. */}
+          {status && (status === 'leaving' || entry.deliveries.length === 0) ? <span>{STATUS[status]}</span> : null}
           <At at={createdAt} />
         </span>
       </p>
-      {/* What a person wrote is text, whatever it looks like (section 11). */}
-      {kind === 'message' ? (
-        <p dir="auto" className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-          {text}
-        </p>
+      {email ? (
+        <MailMessage databaseId={databaseId} conversationId={conversation.id} entry={entry} email={email} subject={conversation.subject} participants={conversation.participants} acts={mail}>
+          {words}
+          {files}
+        </MailMessage>
       ) : (
-        <ReplyMarkdown markdown={markdown ?? text ?? ''} />
+        <>
+          {kind === 'message' ? words : <ReplyMarkdown markdown={markdown ?? text ?? ''} />}
+          {files}
+        </>
       )}
-      {attachments.length > 0 ? <Images databaseId={databaseId} images={attachments} /> : null}
+      {kind === 'reply' ? <Received databaseId={databaseId} conversation={conversation} entry={entry} movedSince={movedSince} editable={editable} /> : null}
     </li>
   );
 });
+
+/** SU-060: to be downloaded, and never opened here. The type is of the bytes, since the name may lie. */
+function Files({ databaseId, files }: { databaseId: string; files: SupportFile[] }) {
+  return (
+    <ul className="space-y-1 pt-1 text-[13px]">
+      {files.map(({ id, name, type, bytes }) => (
+        <li key={id} className="flex flex-wrap items-baseline gap-x-1.5">
+          <DownloadIcon className="size-3.5 shrink-0 self-center text-muted-foreground" aria-hidden="true" />
+          <a href={inboxApi.imageHref(databaseId, id)} download className="min-w-0 break-all underline underline-offset-2">
+            <bdi>{withoutDirection(name)}</bdi>
+          </a>
+          <span className="text-muted-foreground">
+            {type ?? 'unknown type'}, {formatBytes(bytes)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function Images({ databaseId, images }: { databaseId: string; images: SupportImage[] }) {
   const [open, setOpen] = useState<SupportImage | null>(null);
@@ -335,10 +393,10 @@ function Images({ databaseId, images }: { databaseId: string; images: SupportIma
             {lost.includes(image.id) ? (
               <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
                 <ImageOffIcon className="size-4 shrink-0" aria-hidden="true" />
-                <span><bdi>{image.name}</bdi> could not be loaded</span>
+                <span><bdi>{withoutDirection(image.name)}</bdi> could not be loaded</span>
               </span>
             ) : (
-              <button type="button" className="block max-w-full overflow-hidden rounded-md border bg-rail" aria-label={`Open the image ${image.name}`} onClick={() => setOpen(image)}>
+              <button type="button" className="block max-w-full overflow-hidden rounded-md border bg-rail" aria-label={`Open the image ${withoutDirection(image.name)}`} onClick={() => setOpen(image)}>
                 <img
                   src={inboxApi.imageHref(databaseId, image.id)}
                   alt=""
@@ -355,7 +413,7 @@ function Images({ databaseId, images }: { databaseId: string; images: SupportIma
       </ul>
       <Dialog open={open !== null} onOpenChange={(next) => !next && setOpen(null)}>
         <DialogContent className="max-w-5xl">
-          <DialogTitle className="break-all pr-8">{open?.name}</DialogTitle>
+          <DialogTitle className="break-all pr-8">{withoutDirection(open?.name ?? '')}</DialogTitle>
           <DialogDescription className="numeric">
             {open?.width} by {open?.height} pixels
           </DialogDescription>

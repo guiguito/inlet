@@ -52,7 +52,7 @@ export type Connection = {
   settings: Record<string, unknown>;
   credentialHint: string | null;
   signingSecretHint: string | null;
-  capabilities: { events: { arrive: 'webhook' | 'pull' | 'none'; proof: string | null }; rate: { messages: number | null }; daily: { messages: number | null; window: 'utc_day' | 'rolling' } };
+  capabilities: { events: { arrive: 'webhook' | 'pull' | 'none'; proof: string | null }; rate: { messages: number | null }; daily: { messages: number | null; window: 'utc_day' | 'rolling' }; /** False: no mail can arrive through it (EM-247). */ receives: false | object };
   transactionalOnly: Reason[];
   usageToday: number;
   /** Messages due that wait to leave through it; above `WAITING_COUNTED`, there are more. */
@@ -103,6 +103,44 @@ export type Domain = {
   lastCheckAt: string | null;
   nextCheckAt: string;
 };
+/** EM-247. */
+export type ReceivingDomain = {
+  id: string;
+  connectionId: string;
+  name: string;
+  /** Of the MX record alone. */
+  state: 'pending' | 'found' | 'lost';
+  reason: string | null;
+  record: (DnsName & { priority: number }) | null;
+  found: { host: string; priority: number }[] | null;
+  /** Those the record would take the mail from. */
+  replaces: { host: string; priority: number }[];
+  suggestedName: string | null;
+  /** What the provider has against its mail; without a date below, it has not said since the last set-up. */
+  problems: (Reason & { /** False: it only says that Inlet cannot tell. */ stopsMail: boolean })[];
+  problemsReadAt: string | null;
+  /** Null: not known. */
+  providerTakes: boolean | null;
+  /** It receives nothing from people. */
+  testConnection: boolean;
+  setUpAt: string | null;
+  lastMailAt: string | null;
+  unknownMail: number;
+  lastCheckAt: string | null;
+  nextCheckAt: string;
+};
+export type ReceivingEnd = {
+  remainsAtProvider: Resource[];
+  /** What the domains of a connection share, never deleted, and those that go on using it. */
+  keptAtProvider: Resource[];
+  keptFor: string[];
+  /** Null: not by Inlet, which cannot tell whether somebody did. */
+  setUpBy: 'inlet' | 'hand' | null;
+  /** What goes on there all the same. */
+  note: string | null;
+  problem: string | null;
+};
+export type ReceivingSetUp = EventSetUp & { warnings: Reason[]; domain: ReceivingDomain };
 export type LinkDomain = {
   domain: string | null;
   choices: string[];
@@ -258,6 +296,12 @@ export const deliveryApi = {
   setReturnPath: (id: string, domainId: string, host: string | null) => send<Domain>(id, 'PUT', `/domains/${domainId}/return-path`, { host }),
   deleteDomain: (id: string, domainId: string) => send<{ deleted: true; remainsAtProvider: Resource[] }>(id, 'DELETE', `/domains/${domainId}`),
   inspect: (id: string, body: { domain: string; selectors?: string[] }) => send<Inspection>(id, 'POST', '/inspect-domain', body),
+  receivingDomains: (id: string) => request<{ domains: ReceivingDomain[] }>(at(id, '/receiving-domains')).then((answer) => answer.domains),
+  receivingDomain: (id: string, domainId: string) => request<ReceivingDomain>(at(id, `/receiving-domains/${domainId}`)),
+  addReceivingDomain: (id: string, body: { connectionId: string; domain: string }) => send<ReceivingDomain>(id, 'POST', '/receiving-domains', body),
+  checkReceivingDomain: (id: string, domainId: string) => send<ReceivingDomain & { looked: boolean }>(id, 'POST', `/receiving-domains/${domainId}/check`),
+  setUpReceiving: (id: string, domainId: string, create: boolean) => send<ReceivingSetUp>(id, 'POST', `/receiving-domains/${domainId}/setup`, { create }),
+  deleteReceivingDomain: (id: string, domainId: string) => send<ReceivingEnd>(id, 'DELETE', `/receiving-domains/${domainId}`),
   linkDomain: (id: string) => request<LinkDomain>(at(id, '/link-domain')),
   chooseLinkDomain: (id: string, domain: string | null) => send<LinkDomain>(id, 'PUT', '/link-domain', { domain }),
   checkLinkDomain: (id: string) => send<LinkDomain>(id, 'POST', '/link-domain/check'),

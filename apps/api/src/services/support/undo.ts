@@ -1,4 +1,4 @@
-import { nextState, type SupportCause } from '@inlet/shared/support-core';
+import { nextState, type SupportCause, type SupportState } from '@inlet/shared/support-core';
 import type { ReplySituation, ReplyUndo, SupportConversationRow } from '../../db/schema.js';
 
 /** The ten seconds of a reply as values (SU-012, SU-082): what the conversation was before it, and is without it. Pure. */
@@ -27,8 +27,14 @@ export const situationColumns = (of: ReplySituation) => ({
   awaitingSince: date(of.awaitingSince),
 });
 
+type Moment = Pick<ReplySituation, 'state' | 'stateSince'>;
+type Step = { unseen?: Unseen; before: Moment & Partial<Pick<ReplySituation, 'solvedAt'>>; after: Moment };
+
+/** The `details` of a `state_changed` that a message made which the person's application does not show: the state from before it, since when, and when it was changed. */
+export type Unseen = { from: SupportState; at: string; since: string };
+
 /** The state is still the one the reply made. By its time too: somebody may have set the same one since. */
-const sameState = (a: Pick<ReplySituation, 'state' | 'stateSince'>, b: ReplySituation) => a.state === b.state && a.stateSince === b.stateSince;
+const sameState = (a: Pick<ReplySituation, 'state' | 'stateSince'>, b: Pick<ReplySituation, 'state' | 'stateSince'>) => a.state === b.state && a.stateSince === b.stateSince;
 
 /** SU-124: the wait begins with the first message no reply answered, so with the earlier of two. */
 export const earlier = (a: string | null, b: string | null) => (a === null || (b !== null && b < a) ? b : a);
@@ -75,15 +81,15 @@ export function without(now: ReplySituation, { before, after }: ReplyUndo, { ans
 /**
  * SU-012: `cause` leaves the state `now`, and would not have without the replies on their way, the latest first: one of them had
  * made it so already. Of that one, what it restores is what the cause would have made of it. Null when there is none. Only
- * one: what an earlier reply restores is not the present state any more, once this one is taken back.
+ * one: what an earlier reply restores is not the present state any more, once this one is taken back. `since`: when what it restores then began.
  */
-export function reached<T extends { undo: ReplyUndo }>(now: ReplySituation, cause: SupportCause, leaving: T[]): T | null {
+export function reached<T extends { undo: ReplyUndo }>(now: ReplySituation, cause: SupportCause, leaving: T[], since = now.stateSince): T | null {
   let told: Pick<ReplySituation, 'state' | 'stateSince'> = now;
   for (const one of leaving) {
     const { before, after } = one.undo;
     if (!sameState(told, after)) continue;
     const state = nextState(before.state, cause);
-    if (state !== before.state) return { ...one, undo: { ...one.undo, before: { ...before, state, stateSince: now.stateSince, timesReopened: before.timesReopened + (before.state === 'solved' ? 1 : 0) } } };
+    if (state !== before.state) return { ...one, undo: { ...one.undo, before: { ...before, state, stateSince: since, timesReopened: before.timesReopened + (before.state === 'solved' ? 1 : 0) } } };
     told = before;
   }
   return null;
@@ -97,11 +103,19 @@ export function unsnoozed(undo: ReplyUndo): ReplyUndo | null {
 }
 
 /**
- * SU-039: the state as the person may know it, without the replies on their way, the latest first. A
- * state that says `answered` would announce a reply they cannot read, and one that may be taken back.
+ * SU-039: the state as the person may know it, without the replies on their way, nor the messages they are not shown. A
+ * state that says `answered` would announce a reply they cannot read, and one that may be taken back. `hidden`: which of `unseen` stand between, the latest first.
  */
-export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[]): Pick<SupportConversationRow, 'state' | 'solvedAt'> {
-  let told = { state: row.state, stateSince: row.stateSince.toISOString(), solvedAt: iso(row.solvedAt) };
-  for (const { before, after } of leaving) if (sameState(told, after)) told = before;
-  return { state: told.state, solvedAt: date(told.solvedAt) };
+export function stateToTell(row: Pick<SupportConversationRow, 'state' | 'stateSince' | 'solvedAt'>, leaving: ReplyUndo[], unseen: Unseen[] = []): Pick<SupportConversationRow, 'state' | 'solvedAt'> & { hidden: Unseen[] } {
+  let told: Pick<ReplySituation, 'state' | 'stateSince' | 'solvedAt'> = { state: row.state, stateSince: row.stateSince.toISOString(), solvedAt: iso(row.solvedAt) };
+  // Each leads to a state from before it, so in whatever order they come, each is used once.
+  const steps: Step[] = [...leaving, ...unseen.map((one) => ({ unseen: one, before: { state: one.from, stateSince: one.since }, after: { state: 'open' as const, stateSince: one.at } }))];
+  const hidden: Unseen[] = [];
+  for (;;) {
+    const next = steps.findIndex(({ before, after }) => sameState(told, after) && !sameState(before, after));
+    if (next < 0) return { state: told.state, solvedAt: date(told.solvedAt), hidden };
+    const { unseen: mail, before } = steps.splice(next, 1)[0]!;
+    if (mail) hidden.push(mail);
+    told = { ...told, ...before };
+  }
 }

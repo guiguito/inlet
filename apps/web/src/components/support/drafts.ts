@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { inboxApi, useSessionState, type SupportConversation, type SupportImage } from '@/lib/support-inbox';
+import { inboxApi, useSessionState, type SupportConversation, type SupportFile } from '@/lib/support-inbox';
 import { keep, kept, keptKeys } from './keyed-store';
 
 /**
@@ -10,7 +10,7 @@ import { keep, kept, keptKeys } from './keyed-store';
  * their images: in memory while one moves between conversations, and in `sessionStorage` across a reload.
  */
 export type DraftKind = 'reply' | 'note';
-export type Written = { text: string; images: SupportImage[]; /** The `createdAt` of the proposal it began from (SU-152). */ proposal: string | null; /** Of a note: the colleagues taken from the list, for two of one name. */ named?: string[] };
+export type Written = { text: string; /** Files too, where there is a mailbox to send them to (SU-081). */ images: SupportFile[]; /** The `createdAt` of the proposal it began from (SU-152). */ proposal: string | null; /** Of a note: the colleagues taken from the list, for two of one name. */ named?: string[] };
 export type Box = Record<DraftKind, Written> & { kind: DraftKind; /** Something was done here since the page loaded: what the server holds no longer replaces it. */ touched: boolean; /** The server did not take the last change. */ unsaved: boolean };
 export type Place = { userId: string; databaseId: string; conversationId: string };
 
@@ -129,7 +129,7 @@ const join = (first: Written, second: Written): Written => {
   return { text: [first.text, second.text].filter((text) => text.trim() !== '').join('\n\n'), images, proposal: first.proposal ?? second.proposal };
 };
 /** Taken back (SU-082): the text and its images are in the box again, before what was begun since. */
-export function putBack(place: Place, { markdown, attachments }: { markdown: string; attachments: SupportImage[] }): void {
+export function putBack(place: Place, { markdown, attachments }: { markdown: string; attachments: SupportFile[] }): void {
   const box = boxOf(place);
   put(place, { ...box, kind: 'reply', reply: join({ text: markdown, images: attachments, proposal: null }, box.reply), touched: true });
   saveSoon(place);
@@ -208,6 +208,6 @@ export async function saveBeforeLeaving(userId: string): Promise<string[]> {
   return [
     ...(lost.unsaved ? [`What you wrote in ${at(lost.unsaved)} could not be saved.`] : []),
     ...(lost.second ? [`In ${at(lost.second)} you began both a reply and a note. Only the one you were in last is kept.`] : []),
-    ...(lost.images ? [`Images you attached in ${at(lost.images)} are not kept.`] : []),
+    ...(lost.images ? [`What you attached in ${at(lost.images)} is not kept.`] : []),
   ];
 }

@@ -92,6 +92,8 @@ export type LoggedMessage = {
   sendingKind: string;
   sendingId: string | null;
   sendingName: string | null;
+  /** EM-095. Of a message of Customer Support, where its words are. Null once that is deleted, and for every other. */
+  conversation: { supportDatabaseId: string; conversationId: string } | null;
   stream: Stream;
   labels: string[];
   critical: boolean;

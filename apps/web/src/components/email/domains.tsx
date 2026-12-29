@@ -12,10 +12,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ActProblem, DeliveryLink, DOMAIN_STATES, DomainStateWords, Note, State, useConnections, useDomains, useWritten } from './delivery-parts';
 import { LinkDomainCard } from './link-domain';
 import { Failed, Field, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
+import { ReceivingCard } from './receiving';
 import { SendersCard } from './senders';
 import { SetupSteps } from './setup-steps';
 
-/** EM-240 to EM-246: where mail comes from, who signs it, and where its links lead. */
+/** EM-240 to EM-247: where mail comes from, who signs it, where answers arrive, and where its links lead. */
 export function DomainsPanel() {
   const { canEdit } = usePeople();
   const { to } = usePlace();
@@ -81,6 +82,7 @@ export function DomainsPanel() {
         )}
       </Card>
       <SendersCard />
+      <ReceivingCard />
       <LinkDomainCard />
     </div>
   );

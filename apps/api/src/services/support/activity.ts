@@ -5,16 +5,16 @@ import type { Db } from '../../db/index.js';
 import { projectCredentials, supportActivity, users } from '../../db/schema.js';
 import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
-import { SUPPORT_SLACK_HEADINGS } from '../support-slack-message.js';
+import { CHANNEL_PROBLEMS, SUPPORT_SLACK_HEADINGS, type ChannelProblem } from '../support-slack-message.js';
 
 /** The activity log of a support database (SU-134). Every piece adds the kinds of what it records. */
-export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased'] as const;
+export const SUPPORT_ACTIVITY_KINDS = ['settings_changed', 'key_replies_changed', 'member_invited', 'sender_blocked', 'sender_unblocked', 'conversation_deleted', 'conversations_unassigned', 'conversations_assigned', 'notifications_changed', 'conversations_held', 'mail_held', 'replies_proposed', 'tag_deleted', 'saved_reply_deleted', 'conversations_exported', 'person_exported', 'person_erased', 'channel_linked', 'channel_changed', 'channel_unlinked', 'address_added', 'address_changed', 'address_deleted', 'channel_problem', 'channel_recovered', 'restore_released', 'rule_added', 'rule_deleted'] as const;
 
 export type SupportActivityKind = (typeof SUPPORT_ACTIVITY_KINDS)[number];
 
 /**
  * Called in the transaction of what it records. `principal` null means Inlet itself. `details`
- * holds counts, and settings before and after; never a text or an address. Returns the entry's ID.
+ * holds counts, and settings before and after; never a text nor the address of a person: a support address is the team's. Returns the entry's ID.
  */
 export async function recordSupportActivity(
   tx: Db,
@@ -77,6 +77,10 @@ const SETTINGS: Record<string, { name: string; say?: (value: unknown) => string 
   defaultLanguage: { name: 'default language', say: String },
   userTokensRequired: { name: 'user tokens required', say: (value) => (value ? 'yes' : 'no') },
   autoSolveDays: { name: 'automatic solving', say: (value) => (value === null ? 'off' : some(value, 'day')) },
+  commonSignature: { name: 'common signature' },
+  acknowledgements: { name: 'acknowledgement texts' },
+  acknowledges: { name: 'acknowledgement', say: (value) => (value ? 'on' : 'off') },
+  emailDelayMinutes: { name: 'delay before a reply is emailed', say: (value) => some(value, 'minute') },
   retentionMonths: { name: 'retention', say: (value) => (value === null ? 'without limit' : some(value, 'month')) },
 };
 /** Those of its Slack notifications. The webhook is a credential, and is named without its value. */
@@ -98,7 +102,9 @@ function settingsChanged({ changed, before, after }: Facts, what: string, settin
   return `${what} changed: ${each.join(', ')}.`;
 }
 
-const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : 'a person');
+const who = (kind: unknown) => (kind === 'device' ? 'a device' : kind === 'user' ? 'a user' : kind === 'address' ? 'an address' : kind === 'domain' ? 'a domain' : 'a person');
+
+const supportAddress = ({ address }: Facts) => `${typeof address === 'string' ? `The support address ${address}` : 'A support address'}`;
 
 /** What an entry says to a person, here once for the interface and for MCP. The actor stands beside it. A new kind does not compile without its words. */
 export function supportActivityWords(kind: SupportActivityKind, details: Facts): string {
@@ -107,17 +113,29 @@ export function supportActivityWords(kind: SupportActivityKind, details: Facts):
     case 'notifications_changed': return settingsChanged(details, 'Slack notifications', SLACK_SETTINGS);
     case 'key_replies_changed': return details.keyReplies ? 'Keys may reply to people.' : 'Keys may no longer reply to people.';
     case 'member_invited': return `Somebody was invited${typeof details.role === 'string' ? ` as ${details.role}` : ''}${details.scope === 'project' ? ' of the project' : ''}.`;
-    case 'sender_blocked': return details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace('a', 'A')} was blocked.`;
+    case 'sender_blocked': return details.attached ? 'A conversation of a blocked device was attached to a user ID, who is blocked now.' : details.claimed ? 'A blocked device signed in, and its user is blocked now.' : `${who(details.kind).replace(/^a/, 'A')} was blocked.`;
     case 'sender_unblocked': return `The block of ${who(details.kind)} was lifted.`;
     case 'conversation_deleted': return details.number === undefined ? 'A conversation was deleted.' : `Conversation ${String(details.number)} was deleted.`;
     case 'conversations_unassigned': return `${some(details.count, 'conversation')} lost ${details.count === 1 ? 'its' : 'their'} assignee, who ${details.reason === 'access_removed' ? 'no longer has access' : 'may no longer reply'}.`;
     case 'conversations_assigned': return `${some(details.count, 'conversation')} ${details.count === 1 ? 'was' : 'were'} assigned at once.`;
     case 'conversations_held': return 'Conversations began to be held in Filtered, because too many were opened at once.';
+    case 'mail_held': return 'New conversations by email began to go in Filtered, because too much mail arrived at once.';
     case 'replies_proposed': return 'Replies were proposed, and wait for a member.';
     case 'tag_deleted': return `A tag was deleted, and taken from ${some(details.conversations, 'conversation')}.`;
     case 'saved_reply_deleted': return 'A saved reply was deleted.';
     case 'conversations_exported': return `Conversations were exported${typeof details.format === 'string' ? ` as ${details.format.toUpperCase()}` : ''}.`;
     case 'person_exported': return 'The conversations of one person were exported.';
     case 'person_erased': return `A person was erased, with ${some(details.conversations, 'conversation')}.`;
+    case 'channel_linked': return 'Email was linked, and replies may leave by it.';
+    case 'channel_changed': return 'The sender or the receiving domain of the email channel was changed.';
+    case 'channel_unlinked': return `Email was unlinked${details.reason === 'email_database_deleted' ? ', since its email database was deleted' : ''}. ${some(details.addresses, 'support address').replace(/addresss$/, 'addresses')} went with it${details.repliesLost ? `, and ${some(details.repliesLost, 'reply').replace(/replys$/, 'replies')} that had not left` : ''}.`;
+    case 'address_added': return `${supportAddress(details)} was added.`;
+    case 'address_changed': return `${supportAddress(details)} was changed.`;
+    case 'address_deleted': return `${supportAddress(details)} was deleted.`;
+    case 'channel_problem': return `The email channel stopped working. ${CHANNEL_PROBLEMS[details.code as ChannelProblem] ?? 'Look at it in Channels.'}`;
+    case 'channel_recovered': return 'The email channel works again.';
+    case 'rule_added': return `A rule was added: ${details.options === undefined ? 'every new submission' : `the new submissions with ${details.options === 1 ? 'an answer' : `one of ${String(details.options)} answers`}`} of a feedback database ${details.options === undefined ? 'opens' : 'open'} a conversation.`;
+    case 'rule_deleted': return 'A rule was removed: submissions open no conversation by it any more.';
+    case 'restore_released': return `It was released after a restore. ${some(details.unknown, 'reply').replace(/replys$/, 'replies')} may have left or not, and ${details.unknown === 1 ? 'is' : 'are'} sent again only by a person.`;
   }
 }

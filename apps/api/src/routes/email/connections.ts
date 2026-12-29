@@ -41,7 +41,7 @@ const connectionSchema = z.object({
   lastCheckAt: z.date().nullable(),
   lastEventAt: z.date().nullable(),
   eventsRefused: z.int().describe('Events that did not prove where they came from.'),
-  eventsUnmatched: z.int().describe('Events dropped after seven days without their message.'),
+  eventsUnmatched: z.int().describe('Events dropped after seven days without their message, and those of mail that arrived for none of the receiving domains.'),
   suppressionList: z.object({ readAt: z.date().nullable(), nextAt: z.date().nullable().describe('Null: within half a minute, whole.'), problem: z.string().nullable() }).nullable().describe('EM-236: the provider’s own list, whose hard bounces and complaints are read each day. Null on the test connection.'),
   createdAt: z.date(),
   updatedAt: z.date(),

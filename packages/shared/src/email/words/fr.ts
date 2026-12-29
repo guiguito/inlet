@@ -62,6 +62,12 @@ export const fr: Words = {
     subject: 'Votre abonnement à {list} est actif',
     body: 'Votre abonnement à {list} est enregistré. Ses messages arriveront désormais à cette adresse.',
   },
+  supportMessage: {
+    subject: 'Votre message à {sender}',
+    introduction: 'Ceci est une réponse à votre message à {sender}. Ce que vous répondrez apparaîtra dans cette conversation. Si vous n’avez pas écrit à {sender}, merci de ne pas répondre\u00a0: quelqu’un d’autre a indiqué cette adresse.',
+    openingSubject: 'Un message de {sender}',
+    opening: 'Ceci est un message de {sender}. Ce que vous répondrez apparaîtra dans cette conversation. S’il ne vous est pas destiné, merci de ne pas répondre.',
+  },
   preferencesPage: {
     title: 'Vos préférences e-mail',
     intro: 'Ces choix s’appliquent à {email}.',

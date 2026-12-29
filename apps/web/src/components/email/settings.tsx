@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import type { Role } from '@inlet/shared';
 import { api, ApiError, type EmailDatabase, type EmailDatabasePatch, type EmailKeyLimits, type EmailRetention, type EmailTrackingMode, type Member } from '@/lib/api';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { useLosingReplies } from '@/components/losing-replies';
 import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving, SETTLED } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@ import { formatDateTime, formatRelative, languageName, pluralize } from '@/lib/f
 import { ActivityPanel } from './activity';
 import { AnalyticsLinkCard } from './analytics-link';
 import { dayText, focusTitle } from './delivery-parts';
-import { Choice, editsOf, Failed, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
+import { Choice, editsOf, Failed, isGone, LOST_DELETION, PeopleProvider, useAct, useDirty, useEdits, useEventNames, usePlace, useUnsaved, type Unsaved } from './parts';
 import { HeldCard, KeySwitch } from './held';
 import { WebhookPage, WebhooksPanel } from './webhooks';
 
@@ -549,15 +550,20 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const impact = useQuery({ queryKey: ['email-deletion-impact', database.id], queryFn: () => api.emailDeletionImpact(database.id), enabled: open });
+  const impact = useQuery({ queryKey: ['email-deletion-impact', database.id], queryFn: () => api.emailDeletionImpact(database.id), enabled: open, refetchInterval: 20_000 });
   const remove = useAct({
-    mutationFn: () => api.deleteEmailDatabase(database.id),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['email-databases', database.projectId] });
-      toast.success('Email database deleted.');
-      await navigate(`/projects/${database.projectId}`, { replace: true, state: SETTLED });
+    mutationFn: (accepted: boolean) => api.deleteEmailDatabase(database.id, accepted),
+    onSuccess: () => done(),
+    onError: async (error) => {
+      if (await isGone(error, () => api.getEmailDatabase(database.id))) await done();
     },
   });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['email-databases', database.projectId] });
+    toast.success('Email database deleted.');
+    await navigate(`/projects/${database.projectId}`, { replace: true, state: SETTLED });
+  };
+  const losing = useLosingReplies(remove.error, impact.data?.supportRepliesWaiting ?? 0, 'Delete');
   const figure = (count: number, noun: string) => <strong className="numeric text-foreground">{pluralize(count, noun)}</strong>;
 
   return (
@@ -573,11 +579,12 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
         </Button>
         <ConfirmDialog
           open={open}
-          onOpenChange={(next) => (remove.reset(), setOpen(next))}
+          onOpenChange={(next) => remove.isBusy() || (remove.reset(), losing.forget(), setOpen(next))}
           title={`Delete ${database.name}?`}
           confirmText={database.name}
           pending={remove.isPending}
-          onConfirm={() => remove.mutate()}
+          blocked={losing.blocked}
+          onConfirm={() => remove.mutate(losing.accepted)}
           description={
             impact.data ? (
               <>
@@ -586,6 +593,11 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
                 </p>
                 {impact.data.sendingsInProgress > 0 ? (
                   <p className="text-destructive">{pluralize(impact.data.sendingsInProgress, 'sending')} in progress. Pause or stop before deleting.</p>
+                ) : null}
+                {impact.data.supportDatabases > 0 ? (
+                  <p>
+                    {figure(impact.data.supportDatabases, 'support database')} {impact.data.supportDatabases === 1 ? 'is' : 'are'} linked to it. No reply leaves by email from there any more, the support addresses are deleted, and what people answer by email is lost. The conversations stay.
+                  </p>
                 ) : null}
                 <p>{impact.data.notice}</p>
                 <p>
@@ -625,7 +637,8 @@ function DeletePanel({ database }: { database: EmailDatabase }) {
             )
           }
         >
-          <Problem>{remove.error ? (remove.error instanceof ApiError ? remove.error.message : 'The deletion did not complete. Check your connection and try again.') : null}</Problem>
+          {losing.ask}
+          <Problem>{losing.error ? (losing.error instanceof ApiError ? losing.error.message : LOST_DELETION) : null}</Problem>
         </ConfirmDialog>
       </CardContent>
     </Card>

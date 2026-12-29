@@ -62,6 +62,12 @@ export const es: Words = {
     subject: 'Su suscripción a {list} está activa',
     body: 'Su suscripción a {list} ha quedado registrada. A partir de ahora recibirá sus mensajes en esta dirección.',
   },
+  supportMessage: {
+    subject: 'Su mensaje a {sender}',
+    introduction: 'Esta es una respuesta a su mensaje a {sender}. Lo que conteste aparecerá en esa conversación. Si no ha escrito a {sender}, no conteste: otra persona ha indicado esta dirección.',
+    openingSubject: 'Un mensaje de {sender}',
+    opening: 'Este es un mensaje de {sender}. Lo que conteste aparecerá en esa conversación. Si no es para usted, no conteste.',
+  },
   preferencesPage: {
     title: 'Sus preferencias de correo',
     intro: 'Estas opciones se aplican a {email}.',

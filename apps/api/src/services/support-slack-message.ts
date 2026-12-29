@@ -1,4 +1,5 @@
 import { NOTIFICATION_LIMITS, escapeSlackText, truncateByCodePoint, type SlackContentLevel, type SupportNotificationKind } from '@inlet/shared';
+import type { SupportConversationRow } from '../db/schema.js';
 import type { SlackMessage } from './slack-message.js';
 
 /**
@@ -13,17 +14,29 @@ type AboutConversation = {
   number: number;
   /** The number of the one it was merged into since. */
   mergedInto: number | null;
-  source: 'app' | 'team' | 'backend';
+  source: SupportConversationRow['source'];
   tags: string[];
   /** The name their account shows to colleagues. */
   assignee: string | null;
   excerpt: string | null;
 };
+/** SU-130: what may be wrong with the email channel, for whoever reads the support database: no name of the email database, nor the words of its provider. */
+export const CHANNEL_PROBLEMS = {
+  connection_not_ready: 'The connection that replies leave through cannot send, so no reply leaves by email.',
+  domain_not_verified: 'The domain of the sender is not verified on the connection that replies leave through, so no reply leaves by email.',
+  receiving_domain: 'Mail to a receiving domain that is used here does not arrive.',
+  mail_unreadable: 'What people write by email cannot be read at the mail provider.',
+} as const;
+export type ChannelProblem = keyof typeof CHANNEL_PROBLEMS;
+
 export type SupportDatabaseNews =
   /** A selection. */
   | { kind: 'support_assigned'; count: number; assignee: string }
   | { kind: 'support_unassigned'; count: number; accessRemoved: boolean }
-  | { kind: 'support_proposals_waiting' | 'support_held'; count: number };
+  | { kind: 'support_proposals_waiting'; count: number }
+  | { kind: 'support_held'; count: number; mail: boolean }
+  /** Null: it works again. */
+  | { kind: 'support_channel_problem'; problem: ChannelProblem | null };
 
 export type SupportSlackMessageInput = (AboutConversation | SupportDatabaseNews) & {
   databaseName: string;
@@ -38,9 +51,10 @@ export const SUPPORT_SLACK_HEADINGS: Record<SupportNotificationKind, string> = {
   support_unassigned: 'Unassigned',
   support_proposals_waiting: 'Replies to review',
   support_held: 'Conversations held',
+  support_channel_problem: 'Email channel',
 };
 
-const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend' };
+const FROM = { app: 'from the app', team: 'opened by the team', backend: 'from your backend', email: 'by email', submission: 'from a submission' };
 
 /** On one line, cut before it is escaped, which grows it five times at most: a section stays under its 3,000 characters. */
 const said = (value: string, most: number): string => escapeSlackText(truncateByCodePoint(value.replace(/\s+/g, ' ').trim(), most));
@@ -54,7 +68,9 @@ function words(input: AboutConversation | SupportDatabaseNews): string {
     case 'support_proposals_waiting':
       return `${some(input.count, 'proposed reply waits', 'proposed replies wait')} for a member.`;
     case 'support_held':
-      return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because too many were opened at once.`;
+      return `${some(input.count, 'conversation waits', 'conversations wait')} in Filtered, because ${input.mail ? 'too much mail arrived' : 'too many were opened'} at once.`;
+    case 'support_channel_problem':
+      return input.problem === null ? 'the email channel works again.' : CHANNEL_PROBLEMS[input.problem];
     default: {
       const about = [
         `conversation ${input.number}`,

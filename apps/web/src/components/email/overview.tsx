@@ -229,7 +229,7 @@ function ScoreCard({ reputation }: { reputation: Overview['reputation'] }) {
   );
 }
 
-const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', automatic_held: 'Waiting for you', webhook: 'Webhook', sending: 'Issue or campaign' };
+const ABOUT: Record<string, string> = { hold: 'Held after a restore', connection: 'Connection', domain: 'Domain', link_domain: 'Link domain', events_missing: 'No news', guard: 'Limit passed', key_ceiling: 'API key', automatic_held: 'Waiting for you', webhook: 'Webhook', sending: 'Issue or campaign', receiving_domain: 'Receiving domain', receiving: 'Received mail' };
 /** What needs a person, each with the way to where it is put right. */
 function Attention({ attention }: { attention: Overview['attention'] }) {
   const { canEdit } = usePeople();
@@ -239,10 +239,13 @@ function Attention({ attention }: { attention: Overview['attention'] }) {
     const place = (tab: string, panel: string, open: string | null = null) => to({ tab, panel, open, on: null });
     switch (one.about) {
       case 'connection':
+      case 'receiving':
       case 'events_missing':
         return { href: place('delivery', 'connections', one.subjectId), words: 'Open the connection' };
       case 'domain':
         return { href: place('delivery', 'domains', one.subjectId.startsWith('edm_') ? one.subjectId : null), words: 'Open its records' };
+      case 'receiving_domain':
+        return { href: place('delivery', 'domains', one.subjectId), words: 'Open the receiving domain' };
       case 'link_domain':
         return { href: place('delivery', 'domains'), words: 'Open the link domain' };
       case 'guard':

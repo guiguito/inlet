@@ -12,7 +12,7 @@ import { today as localToday } from './days.js';
 import { deliveryTimings } from './delivery-timings.js';
 import { expireLeases, nextResolution, resolveDueBatches } from './doubtful.js';
 import { releasedSql } from './hold.js';
-import { loadAttachments, messageContent, renderOutgoing, requestHash, type Outgoing } from './outgoing.js';
+import { cleanedOfSources, loadAttachments, messageContent, readSources, renderOutgoing, requestHash, sourcedOutgoing, type Outgoing } from './outgoing.js';
 import { Bucket, BULK_MOST, Pacer, RESERVED } from './pacing.js';
 import type { Capabilities, OutgoingMessage, Outcome, ProviderClient, SendResult } from './providers/contract.js';
 import { bulkObstacles, callSignal, capabilitiesOf, clientOf, CREDENTIAL_UNREADABLE, errorName, isSimulated } from './provider-clients.js';
@@ -431,13 +431,15 @@ export class Delivery {
     const all = claim.rows.map((row) => row.id);
     let held = 0;
     try {
+      const sourced = await readSources(ctx, claim.rows);
       const { files, missing, unread, crowded } = await loadAttachments(ctx, claim.rows.some((row) => row.stream === 'transactional') ? all : [], (bytes) => {
         if (this.fileBytes + bytes > FILE_BYTES_MOST) return false;
         this.fileBytes += bytes;
         held += bytes;
         return true;
-      });
-      // Object storage did not answer for them: nothing was attempted, so they wait and lose nothing. The others go.
+      }, sourced.said);
+      unread.push(...sourced.unread);
+      // What they say, or object storage, did not answer for them: nothing was attempted, so they wait and lose nothing. The others go.
       if (unread.length > 0) await giveBack(unread, new Date(Date.now() + 60_000));
       if (crowded.length > 0) await giveBack(crowded);
       const waiting = new Set([...unread, ...crowded]);
@@ -448,12 +450,13 @@ export class Delivery {
       let since = performance.now();
       for (const row of claim.rows) {
         if (waiting.has(row.id)) continue;
-        const content = await messageContent(ctx.db, row);
+        const own = sourced.said.get(row.id);
+        const content = own ?? (own === null ? null : await messageContent(ctx.db, row));
         const file = missing.get(row.id);
         if (!content) broken.set(row.id, 'Its content is no longer kept.');
         else if (file !== undefined) broken.set(row.id, `The file ${file} is no longer in storage, and the message does not leave without it.`);
         else {
-          const rendered = rendering(ctx, () => renderOutgoing(database, row, content, files.get(row.id) ?? [], linkBase, { granted: row.contactId !== null && granted.has(row.contactId), simulated: isSimulated(view.connection) }));
+          const rendered = rendering(ctx, () => 'files' in content ? sourcedOutgoing(row, content, files.get(row.id) ?? []) : renderOutgoing(database, row, content, files.get(row.id) ?? [], linkBase, { granted: row.contactId !== null && granted.has(row.contactId), simulated: isSimulated(view.connection) }));
           if (!rendered.ok) broken.set(row.id, rendered.diagnostic);
           else if (rendered.outgoing.bytes > record.messageBytes) broken.set(row.id, `The message is about ${Math.ceil(rendered.outgoing.bytes / 1e6)} MB, and this provider takes ${Math.floor(record.messageBytes / 1e6)} MB.`);
           else prepared.push({ row, outgoing: rendered.outgoing });
@@ -721,7 +724,7 @@ function rendering(ctx: AppContext, render: () => ReturnType<typeof renderOutgoi
 /** A provider's words as PostgreSQL takes them, and no longer than a page shows: one bad byte would lose the answers written with it. */
 const storable = (outcome: Outcome): Outcome => ({
   ...outcome,
-  ...('diagnostic' in outcome ? { diagnostic: withoutLinkTokens(sanitizeText(String(outcome.diagnostic))).slice(0, 2_000) } : {}),
+  ...('diagnostic' in outcome ? { diagnostic: cleanedOfSources(withoutLinkTokens(sanitizeText(String(outcome.diagnostic)))).slice(0, 2_000) } : {}),
   ...('providerMessageId' in outcome && outcome.providerMessageId !== null ? { providerMessageId: sanitizeText(String(outcome.providerMessageId)).slice(0, 500) } : {}),
 });
 

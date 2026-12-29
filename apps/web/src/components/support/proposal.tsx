@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { BotIcon } from 'lucide-react';
 import type { SupportProposal } from '@/lib/support-inbox';
 import { Button } from '@/components/ui/button';
@@ -5,7 +6,7 @@ import { formatDateTime } from '@/lib/format';
 import { ReplyMarkdown } from './reply-markdown';
 
 /** SU-152: a reply somebody else prepared, a key most often. Nothing has left: a member sends it, changes it first, or throws it away. */
-export function Proposal({ proposal, name, acts }: { proposal: SupportProposal; name: string; /** Left out for whoever may only read. */ acts?: { busy: boolean; canUse: boolean; onUse: () => void; onEdit: () => void; onDiscard: () => void } }) {
+export function Proposal({ proposal, name, recipients = null, acts }: { proposal: SupportProposal; name: string; /** Who receives it, where the box does not say so. */ recipients?: ReactNode; /** Left out for whoever may only read. */ acts?: { busy: boolean; canUse: boolean; onUse: () => void; onEdit: () => void; onDiscard: () => void } }) {
   const { author, createdAt, reason, stale, markdown } = proposal;
   return (
     <section aria-label="Proposed reply" data-still="proposal" className="mt-4 space-y-3 rounded-lg border border-foreground/40 bg-card p-3.5">
@@ -32,6 +33,7 @@ export function Proposal({ proposal, name, acts }: { proposal: SupportProposal; 
       <div className="border-s-2 border-foreground/25 ps-3">
         <ReplyMarkdown markdown={markdown} />
       </div>
+      {acts && recipients ? <div className="break-words text-[13px] text-muted-foreground">{recipients}</div> : null}
       {acts ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" disabled={acts.busy || !acts.canUse} onClick={acts.onUse}>

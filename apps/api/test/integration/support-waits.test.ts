@@ -2,8 +2,8 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { crashGroups, projects, slackNotifications, supportDatabases, supportDevices } from '../../src/db/schema.js';
 import { forgetDevice } from '../../src/services/support/proof.js';
-import { asAdmin } from '../setup/api.js';
-import { createHarness, type Harness } from '../setup/harness.js';
+import { asAdmin, createDatabase, createIntent, finalize, publish, saveDraft } from '../setup/api.js';
+import { createHarness, ids, referenceAnswers, referenceDefinition, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
 import { addMember, message, setupSupport, type Member, type Opened, type SupportSetup } from '../setup/support.js';
 
@@ -63,6 +63,18 @@ describe('while a support database is being deleted', () => {
     await h.ctx.db.execute(sql`update support_idempotency_keys set expires_at = now() - interval '1 hour'`);
     // Its use was written a day ago, so the next one is written again.
     for (const { id: device } of await h.ctx.db.update(supportDevices).set({ lastUsedAt: new Date(Date.now() - 86_400_000) }).returning()) forgetDevice(device);
+    const { id: emailDatabaseId } = (await asAdmin(h, 'POST', `/v1/projects/${s.projectId}/email-databases`, { name: 'Mail' })).json();
+    await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select 'rcd_1', ${emailDatabaseId}, id, 'in.example.com' from email_connections where email_database_id = ${emailDatabaseId}`);
+    await h.ctx.db.execute(sql`update support_databases set email_database_id = ${emailDatabaseId}, receiving_domain_id = 'rcd_1', email_sender_id = (select id from email_senders where email_database_id = ${emailDatabaseId}) where id = ${s.databaseId}`);
+    await h.ctx.db.execute(sql`insert into support_addresses (id, support_database_id, receiving_domain_id, address, name) values ('sad_1', ${s.databaseId}, 'rcd_1', 'hello@in.example.com', 'Hello')`);
+    const f = ids();
+    const form = referenceDefinition(f);
+    const feedbackDatabaseId = await createDatabase(h, s.projectId);
+    await saveDraft(h, feedbackDatabaseId, form);
+    await publish(h, feedbackDatabaseId);
+    const intent = await createIntent(h, s.key, feedbackDatabaseId);
+    const { submissionId } = (await finalize(h, s.key, feedbackDatabaseId, intent, { formVersion: 1, answers: referenceAnswers(f) })).json();
+    const { id: rule } = (await admin('POST', '/rules', { feedbackDatabaseId })).json();
     const writes: Record<string, () => PromiseLike<{ statusCode: number; json: () => any; body: string; headers: Record<string, unknown> }>> = {
       open: () => s.client('POST', '/conversations', message()),
       openWithToken: () => s.client('POST', '/conversations', message(), { token }),
@@ -73,6 +85,7 @@ describe('while a support database is being deleted', () => {
       discard: () => s.client('DELETE', `/uploads/${attachment.id}`, undefined, proof),
       claim: () => s.client('GET', '/conversations', undefined, { ...proof, token }),
       reply: () => lea.call('POST', `/conversations/${id}/replies`, { markdown: 'Yes', attachmentIds: [], then: 'wait', lastSeen: 1, assign: true }),
+      sendAgain: () => lea.call('POST', `/conversations/${id}/replies/ent_none/resend`, {}),
       note: () => lea.call('POST', `/conversations/${id}/notes`, { markdown: 'Look' }),
       memberRead: () => lea.call('POST', `/conversations/${id}/read`, { position: 1 }),
       draft: () => lea.call('PUT', `/conversations/${id}/draft`, { kind: 'reply', markdown: 'Half' }),
@@ -83,24 +96,40 @@ describe('while a support database is being deleted', () => {
       start: () => lea.call('POST', '/conversations', { from: 'team', userId: 'u-1', subject: 'Hello', markdown: 'Hello' }),
       behalf: () => h.app.inject({ method: 'POST', url: `${s.base}/conversations`, headers: { authorization: `Bearer ${s.secretKey}` }, payload: { from: 'person', text: 'Hello', userId: 'u-1' } }),
       expiredKey: withKey,
+      addSomebody: () => lea.call('POST', `/conversations/${id}/participants`, { email: 'bo@example.com' }),
+      changePersonsAddress: () => lea.call('PATCH', `/conversations/${id}/participants/prt_none`, { email: 'bo@example.com' }),
+      removeSomebody: () => lea.call('DELETE', `/conversations/${id}/participants/prt_none`),
+      attach: () => lea.call('POST', `/conversations/${id}/attach`, { userId: 'u-1', personMayReadAll: true }),
       settings: () => admin('PATCH', '', { autoSolveDays: 9 }),
       tag: () => admin('POST', '/tags', { name: 'other' }),
       renameTag: () => admin('PATCH', `/tags/${tag}`, { name: 'invoices' }),
       shownName: () => lea.call('PATCH', '/members/me', { shownName: 'Léa' }),
+      signature: () => lea.call('PATCH', '/members/me', { signature: 'Léa' }),
       block: () => admin('POST', '/blocks', { kind: 'user', value: 'u-2' }),
       unblock: () => admin('DELETE', `/blocks/${block.id}`),
       invite: () => admin('POST', '/invitations', { role: 'viewer' }),
       role: () => admin('PUT', `/members/${lea.id}`, { role: 'admin' }),
       slack: () => admin('PATCH', '/slack-notifications', { contentLevel: 'answers' }),
       exported: () => admin('POST', '/export', {}),
+      linkChannel: () => admin('PUT', '/channel', { emailDatabaseId, senderId: 'snd_x', receivingDomainId: 'rcd_x' }),
+      unlinkChannel: () => admin('DELETE', '/channel'),
+      addAddress: () => admin('POST', '/addresses', { address: 'x@in.example.com', name: 'x' }),
+      changeAddress: () => admin('PATCH', '/addresses/sad_1', { name: 'y' }),
+      deleteAddress: () => admin('DELETE', '/addresses/sad_1'),
+      testAddress: () => admin('POST', '/addresses/sad_1/test'),
+      fromSubmission: () => admin('POST', '/conversations', { from: 'submission', feedbackDatabaseId, submissionId }),
+      addRule: () => admin('POST', '/rules', { feedbackDatabaseId }),
+      deleteRule: () => admin('DELETE', `/rules/${rule}`),
+      deleteItsEmailDatabase: () => asAdmin(h, 'DELETE', `/v1/email-databases/${emailDatabaseId}`),
     };
     await whileDeleting(async () => {
       const begun = Date.now();
       const answers = Promise.all(Object.entries(writes).map(async ([name, write]) => [name, await write()] as const));
       expect((await asAdmin(h, 'GET', '/v1/projects')).statusCode).toBe(200);
       const said = (await answers).map(([name, answer]) => [name, answer.statusCode, answer.json().error?.code]);
-      expect(said).toEqual(Object.keys(writes).map((name) => [name, 503, 'support_busy']));
-      // Twenty-nine at once share nine connections.
+      // A test through the test connection is refused before it would write anything.
+      expect(said).toEqual(Object.keys(writes).map((name) => (name === 'testAddress' ? [name, 409, 'connection_not_ready'] : [name, 503, 'support_busy'])));
+      // Thirty-six at once share nine connections.
       expect(Date.now() - begun).toBeLessThan(6_000);
       expect((await writes.say!()).headers['retry-after']).toBeDefined();
     });

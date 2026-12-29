@@ -1,0 +1,21 @@
+From: =?GB18030?B?yr7A/dChw/c=?= <writer@example.org>
+To: help@support.example.com
+Subject: =?GB18030?B?zt63qLTyv6q0sL/a?=
+Message-ID: <gb18030@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset="GB18030"
+Content-Transfer-Encoding: 8bit
+
+更新以后窗口打不开。
+姓名里有一个字：㐂 𠮷
+
+--part
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="=?GB18030?B?t6LGsS5wZGY=?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--part--

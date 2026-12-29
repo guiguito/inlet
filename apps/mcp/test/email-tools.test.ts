@@ -127,6 +127,32 @@ describe('the email database tools', () => {
     expect(calls.at(-1)).toEqual({ method: 'DELETE', path: '/v1/email-databases/eml_1' });
   });
 
+  it.each([
+    ['delete_email_database', { emailDatabaseId: 'eml_1' }, '/v1/email-databases/eml_1'],
+    ['delete_project', { projectId: 'prj_1' }, '/v1/projects/prj_1'],
+  ])('%s: replies of support that wait are lost only when a person agreed, and the refusal says so', async (name, args, path) => {
+    const calls: string[] = [];
+    const refused = { error: { code: 'support_replies_pending', message: '2 replies wait to leave by email, and would never be sent. Wait, or pass acceptLosingReplies=true.' } };
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const at = String(input).replace('http://inlet.test', '');
+      if ((init?.method ?? 'GET') === 'GET') return Response.json({ name: 'Harbour mail' });
+      calls.push(at);
+      return at.endsWith('?acceptLosingReplies=true') ? Response.json({ deleted: true }) : Response.json(refused, { status: 409 });
+    };
+    const server = createServer({ baseUrl: 'http://inlet.test', secretKey: 'isk_test', fetch });
+    const client = new Client({ name: 'test', version: '0' });
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(far), client.connect(near)]);
+    const call = async (more: object) => (await client.callTool({ name, arguments: { ...args, confirm: 'Harbour mail', ...more } })) as { isError?: boolean; content: { text: string }[] };
+    const first = await call({});
+    expect(first.isError).toBe(true);
+    expect(first.content[0]!.text).toMatch(/only once they have agreed[^]*support_replies_pending/);
+    expect((await call({ acceptLosingReplies: true })).isError ?? false).toBe(false);
+    expect(calls).toEqual([path, `${path}?acceptLosingReplies=true`]);
+    await client.close();
+    await server.close();
+  });
+
   it('routes the shared tools by the eml_ prefix (FD-002)', async () => {
     const { calls, call } = await connect(project);
     await call('list_members', { databaseId: 'eml_1' });

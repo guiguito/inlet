@@ -7,9 +7,10 @@ import { supportActivity, supportBlocks, supportConversations, supportCrashLinks
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { runPurgeBatch } from '../../src/services/purge.js';
 import { releaseDueReplies } from '../../src/services/support/replies.js';
-import { asAdmin, errorCode, withKey } from '../setup/api.js';
+import { openWishes } from '../../src/services/support/submissions.js';
+import { asAdmin, createDatabase, createIntent, errorCode, finalize, publish, saveDraft, withKey } from '../setup/api.js';
 import { findPerson } from '../setup/find-person.js';
-import { createHarness, signIn, type Harness } from '../setup/harness.js';
+import { createHarness, ids, referenceDefinition, signIn, type Harness } from '../setup/harness.js';
 import { png } from '../setup/images.js';
 import { addMember, message, setupSupport, type Member, type Proof, type SupportSetup } from '../setup/support.js';
 
@@ -141,9 +142,11 @@ describe('erasing a person from support databases', () => {
     };
     const looked = await ofSupport();
     expect(looked.limits).toContain('new person with an empty list');
+    if (kind !== 'address') expect(looked.limits).toContain('the conversations that it began by email');
+    expect(looked.limits).toContain('can be lost');
     const counts = {
       user: { conversations: 2, claimedConversations: 1, installationConversations: 0, images: 4, devices: 2, blocks: 1 },
-      address: { conversations: 2, images: 3, devices: 1, blocks: 1 },
+      address: { conversations: 2, otherConversations: 0, images: 3, devices: 1, blocks: 1 },
       installation: { conversations: 1, images: 2, devices: 0, blocks: 1 },
     }[kind];
     expect(looked.databases).toMatchObject([{ type: 'support', id: s.databaseId, name: 'Support', status: 'counted' }]);
@@ -310,7 +313,7 @@ describe('erasing a person from support databases', () => {
     expect(looked.userIds).toEqual([]);
     expect(looked.databases[0].note).toMatch(/signed in as bob-1\b.*somebody else.*Do not erase/);
     // Two notes that hold the address.
-    expect(looked.databases[0].counts).toEqual({ conversations: 1, images: 0, devices: 0, blocks: 2 });
+    expect(looked.databases[0].counts).toEqual({ conversations: 1, otherConversations: 0, images: 0, devices: 0, blocks: 2 });
     expect((await erase('address', 'ada@example.com')).databases[0].deleted).toEqual(looked.databases[0].counts);
 
     expect(await left()).toEqual([own.id]);
@@ -468,6 +471,30 @@ describe('erasing a person from support databases', () => {
       expect(await h.ctx.db.select().from(supportBlocks)).toMatchObject([{ kind: 'device', note: null, value: expect.stringMatching(/^erased:/) }]);
       expect(await findPerson(h, [device])).toEqual([]);
     });
+  });
+
+  // SU-071: the rule wrote a wish with the submission, and the worker would open it a moment after the erasure.
+  it.each(['user', 'address', 'installation'] as const)('opens no conversation of a submission that a rule wanted one for, by %s', async (kind) => {
+    const f = ids();
+    const feedbackId = await createDatabase(h, s.projectId);
+    await saveDraft(h, feedbackId, referenceDefinition(f));
+    await publish(h, feedbackId);
+    await ok(asAdmin(h, 'POST', `${s.base}/rules`, { feedbackDatabaseId: feedbackId }));
+    const submit = async (email: string, identity: object) => {
+      const intent = await createIntent(h, s.key, feedbackId);
+      const sent = await finalize(h, s.key, feedbackId, intent, { formVersion: intent.formVersion, answers: { [f.mood]: { optionId: f.moodOptions[0] }, [f.detail]: { value: 'It crashes' }, [f.email]: { value: email } }, ...identity });
+      if (sent.statusCode !== 201) throw new Error(sent.body);
+    };
+    const installation = randomUUID();
+    await submit('Ada@example.com', { userId: USER, installationId: installation });
+    await submit('bob@example.com', { userId: 'bob', installationId: randomUUID() });
+    // Also when the submission goes with it.
+    const databases = kind === 'user' ? [s.databaseId, feedbackId] : [s.databaseId];
+    const id = { user: USER, address: 'ada@example.com', installation }[kind];
+    await ok(asAdmin(h, 'POST', `/v1/projects/${s.projectId}/erasures`, { kind, id, confirm: id, databases }));
+    await openWishes(h.ctx, new Date());
+    expect((await h.ctx.db.select({ email: supportParticipants.email }).from(supportParticipants))).toEqual([{ email: 'bob@example.com' }]);
+    expect((await findPerson(h, ['ada@example.com'])).filter((row) => row.startsWith('support_'))).toEqual([]);
   });
 
   describe('beside what is under way', () => {

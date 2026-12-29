@@ -4,11 +4,12 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { emailDatabases } from '../../db/schema.js';
 import { effectiveEmailRetention, type EmailRetention } from './databases.js';
+import { forgetOldMail } from './inbound/mail.js';
 import { removeContent } from './states.js';
 
 /**
  * What leaves with time (EM-140 to EM-142): the content of messages, then the messages with their events, the events by
- * themselves, and the records of batches. Counters, contacts, consent, suppressions and activity stay. What else ends by its
+ * themselves, the records of batches, and what arrived with its originals (SU-140). Counters, contacts, consent, suppressions and activity stay. What else ends by its
  * age has its own pass: provider events, idempotency keys, webhook deliveries, import files, content not to keep.
  *
  * It gives way to sending. A batch is small, takes only rows that nobody holds, and is followed by a pause as long as it
@@ -108,6 +109,7 @@ const steps: Step[] = [
   { most: ROWS, run: forgetEvents },
   { most: ROWS, run: forgetCustomEvents },
   { most: ROWS, run: forgetBatches },
+  { most: BATCH, run: (db, databaseId) => forgetOldMail(db, databaseId, BATCH) },
 ];
 
 /**

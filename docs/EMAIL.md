@@ -1226,8 +1226,8 @@ curl -s -X POST "$API/connections/ecn_…/setup-events" -b "$COOKIE" -H "$JSON" 
 
 **The key.** In IAM, create a user with the policy that `GET …/providers` gives, and an access key for it. The policy also
 comes in parts, one for each feature under `permissions`, and Inlet works with fewer: with the part "Sending" alone it sends
-one message a second, and `reasons` names what it cannot check. Two parts are needed once or not at all: "Set up events" can be
-left to the template, and "Domains" to the SES console (see [Sending domains](#sending-domains)). The SMTP password that SES gives is another thing, and does not work here.
+one message a second, and `reasons` names what it cannot check. Some parts are needed once or not at all: "Set up events" can be
+left to the template, and "Domains" to the SES console (see [Sending domains](#sending-domains)). The two about receiving mail are only for [receiving domains](#receiving-domains). The SMTP password that SES gives is another thing, and does not work here.
 
 **The sandbox.** A new account sends 200 messages a day, to verified addresses only. Ask for production access on the
 Account dashboard of the SES console, for the region you use. Until then a message to anybody else is `failed`, and
@@ -1376,6 +1376,58 @@ The second needs one refusal from a large mailbox provider, or refusals from thr
 refusal only opens an incident: anybody can own a server that refuses, and it must not stop your receipts. Nobody is suppressed for such a refusal, since it says nothing of
 the person. When the records were right all along, Inlet believes them after an hour, and after two, four and up to 24 hours each time it happens again within a week.
 `POST …/domains/{id}/resume`, for a signed-in Creator or Admin, ends any pause at once.
+
+### Receiving domains
+
+> In the interface: **Delivery, Domains and senders, Add a receiving domain**. You need one only to answer people by email, in a [support database](SUPPORT.md#answering-by-email). Sending works without it.
+
+A receiving domain is a name of yours, such as `help.example.com`, whose mail comes to Inlet through your provider. A signed-in Admin adds it, sets it up and deletes it. An email database has 5 at most.
+
+```bash
+# 1. As a signed-in Admin. The answer has the state of the domain, and warns when the name has mail already.
+curl -s -X POST "$API/receiving-domains" -b "$COOKIE" -H "$JSON" -d '{"connectionId": "ecn_…", "domain": "help.example.com"}'
+# 2. What would be created at the provider. Nothing changes yet.
+curl -s -X POST "$API/receiving-domains/rcd_…/setup" -b "$COOKIE" -H "$JSON" -d '{}'
+# 3. Creates it. It may take a minute.
+curl -s -X POST "$API/receiving-domains/rcd_…/setup" -b "$COOKIE" -H "$JSON" -d '{"create": true}'
+# 4. Create the MX record of `record` at your DNS provider, then look.
+curl -s -X POST "$API/receiving-domains/rcd_…/check" -H "$AUTH"
+```
+
+- **The provider first, the MX record second.** With the record there and nobody to take the mail, what comes in between is refused.
+- **Take a name that has no mail.** The record leads every address of the name to Inlet. On a domain where people have mailboxes, they would receive nothing more. `replaces` names the records that are there, and `suggestedName` a name to try, which nothing has looked up.
+- **`state` is that of the MX record alone**: `pending`, `found` or `lost`. `problems` is what the provider has against it, and says nothing while `problemsReadAt` is null: the provider has not answered yet. A problem with `stopsMail` false only says that Inlet cannot tell, and `providerTakes` sums them up: true, false, or null when it is not known. **With Resend, `receiving_not_verified` stands until the MX record is there.** When it is the only problem left, create the record, and do not wait for it to go. Inlet looks for the record every minute until it is there, then daily.
+- **Mail to an address that nobody uses is deleted unread**, and counted in `unknownMail`.
+- **An original larger than 40 MB is not read.** The team is told that a message was lost, as for one that could not be fetched for 24 hours.
+- **Deleting one** ends receiving at the provider for that domain, and the answer names what stays there. Remove the MX record yourself. It is refused while a support database uses the domain.
+
+**With Amazon SES**
+
+- **The region.** SES does not receive in every region. A connection in one that does not says so: connect the same account a second time, in a region that receives, such as `eu-west-1` or `us-east-1`.
+- **The domain must be verified** in that account and region, or one above it: add it as a [sending domain](#sending-domains) first. Without that SES receives nothing for it, and Inlet warns you.
+- **The key needs two more parts of the policy**: "Receiving mail", always, and "Set up receiving for a domain, and end it", which the CloudFormation template can replace for the set-up. They are among the `permissions` of `GET …/providers`, and in the policy that the form shows. **A key made
+  before Inlet received mail lacks them**: in IAM, replace the policy with the one of the form.
+
+  | For | Rights |
+  | --- | --- |
+  | Receiving mail | `ses:DescribeActiveReceiptRuleSet`, `ses:GetEmailIdentity`; `sqs:GetQueueAttributes`, `sqs:ReceiveMessage`, `sqs:DeleteMessage`; `s3:ListBucket`, `s3:GetObject`, `s3:DeleteObject` |
+  | Setting it up, and ending it | `ses:DescribeActiveReceiptRuleSet`, `ses:DescribeReceiptRuleSet`, `ses:CreateReceiptRuleSet`, `ses:SetActiveReceiptRuleSet`, `ses:CreateReceiptRule`, `ses:UpdateReceiptRule`, `ses:DeleteReceiptRule`; `sns:CreateTopic`, `sns:SetTopicAttributes`, `sns:Subscribe`; `sqs:CreateQueue`, `sqs:GetQueueUrl`, `sqs:SetQueueAttributes`; `s3:CreateBucket`, `s3:PutBucketPublicAccessBlock`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy` |
+
+  The rights on queues, topics and buckets are for names that begin with `inlet-` alone.
+- **What is made**: a bucket, a topic, a queue, and a receipt rule for each domain, in the rule set that is active. If none is, Inlet makes and activates `inlet-receiving`. It changes no rule of yours. A rule of yours that stands before and stops keeps the mail from Inlet, and the warnings name it.
+- **Why a bucket?** SES writes each message there and tells Inlet through the queue. Nothing of Inlet has to be reachable from outside. Inlet deletes a message there once it has it, and the bucket deletes after 30 days what was left.
+- SES says whether a message is spam or has a virus.
+
+**With Resend**
+
+- **The domain must be in your Resend account already.** Inlet switches receiving on there and adds no domain, since a plan counts them.
+- **The key needs full access.**
+- **Mail is told of by the webhook** of [Set up events](#resend), so your Inlet must be reachable from the Internet. The set-up adds the event `email.received` to the webhook Inlet made. In one you made yourself, select it. What was missed while Inlet was down is looked for afterwards.
+- Resend takes the mail once it has found the MX record itself, some minutes after DNS shows it.
+- **Resend keeps received mail for 30 days**, offers no way to delete it sooner, and counts it in your quotas.
+- It says nothing about spam and viruses. For viruses, turn on [scanning](DEPLOYMENT.md#malware-scanning).
+
+**On the test connection** a receiving domain has a reserved name, such as `help.example.com`, needs no DNS, and receives nothing from outside.
 
 ### A link domain of your own
 
@@ -1671,6 +1723,7 @@ Those are the defaults. An Admin changes them, within the bounds of the deployme
 | [What your backend reported](#what-people-did) | `customEventMonths` from when it was reported, 1 to 60 | That a goal was reached, and the names of the events |
 | Provider events, records of the calls to the provider | 7 days | |
 | Webhook deliveries | 30 days | |
+| The original of a [received](#receiving-domains) message | 30 days, less when its conversation is deleted or a virus is found in it | The conversation, in the support database |
 | Contacts, consent, suppressions, reports, activity | Until you delete them | |
 
 With `contentDays` at 0, content goes within a minute of the outcome, and 48 hours after the last attempt when there is none. A message that waits, is being sent, or whose
@@ -1683,7 +1736,7 @@ Somebody asks you to delete all you have about them. You need an Admin of the pr
 ```bash
 P=https://inlet.example.com/v1/projects/prj_…
 curl -s -X POST "$P/erasures/preview" -H "$AUTH" -H "$JSON" -d '{"kind": "address", "id": "ada@example.com"}'
-# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4}}],
+# {"databases": [{"type": "email", "id": "eml_…", "counts": {"contacts": 1, "messages": 12, "suppressions": 0, "webhookDeliveries": 31, "importFiles": 1, "customEvents": 4, "receivedMail": 0}}],
 #  "userIds": ["user-1"], …}
 curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
   -d '{"kind": "address", "id": "ada@example.com", "confirm": "ada@example.com", "databases": ["eml_…"]}'
@@ -1692,7 +1745,7 @@ curl -s -X POST "$P/erasures" -H "$AUTH" -H "$JSON" \
 `kind` may be `user`, with a user ID. In the interface it is in the settings of the project, and behind "erase them instead" where a contact is deleted.
 
 - **Whom it finds.** The contact who has the address, or who had it before another one. Without any, the messages sent to the address. A `userIds` in the answer is how your *other* databases know the person: preview and erase that ID too.
-- **What goes.** The contact with its consent records and custom events; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
+- **What goes.** The contact with its consent records and custom events; the emails they wrote to a receiving domain, waiting or kept; the content, values, attachments and diagnostics of their messages, and their address on them; the suppressions with their notes; webhook deliveries, imported files and provider
   events that name them; and the tests that showed their values to somebody else. The address is also taken out of notes, segments, the names, rules and goals of issues and campaigns, `replyTo`, the examples of template values, and labels, whose figures stay under
   a name such as `customer [erased-4f2a81c0]`. The key of a campaign and the web address of an issue that were made of a name with the address become `offer-for-erased`, in `utm_campaign` too: the former address of that page answers 404, wherever it was shared. A campaign under way goes on with the new one. With several servers on one database, the others send and follow the former `utm_campaign` until they are restarted. Messages that had not left are skipped. A call to the provider nobody answered is not repeated.
 - **Segments never grow**, nor the audience of a campaign. A rule that named the address holds for whom it held without them: `equals` for nobody, `not_equals` for everybody. A `not_contains` whose text another contact's address holds too becomes nobody, for you to write again.
@@ -1725,6 +1778,8 @@ curl -s -X POST "$API/sendings/cmp_…/confirm" -H "$JSON" -b "$SESSION" -d '{"h
 
 One that was half sent goes on without writing to anybody twice: whoever the backup knows to have received it is not written to again, and a message that a provider may have taken as the backup was made stays `unknown`. When *some* of it left after the backup, nobody can tell to whom: say that it had left, and send a
 [follow-up](#campaigns) to those whose message is `unknown`, if receiving it twice is no harm. One that was paused goes on too, at once, and does not go back to its pause: its page says that it was, by whom, until when and what the guard had found (`held.details.paused`). Leave it unanswered to keep it waiting. The first answer stands: once somebody has given one, the other is refused, also when the server stopped halfway, and the same answer again finishes it. Stopping it answers nothing, so a follow-up of it then asks a signed-in person for `mayReceiveTwice`. **One that was still a draft may have been sent since**, and nothing says so.
+
+**A linked support database is held apart, and released apart.** A reply leaves by email only when both are released ([how](DEPLOYMENT.md#restoring-a-backup)). While the email database is held, Inlet takes no received mail from the provider either.
 
 ## How the queue behaves
 

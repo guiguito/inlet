@@ -1,6 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
+import { UPLOADS_OVER } from '../purge.js';
 
 /**
  * The deletion of an email database's rows (EM-004, EM-006, Foundations FD-005).
@@ -48,7 +49,12 @@ export async function recordEmailRemoval(tx: Db, databaseIds: SQL): Promise<void
     insert into storage_purge_queue (storage_key)
     select storage_key from email_media where email_database_id in (${databaseIds})
     union all select storage_key from email_attachments where email_database_id in (${databaseIds})
-    union all select file_key from email_imports where email_database_id in (${databaseIds}) and file_key is not null`);
+    union all select file_key from email_imports where email_database_id in (${databaseIds}) and file_key is not null
+    union select storage_key from email_inbound_mail where email_database_id in (${databaseIds}) and storage_key is not null`);
+  // An original has its key before it is uploaded, and may arrive after that purge.
+  await tx.execute(sql`
+    insert into storage_purge_queue (storage_key, next_attempt_at)
+    select distinct storage_key, ${UPLOADS_OVER} from email_inbound_mail where email_database_id in (${databaseIds}) and storage_key is not null and state = 'stored'`);
 }
 
 /**

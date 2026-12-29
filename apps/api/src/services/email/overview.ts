@@ -13,7 +13,7 @@ import { readSendings } from './sending-reports.js';
 
 /** The Overview (EM-104). The test connection is in none of it (EM-202). */
 
-export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending'; subjectId: string; name: string | null; message: string; since: Date | null };
+export type Attention = { about: 'hold' | 'connection' | 'domain' | 'link_domain' | 'events_missing' | 'guard' | 'key_ceiling' | 'automatic_held' | 'webhook' | 'sending' | 'receiving_domain' | 'receiving'; subjectId: string; name: string | null; message: string; since: Date | null };
 
 /** What a person should look at: connections and domains as they stand, and the conditions that are open beside them. */
 async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promise<Attention[]> {
@@ -43,6 +43,8 @@ async function readAttention(ctx: AppContext, database: EmailDatabaseRow): Promi
         case 'guard': return say(kind, null, `Over seven days, ${Number(figures.count).toLocaleString('en-US')} of ${Number(figures.messages).toLocaleString('en-US')} transactional messages ${figures.measure === 'bounces' ? 'bounced for good' : 'were reported as spam'}, above the limit of ${String(figures.limitPercent)}%. Nothing was stopped.`);
         case 'key_ceiling': return say(kind, null, `An API key reached ${Number(figures.reached).toLocaleString('en-US')} of the ${Number(figures.ceiling).toLocaleString('en-US')} different people it may write to in a day.`);
         case 'automatic_held': return say(kind, null, 'Automatic messages that API keys caused wait for somebody to send them or drop them.');
+        case 'receiving_domain': return say(kind, text(figures.domain), `${figures.about === 'provider' ? 'Its mail may not arrive.' : 'Its mail no longer arrives.'} ${text(figures.message) ?? ''}`.trim());
+        case 'receiving': return say(kind, text(figures.connection), `${figures.about === 'lost' ? 'Some mail it received could not be taken in.' : `The mail it received is ${figures.about === 'hanging' ? 'late' : 'not read'}.`} ${text(figures.message) ?? ''}`.trim());
         case 'webhook': return say(kind, text(figures.webhook), 'It failed for three days and is sent nothing more. Correct it, then resume it.');
         case 'sending_paused': case 'sending_held': return say('sending', text(figures.sending), sendingAttention(kind, figures));
         // The others are told of the domains above. Here, one that works and whose mail a few receivers refused, and the host of the links (EM-246), which is no sending domain.

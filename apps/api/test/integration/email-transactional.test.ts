@@ -251,6 +251,12 @@ describe('transactional messages', () => {
       expect(await messagesOf(h.ctx, id)).toHaveLength(1);
     });
 
+    it('take what Inlet refuses from a stranger alone, as they did before it received mail', async () => {
+      const names = ['report.py', 'tool.deb', 'setup.pkg', 'a.desktop'];
+      const { id: message } = await ok(byKey('POST', '/messages', body({ attachments: names.map((filename) => file({ filename, contentType: 'application/octet-stream' })) })));
+      expect((await ok(call('GET', `/messages/${message}`), 200)).attachments.map(({ filename }: { filename: string }) => filename)).toEqual(names);
+    });
+
     it('are scanned where the deployment scans, and an infected one sends nothing', async () => {
       const scan = vi.spyOn(h.ctx.scanner, 'scan').mockRejectedValue(apiError('malware_detected', 'That file was rejected by the malware scanner.'));
       await refused(byKey('POST', '/messages', body({ attachments: [file()] })), 400, 'malware_detected');

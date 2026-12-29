@@ -86,6 +86,7 @@ const messageShape = {
   sendingKind: kind,
   sendingId: z.string().nullable().describe('The template of a transactional message, the list of a confirmation.'),
   sendingName: z.string().nullable().describe('Of an issue or a campaign.'),
+  conversation: z.object({ supportDatabaseId: z.string(), conversationId: z.string() }).nullable().describe('EM-095. Of a message of Customer Support (`sendingKind: support`), in place of its content: the conversation its words are in. Null once that is deleted.'),
   stream,
   listId: z.string().nullable(),
   labels: z.array(z.string()),

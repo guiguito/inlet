@@ -8,7 +8,7 @@ import { lockEmailDatabase } from './databases.js';
 import { breathe, countUsage, filesOf, mayRepeat, readLane, type Batch, type LaneView } from './delivery.js';
 import { deliveryTimings } from './delivery-timings.js';
 import { releasedSql } from './hold.js';
-import { loadAttachments, messageContent, renderOutgoing, requestHash } from './outgoing.js';
+import { loadAttachments, messageContent, readSources, renderOutgoing, requestHash, sourcedOutgoing } from './outgoing.js';
 import { isSimulated } from './provider-clients.js';
 import type { Capabilities, OutgoingMessage, Outcome } from './providers/contract.js';
 import { backToQueue, lockMessages, writeMessages, type MessageFacts } from './states.js';
@@ -135,16 +135,19 @@ async function resolve(ctx: AppContext, batch: EmailSendBatchRow, repeat: (batch
 async function rebuild(ctx: AppContext, view: LaneView, batch: EmailSendBatchRow, members: (typeof emailMessages.$inferSelect)[]): Promise<OutgoingMessage[] | null> {
   const { request } = batch;
   if (request.renderer !== RENDERER_VERSION) return null;
-  const { files, missing, unread, crowded } = await loadAttachments(ctx, batch.messageIds);
+  const sourced = await readSources(ctx, members);
+  const { files, missing, unread, crowded } = await loadAttachments(ctx, batch.messageIds, undefined, sourced.said);
+  if (sourced.unread.length > 0) throw new Error('What a message of a batch in doubt says could not be read.');
   if (unread.length + crowded.length > 0) throw new Error('The attachments of a batch in doubt could not be read.');
   if (missing.size > 0) return null;
   const messages: OutgoingMessage[] = [];
   for (const [position, id] of batch.messageIds.entries()) {
     const member = members.find((one) => one.id === id);
-    const content = member && (await messageContent(ctx.db, member));
+    const own = sourced.said.get(id);
+    const content = own ?? (own === null ? null : member && (await messageContent(ctx.db, member)));
     const counting = request.messages[position];
-    if (!content || !counting) return null;
-    const rendered = renderOutgoing(view.database, member, content, files.get(id) ?? [], request.linkBase, { granted: false, simulated: isSimulated(view.connection), counting });
+    if (!member || !content || !counting) return null;
+    const rendered = 'files' in content ? sourcedOutgoing(member, content, files.get(id) ?? []) : renderOutgoing(view.database, member, content, files.get(id) ?? [], request.linkBase, { granted: false, simulated: isSimulated(view.connection), counting });
     if (!rendered.ok) return null;
     messages.push(rendered.outgoing.message);
     if (position % 10 === 9) await breathe();

@@ -1,7 +1,8 @@
 import { DeleteMessageBatchCommand, ReceiveMessageCommand, type Message } from '@aws-sdk/client-sqs';
 import { GetSuppressedDestinationCommand } from '@aws-sdk/client-sesv2';
 import { sha256 } from '../../../lib/crypto.js';
-import type { ProviderEvent, PulledEvents, ReceivedEvent } from './contract.js';
+import { timeLimit } from '../../../lib/time-limit.js';
+import type { ProviderEvent, PulledEvents, Reason, ReceivedEvent } from './contract.js';
 import { awsError, deniedAction, isDenied, isMissing, readQueueUrl, type SesClients } from './ses-clients.js';
 import { REFERENCE_TAG } from './ses-send.js';
 
@@ -130,13 +131,18 @@ const LIST_LIMIT_MS = 2_000;
 
 export class SesQueue {
   private busy = false;
-  /** The permission that was missing the last time, or what else is wrong, for the check to say (EM-203). */
-  problem: { code: string; message: string } | null = null;
+  /** What was wrong the last time it was read, and the last time something was deleted from it. */
+  private wrong: { read: Reason | null; forget: Reason | null } = { read: null, forget: null };
 
   constructor(
     private readonly clients: SesClients,
     private readonly own: { queueUrl: string; configurationSet: string },
   ) {}
+
+  /** The permission that is missing, or what else is wrong, for the check to say (EM-203). */
+  get problem(): Reason | null {
+    return this.wrong.read ?? this.wrong.forget;
+  }
 
   async pull(signal: AbortSignal): Promise<PulledEvents> {
     const { sqs } = this.clients;
@@ -146,8 +152,8 @@ export class SesQueue {
     const taken = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value.Messages ?? []] : []));
     const failed = answers.find((answer) => answer.status === 'rejected');
     // One of several that failed loses nothing: what it took comes back.
-    if (taken.length === 0 && failed) throw this.explained(failed.reason);
-    this.problem = null;
+    if (taken.length === 0 && failed) throw this.explained('read', failed.reason);
+    this.wrong.read = null;
     const messages = taken.flat();
     this.busy = messages.length >= 10;
 
@@ -174,10 +180,11 @@ export class SesQueue {
           // Those it could not delete come again in a minute, and are known by their ID.
           await this.clients.sqs.send(new DeleteMessageBatchCommand({ QueueUrl: this.own.queueUrl, Entries: batch.map(({ ReceiptHandle }, index) => ({ Id: String(index), ReceiptHandle })) }), { abortSignal: signal });
         } catch (error) {
-          throw this.explained(error);
+          throw this.explained('forget', error);
         }
       }),
     );
+    if (batches.length > 0) this.wrong.forget = null;
   }
 
   /** EM-285: the account's list says whether it holds an address for a bounce or a complaint. Without an answer it counts as a bounce, and the daily reading of the list corrects it. */
@@ -189,7 +196,7 @@ export class SesQueue {
       if (payload.bounce?.bounceSubType !== 'OnAccountSuppressionList' || typeof address !== 'string') continue;
       if (Date.now() > until) return;
       try {
-        const { SuppressedDestination: entry } = await this.clients.ses.send(new GetSuppressedDestinationCommand({ EmailAddress: address }), { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(LIST_LIMIT_MS)]) });
+        const { SuppressedDestination: entry } = await this.clients.ses.send(new GetSuppressedDestinationCommand({ EmailAddress: address }), { abortSignal: timeLimit(LIST_LIMIT_MS, signal) });
         if (entry?.Reason === 'BOUNCE' || entry?.Reason === 'COMPLAINT') payload.accountList = entry.Reason;
       } catch (error) {
         if (!isMissing(awsError(error))) return;
@@ -197,10 +204,10 @@ export class SesQueue {
     }
   }
 
-  private explained(error: unknown): unknown {
+  private explained(doing: 'read' | 'forget', error: unknown): unknown {
     const aws = awsError(error);
-    if (isDenied(aws)) this.problem = { code: 'missing_permission', message: `The credential may not use ${deniedAction(aws) ?? 'sqs:ReceiveMessage and sqs:DeleteMessage'} on the queue, so no event can be read.` };
-    else if (isMissing(aws)) this.problem = { code: 'queue_missing', message: 'The queue of this connection does not exist any more, so no event can be read. Set up events again.' };
+    if (isDenied(aws)) this.wrong[doing] = { code: 'missing_permission', message: `The credential may not use ${deniedAction(aws) ?? 'sqs:ReceiveMessage and sqs:DeleteMessage'} on the queue, so no event can be read.` };
+    else if (isMissing(aws)) this.wrong[doing] = { code: 'queue_missing', message: 'The queue of this connection does not exist any more, so no event can be read. Set up events again.' };
     return error;
   }
 }

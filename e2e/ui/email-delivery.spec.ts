@@ -801,7 +801,7 @@ test('each act that fails says so where it was made, and keeps what was typed', 
   await page.getByRole('button', { name: 'Delete' }).click();
   await dialog.getByLabel(/to confirm/).fill('Harbour mail');
   await dialog.getByRole('button', { name: 'Delete' }).click();
-  await expect(dialog.getByRole('alert')).toContainText('The deletion did not complete.');
+  await expect(dialog.getByRole('alert')).toContainText('No answer came, so it may be deleted already');
 });
 
 test('with the keyboard alone: a stream is moved, a domain resumed, events set up again, and the keyboard keeps its place', async ({ page, request }) => {

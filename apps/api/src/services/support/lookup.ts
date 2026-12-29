@@ -40,7 +40,7 @@ export async function participantsWith(db: Db, databaseIds: string[], sessionIds
 
 /**
  * The latest 20. Any participant answers and not the requester alone, as in an erasure (SU-142): a merge leaves those of the other
- * conversation, who are the same person (SU-017). A merged conversation has none, and is found where it went.
+ * conversation, who are the same person (SU-017). Not one that a member added (SU-058): the conversation is somebody else's. A merged conversation has none, and is found where it went.
  *
  * Nothing to read is an empty list, whatever the reason, that the project does not exist included: a page of another capability
  * cannot know beforehand whether its reader has a support database there. That is looked at first, and waits for no conversation.
@@ -79,9 +79,10 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       session: any(session).as('by_session'),
       address: any(address).as('by_address'),
       vouched: any(and(address, eq(p.emailCertainty, 'vouched'))).as('vouched'),
+      wrote: any(and(address, eq(p.emailCertainty, 'verified'))).as('wrote'),
     })
     .from(p)
-    .where(and(inArray(p.supportDatabaseId, databaseIds), or(user, installation, session, address)))
+    .where(and(inArray(p.supportDatabaseId, databaseIds), isNull(p.addedAt), or(user, installation, session, address)))
     .groupBy(p.conversationId)
     .as('found');
   // Theirs are found first, and each is then read by its ID, which the limit of 1 holds PostgreSQL to. It would otherwise read every
@@ -101,6 +102,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       session: found.session,
       address: found.address,
       vouched: found.vouched,
+      wrote: found.wrote,
     })
     .from(found)
     .innerJoinLateral(one, sql`true`)
@@ -122,7 +124,7 @@ async function conversationsOf(tx: Db, goOn: () => void, databases: { id: string
       ...(by.user ? [{ kind: 'user', proof: by.verified ? 'verified' : 'claimed' } as const] : []),
       ...(by.installation ? [{ kind: 'installation', proof: 'claimed' } as const] : []),
       ...(by.session ? [{ kind: 'session', proof: 'claimed' } as const] : []),
-      ...(by.address ? [{ kind: 'address', proof: by.vouched ? 'vouched' : 'claimed' } as const] : []),
+      ...(by.address ? [{ kind: 'address', proof: by.wrote ? 'verified' : by.vouched ? 'vouched' : 'claimed' } as const] : []),
     ],
   }));
 }

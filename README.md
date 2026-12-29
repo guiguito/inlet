@@ -96,7 +96,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
 | **Remote config** | Typed flags, limits and JSON, with conditions, stable percentage rollouts and splits, published as reviewed, numbered versions you can roll back. The rules stay on your server. | PostgreSQL |
 | **Email** | The people your product writes to and the lists they agreed to be on. Receipts and alerts from your backend, newsletters with their public pages, and campaigns that leave in waves and stop when something is wrong, through your own Amazon SES or Resend account. Automatic series come with a later release. | PostgreSQL, S3, and an account at Amazon SES or Resend to deliver. A new email database starts on a test connection that delivers nothing |
-| **Support** | People write to your team from inside your application, and read the answers there. One inbox, with an assignee, notes, tags and saved replies. An agent proposes, a member sends. Email, figures and the link to crashes and feedback come with later releases. | PostgreSQL, S3 |
+| **Support** | People write to your team from inside your application or by email. One inbox, with an assignee, notes, tags and saved replies, and beside each conversation the crashes and the usage of the person. An agent proposes, a member sends. Figures come with a later release. | PostgreSQL, S3; Amazon SES or Resend for email |
 
 `inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
 which only your backend may call:
@@ -204,7 +204,7 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 263 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 270 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 
@@ -327,6 +327,8 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
 | [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), of which the part inside applications is built, and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
+| [ROADMAP.md](docs/ROADMAP.md) | What is built, what is being built, what comes next. |
+| [GAPS.md](docs/GAPS.md) | What is known to be missing or weak, and is in no release yet. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running it for development, the test suites, the load tests and the repository layout. |
 

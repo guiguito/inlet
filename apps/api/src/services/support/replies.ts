@@ -1,23 +1,26 @@
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, lte, ne, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { ApiErrorBody } from '@inlet/shared';
 import { savedReplyGaps, SUPPORT_LIMITS, type ClientAttachment, type SupportCause } from '@inlet/shared/support-core';
 import { replyText } from '@inlet/shared/support-markdown';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
+import { projectCredentials, supportAttachments, supportConversations, supportDrafts, supportEntries, supportMentions, supportParticipants, supportProposals, users, type ReplySituation, type ReplyUndo, type SupportAttachmentRow, type SupportConversationRow, type SupportDatabaseRow, type SupportEntryRow } from '../../db/schema.js';
 import { ApiError, apiError, errors } from '../../lib/errors.js';
 import { supportDatabaseRoleOf, type Principal, type SupportDatabaseAccess } from '../access.js';
+import { ATTACHMENTS_BYTES_MAX } from '../email/attachments.js';
 import { invalidField } from '../email/databases.js';
+import { assertReached, deliveriesSql, expectDeliveries, queueReplies, reach, type DeliveryView, type Reached } from './deliveries.js';
 import { forgetReply, once, takenBack, type Opened } from './idempotency.js';
 import { assertKeyMayReply, countKeyReply, keysMayReply, refuseKey, uncountKeyReply } from './key-replies.js';
-import { replyName } from './library.js';
+import { replyName, signatureOf } from './library.js';
 import { startWait } from './links.js';
 import { personSees } from './live.js';
 import { departureNow, mayBeAssigned } from './members.js';
 import { announceProposal } from './notices.js';
+import { outsideAddress, refuseBlockedPerson } from './participants.js';
 import { userOwner } from './proof.js';
-import { appendActivity, appendDeparture, appendEntry, applyCause, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, updateConversation, type Actor } from './timeline.js';
+import { appendActivity, appendDeparture, appendEntry, applyCause, attachmentsSql, attachmentView, countsSql, createConversation, departuresOf, endOf, endSnooze, handActivities, inDatabase, keepUndo, lockConversation, releaseEntry, removeReply, unseenWithout, updateConversation, type Actor, type ConversationActivityKind } from './timeline.js';
 import { changing, conversationActor, deleteWhole, readersOf } from './triage.js';
 import { earlier, inherits, situationColumns, situationOf, without } from './undo.js';
 import { memberKey } from './uploads.js';
@@ -33,8 +36,6 @@ import { memberKey } from './uploads.js';
 const e = supportEntries;
 const preparer = alias(projectCredentials, 'prepared_by');
 const UNDO_MS = SUPPORT_LIMITS.undoSeconds * 1_000;
-/** SU-081. */
-const IMAGES_BYTES_MAX = 10 * 1024 * 1024;
 
 // --- What the team is shown -------------------------------------------------------------------------
 
@@ -53,27 +54,72 @@ const viewColumns = {
   text: e.text,
   markdown: e.markdown,
   clientPosition: e.clientPosition,
+  channel: e.channel,
+  verdict: e.verdict,
+  senderAddress: e.senderAddress,
+  mailFault: e.mailFault,
+  automatic: e.automatic,
+  foldedReason: e.foldedReason,
+  foldedText: e.foldedText,
+  cc: e.cc,
+  leftOut: e.leftOut,
+  hasHtml: sql<boolean>`${e.htmlKey} is not null`,
+  hasOriginal: sql<boolean>`exists (select 1 from email_inbound_mail o where o.id = support_entries.inbound_id and o.storage_key is not null and o.state <> 'stored')`,
   leavesAt: e.leavesAt,
   releasedAt: e.releasedAt,
   activityKind: e.activityKind,
-  // SU-087: a tag is named as it is now, and one that was deleted as it was then.
+  // SU-087: a tag is named as it is now, and one that was deleted as it was then. What a message by email did says whose it was.
   details: sql<Record<string, unknown> | null>`case when ${e.activityKind} in ('tag_added', 'tag_removed')
-    then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}') else ${e.details} end`,
+    then ${e.details} || coalesce((select jsonb_build_object('name', g.name) from support_tags g where g.id = ${e.details} ->> 'tagId'), '{}')
+    when ${e.activityKind} in ('participant_added', 'participant_removed') then ${e.details} || jsonb_build_object('address', (select w.email from support_participants w where w.id = ${e.details} ->> 'participantId'))
+    when ${e.details} ? 'entryId' then ${e.details} - 'at' - 'since' || coalesce((select jsonb_build_object('sender', w.sender_address, 'verified', w.verdict = 'verified', 'partOfConversation', w.participant_id is not null) from support_entries w where w.id = ${e.details} ->> 'entryId'), '{}')
+    else ${e.details} end`,
   readBeforeMerge: e.readBeforeMerge,
   readTo: sql<number>`(select coalesce(max(r.read_client_position), 0) from support_participants r where r.conversation_id = support_entries.conversation_id and r.is_requester)`,
   mentions: sql<string[]>`array(select m.user_id from support_mentions m where m.entry_id = support_entries.id order by m.user_id)`,
-  attachments: sql<ClientAttachment[]>`(select coalesce(json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position), '[]') from support_attachments a where a.entry_id = support_entries.id)`,
+  attachments: attachmentsSql,
+  deliveries: deliveriesSql(),
 };
 
 /** An entry as the team sees it: never for a client, who has `ClientEntry`. */
 export type EntryView = Pick<SupportEntryRow, 'id' | 'position' | 'kind' | 'createdAt' | 'text' | 'markdown' | 'preparedByCredentialId' | 'leavesAt' | 'releasedAt'> & {
   author: { kind: 'person' | 'user' | 'key' | 'inlet'; id: string | null; name: string | null };
+  /** Of a message that came by email, else null. */
+  email: {
+    /** SU-055. */
+    verified: boolean;
+    /** Null: not known, or not told by the provider. */
+    sender: string | null;
+    /** SU-057. */
+    partOfConversation: boolean;
+    /** The application of the person shows it, if they have one. */
+    shownToPerson: boolean;
+    /** Of this message, in the words of its sender. */
+    subject: string | null;
+    /** SU-062. */
+    automatic: boolean;
+    /** SU-054: `text` is then Inlet's words. */
+    fault: 'unreadable' | 'lost' | null;
+    /** SU-063: why all of it is folded. */
+    folded: string | null;
+    /** SU-059: what it quotes, and its signature. */
+    foldedText: string | null;
+    cc: string[];
+    /** SU-060. */
+    leftOut: { name: string; reason: string }[];
+    /** SU-059: it can be asked for, to be shown in a frame. */
+    hasHtml: boolean;
+    /** SU-140: an Admin can download it. */
+    hasOriginal: boolean;
+  } | null;
   /** Of the key that proposed a reply (SU-152), or that added a message on the person's behalf (SU-074). */
   preparedByLabel: string | null;
   /** Of a reply: the name the person sees (SU-083). */
   shownName: string | null;
   /** Of a reply. */
   status: 'leaving' | 'sent' | 'read' | null;
+  /** Of a reply: how it stands by email with each it is sent to. Empty: the application alone shows it. */
+  deliveries: DeliveryView[];
   activity: { kind: string; details: Record<string, unknown> } | null;
   mentions: string[];
   attachments: ClientAttachment[];
@@ -91,9 +137,15 @@ export async function entryViews(db: Db, conversationId: string, where: SQL | un
     .where(and(eq(e.conversationId, conversationId), where))
     .orderBy(desc(e.position))
     .limit(limit);
-  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, ...row }) => ({
+  return rows.reverse().map(({ participantId, userId, credentialId, name, clientPosition, readTo, readBeforeMerge, activityKind, details, channel, verdict, senderAddress, mailFault, automatic, foldedReason, foldedText, cc, leftOut, hasHtml, hasOriginal, attachments, ...row }) => ({
     ...row,
-    author: { kind: participantId ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name },
+    attachments: attachments ?? [],
+    // By its address, whoever is not part of it: the name they chose may be somebody else's. The same of what an unproven message did: it was neither the person nor Inlet.
+    author: details && 'entryId' in details ? { kind: 'person', id: null, name: (details.sender as string | null | undefined) ?? 'Unknown sender' } : { kind: participantId || row.kind === 'message' ? 'person' : userId ? 'user' : credentialId ? 'key' : 'inlet', id: participantId ?? userId ?? credentialId, name: participantId || row.kind !== 'message' ? name : (senderAddress ?? 'Unknown sender') },
+    email:
+      row.kind !== 'message' || channel !== 'email'
+        ? null
+        : { verified: verdict === 'verified', sender: senderAddress, subject: (details?.subject as string | undefined) ?? null, partOfConversation: participantId !== null, shownToPerson: clientPosition !== null, automatic, fault: mailFault, folded: foldedReason, foldedText, cc: cc ?? [], leftOut: leftOut ?? [], hasHtml, hasOriginal },
     status: row.kind !== 'reply' ? null : clientPosition === null ? 'leaving' : clientPosition <= readTo || readBeforeMerge ? 'read' : 'sent',
     activity: activityKind === null ? null : { kind: activityKind, details: details ?? {} },
   }));
@@ -108,17 +160,21 @@ type TeamText = { markdown: string; attachmentIds: string[] };
 /** Before anything is locked: what is written must say something, whatever its marks. */
 export function plainText({ markdown, attachmentIds }: TeamText): string {
   if (markdown.length > SUPPORT_LIMITS.replyMax) throw invalidField('markdown', `Write at most ${SUPPORT_LIMITS.replyMax.toLocaleString('en-US')} characters.`);
-  if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} images.`);
+  if (attachmentIds.length > SUPPORT_LIMITS.imagesPerReply) throw invalidField('attachmentIds', `Attach at most ${SUPPORT_LIMITS.imagesPerReply} files.`);
   const text = replyText(markdown);
   if (text.trim() === '') throw invalidField('markdown', 'Write something.');
   return text;
 }
 
-/** SU-081: by what is stored, once the entry holds them. */
-async function requireImagesFit(tx: Db, entryId: string): Promise<void> {
+/**
+ * SU-081: by what is stored, once the entry holds them, and as much as an email may carry, since a reply may leave by one. `imagesAlone`: it reaches
+ * the person in the application and no other way, which shows images.
+ */
+async function requireFilesFit(tx: Db, entryId: string, imagesAlone: boolean): Promise<void> {
   const a = supportAttachments;
-  const [row] = await tx.select({ bytes: sql<number>`coalesce(sum(${a.bytes}), 0)::float8` }).from(a).where(eq(a.entryId, entryId));
-  if (row!.bytes > IMAGES_BYTES_MAX) throw invalidField('attachmentIds', 'The images weigh more than 10 MB together. Attach fewer.');
+  const [row] = await tx.select({ bytes: sql<number>`coalesce(sum(${a.bytes}), 0)::float8`, others: sql<number>`(count(*) filter (where ${a.width} = 0))::int` }).from(a).where(eq(a.entryId, entryId));
+  if (row!.bytes > ATTACHMENTS_BYTES_MAX) throw invalidField('attachmentIds', 'The files weigh more than 10 MB together. Attach fewer.');
+  if (imagesAlone && row!.others > 0) throw invalidField('attachmentIds', 'This reply reaches the person in the application alone, which shows images: PNG, JPEG or WebP. Other files go by email.');
 }
 
 /** Whose uploads they are (`memberKey`): this member's or this key's. */
@@ -155,21 +211,18 @@ export class ConversationChanged extends ApiError {
   }
 }
 
-/** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not: nobody answers them. Of a conversation merged since, the position is of another numbering, and says nothing. */
+/** SU-058, SU-065, SU-032. A merge moves every position, and is met by that. */
+const CHANGES_WHOM: ConversationActivityKind[] = ['participant_added', 'participant_removed', 'address_changed', 'attached'];
+
+/** One's own entries count too, or a second press, or a retry after a lost answer, would send a reply twice (section 10). Activities do not, since nobody answers them, except those that change whom a reply reaches: it must not leave to an address that its author was not shown. Of a conversation merged since, the position is of another numbering, and says nothing. */
 async function requireSeen(tx: Db, conversation: SupportConversationRow, asked: string, lastSeen: number): Promise<void> {
   const merged = conversation.id !== asked;
-  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), ne(e.kind, 'activity')), CHANGES_SHOWN + 1);
+  const entries = await entryViews(tx, conversation.id, and(merged ? undefined : gt(e.position, lastSeen), or(ne(e.kind, 'activity'), inArray(e.activityKind, CHANGES_WHOM))), CHANGES_SHOWN + 1);
   const shown = entries.slice(-CHANGES_SHOWN);
   const before = entries.length > shown.length ? shown[0]!.position : null;
-  if (merged || entries.length > 0) throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown });
-}
-
-/** SU-065: they read it in the application, by a proven user ID or a device whose secret still works. */
-async function requireReachable(tx: Db, conversationId: string): Promise<void> {
-  const { rows } = await tx.execute(sql`
-    select 1 from support_participants p left join support_devices d on d.id = p.device_id and d.claimed_at is null
-     where p.conversation_id = ${conversationId} and p.is_requester and ((p.user_id is not null and p.user_id_verified) or d.id is not null) limit 1`);
-  if (rows.length === 0) throw apiError('recipient_unreachable', 'Nobody would receive this reply: the person has neither a verified user ID nor a device that can still read this conversation.');
+  if (!merged && entries.length === 0) return;
+  const words = !merged && entries.every(({ kind }) => kind === 'activity') ? ['Whom a reply reaches was changed in this conversation since you last looked. Look at who receives it now, then send it again.'] : [];
+  throw new ConversationChanged({ conversationId: conversation.id, before, entries: shown }, ...words);
 }
 
 /** Before anything is locked: a reply says something, and has no value left to fill in (SU-086). */
@@ -185,8 +238,8 @@ async function requireReplier(tx: Db, database: SupportDatabaseRow, principal: P
   if (principal.kind === 'user' && !(await mayBeAssigned(tx, database, principal.userId))) throw errors.forbidden('You can no longer reply in this support database.');
 }
 
-/** Appendix B, step 1: the entry, and all that a reply does to its conversation, under its lock. A key takes no conversation (SU-014). */
-async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow, principal: Principal, conversation: SupportConversationRow, input: Omit<ReplyInput, 'lastSeen'> & { text: string }, preparedBy?: string): Promise<SupportEntryRow> {
+/** Appendix B, steps 1 and 2: the entry, whom it is to be emailed to, and all that a reply does to its conversation, under its lock. A key takes no conversation (SU-014). */
+async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow, principal: Principal, conversation: SupportConversationRow, input: Omit<ReplyInput, 'lastSeen'> & { text: string }, reached: Reached, preparedBy?: string): Promise<SupportEntryRow> {
   if (principal.kind === 'credential') await assertKeyMayReply(ctx, tx, { database }, conversation);
   const assign = input.assign && principal.kind === 'user';
   const actor = conversationActor(principal);
@@ -196,6 +249,7 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
     author: authorOf(principal),
     // SU-083: copied, so that what was sent keeps it when they change it.
     authorName: await replyName(tx, database, principal),
+    signature: await signatureOf(tx, database.id, principal),
     text: input.text,
     markdown: input.markdown,
     preparedByCredentialId: preparedBy ?? null,
@@ -204,7 +258,9 @@ async function writeReply(ctx: AppContext, tx: Db, database: SupportDatabaseRow,
     limit: ctx.env.limits.supportEntriesMax,
   });
   if (principal.kind === 'credential') await countKeyReply(ctx, tx, database.id, entry.id);
-  await requireImagesFit(tx, entry.id);
+  const { app, email } = reached.participants.find(({ participantId }) => participantId === reached.requester.id)!;
+  await requireFilesFit(tx, entry.id, app && (email === null || email.suppressed !== null));
+  await expectDeliveries(ctx, tx, reached, entry, principal);
   await updateConversation(tx, conversation, { awaitingSince: null });
   await applyCause(tx, conversation, CAUSES[input.then], actor);
   if (assign && conversation.assigneeId === null) {
@@ -244,9 +300,10 @@ export async function sendReply(
       id = conversation.id;
       await requireSeen(tx, conversation, conversationId, input.lastSeen);
       if (conversation.filteredReason) throw invalidField('conversationId', 'This conversation is in Filtered. Bring it back to the inbox, then reply.');
-      await requireReachable(tx, conversation.id);
+      const reached = await reach(tx, conversation);
+      assertReached(reached);
       await take?.(tx, conversation);
-      const entry = await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, preparedBy);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, { ...input, text }, reached, preparedBy);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     }, (tx) => requireReplier(tx, database, principal));
     return await replyView(ctx.db, entryId);
@@ -268,23 +325,30 @@ export async function replyView(db: Db, entryId: string): Promise<EntryView> {
 
 /**
  * SU-073: to a verified user ID, who finds it in the application once its first entry, a reply, has left. Until
- * then no client is told that it exists (`isOwn`).
+ * then no client is told that it exists (`isOwn`). Or to an address, by email: a member gives it, and that a key does vouches for it.
  */
 export async function startConversation(ctx: AppContext, { database }: SupportDatabaseAccess, principal: Principal, input: { userId?: string | undefined; email?: string | undefined; subject: string; markdown: string; assign: boolean }, idempotencyKey: string | null = null): Promise<Opened> {
   refuseKey(database, principal, 'write to people');
-  const { userId, subject, markdown, assign } = input;
+  const { userId, email, subject, markdown, assign } = input;
   const reply = { markdown, assign, attachmentIds: [], then: 'wait' as const, text: readyText({ markdown, attachmentIds: [] }) };
-  if (userId === undefined) throw apiError('recipient_unreachable', 'This support database cannot write to an address. Give the user ID of the person, who then finds the conversation in the application.');
   let id = '';
   try {
     return await once(ctx, database, idempotencyKey, { start: input, by: teamOwner(principal) }, async (tx) => {
-      const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester: { userId, userIdVerified: true }, limit: ctx.env.limits.supportConversationsMax });
+      const address = email === undefined ? null : (await outsideAddress(tx, database.id, email)).address;
+      await refuseBlockedPerson(tx, database.id, userId === undefined ? [] : [userOwner(database.id, userId)], address);
+      const requester = {
+        ...(userId !== undefined && { userId, userIdVerified: true }),
+        ...(address !== null && { email: address, ...(principal.kind === 'user' ? { emailCertainty: 'claimed' as const, addedBy: principal.userId } : { emailCertainty: 'vouched' as const }) }),
+      };
+      const { conversation } = await createConversation(tx, database.id, { source: 'team', subject, requester, limit: ctx.env.limits.supportConversationsMax });
       id = conversation.id;
-      const entry = await writeReply(ctx, tx, database, principal, conversation, reply);
+      const reached = await reach(tx, conversation);
+      assertReached(reached);
+      const entry = await writeReply(ctx, tx, database, principal, conversation, reply, reached);
       return { conversationId: id, number: conversation.number, entryId: entry.id, continues: null };
     }, (tx) => requireReplier(tx, database, principal));
   } finally {
-    personSees([userOwner(database.id, userId)], id);
+    if (userId !== undefined) personSees([userOwner(database.id, userId)], id);
   }
 }
 
@@ -300,9 +364,10 @@ async function handOver(tx: Db, conversation: SupportConversationRow, reply: Sen
   const { undo } = reply;
   const others = later.flatMap((one) => (one.undo?.conversationId === conversation.id ? [{ ...one, undo: one.undo }] : []));
   const next = others[0];
-  const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), gt(e.position, reply.position)))) > 0;
+  const wrote = (await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), countsSql('support_entries'), gt(e.position, reply.position)))) > 0;
   // One sent in a conversation that was merged since answered nothing here.
   const since = { answered: others.length > 0, inherited: next !== undefined && inherits(next.undo, undo), wrote };
+  if (!since.inherited) await unseenWithout(tx, conversation.id, undo);
 
   const now = without(situationOf(conversation), undo, since);
   // SU-015: the wait begins again, unless the link was removed meanwhile.
@@ -350,7 +415,7 @@ function requireTakable(principal: Principal, reply: Pick<SupportEntryRow, keyof
   return { ...reply, undo: reply.undo };
 }
 
-const shownImages = (images: ClientAttachment[]): ClientAttachment[] => images.map(({ id, name, width, height }) => ({ id, name, width, height }));
+const shownImages = (images: SupportAttachmentRow[]): ClientAttachment[] => images.map(attachmentView);
 
 /** The conversation as if a reply on its way had never been, and its images its author's again, which are returned. */
 async function takeBack(tx: Db, conversation: SupportConversationRow, reply: LeavingReply, actor: Actor, heirs: Set<string>): Promise<ClientAttachment[]> {
@@ -441,7 +506,7 @@ const RELEASE_BATCH = 500;
  * Appendix B, step 3: every reply whose ten seconds are over, a conversation at a time and in the order
  * they were sent. Whatever happened to the conversation meanwhile, short of its deletion, what was sent and
  * not taken back leaves: a block lets people read, and to be filtered is never told to them. Only what a key
- * sent asks again whether keys may (`holdBack`). Returns how many left.
+ * sent asks again whether keys may (`holdBack`). Then each is put in the email queue for whom it is to be emailed to. Returns how many left.
  */
 export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()): Promise<number> {
   const at = new Date(now);
@@ -470,6 +535,7 @@ export async function releaseDueReplies(ctx: AppContext, now: number = ctx.now()
       ctx.log.error({ err: error, conversationId }, 'the replies of a conversation could not be released');
     }
   }
+  await queueReplies(ctx, at);
   return released;
 }
 
@@ -490,7 +556,7 @@ export async function writeNote(ctx: AppContext, { database }: SupportDatabaseAc
       attachments: { ownerKey: memberKey(teamOwner(principal)), ids: input.attachmentIds },
       limit: ctx.env.limits.supportEntriesMax,
     });
-    await requireImagesFit(tx, entry.id);
+    await requireFilesFit(tx, entry.id, false);
     if (readers.length > 0) await tx.insert(supportMentions).values(readers.map((userId) => ({ entryId: entry.id, userId })));
     await clearDraft(tx, principal, conversation.id, 'note');
     return viewOf(tx, entry);

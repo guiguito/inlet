@@ -49,8 +49,10 @@ function isError(result: unknown): boolean {
   return (result as { isError?: boolean }).isError === true;
 }
 
+/** The last part: a mark stands before what a stranger wrote. */
 function parsed<T>(result: unknown): T {
-  return JSON.parse(textOf(result)) as T;
+  const { content = [] } = result as { content?: { text?: string }[] };
+  return JSON.parse(content.at(-1)?.text ?? '') as T;
 }
 
 /** A project with a published form and a secret server key, built over the API. */

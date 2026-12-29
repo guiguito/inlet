@@ -190,14 +190,14 @@ describe('reading the inbox', () => {
         assignee: { id: ben.id, name: expect.any(String) },
         requester: { name: 'Zoé', email: 'zoe@example.com', emailCertainty: 'claimed', userId: 'u-1', userIdVerified: false },
         tags: [{ name: 'Billing' }, { name: 'iOS' }],
-        lastMessage: { kind: 'message', line: 'First line', leaving: false },
+        lastMessage: { kind: 'message', line: 'First line', leaving: false, email: null },
         awaitingSince: expect.any(String), snoozedUntil: null, snoozedUntilReply: false, unread: true, presence: [],
       });
       await note(id, 'For us');
       await reply(id, '\n\n**Try** again\nplease');
-      expect((await list('view=waiting')).conversations[0]!.lastMessage).toEqual({ kind: 'reply', line: 'Try again', leaving: true });
+      expect((await list('view=waiting')).conversations[0]!.lastMessage).toEqual({ kind: 'reply', line: 'Try again', leaving: true, email: null });
       await s.client('POST', `/conversations/${id}/messages`, message(' \n Still broken'), proof);
-      expect((await list()).conversations[0]!.lastMessage).toEqual({ kind: 'message', line: 'Still broken', leaving: false });
+      expect((await list()).conversations[0]!.lastMessage).toEqual({ kind: 'message', line: 'Still broken', leaving: false, email: null });
       const proven = await open('Hello', {}, { token: await s.token('u-1', { email: 'zoe@example.com' }) });
       expect((await read(proven.id)).requester).toMatchObject({ userId: 'u-1', userIdVerified: true, emailCertainty: 'vouched' });
     });

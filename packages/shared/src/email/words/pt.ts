@@ -62,6 +62,12 @@ export const pt: Words = {
     subject: 'Sua inscrição em {list} está ativa',
     body: 'Sua inscrição em {list} foi registrada. A partir de agora, as mensagens chegarão a este endereço.',
   },
+  supportMessage: {
+    subject: 'Sua mensagem para {sender}',
+    introduction: 'Esta é uma resposta à sua mensagem para {sender}. O que você responder aparecerá nessa conversa. Se você não escreveu para {sender}, não responda: outra pessoa informou este endereço.',
+    openingSubject: 'Uma mensagem de {sender}',
+    opening: 'Esta é uma mensagem de {sender}. O que você responder aparecerá nessa conversa. Se ela não for para você, não responda.',
+  },
   preferencesPage: {
     title: 'Suas preferências de e-mail',
     intro: 'Estas opções valem para {email}.',

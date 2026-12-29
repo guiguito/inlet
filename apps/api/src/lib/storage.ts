@@ -115,7 +115,7 @@ export class Storage {
   }
 
   /** Uploads an object tagged pending, so the lifecycle rule owns it until it is bound. */
-  async putPending(key: string, body: Buffer, contentType: string): Promise<void> {
+  async putPending(key: string, body: Buffer, contentType: string, abortSignal?: AbortSignal): Promise<void> {
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -124,6 +124,7 @@ export class Storage {
         ContentType: contentType,
         Tagging: `${PENDING_TAG.key}=${PENDING_TAG.value}`,
       }),
+      abortSignal && { abortSignal },
     );
   }
 
@@ -167,7 +168,7 @@ export class Storage {
    * lifecycle rule never applies to it. A hosted form's logo is the case: there is no
    * intent for it to expire with, and it is deleted with its hosted form instead.
    */
-  async putBound(key: string, body: Buffer, contentType: string): Promise<void> {
+  async putBound(key: string, body: Buffer, contentType: string, abortSignal?: AbortSignal): Promise<void> {
     await this.client.send(
       new PutObjectCommand({
         Bucket: this.bucket,
@@ -176,6 +177,7 @@ export class Storage {
         ContentType: contentType,
         Tagging: `${PENDING_TAG.key}=${BOUND_TAG_VALUE}`,
       }),
+      abortSignal && { abortSignal },
     );
   }
 
@@ -185,20 +187,23 @@ export class Storage {
    * and if the commit then fails the object is still tagged bound and is only ever
    * orphaned bytes, never a submission with missing screenshots.
    */
-  async markBound(key: string): Promise<void> {
+  async markBound(key: string, abortSignal?: AbortSignal): Promise<void> {
     await this.client.send(
       new PutObjectTaggingCommand({
         Bucket: this.bucket,
         Key: key,
         Tagging: { TagSet: [{ Key: PENDING_TAG.key, Value: BOUND_TAG_VALUE }] },
       }),
+      abortSignal && { abortSignal },
     );
   }
 
-  async get(key: string): Promise<ObjectBody | null> {
+  /** `abortSignal` ends the request; whoever reads the stream ends that. */
+  async get(key: string, abortSignal?: AbortSignal): Promise<ObjectBody | null> {
     try {
       const result = await this.client.send(
         new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+        abortSignal && { abortSignal },
       );
       if (!result.Body) return null;
       return {

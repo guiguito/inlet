@@ -9,10 +9,11 @@ import { supportConversations, supportDevices, supportEntries, supportParticipan
 import { payloadHash } from '../../lib/crypto.js';
 import { apiError } from '../../lib/errors.js';
 import { holdsNow, releaseOpening, spend, type Undo } from './client-limits.js';
+import { cancelRead, followAddresses } from './deliveries.js';
 import { conversationKey, isCurrent, listKey, personSees, remember, type Owner } from './live.js';
 import { announceConversation, announceHeld, announceMessage } from './notices.js';
 import { authorKey, blockValues, claimDevice, deviceOwner, holdDevice, newDevice, replaceSecret, type SupportProof } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase, type NewConversation } from './timeline.js';
+import { appendEntry, applyCause, attachmentsSql, createConversation, endOf, isFull, lockConversation, shareDatabase, toldState, unseenIn, type NewConversation } from './timeline.js';
 import { blockedSql, isBlocked, refuseBlocked, trimHeld } from './triage.js';
 import { stateToTell } from './undo.js';
 
@@ -60,7 +61,7 @@ export const openingBodySchema = z.strictObject({
   messageId: identityUuidSchema.describe('SU-037: made by the client. The same ID with the same content returns the first result.'),
   text: z.string().overwrite(sanitizeText).min(1).max(SUPPORT_LIMITS.textMax).refine((value) => value.trim() !== '', 'Write something.'),
   subject: line(SUPPORT_LIMITS.subjectMax).describe('The first line of the text when left out.'),
-  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and shown to the team as such. This release sends nothing to it.'),
+  email: z.string().max(254).pipe(emailAddressSchema).transform((value) => normalizeAddress(value)!.address).nullish().describe('Typed by the person: claimed, and shown to the team as such. Replies are emailed to it where no better one is known, and it gives access to nothing.'),
   name: line(100),
   context: contextSchema.nullish(),
   attributes: attributesSchema.nullish(),
@@ -116,9 +117,8 @@ const seenColumns = {
   authorName: e.authorName,
   authorKey: e.authorKey,
   clientMessageId: e.clientMessageId,
-  // Null for none: with a value here, the entry of a left join would never be absent. The column is
-  // spelled out, since a query of one table names its columns alone, and `id` would be the image's.
-  attachments: sql<ClientAttachment[] | null>`(select json_agg(json_build_object('id', a.id, 'name', a.name, 'width', a.width, 'height', a.height) order by a.position) from support_attachments a where a.entry_id = support_entries.id)`,
+  // Null for none: with a value here, the entry of a left join would never be absent.
+  attachments: attachmentsSql,
 };
 type Seen = Pick<SupportEntryRow, Exclude<keyof typeof seenColumns, 'attachments'>> & { attachments: ClientAttachment[] | null };
 
@@ -142,10 +142,6 @@ function clientEntry(row: Seen, owner: Owner): ClientEntry {
 /** SU-013. Asked of the state the person is told (`stateToTell`), or what they meet would tell them of a reply on its way. */
 export const isClosed = (row: Pick<SupportConversationRow, 'state' | 'solvedAt'>, now: number) => row.state === 'solved' && row.solvedAt !== null && now - row.solvedAt.getTime() > REOPEN_MS;
 
-/** What `stateToTell` leaves out, the latest first. Under the conversation's lock. */
-export const leavingOf = async (tx: Db, conversationId: string): Promise<ReplyUndo[]> =>
-  (await tx.select({ undo: e.undo }).from(e).where(and(eq(e.conversationId, conversationId), eq(e.kind, 'reply'), isNull(e.releasedAt))).orderBy(desc(e.position))).flatMap(({ undo }) => undo ?? []);
-
 type View = { conversation: ClientConversation; epoch: number; last: number };
 
 /** The owner's conversations, the one that `conversationId` leads to or the latest of all. */
@@ -166,6 +162,7 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
       blocked: blockedSql(owner, blocks),
       unread: sql<number>`(select count(*)::int from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.client_position > ${p.readClientPosition} and not r.read_before_merge)`,
       leaving: sql<ReplyUndo[] | null>`(select json_agg(r.undo order by r.position desc) from support_entries r where r.conversation_id = ${c.id} and r.kind = 'reply' and r.released_at is null and r.undo is not null)`,
+      unseen: unseenIn(c.id),
       entry: seenColumns,
     })
     .from(p)
@@ -175,8 +172,8 @@ async function views(tx: Db, owner: Owner, now: number, conversationId?: string)
     // By what the person saw last. `last_entry_at` moves with a note.
     .orderBy(desc(sql`coalesce(${e.releasedAt}, ${e.createdAt}, ${c.createdAt})`), desc(c.number))
     .limit(LISTED);
-  return rows.map(({ epoch, last, entry, blocked, leaving, ...row }) => {
-    const told = stateToTell(row, leaving ?? []);
+  return rows.map(({ epoch, last, entry, blocked, leaving, unseen, ...row }) => {
+    const told = stateToTell(row, leaving ?? [], unseen ?? []);
     return {
       epoch,
       last,
@@ -319,8 +316,8 @@ export const SESSIONS_KEPT = 10;
  * SU-013: what is known of the person, for the conversation that continues theirs. Of the sessions, the last one alone: the
  * earlier may be, after a merge, of an installation that this conversation will not carry, and its erasure would miss them.
  */
-export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId }: SupportParticipantRow) =>
-  ({ deviceId, userId, userIdVerified, email, emailCertainty, name, installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] }) satisfies Requester;
+export const asRequester = ({ deviceId, userId, userIdVerified, email, emailCertainty, addedBy, name, installationId, sessionId }: SupportParticipantRow) =>
+  ({ deviceId, userId, userIdVerified, email, emailCertainty, addedBy, name, installationId, sessionId, sessionIds: sessionId === null ? [] : [sessionId] }) satisfies Requester;
 
 /**
  * SU-101: the new session before those the conversation has had, since an application that crashed is opened again in another one.
@@ -338,10 +335,12 @@ function sessionsOf(body: ClientMessageBody, known: Pick<SupportParticipantRow, 
  * What the request says of the person. A token's user ID is proven and its address and name are vouched
  * for, and those of the body are dropped. Without one, everything is claimed; the certainty goes with
  * the ID in one write, so that a claimed ID can never take the place of a proven one and be believed.
+ *
+ * `keepsAddress`: they wrote by email, from the address there is, and replies go to that one (SU-065).
  */
-function said({ user }: SupportProof, body: ClientMessageBody, known: Pick<SupportParticipantRow, 'installationId' | 'sessionIds'> = { installationId: null, sessionIds: [] }): Requester {
+function said({ user }: SupportProof, body: ClientMessageBody, known: Pick<SupportParticipantRow, 'installationId' | 'sessionIds'> = { installationId: null, sessionIds: [] }, keepsAddress = false): Requester {
   const userId = user?.userId ?? body.userId;
-  const email = user?.email ?? body.email;
+  const email = keepsAddress ? null : (user?.email ?? body.email);
   const name = user?.name ?? body.name;
   return {
     ...(userId ? { userId, userIdVerified: user !== null } : {}),
@@ -351,6 +350,10 @@ function said({ user }: SupportProof, body: ClientMessageBody, known: Pick<Suppo
     ...sessionsOf(body, known),
   };
 }
+
+/** SU-065: the conversation began by email, a member gave this address, or it has proven itself since. */
+const keepsAddress = ({ user }: SupportProof, { source }: SupportConversationRow, { email, emailCertainty, addedBy }: SupportParticipantRow): boolean =>
+  email !== null && (source === 'email' || addedBy !== null || (emailCertainty === 'verified' && user?.email?.toLowerCase() === email.toLowerCase()));
 
 /** Who opens, and from where: the address is null unless the deployment names its trusted proxy, and is never stored (SU-042). */
 type Opener = { owner: Owner; proven: boolean; secretKeyId: string | null; address: string | null; counted: Undo[] };
@@ -503,9 +506,9 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
 
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       touched.push(conversation.id);
-      if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
+      if (isClosed(await toldState(tx, conversation), now) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const known = asRequester(requester);
-        const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...known, ...said(proof, body, known) }, conversation);
+        const next = await begin(ctx, tx, { owner, proven, secretKeyId, address, counted }, body, hash, { ...known, ...said(proof, body, known, keepsAddress(proof, conversation, requester)) }, conversation);
         held = next.held;
         return { ...(await written(tx, owner, now, next.id)), continues: conversation.id };
       }
@@ -514,8 +517,9 @@ export async function sendMessage(ctx: AppContext, proof: SupportProof, conversa
       await write(ctx, tx, conversation, requester, { owner, proven, secretKeyId }, body, hash);
       await announceMessage(tx, conversation);
       await applyCause(tx, conversation, 'person_message', { kind: 'person', participantId: requester.id });
-      const news = said(proof, body, requester);
+      const news = said(proof, body, requester, keepsAddress(proof, conversation, requester));
       if (Object.keys(news).length > 0) await tx.update(p).set(news).where(eq(p.id, requester.id));
+      if (news.email && news.email !== requester.email) await followAddresses(tx, conversation);
       const latest = {
         ...(body.context ? { latestContext: body.context, ...(body.context.app?.version ? { appVersion: body.context.app.version } : {}) } : {}),
         ...(body.attributes ? { attributes: body.attributes } : {}),
@@ -543,7 +547,9 @@ export async function markRead(ctx: AppContext, proof: SupportProof, conversatio
       const { conversation, requester } = await lockOwn(tx, owner, conversationId);
       if (conversation.id !== conversationId) return;
       const read = Math.min(position, conversation.lastClientPosition);
-      if (read > requester.readClientPosition) await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
+      if (read <= requester.readClientPosition) return;
+      await tx.update(p).set({ readClientPosition: read }).where(eq(p.id, requester.id));
+      await cancelRead(tx, conversation, read);
     });
   } finally {
     personSees([owner], conversationId);

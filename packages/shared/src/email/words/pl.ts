@@ -62,6 +62,12 @@ export const pl: Words = {
     subject: 'Subskrypcja {list} jest aktywna',
     body: 'Subskrypcja {list} została zapisana. Od teraz wiadomości będą przychodzić na ten adres.',
   },
+  supportMessage: {
+    subject: 'Państwa wiadomość do {sender}',
+    introduction: 'To jest odpowiedź na Państwa wiadomość do {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli to nie Państwo pisali do {sender}, prosimy nie odpowiadać: ten adres podał ktoś inny.',
+    openingSubject: 'Wiadomość od {sender}',
+    opening: 'To jest wiadomość od {sender}. To, co Państwo odpiszą, pojawi się w tej rozmowie. Jeśli nie jest przeznaczona dla Państwa, prosimy nie odpowiadać.',
+  },
   preferencesPage: {
     title: 'Ustawienia e-maili',
     intro: 'Te ustawienia dotyczą adresu {email}.',

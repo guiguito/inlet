@@ -13,6 +13,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { Client as Postgres } from 'pg';
+import { FakeDns } from '../../apps/api/test/setup/fake-dns.js';
+import { FakeSes, SES_EVENTS, type Sent as SentMail } from '../../apps/api/test/setup/fake-ses.js';
+import { mailWith, PROGRAM } from '../../apps/api/test/setup/files.js';
 import { png } from '../../apps/api/test/setup/images.js';
 import { Proxy } from '../../apps/api/test/setup/proxy.js';
 import { clickhouseUrl } from '../../scripts/local-services.mjs';
@@ -20,15 +23,19 @@ import { E2E } from '../env';
 import { serverEnv } from '../server-env.mjs';
 import { startFakeSlack, type FakeSlack } from '../slack-fake';
 import { memberPage, seed, type Seeded } from '../ui/support-helpers';
+import { harbourMail, type Letter } from '../ui/support-mail-helpers';
 
 /**
- * Customer Support PRD section 12, the criteria of stages A (the application channel, the inbox, keys and MCP, the SDK) and B (the
- * context panel, crash groups), each as one test named with its words, against the running server and its workers.
+ * Customer Support PRD section 12, the criteria of stages A (the application channel, the inbox, keys and MCP, the SDK), B (the
+ * context panel, crash groups) and C (email, submissions), each as one test named with its words, against the running server and its workers.
  *
  * What a criterion says of an application is played by the SDK as npm would publish it: `npm pack`, its tarball unpacked, its
  * browser entry in Chromium, on a site of its own origin whose backend gives user tokens, as an integrator's does.
  *
- * Not here, because they are not built: email (C), figures, ratings, Late and webhooks (D). The budgets of section 9.4 are measured apart.
+ * Email goes through local fakes of Amazon SES and of the DNS, which speak the protocols of both: what a person receives is what SES was
+ * given, and what they write is an original in the bucket and a notice in the queue. How Gmail, Outlook and Apple Mail thread is a person's to see.
+ *
+ * Not here, because they are not built: figures, ratings, Late and webhooks (D). The budgets of section 9.4 are measured apart.
  */
 
 // Chrome asks a person before a page may reach the loopback; in a deployment both sites are public. As in `sdk-browser.spec.ts`.
@@ -148,6 +155,14 @@ async function sql<T = any>(text: string, values: unknown[] = [], database: stri
 const s3 = new S3Client({ endpoint: 'http://127.0.0.1:9010', region: 'us-east-1', forcePathStyle: true, credentials: { accessKeyId: 'inletdev', secretAccessKey: 'inletdevsecret' } });
 const isStored = (Key: string) => s3.send(new GetObjectCommand({ Bucket: E2E.bucket, Key })).then(async ({ Body }) => ((await Body?.transformToByteArray())?.length ?? 0) > 0, (error: { name: string }) => (error.name === 'NoSuchKey' ? false : Promise.reject(error)));
 
+/** Every table of the deployment in which some row has these words, in any column. */
+async function tablesHolding(words: string): Promise<string[]> {
+  const tables = await sql<{ name: string }>("select quote_ident(table_name) as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'");
+  expect(tables.length).toBeGreaterThan(50);
+  const found = await sql<{ name: string; n: number }>(tables.map(({ name }) => `select '${name}' as name, count(*)::int as n from ${name} t where t::text ilike '%' || $1 || '%'`).join(' union all '), [words]);
+  return found.filter(({ n }) => n > 0).map(({ name }) => name);
+}
+
 /**
  * A second server for as long as `work` lasts, as `email-hold.spec.ts` starts one. Support keeps answers in memory for one process, so no
  * reply may be on its way in the first one meanwhile.
@@ -166,12 +181,63 @@ async function beside(env: Record<string, string | undefined>, work: (origin: st
   }
 }
 
+/** A deployment of its own, for what would disturb the others: `work` is given its address, as often as it is started. */
+async function apart(name: string, work: (start: (env: Record<string, string | undefined>, use: (origin: string) => Promise<void>) => Promise<void>, database: string) => Promise<void>) {
+  const database = `${E2E.database}_${name}`;
+  const drop = () => sql(`drop database if exists ${database} with (force)`, [], 'inlet');
+  await drop();
+  await sql(`create database ${database}`, [], 'inlet');
+  try {
+    await work((env, use) => beside({ INLET_DATABASE_URL: `${PG}/${database}`, ...env }, use), database);
+  } finally {
+    await drop();
+  }
+}
+
+// --- By email, through what stands for Amazon SES and the DNS ----------------------------------------------------------------------
+
+/** The support database of `s`, linked, with an address that receives. `written` are the emails that somebody was sent. */
+async function byEmail(api: APIRequestContext, s: Seeded) {
+  const mail = await harbourMail(api, s, ses, dns);
+  const help = await mail.receiving();
+  await mail.link(help.id);
+  const address = `support@${help.name}`;
+  await mail.support('/addresses', { address, name: 'Help desk' });
+  return { ...mail, help, address, arrive: ({ to = address, ...letter }: Omit<Letter, 'to'> & { to?: string }) => mail.arrive({ to, ...letter }) };
+}
+const bare = (written: string) => written.replace(/^.*<|>$/g, '').toLowerCase();
+const written = (to: string): { subject: string; text: string; html: string; replyTo: string; headers: Record<string, string>; from: string }[] =>
+  ses.sent.filter(({ Destination }) => bare(Destination.ToAddresses[0]!) === to).map(({ Content: { Simple }, ReplyToAddresses, FromEmailAddress }: SentMail) => ({
+    subject: Simple.Subject.Data, text: Simple.Body.Text?.Data ?? '', html: Simple.Body.Html?.Data ?? '', from: bare(FromEmailAddress), replyTo: bare(ReplyToAddresses?.[0] ?? ''),
+    headers: Object.fromEntries((Simple.Headers ?? []).map(({ Name, Value }: { Name: string; Value: string }) => [Name.toLowerCase(), Value])),
+  }));
+/** Longer than the queue is asked, the message dealt with, a reply's ten seconds and the email queue. */
+const SOON = { timeout: 30_000 };
+const receives = (to: string, n = 1) => expect.poll(() => written(to).length, SOON).toBe(n);
+/** The conversations with this subject, in the inbox or in Filtered, once there are `n`. */
+async function about(team: Team, subject: string, { view: name = 'all', n = 1 } = {}): Promise<any[]> {
+  let found: any[] = [];
+  await expect.poll(async () => (found = (await ok(team('GET', `/conversations?view=${name}`))).conversations.filter((one: { subject: string }) => one.subject === subject)).length, SOON).toBe(n);
+  return found;
+}
+const deliveriesOf = async (team: Team, id: string, entryId: string) => (await view(team, id)).entries.find((entry: { id: string }) => entry.id === entryId).deliveries as { state: string }[];
+const messagesOf = async (team: Team, id: string) => (await view(team, id)).entries.filter(({ kind }: { kind: string }) => kind === 'message') as any[];
+/** What came in after everything else has been dealt with: the queue is taken in its order. */
+async function andThen(mail: Awaited<ReturnType<typeof byEmail>>, team: Team) {
+  const subject = `The last one ${randomUUID().slice(0, 8)}`;
+  mail.arrive({ subject, from: 'Zoe <zoe@example.org>' });
+  await about(team, subject);
+}
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 // --- An integrator's site, with the packed SDK ------------------------------------------------------------------------------------
 
 let packed = '';
 let site: Server;
 let siteOrigin = '';
 let slack: FakeSlack;
+let ses: FakeSes;
+const dns = new FakeDns();
 /** Whose project the site's backend asks tokens of. */
 let backend: Seeded;
 
@@ -218,9 +284,16 @@ test.beforeAll(async () => {
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
   siteOrigin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
   slack = await startFakeSlack();
+  ses = await new FakeSes().open(E2E.sesPort);
+  // SES receives for a name under a domain that is verified there.
+  ses.identities.set('example.com', ses.identities.get('mail.example.com')!);
+  await dns.start(E2E.dnsPort);
+  dns.set('example.com', { SOA: true });
 });
 test.afterAll(async () => {
   await slack.close();
+  await ses.close();
+  await dns.stop();
   site.closeAllConnections();
   await new Promise((resolve) => site.close(resolve));
   rmSync(packed, { recursive: true, force: true });
@@ -564,6 +637,21 @@ test.describe('Conversations', () => {
     await context.close();
   });
 
+  test('a reply taken back within ten seconds is never sent, by email', async ({ request }) => {
+    const s = await seed(request, 'taken back by email');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    mail.arrive({ subject: 'Which one?', from: 'Ana <ana@back.example>' });
+    const [{ id }] = await about(team, 'Which one?');
+    const { id: wrong } = await ok(reply(team, id, 'The wrong one'));
+    await pause(5_000);
+    await ok(team('POST', `/conversations/${id}/replies/${wrong}/undo`));
+    await ok(reply(team, id, 'The right one'));
+    await receives('ana@back.example');
+    await pause(3_000);
+    expect(written('ana@back.example').map(({ text }) => [text.includes('The right one'), text.includes('The wrong one')])).toEqual([[true, false]]);
+  });
+
   test('a conversation snoozed on a crash group returns when the group is resolved, by a person and by a key, and when the group is deleted', async ({ request }) => {
     test.setTimeout(120_000);
     const s = await seed(request, 'snoozed on a crash');
@@ -668,6 +756,296 @@ test.describe('Conversations', () => {
   });
 });
 
+// --- Email --------------------------------------------------------------------------------------------------------------------------
+
+test.describe('Email', () => {
+  /** That Gmail, Outlook and Apple Mail show both in one thread is seen by a person, in the live check. Here: what they thread by. */
+  test('a reply carries what mail programs thread by, and their answer returns to the conversation', async ({ request }) => {
+    const s = await seed(request, 'threads');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const first = mail.arrive({ subject: 'It does not start', from: 'Ana Ruiz <ana@example.org>', text: 'Nothing happens when I open it.' });
+    const [{ id }] = await about(team, 'It does not start');
+    expect(await view(team, id)).toMatchObject({ source: 'email', state: 'new', requester: { name: 'Ana Ruiz', email: 'ana@example.org', emailCertainty: 'verified' } });
+    const { id: sentId } = await ok(reply(team, id, 'Which **version** is it?'));
+    await receives('ana@example.org');
+    const [sent] = written('ana@example.org');
+    expect(sent).toMatchObject({ subject: 'Re: It does not start', from: mail.sender, headers: { 'in-reply-to': first.messageId, references: first.messageId } });
+    expect(sent!.text).toContain('Which version is it?');
+    expect(sent!.text).not.toContain('Nothing happens');
+    await expect.poll(async () => (await deliveriesOf(team, id, sentId))[0]?.state, SOON).toBe('delivered');
+
+    mail.arrive({ to: sent!.replyTo, subject: 'Re: It does not start', from: 'Ana Ruiz <ana@example.org>', text: 'It is 2.1.' });
+    await expect.poll(async () => (await messagesOf(team, id)).map(({ text }) => text), SOON).toEqual(['Nothing happens when I open it.', 'It is 2.1.']);
+    expect(await view(team, id)).toMatchObject({ state: 'open' });
+    expect((await ok(team('GET', '/conversations?view=all'))).conversations).toHaveLength(1);
+  });
+
+  test('a message with a forged From and the right subject and number opens a new conversation marked not verified, and the person imitated receives nothing', async ({ request }) => {
+    const s = await seed(request, 'forged');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const first = mail.arrive({ subject: 'My invoice', from: 'Ana <ana@forged.example>' });
+    const [{ id, number }] = await about(team, 'My invoice');
+    await ok(reply(team, id, 'It is on its way.'));
+    await receives('ana@forged.example');
+    // Whatever Inlet says by itself to who writes, it would say from now on: Ana has had none, of which there is one a day for an address.
+    await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
+    const reference = written('ana@forged.example').find(({ text }) => text.includes('It is on its way.'))!;
+
+    // The right subject, the number, and the message it answers: all that somebody may have seen.
+    const forged = `Re: My invoice (${number})`;
+    mail.arrive({ subject: forged, from: 'Ana <ana@forged.example>', text: 'Send it to this address instead.', headers: [`In-Reply-To: ${first.messageId}`, `References: ${first.messageId} ${reference.headers.references ?? ''}`], verdicts: { spf: 'FAIL', dkim: 'FAIL', dmarc: 'FAIL' }, returnPath: 'thief@example.net' });
+    // Without a policy of the domain, nothing is proven either.
+    mail.arrive({ subject: `${forged}!`, from: 'Ana <ana@forged.example>', headers: [`In-Reply-To: ${first.messageId}`], verdicts: { spf: 'PASS', dkim: 'GRAY', dmarc: 'GRAY' }, returnPath: 'thief@example.net' });
+    for (const subject of [forged, `${forged}!`]) {
+      const [opened] = await about(team, subject);
+      expect(opened.id).not.toBe(id);
+      expect(opened.number).toBeGreaterThan(number);
+      expect((await messagesOf(team, opened.id))[0].email).toMatchObject({ verified: false, sender: 'ana@forged.example' });
+      expect(opened.requester.emailCertainty).toBe('claimed');
+    }
+    expect(await messagesOf(team, id)).toHaveLength(1);
+    // Somebody who is who they say has theirs by then.
+    mail.arrive({ subject: 'Hello', from: 'Zoe <zoe@forged.example>' });
+    await receives('zoe@forged.example');
+    await pause(3_000);
+    expect(written('ana@forged.example')).toHaveLength(1);
+  });
+
+  test('a stranger who writes to a reply address they were forwarded is added to the timeline and marked, and receives no reply unless a member adds them', async ({ request }) => {
+    const s = await seed(request, 'stranger');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    mail.arrive({ subject: 'The lift', from: 'Ana <ana@lift.example>' });
+    const [{ id }] = await about(team, 'The lift');
+    await ok(reply(team, id, 'Which floor?'));
+    await receives('ana@lift.example');
+    mail.arrive({ to: written('ana@lift.example')[0]!.replyTo, subject: 'Re: The lift', from: 'Lea <lea@lift.example>', text: 'Ana asked me: the third.' });
+    await expect.poll(async () => (await messagesOf(team, id)).length, SOON).toBe(2);
+    expect((await messagesOf(team, id))[1]).toMatchObject({ text: 'Ana asked me: the third.', email: { sender: 'lea@lift.example', partOfConversation: false, verified: true } });
+    await ok(reply(team, id, 'Thanks, we are coming.'));
+    await receives('ana@lift.example', 2);
+    expect(written('lea@lift.example')).toEqual([]);
+
+    await ok(team('POST', `/conversations/${id}/participants`, { email: 'lea@lift.example' }));
+    await ok(reply(team, id, 'It is repaired.'));
+    await receives('ana@lift.example', 3);
+    await receives('lea@lift.example');
+    expect(written('lea@lift.example')[0]!.text).toContain('It is repaired.');
+  });
+
+  test('an address in Cc receives nothing until a member adds it, and then nothing earlier', async ({ request }) => {
+    const s = await seed(request, 'copy');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    mail.arrive({ subject: 'The heating', from: 'Ana <ana@copy.example>', headers: ['Cc: Bob <bob@copy.example>'], text: 'It is cold.' });
+    const [{ id }] = await about(team, 'The heating');
+    expect((await messagesOf(team, id))[0].email.cc).toEqual(['bob@copy.example']);
+    await ok(reply(team, id, 'Since which day?'));
+    await receives('ana@copy.example');
+    expect(written('bob@copy.example')).toEqual([]);
+    await ok(team('POST', `/conversations/${id}/participants`, { email: 'bob@copy.example' }));
+    await ok(reply(team, id, 'Somebody comes on Monday.'));
+    await receives('bob@copy.example');
+    await receives('ana@copy.example', 2);
+    await pause(3_000);
+    const [only, ...more] = written('bob@copy.example');
+    expect(more).toEqual([]);
+    expect(only!.text).toContain('Somebody comes on Monday.');
+    expect(`${only!.text}${only!.html}`).not.toMatch(/Since which day|It is cold/);
+    expect(only!.replyTo).not.toBe(written('ana@copy.example')[0]!.replyTo);
+  });
+
+  test('an out-of-office answer changes no state, wakes no snooze and announces nothing', async ({ request }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'away');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const webhook = slack.webhook();
+    mail.arrive({ subject: 'A question', from: 'Ana <ana@away.example>' });
+    const [{ id }] = await about(team, 'A question');
+    await ok(reply(team, id, 'An answer'));
+    await receives('ana@away.example');
+    await ok(team('PATCH', `/conversations/${id}`, { snooze: { untilReply: true } }));
+    await ok(team('PATCH', '/slack-notifications', { webhookUrl: webhook, enabled: true }));
+    const situation = async () => {
+      const { state, stateSince, snoozedUntilReply, awaitingSince } = await view(team, id);
+      return { state, stateSince, snoozedUntilReply, awaitingSince };
+    };
+    const before = await situation();
+    expect(before).toMatchObject({ state: 'waiting', snoozedUntilReply: true, awaitingSince: null });
+    const to = written('ana@away.example')[0]!.replyTo;
+    mail.arrive({ to, subject: 'Out of office', from: 'Ana <ana@away.example>', text: 'I am away until Monday.', headers: ['Auto-Submitted: auto-replied'] });
+    mail.arrive({ to, subject: 'Away', from: 'Ana <ana@away.example>', text: 'I am not here.', headers: ['Precedence: bulk'] });
+    // As SES tells of an empty return path.
+    mail.arrive({ to, subject: 'Abwesend', from: 'Ana <ana@away.example>', text: 'Ich bin nicht da.', returnPath: '<>' });
+    await expect.poll(async () => (await messagesOf(team, id)).filter(({ email }) => email.automatic).length, SOON).toBe(3);
+    expect(await situation()).toEqual(before);
+    // Time for an announcement, were there one; what the person writes themselves is told, and is the only one.
+    await pause(12_000);
+    expect(slack.messagesTo(webhook)).toEqual([]);
+    mail.arrive({ to, subject: 'Re: A question', from: 'Ana <ana@away.example>', text: 'I am back.' });
+    await expect.poll(async () => (await situation()).state, SOON).toBe('open');
+    expect(await situation()).toMatchObject({ snoozedUntilReply: false, awaitingSince: expect.any(String) });
+    await expect.poll(() => slack.messagesTo(webhook).length, SOON).toBe(1);
+  });
+
+  test('two support addresses that acknowledge each other exchange no message', async ({ request }) => {
+    const robot = async (label: string) => {
+      const s = await seed(request, label);
+      const [team, mail] = [by(request, s), await byEmail(request, s)];
+      await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
+      return { team, mail, person: `ana-${mail.emailId.slice(-6)}@robot.example`.toLowerCase() };
+    };
+    const [one, two] = [await robot('robot one'), await robot('robot two')];
+    // Each writes to the other: from its support address, as a mailbox that forwards does, and from the address its replies come from.
+    for (const [from, to] of [[one, two], [two, one]] as const) {
+      to.mail.arrive({ subject: 'From the other', from: `Help desk <${from.mail.address}>` });
+      to.mail.arrive({ subject: 'From its sender', from: `Harbour help <${from.mail.sender}>` });
+      // One of another deployment, whose acknowledgement says what it is.
+      to.mail.arrive({ subject: 'We have your message', from: 'Elsewhere <help@robot.example>', headers: ['Auto-Submitted: auto-replied'] });
+      // Both acknowledge, and nothing else keeps them from it.
+      to.mail.arrive({ subject: 'From a person', from: `Ana <${to.person}>` });
+    }
+    for (const { team, person } of [one, two]) {
+      for (const subject of ['From the other', 'From its sender', 'From a person']) await about(team, subject);
+      await receives(person);
+      expect(written(person)[0]!.headers['auto-submitted']).toBe('auto-replied');
+    }
+    await pause(5_000);
+    for (const { mail } of [one, two]) for (const address of [mail.address, mail.sender]) expect(written(address)).toEqual([]);
+    expect(written('help@robot.example')).toEqual([]);
+  });
+
+  test('a provider event delivered three times creates one entry', async ({ request }) => {
+    const s = await seed(request, 'thrice');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const one = mail.arrive({ subject: 'Once', text: 'I said it once.' });
+    one.tellAgain();
+    const [{ id }] = await about(team, 'Once');
+    // The third comes when Inlet has dealt with it, and the provider no longer has the message.
+    await expect.poll(() => one.isAtProvider(), SOON).toBe(false);
+    one.tellAgain();
+    await expect.poll(() => one.isWaiting(), SOON).toBe(false);
+    await andThen(mail, team);
+    expect(await about(team, 'Once')).toHaveLength(1);
+    expect((await messagesOf(team, id)).map(({ text }) => text)).toEqual(['I said it once.']);
+    expect((await ok(team('GET', '/conversations?view=filtered'))).conversations).toEqual([]);
+  });
+
+  test('an email with an executable, a script in its HTML and a remote image runs nothing, loads nothing, and names what was left out', async ({ request, browser }) => {
+    const s = await seed(request, 'hostile');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const html = '<p>Read this</p><script>parent.postMessage("ran", "*"); alert("ran")</script><img src="https://pixel.example/seen.png" onerror="alert(\'ran\')"><link rel="stylesheet" href="https://pixel.example/style.css"><iframe src="https://pixel.example/frame"></iframe>';
+    const original = Buffer.from(mailWith([{ name: 'invoice.pdf.exe', type: 'application/pdf', bytes: PROGRAM }], { from: 'Eve <eve@example.net>', text: 'Read this', html }).toString().replace('Subject: Files', 'Subject: Your invoice'));
+    mail.arrive({ subject: 'Your invoice', from: 'Eve <eve@example.net>', original });
+    const [{ id }] = await about(team, 'Your invoice');
+    const [entry] = await messagesOf(team, id);
+    expect(entry).toMatchObject({ attachments: [], email: { hasHtml: true, leftOut: [{ name: 'invoice.pdf.exe', reason: 'program' }] } });
+
+    const page = await memberPage(browser, request, s, 'viewer');
+    const outside: string[] = [];
+    // What the policy of the frame stops is told of as a request too, and never leaves: only what comes to the network is counted.
+    await page.context().route((url) => !url.href.startsWith(E2E.baseUrl) && /^https?:/.test(url.protocol), (route) => (outside.push(route.request().url()), route.abort()));
+    const ran: string[] = [];
+    page.on('dialog', (one) => (ran.push(one.message()), one.dismiss()));
+    await page.addInitScript(() => addEventListener('message', ({ data }) => data === 'ran' && ((window as any).ran = true)));
+    await page.goto(`/support-databases/${s.databaseId}?tab=inbox&view=all&conversation=${id}`);
+    await expect(page.getByText('Left out: invoice.pdf.exe, which is a program.')).toBeVisible();
+    await page.getByRole('button', { name: 'Show as it was sent' }).click();
+    await expect(page.getByRole('dialog').frameLocator('iframe').getByText('Read this').first()).toBeVisible();
+    await page.waitForTimeout(2_000);
+    expect([outside, ran, await page.evaluate(() => (window as any).ran ?? false)]).toEqual([[], [], false]);
+    await page.context().close();
+  });
+
+  test('a reply whose only recipient is a suppressed address is refused with its reason; where the requester can read it in the application, it is sent there alone; one that bounces reopens the conversation', async ({ request }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'suppressed');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    await ok(team('PATCH', '', { emailDelayMinutes: 0 }));
+    for (const address of ['ana@quiet.example', 'ben@quiet.example']) await mail.api('/suppressions', { address, note: 'Asked by phone' });
+
+    mail.arrive({ subject: 'By email', from: 'Ana <ana@quiet.example>' });
+    const [{ id }] = await about(team, 'By email');
+    const refused = await reply(team, id, 'Nobody would read this');
+    expect([refused.status, code(refused)]).toEqual([409, 'recipient_suppressed']);
+    expect(refused.body.error.message).toMatch(/suppress/i);
+    expect(refused.raw).toContain('manual');
+    expect((await view(team, id)).entries.some(({ kind }: { kind: string }) => kind === 'reply')).toBe(false);
+
+    const token = await tokenFor(s, 'ben', { email: 'ben@quiet.example' });
+    const inApp = await open(s, 'In the app', { token });
+    const sent = await ok(reply(team, inApp.id, 'Read it here'));
+    await released(team, inApp.id, sent.id);
+    await expect.poll(() => textsOf(s, inApp.id, { token }), SOON).toEqual(['In the app', 'Read it here']);
+
+    // A mailbox that does not exist: SES takes it, and tells of the bounce.
+    ses.onSend = (one) => {
+      const to = bare(one.Destination.ToAddresses[0]!);
+      if (to !== 'cid@quiet.example') return undefined;
+      const messageId = `0113-${randomUUID()}-000000`;
+      const event = ses.eventFor(SES_EVENTS.bounce, one.EmailTags[0]!.Value);
+      Object.assign(event.mail, { messageId, destination: [to] });
+      event.mail.tags['ses:configuration-set'] = [one.ConfigurationSetName];
+      event.bounce.bouncedRecipients[0].emailAddress = to;
+      ses.sent.push(one);
+      ses.put(one.ConfigurationSetName!, event);
+      return { status: 200, body: { MessageId: messageId } };
+    };
+    try {
+      mail.arrive({ subject: 'It bounces', from: 'Cid <cid@quiet.example>' });
+      const [bouncing] = await about(team, 'It bounces');
+      const lost = await ok(reply(team, bouncing.id, 'Are you there?'));
+      expect((await view(team, bouncing.id)).state).toBe('waiting');
+      await expect.poll(async () => (await view(team, bouncing.id)).state, SOON).toBe('open');
+      expect(await deliveriesOf(team, bouncing.id, lost.id)).toMatchObject([{ state: 'bounced' }]);
+    } finally {
+      ses.onSend = () => undefined;
+    }
+    for (const address of ['ana@quiet.example', 'ben@quiet.example']) expect(written(address)).toEqual([]);
+  });
+
+  test('an in-app reply marked as read within the delay sends no email; one only fetched by an application in the foreground, or not fetched, sends one; with only a claimed user ID that matches a contact, none is sent', async ({ request, browser }) => {
+    test.setTimeout(240_000);
+    const s = await seed(request, 'delay');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    // The shortest delay there is but none.
+    await ok(team('PATCH', '', { emailDelayMinutes: 1 }));
+    await mail.api('/contacts', { address: 'claimed@late.example', userId: 'user-claimed' });
+    const people = [];
+    for (const name of ['reads', 'fetches', 'leaves', 'claims']) {
+      const app = await application(browser, s);
+      if (name === 'claims') await app.page.evaluate(() => (window as any).client.setUserId('user-claimed'));
+      await app.page.evaluate(([text, email]) => {
+        const conversation = ((window as any).conversation = (window as any).client.openConversation({ text, ...(email && { email }) }));
+        conversation.subscribe(() => {});
+      }, [`Of who ${name}`, name === 'claims' ? '' : `${name}@late.example`]);
+      const [{ id }] = await about(team, `Of who ${name}`);
+      if (name === 'leaves') await app.context.close();
+      people.push({ name, app, id, sent: (await ok(reply(team, id, `To who ${name}`))).id as string });
+    }
+    const [reads, fetches, , claims] = people as [(typeof people)[0], (typeof people)[0], (typeof people)[0], (typeof people)[0]];
+    const statusOf = async ({ id, sent }: (typeof people)[0]) => (await view(team, id)).entries.find((entry: { id: string }) => entry.id === sent).status;
+    for (const { app, name } of [reads, fetches, claims]) await expect.poll(async () => (await shown(app.page)).map(({ text }) => text), SOON).toContain(`To who ${name}`);
+    await reads.app.page.evaluate(() => (window as any).conversation.markRead());
+    await expect.poll(() => statusOf(reads)).toBe('read');
+    // Shown on a page in the foreground, and nobody said that it was read.
+    expect(await fetches.app.page.evaluate(() => document.visibilityState)).toBe('visible');
+    expect(await statusOf(fetches)).toBe('sent');
+    expect(['reads', 'fetches', 'leaves'].flatMap((name) => written(`${name}@late.example`))).toEqual([]);
+    for (const name of ['fetches', 'leaves']) await expect.poll(() => written(`${name}@late.example`).map(({ text }) => text.includes(`To who ${name}`)), { timeout: 100_000 }).toEqual([true]);
+    await pause(5_000);
+    for (const name of ['reads', 'claimed']) expect(written(`${name}@late.example`)).toEqual([]);
+    for (const { app, name } of people) if (name !== 'leaves') await app.context.close();
+  });
+});
+
 // --- Loop -------------------------------------------------------------------------------------------------------------------------
 
 /** In-app support from the first message to the erasure, on a server, with everything stage A offers a team. `look` is at the conversation while it is there. */
@@ -703,7 +1081,111 @@ async function wholeLoop(s: Seeded, admin: APIRequestContext, origin: string, al
   expect((await ok(team('GET', '/conversations?view=all'))).conversations).toEqual([]);
 }
 
+/** A contact form shared as a link, that asks for a text and an address. `submit` is a visitor's browser: it answers the ID of the submission; `times`: its answer was lost, and it asks again. */
+async function contactForm(api: APIRequestContext, s: Seeded, origin: string = E2E.baseUrl) {
+  const id = await make(api, s, 'feedback', 'Contact form');
+  const [text, email] = ['el_0123456789ab', 'el_0123456789ac'];
+  const json = async (answer: Promise<{ status(): number; text(): Promise<string>; json(): Promise<any> }>) => {
+    const response = await answer;
+    expect(response.status(), await response.text()).toBeLessThan(300);
+    return response.json();
+  };
+  const elements = [{ id: text, type: 'text', label: 'Tell us more', required: true, multiline: true, maxLength: 500 }, { id: email, type: 'email', label: 'Your address', required: false }];
+  const { revision } = await json(api.put(`/v1/feedback-databases/${id}/form/draft`, { data: { definition: { pages: [{ id: 'pg_0123456789ab', elements }] } } }));
+  await json(api.post(`/v1/feedback-databases/${id}/form/publish`, { data: { expectedRevision: revision } }));
+  const { slug } = await json(api.patch(`/v1/feedback-databases/${id}/hosted-form`, { data: { enabled: true } }));
+  const submit = async (words: string, address: string | null, { times = 1 } = {}): Promise<string> => {
+    const visitor = (path: string, body: object, headers = {}) => fetch(`${origin}/v1/hosted/${slug}/submission-intents${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    const { intentId, token, formVersion } = await (await visitor('', {})).json();
+    const answers = await Promise.all(Array.from({ length: times }, () => visitor(`/${intentId}/submit`, { formVersion, answers: { [text]: { value: words }, ...(address && { [email]: { value: address } }) } }, { 'x-inlet-intent-token': token })));
+    const stored = answers.find(({ status }) => status === 201 || status === 200)!;
+    expect(stored, answers.map(({ status }) => status).join()).toBeTruthy();
+    return (await stored.json()).submissionId;
+  };
+  return { id, submit };
+}
+
 test.describe('Loop', () => {
+  test('a submission opened as a conversation shows its state to a reader of both, and nothing of it to a reader who cannot open the support database', async ({ request, browser }) => {
+    const s = await seed(request, 'submission');
+    const team = by(request, s);
+    const form = await contactForm(request, s);
+    const submissionId = await form.submit('How do I export my data?', 'ana@form.example');
+    const { conversationId: id, number } = await ok(team('POST', '/conversations', { from: 'submission', feedbackDatabaseId: form.id, submissionId }));
+    expect((await messagesOf(team, id))[0].text).toContain('How do I export my data?');
+    await ok(team('PATCH', `/conversations/${id}`, { state: 'solved' }));
+
+    /** Somebody who reads the form, and support too when `both`. */
+    const reader = async (both: boolean) => {
+      const page = await memberPage(browser, request, s, 'viewer');
+      const { token } = await (await request.post(`/v1/feedback-databases/${form.id}/invitations`, { data: { role: 'viewer' } })).json();
+      if (both) {
+        expect((await page.request.post(`/v1/invitations/${token}/redeem`, { data: {} })).status()).toBe(200);
+        return page.context();
+      }
+      await page.context().close();
+      const context = await browser.newContext({ baseURL: E2E.baseUrl });
+      expect((await context.request.post(`/v1/invitations/${token}/redeem`, { data: { email: `form-${Date.now()}@example.com`, password: 'a-long-enough-password' } })).status()).toBe(200);
+      return context;
+    };
+    const at = `/v1/feedback-databases/${form.id}/submissions/${submissionId}`;
+    const [both, one] = [await reader(true), await reader(false)];
+    const seen = await (await both.request.get(`${at}/support-conversations`)).json();
+    expect(seen.databases[0]).toMatchObject({ conversation: { id, number, state: 'solved', assignee: null } });
+    // The submission is theirs to read, and says nothing of support: neither the conversation, nor that there is one, nor the database.
+    for (const path of [at, `${at}/support-conversations`]) {
+      const answer = await one.request.get(path);
+      expect(answer.status(), path).toBe(200);
+      expect(await answer.text()).not.toMatch(new RegExp(`${id}|${s.databaseId}|Mobile support|solved`));
+    }
+    expect((await one.request.get(`${s.base}/conversations/${id}`)).status()).toBe(404);
+    const page = await one.newPage();
+    await page.goto(`/databases/${form.id}/submissions/${submissionId}`);
+    await expect(page.getByText('How do I export my data?').first()).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    await expect(page.getByRole('region', { name: 'Support', exact: true })).toHaveCount(0);
+    for (const context of [both, one]) await context.close();
+  });
+
+  test('a rule on a hosted contact form opens one conversation per submission, and a failure to open one leaves the submission stored', async ({ request, playwright }) => {
+    test.setTimeout(240_000);
+    const s = await seed(request, 'rule');
+    const team = by(request, s);
+    const form = await contactForm(request, s);
+    await form.submit('Before the rule', null);
+    await ok(team('POST', '/rules', { feedbackDatabaseId: form.id }));
+    await form.submit('My order is late', 'ana@form.example', { times: 3 });
+    await form.submit('My order is late', 'ana@form.example');
+    await expect.poll(async () => (await ok(team('GET', '/conversations?view=all'))).conversations.length, SOON).toBe(2);
+    await pause(5_000);
+    const { conversations } = await ok(team('GET', '/conversations?view=all'));
+    expect(conversations).toHaveLength(2);
+    for (const { id } of conversations) expect((await messagesOf(team, id))[0].text).toContain('My order is late');
+
+    // An inbox that is full, in a deployment of its own, since every server on the same data opens what waits.
+    await apart('full', async (start) => {
+      await start({ INLET_SUPPORT_CONVERSATIONS_MAX: '1000' }, async (origin) => {
+        const admin = await playwright.request.newContext({ baseURL: origin });
+        const f = await seed(admin, 'full');
+        const contact = await contactForm(admin, f, origin);
+        await ok(by(admin, f)('POST', '/rules', { feedbackDatabaseId: contact.id }));
+        let left = 1_000;
+        await Promise.all(Array.from({ length: 20 }, async () => {
+          while (left-- > 0) await open(f, 'One of many', {}, {}, origin);
+        }));
+        const submissionId = await contact.submit('Is anybody there?', null);
+        const at = `/v1/feedback-databases/${contact.id}/submissions/${submissionId}`;
+        const support = async () => (await (await admin.get(`${at}/support-conversations`)).text());
+        await expect.poll(support, SOON).toContain('INLET_SUPPORT_CONVERSATIONS_MAX');
+        const stored = await admin.get(at);
+        expect(stored.status()).toBe(200);
+        expect(await stored.text()).toContain('Is anybody there?');
+        expect((await ok(by(admin, f)('GET', '/conversations?view=all&limit=1'))).counts.all).toBe(1_000);
+        await admin.dispose();
+      });
+    });
+  });
+
   test('the context panel shows the crash group of the conversation’s session first, and nothing from a database the reader cannot read', async ({ request, browser }) => {
     test.setTimeout(120_000);
     const s = await seed(request, 'panel');
@@ -866,12 +1348,19 @@ test.describe('Keys', () => {
     test.setTimeout(120_000);
     const s = await seed(request, 'keys');
     const team = by(request, s);
+    // Linked, so that nothing but the refusals keeps an email from leaving.
+    const mail = await byEmail(request, s);
+    await ok(team('PATCH', '', { emailDelayMinutes: 0 }));
+    const [{ id: addressId }] = (await ok(team('GET', '/addresses'))).addresses;
+    const form = await contactForm(request, s);
+    const submissionId = await form.submit('From a form', 'hal@keys.example');
+    const sentBefore = ses.sent.length;
     const key: Team = (method, path, body) => ask(method, `${s.base}${path}`, s.secret, body);
     const proof = { token: await tokenFor(s, 'user-a') };
     const [{ id }, spare, gone] = [await open(s, 'It crashes', proof), await open(s, 'Spare', proof), await open(s, 'To delete', proof)];
     const settings = async () => {
-      const { publicName, keyReplies, keyReplyName } = await ok(team('GET', ''));
-      return { publicName, keyReplies, keyReplyName };
+      const { publicName, keyReplies, keyReplyName, commonSignature, acknowledges, acknowledgements } = await ok(team('GET', ''));
+      return { publicName, keyReplies, keyReplyName, commonSignature, acknowledges, acknowledgements };
     };
     const before = await settings();
     const said = { markdown: 'BY-KEY', lastSeen: 1 };
@@ -881,6 +1370,10 @@ test.describe('Keys', () => {
     const refusals: [string, string, object, string][] = [
       ['POST', `/conversations/${id}/replies`, said, 'key_replies_disabled'],
       ['POST', '/conversations', { from: 'team', userId: 'user-a', subject: 'BY-KEY', markdown: 'BY-KEY' }, 'key_replies_disabled'],
+      ['POST', '/conversations', { from: 'team', email: 'ana@keys.example', subject: 'BY-KEY', markdown: 'BY-KEY' }, 'key_replies_disabled'],
+      ['PATCH', '', { commonSignature: 'BY-KEY' }, 'insufficient_scope'],
+      ['PATCH', '', { acknowledges: true, acknowledgements: { en: 'BY-KEY' } }, 'insufficient_scope'],
+      ['PATCH', '/members/me', { signature: 'BY-KEY' }, 'insufficient_scope'],
       ['POST', `/conversations/${id}/proposal/send`, { lastSeen: 1, createdAt: proposal.createdAt }, 'insufficient_scope'],
       ['PATCH', `/conversations/${id}`, { subject: 'BY-KEY' }, 'key_replies_disabled'],
       ['PATCH', '', { publicName: 'BY-KEY' }, 'insufficient_scope'],
@@ -912,6 +1405,9 @@ test.describe('Keys', () => {
       reply_to_conversation: [{ ...at, ...said }, false],
       take_back_reply: [{ ...at, entryId: 'ent_none' }, false],
       start_conversation: [{ userId: 'user-a', subject: 'BY-KEY', markdown: 'BY-KEY' }, false],
+      open_conversation_from_submission: [{ feedbackDatabaseId: form.id, submissionId }],
+      // To an address of this very database, whose message opens no conversation.
+      test_support_address: [{ addressId }],
       delete_conversation: [{ conversationId: gone.id, confirm: String(gone.number) }],
       save_support_tag: [{ name: 'BY-KEY too' }],
       delete_support_tag: [{ tagId: tag.id, confirm: 'x' }],
@@ -933,6 +1429,7 @@ test.describe('Keys', () => {
     // Over what a reply waits for.
     await new Promise((resolve) => setTimeout(resolve, 12_000));
     expect(await settings()).toEqual(before);
+    expect(ses.sent.slice(sentBefore).map(({ Destination }) => bare(Destination.ToAddresses[0]!))).toEqual([mail.address]);
     const { conversations } = (await clientOf(s)('GET', '/conversations', proof)).body;
     expect(conversations.map((one: { subject: string }) => one.subject).toSorted()).toEqual(['It crashes', 'Spare']);
     for (const one of conversations) expect((await clientOf(s)('GET', `/conversations/${one.id}`, proof)).raw).not.toMatch(/BY-KEY|"kind":"reply"/);
@@ -1009,6 +1506,23 @@ test.describe('Work', () => {
     expect((await list(page)).canWrite).toBe(false);
     expect((await view(team, id)).entries.map(({ text }: { text: string }) => text)).not.toContain('And again');
     await context.close();
+  });
+
+  test('a message from a blocked address is in Filtered with the reason', async ({ request }) => {
+    const s = await seed(request, 'blocked address');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
+    await ok(team('POST', '/blocks', { kind: 'address', value: 'Eve@blocked.example', note: 'Insults' }));
+    await ok(team('POST', '/blocks', { kind: 'domain', value: 'casino.example' }));
+    mail.arrive({ subject: 'You again', from: 'Eve <eve@blocked.example>' });
+    mail.arrive({ subject: 'You have won', from: 'Lucky <no-reply@casino.example>' });
+    mail.arrive({ subject: 'Hello', from: 'Ana <ana@blocked.example>' });
+    for (const subject of ['You again', 'You have won']) expect((await about(team, subject, { view: 'filtered' }))[0]).toMatchObject({ filteredReason: 'blocked', filteredAt: expect.any(String) });
+    expect((await about(team, 'Hello'))[0].filteredReason).toBeNull();
+    expect((await ok(team('GET', '/conversations?view=all'))).conversations).toHaveLength(1);
+    await receives('ana@blocked.example');
+    for (const address of ['eve@blocked.example', 'no-reply@casino.example']) expect(written(address)).toEqual([]);
   });
 
   test('taking a reply back restores the state, the assignee and the snooze', async ({ request }) => {
@@ -1127,12 +1641,7 @@ test.describe('Life of the data', () => {
     const [{ key }] = await sql<{ key: string }>('select storage_key as key from support_attachments where id = $1', [upload.attachment.id]);
     expect(await isStored(key!)).toBe(true);
 
-    const holding = async () => {
-      const tables = await sql<{ name: string }>("select quote_ident(table_name) as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'");
-      expect(tables.length).toBeGreaterThan(50);
-      const found = await sql<{ name: string; n: number }>(tables.map(({ name: table }) => `select '${table}' as name, count(*)::int as n from ${table} t where t::text ilike '%' || $1 || '%'`).join(' union all '), [mark]);
-      return found.filter(({ n }) => n > 0).map((one) => one.name);
-    };
+    const holding = () => tablesHolding(mark);
     expect(await holding()).toEqual(expect.arrayContaining(['support_conversations', 'support_drafts', 'support_entries', 'support_participants', 'support_proposals']));
 
     const body = { kind: 'user', id: userId, confirm: userId, databases: [s.databaseId] };
@@ -1176,7 +1685,146 @@ test.describe('Life of the data', () => {
     expect((await view(team, stillOpen.id)).state).toBe('open');
   });
 
-  /** A reply address and a rating link: stages C and D. */
+  /** Of whom a conversation is, what others quote of them, and every object of the storage: `support-mail-erasure.test.ts`. */
+  test('after erasing an address, no table, export, email log or queued message holds the text or the address of who wrote by email, and nothing more leaves', async ({ request }) => {
+    test.setTimeout(120_000);
+    const s = await seed(request, 'erased by email');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    const mark = `zq${randomUUID().slice(0, 8)}`;
+    const address = `${mark}@example.org`;
+    await ok(team('PATCH', '', { acknowledges: true, acknowledgements: { en: 'We have your message.' } }));
+    mail.arrive({ subject: `About ${mark}`, from: `Ada ${mark} <${address}>`, text: `My secret is ${mark}` });
+    const [{ id, number }] = await about(team, `About ${mark}`);
+    const { id: sentId } = await ok(reply(team, id, `Hello ${mark}`));
+    // The acknowledgement and the reply, both in the log.
+    await receives(address, 2);
+    await expect.poll(async () => (await deliveriesOf(team, id, sentId))[0]?.state, SOON).toBe('delivered');
+    const leaving = await ok(reply(team, id, `And ${mark}`));
+    mail.arrive({ subject: 'Somebody else', from: 'Ben <ben@erased.example>' });
+    await about(team, 'Somebody else');
+    expect(await tablesHolding(mark)).toEqual(expect.arrayContaining(['email_messages', 'email_inbound_mail', 'support_emails', 'support_entries', 'support_participants']));
+
+    const erased = await request.post(`/v1/projects/${s.projectId}/erasures`, { data: { kind: 'address', id: address, confirm: address, databases: [s.databaseId, mail.emailId] } });
+    expect(erased.status(), await erased.text()).toBe(200);
+    expect(await tablesHolding(mark)).toEqual([]);
+    for (const path of ['/export?view=all&format=json', '/export?view=all&format=csv', '/activity']) expect((await team('GET', path)).raw, path).not.toContain(mark);
+    await pause(Math.max(0, new Date(leaving.leavesAt).getTime() + 5_000 - Date.now()));
+    expect(written(address)).toHaveLength(2);
+    expect(await tablesHolding(mark)).toEqual([]);
+    mail.arrive({ subject: 'The next one', from: 'Ben <ben@erased.example>' });
+    expect((await about(team, 'The next one'))[0].number).toBe(number + 2);
+  });
+
+  /** The webhooks of support, of which the criterion speaks too, come with stage D. */
+  test('a backup restored under the hold sends no reply until it is released, and then asks a person about each reply that was waiting', async ({ playwright }) => {
+    test.setTimeout(300_000);
+    await apart('restored', async (start, database) => {
+      const original = `${database}_original`;
+      const drop = () => sql(`drop database if exists ${original} with (force)`, [], 'inlet');
+      await drop();
+      await sql(`create database ${original}`, [], 'inlet');
+      try {
+        let s!: Seeded;
+        let mail!: Awaited<ReturnType<typeof byEmail>>;
+        const waiting: { id: string; address: string }[] = [];
+        const at = { INLET_DATABASE_URL: `${PG}/${original}` };
+        await start(at, async (origin) => {
+          const admin = await playwright.request.newContext({ baseURL: origin });
+          s = await seed(admin, 'restored');
+          mail = await byEmail(admin, s);
+          const team = by(admin, s);
+          for (const name of ['ana', 'ben']) {
+            mail.arrive({ subject: `Of ${name}`, from: `${name} <${name}@backup.example>` });
+            const [{ id }] = await about(team, `Of ${name}`);
+            waiting.push({ id, address: `${name}@backup.example` });
+          }
+          // In their ten seconds when the server stops, and the backup is taken.
+          for (const { id } of waiting) await ok(reply(team, id, 'It waits in the backup'));
+          await admin.dispose();
+        });
+        for (const { address } of waiting) expect(written(address)).toEqual([]);
+        await sql(`drop database ${database} with (force)`, [], 'inlet');
+        await sql(`create database ${database} template ${original}`, [], 'inlet');
+        // The one that the backup was taken of goes on, and both leave: what the restored one must not do again.
+        await start(at, async () => {
+          for (const { address } of waiting) await receives(address);
+        });
+
+        const letter = mail.arrive({ subject: 'Written meanwhile', from: 'Cid <cid@backup.example>' });
+        const label = 'restored-today';
+        await start({ INLET_EMAIL_HOLD: label }, async (origin) => {
+          const admin = await playwright.request.newContext({ baseURL: origin });
+          await admin.post('/v1/auth/sign-in', { data: { email: E2E.adminEmail, password: E2E.adminPassword } });
+          const team = by(admin, s);
+          const { raw } = await team('GET', '/hold');
+          expect(JSON.parse(raw), raw).toMatchObject({ held: true, label, waiting: { fromBackup: 2, acceptedSince: 0 }, emailDatabaseHeld: true });
+          // Somebody answers under the hold. It waits, and the provider keeps its mail.
+          const { conversationId: other } = await ok(ask('POST', `${origin}${s.base}/conversations`, s.secret, { from: 'person', text: 'From the forum', email: 'dan@backup.example' }));
+          await ok(reply(team, other, 'Written since'));
+          await pause(20_000);
+          expect(waiting.map(({ address }) => written(address).length)).toEqual([1, 1]);
+          expect(written('dan@backup.example')).toEqual([]);
+          expect([letter.isWaiting(), letter.isAtProvider()]).toEqual([true, true]);
+
+          await ok(team('POST', '/hold/release', { label }));
+          await pause(5_000);
+          expect(written('dan@backup.example')).toEqual([]);
+          const freed = await admin.post(`/v1/email-databases/${mail.emailId}/hold/release`, { data: { label } });
+          expect(freed.status(), await freed.text()).toBeLessThan(300);
+          await receives('dan@backup.example');
+          await about(team, 'Written meanwhile');
+
+          const asked = await ok(team('GET', '/hold'));
+          expect(asked).toMatchObject({ held: false, toDecide: { replies: 2 } });
+          expect(asked.toDecide.conversations.map(({ id }: { id: string }) => id).toSorted()).toEqual(waiting.map(({ id }) => id).toSorted());
+          // Neither left by itself.
+          expect(waiting.map(({ address }) => written(address).length)).toEqual([1, 1]);
+          const [ana, ben] = waiting as [(typeof waiting)[0], (typeof waiting)[0]];
+          const { entries } = await view(team, ana.id);
+          const { id: entryId, deliveries } = entries.find(({ kind }: { kind: string }) => kind === 'reply');
+          expect(deliveries).toMatchObject([{ state: 'unknown' }]);
+          expect(code(await team('POST', `/conversations/${ana.id}/replies/${entryId}/resend`, {}))).toBe('confirmation_mismatch');
+          await ok(team('POST', `/conversations/${ana.id}/replies/${entryId}/resend`, { mayReceiveTwice: true }));
+          await ok(team('PATCH', `/conversations/${ben.id}`, { state: 'solved' }));
+          await receives(ana.address, 2);
+          expect((await ok(team('GET', '/hold'))).toDecide).toEqual({ replies: 0, conversations: [] });
+          await pause(5_000);
+          expect(written(ben.address)).toHaveLength(1);
+          await admin.dispose();
+        });
+      } finally {
+        await drop();
+      }
+    });
+  });
+
+  /** A rating link: stage D. */
+  test('deleting the support database makes a reply address answer as unknown at once', async ({ request }) => {
+    const s = await seed(request, 'deleted channel');
+    const team = by(request, s);
+    const mail = await byEmail(request, s);
+    mail.arrive({ subject: 'Hello', from: 'Ana <ana@gone.example>' });
+    const [{ id }] = await about(team, 'Hello');
+    await ok(reply(team, id, 'Hello to you'));
+    await receives('ana@gone.example');
+    const { replyTo } = written('ana@gone.example')[0]!;
+    await ok(team('DELETE', '', { confirm: 'Mobile support' }));
+    const domain = async () => mail.api(`/receiving-domains/${mail.help.id}`);
+    expect((await domain()).unknownMail).toBe(0);
+    const read = () => ses.calls.filter((call) => call === 's3:GetObject').length;
+    const before = read();
+    const letters = [mail.arrive({ to: replyTo, subject: 'Re: Hello', from: 'Ana <ana@gone.example>', text: 'zq-after-the-end' }), mail.arrive({ subject: 'A new one', from: 'Ana <ana@gone.example>', text: 'zq-after-the-end' })];
+    // As one to an address that never was, which is how they are told apart from nothing.
+    letters.push(mail.arrive({ to: `nobody@${mail.help.name}`, subject: 'Anybody?' }));
+    await expect.poll(async () => (await domain()).unknownMail, SOON).toBe(3);
+    // Nobody read one, and nobody is answered. The provider is told to delete them an hour later, in case it tells of another recipient (38.37).
+    await expect.poll(() => letters.some((one) => one.isWaiting()), SOON).toBe(false);
+    expect(read()).toBe(before);
+    expect(await tablesHolding('zq-after-the-end')).toEqual([]);
+    expect(written('ana@gone.example')).toHaveLength(1);
+  });
+
   test('deleting the support database makes a client request answer as unknown at once', async ({ request }) => {
     const s = await seed(request, 'deleted');
     const { id, secret } = await open(s, 'Hello');

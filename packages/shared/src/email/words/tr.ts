@@ -62,6 +62,12 @@ export const tr: Words = {
     subject: '{list} aboneliğiniz başladı',
     body: '{list} aboneliğiniz kaydedildi. Bundan sonra iletiler bu adrese gelecek.',
   },
+  supportMessage: {
+    subject: '{sender} için mesajınız',
+    introduction: 'Bu, {sender} için yazdığınız mesajın yanıtıdır. Vereceğiniz yanıt o görüşmede görünür. {sender} için bir mesaj yazmadıysanız lütfen yanıtlamayın: Bu adresi başka biri vermiştir.',
+    openingSubject: 'Yeni mesaj, gönderen: {sender}',
+    opening: 'Bu mesajı gönderen: {sender}. Vereceğiniz yanıt o görüşmede görünür. Mesaj size yönelik değilse lütfen yanıtlamayın.',
+  },
   preferencesPage: {
     title: 'E-posta tercihleriniz',
     intro: 'Bu seçimler {email} için geçerlidir.',

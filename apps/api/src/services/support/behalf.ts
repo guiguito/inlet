@@ -3,17 +3,16 @@ import { subjectFrom } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportParticipants, type SupportConversationRow, type SupportParticipantRow } from '../../db/schema.js';
-import { apiError } from '../../lib/errors.js';
 import type { SupportDatabaseAccess } from '../access.js';
 import { changeTags } from './changes.js';
-import { asRequester, isClosed, leavingOf } from './client.js';
+import { asRequester, isClosed } from './client.js';
 import { once, type Opened } from './idempotency.js';
-import { personSees, type Owner } from './live.js';
+import { personSees } from './live.js';
 import { announceConversation, announceMessage } from './notices.js';
-import { userOwner } from './proof.js';
-import { appendEntry, applyCause, createConversation, endOf, isFull, lockConversation, shareDatabase } from './timeline.js';
-import { isBlocked, readersOf } from './triage.js';
-import { stateToTell } from './undo.js';
+import { outsideAddress, refuseBlockedPerson } from './participants.js';
+import { holdDeviceOf, userOwner } from './proof.js';
+import { appendEntry, applyCause, createConversation, isFull, lockConversation, shareDatabase, toldState } from './timeline.js';
+import { readersOf } from './triage.js';
 
 /**
  * SU-074: what a backend says in a person's name, to bring in a channel Inlet does not have. By a secret key,
@@ -37,11 +36,6 @@ export type BehalfInput = {
   attributes?: Record<string, string | number | boolean> | undefined;
 };
 
-/** SU-064: not a way around it. */
-async function refuseBlockedPerson(tx: Db, owners: Owner[]): Promise<void> {
-  for (const owner of owners) if (await isBlocked(tx, owner)) throw apiError('support_blocked', 'This person is blocked in this support database. Lift the block first.');
-}
-
 const append = (ctx: AppContext, tx: Db, conversation: SupportConversationRow, person: SupportParticipantRow, credentialId: string, text: string, continues?: string) =>
   appendEntry(tx, conversation, { kind: 'message', participantId: person.id, preparedByCredentialId: credentialId, text, continues: continues ?? null, limit: ctx.env.limits.supportEntriesMax });
 
@@ -52,13 +46,14 @@ export async function openOnBehalf(ctx: AppContext, { database }: SupportDatabas
   let id = '';
   try {
     return await once(ctx, database, idempotencyKey, { open: input }, async (tx) => {
-      await refuseBlockedPerson(tx, owners);
+      const address = email === undefined ? null : (await outsideAddress(tx, database.id, email)).address;
+      await refuseBlockedPerson(tx, database.id, owners, address);
       const { conversation, requester } = await createConversation(tx, database.id, {
         source: 'backend',
         sourceLabel: source || null,
         subject: subjectFrom(text),
         attributes: attributes ?? {},
-        requester: { ...(userId !== undefined && { userId, userIdVerified: true }), ...(email !== undefined && { email, emailCertainty: 'vouched' as const }), name: name || null },
+        requester: { ...(userId !== undefined && { userId, userIdVerified: true }), ...(address !== null && { email: address, emailCertainty: 'vouched' as const }), name: name || null },
         limit,
       });
       id = conversation.id;
@@ -78,14 +73,13 @@ export async function addOnBehalf(ctx: AppContext, { database }: SupportDatabase
   try {
     return await once(ctx, database, idempotencyKey, { add: text, to: conversationId }, async (tx) => {
       await shareDatabase(tx, database.id);
-      // As `holdDevice` for a message of theirs: a claim waits, and takes along the conversation this may open.
-      await tx.execute(sql`select id from support_devices where id in (select device_id from support_participants where conversation_id = ${endOf(database.id, conversationId)} and is_requester) for share`);
+      await holdDeviceOf(tx, database.id, conversationId);
       const conversation = await lockConversation(tx, database.id, conversationId);
       touched.push(conversation.id);
-      await refuseBlockedPerson(tx, await readersOf(tx, database.id, [conversation.id]));
       const [person] = await tx.select().from(supportParticipants).where(sql`${eq(supportParticipants.conversationId, conversation.id)} and ${supportParticipants.isRequester}`);
+      await refuseBlockedPerson(tx, database.id, await readersOf(tx, database.id, [conversation.id]), person!.emailCertainty === 'claimed' ? null : person!.email);
 
-      if (isClosed(stateToTell(conversation, await leavingOf(tx, conversation.id)), ctx.now()) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
+      if (isClosed(await toldState(tx, conversation), ctx.now()) || (await isFull(tx, conversation, ctx.env.limits.supportEntriesMax))) {
         const { sourceLabel, language, attributes } = conversation;
         const next = await createConversation(tx, database.id, { source: 'backend', sourceLabel, subject: subjectFrom(text), language, attributes, continues: conversation.id, requester: asRequester(person!), limit: ctx.env.limits.supportConversationsMax });
         touched.push(next.conversation.id);

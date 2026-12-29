@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { SUPPORT_LIMITS, TAG_COLORS, type TagColor } from '@inlet/shared/support-core';
 import { api, type SupportDatabase, type SupportSavedReply, type SupportTag } from '@/lib/api';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Failed, Field, errorText, focusNext, useAct, useEdits, usePlace, useWayBack } from '@/components/email/parts';
+import { Failed, Field, errorText, focusNext, useAct, useDirty, useEdits, usePlace, useUnsaved, useWayBack, type Unsaved } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
@@ -18,18 +18,20 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { languageName, pluralize } from '@/lib/format';
-import { TAG_COLOR, TagDot, canEdit, type SupportPanelProps } from './parts';
+import { TAG_COLOR, OnlyAdmins, TagDot, canEdit, type SupportPanelProps } from './parts';
 import { SavedReplyEditor } from './saved-reply-editor';
+import { Acknowledgement, CommonSignature, Delay, OwnSignature } from './settings-by-email';
 
 const useTags = (databaseId: string) => useQuery({ queryKey: ['support-tags', databaseId], queryFn: () => api.listSupportTags(databaseId) });
 const useSavedReplies = (databaseId: string) => useQuery({ queryKey: ['support-saved-replies', databaseId], queryFn: () => api.listSupportSavedReplies(databaseId) });
 
-/** Settings, Replies (SU-083, SU-086, SU-087): one's own name, the tags and the saved replies. */
+/** Settings, Replies (SU-061, SU-065, SU-083, SU-086, SU-087): one's own name and signature, the saved replies, the tags, and what goes with a reply by email. */
 export default function RepliesSettings({ database, role }: SupportPanelProps) {
   const { open } = usePlace();
   const tags = useTags(database.id);
   const replies = useSavedReplies(database.id);
   const shown = useQuery({ queryKey: ['support-shown-name', database.id], queryFn: () => api.getSupportShownName(database.id), enabled: canEdit(role) });
+  const [dirty, unsaved] = useUnsaved();
   useWayBack();
 
   if (open === 'new-reply' ? canEdit(role) : open?.startsWith('srp_')) {
@@ -42,7 +44,20 @@ export default function RepliesSettings({ database, role }: SupportPanelProps) {
   }
   return (
     <div className="settings space-y-4">
-      {canEdit(role) ? shown.error ? <Failed error={shown.error} retry={shown.refetch} /> : shown.data ? <OwnName database={database} stored={shown.data.shownName} /> : <Skeleton className="h-32" /> : null}
+      <AskBeforeLeaving when={dirty} lost="What you changed in these settings is not saved." />
+      {canEdit(role) ? (
+        shown.error && !shown.data ? (
+          <Failed error={shown.error} retry={shown.refetch} />
+        ) : shown.data ? (
+          <>
+            <OwnName database={database} stored={shown.data.shownName} unsaved={unsaved} />
+            <OwnSignature database={database} stored={shown.data.signature ?? ''} unsaved={unsaved} />
+          </>
+        ) : (
+          <Skeleton className="h-32" />
+        )
+      ) : null}
+      <CommonSignature database={database} isAdmin={role === 'admin'} unsaved={unsaved} />
       <Card>
         <CardHeader>
           <CardTitle>Saved replies</CardTitle>
@@ -62,6 +77,9 @@ export default function RepliesSettings({ database, role }: SupportPanelProps) {
         </CardContent>
       </Card>
       <Tags database={database} editable={canEdit(role)} tags={tags} />
+      <Delay database={database} isAdmin={role === 'admin'} unsaved={unsaved} />
+      <Acknowledgement database={database} isAdmin={role === 'admin'} unsaved={unsaved} />
+      {role === 'creator' ? <p className="text-[13px] text-muted-foreground">Only an Admin can change the common signature, the delay and the acknowledgement.</p> : <OnlyAdmins role={role} />}
     </div>
   );
 }
@@ -77,7 +95,7 @@ function NewReplyLink() {
 }
 
 /** SU-083. A member's address is never shown, and until they choose a name, neither is one. */
-function OwnName({ database, stored }: { database: SupportDatabase; stored: string }) {
+function OwnName({ database, stored, unsaved }: { database: SupportDatabase; stored: string; unsaved: Unsaved }) {
   const queryClient = useQueryClient();
   const { draft, edit, reset } = useEdits({ name: stored });
   const save = useAct({
@@ -89,6 +107,7 @@ function OwnName({ database, stored }: { database: SupportDatabase; stored: stri
     },
   });
   const name = draft.name.trim();
+  useDirty(unsaved, 'name', name !== stored);
   return (
     <Card>
       <CardHeader>
@@ -96,7 +115,6 @@ function OwnName({ database, stored }: { database: SupportDatabase; stored: stri
         <CardDescription>Yours alone, and for this support database. Your address and your account’s name are never shown to people.</CardDescription>
       </CardHeader>
       <CardContent>
-        <AskBeforeLeaving when={name !== stored} lost="The name you typed is not saved." />
         <form
           className="space-y-2"
           onSubmit={(event) => {

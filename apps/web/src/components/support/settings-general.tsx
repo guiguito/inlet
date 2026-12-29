@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { api, type SupportDatabase } from '@/lib/api';
+import { api, ApiError, type SupportDatabase } from '@/lib/api';
 import { inboxApi } from '@/lib/support-inbox';
 import { ConfirmDialog } from '@/components/confirm-dialog';
-import { Field, editsOf, errorText, useAct, useEdits } from '@/components/email/parts';
+import { Field, LOST_DELETION, editsOf, errorText, isGone, useAct, useEdits } from '@/components/email/parts';
 import { Problem } from '@/components/page-parts';
 import { AskBeforeLeaving, SETTLED } from '@/components/unsaved';
 import { Button } from '@/components/ui/button';
@@ -101,6 +101,16 @@ export default function GeneralSettings({ database, role }: SupportPanelProps) {
               </Field>
             </div>
             <Problem>{saveFace.problem}</Problem>
+            {/* SU-061: an acknowledgement that is on needs its text in the default language. */}
+            {saveFace.error instanceof ApiError && saveFace.error.details.some(({ path }) => path === 'acknowledgements') ? (
+              <p className="text-[13px]">
+                It is written in{' '}
+                <Link className="font-medium underline underline-offset-4" to="?tab=settings&panel=replies">
+                  Settings, Replies
+                </Link>
+                .
+              </p>
+            ) : null}
             <Button type="submit" aria-label="Save what people see" disabled={!isAdmin || saveFace.isPending || !dirty.face || Object.values(newFace).includes('')}>
               Save
             </Button>
@@ -246,12 +256,16 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
   const project = useQuery({ queryKey: ['project', database.projectId], queryFn: () => api.getProject(database.projectId) });
   const remove = useAct({
     mutationFn: () => api.deleteSupportDatabase(database.id, database.name),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
-      toast.success('Support database deleted.');
-      await navigate(project.data ? `/projects/${database.projectId}` : '/', { replace: true, state: SETTLED });
+    onSuccess: () => done(),
+    onError: async (error) => {
+      if (await isGone(error, () => api.getSupportDatabase(database.id))) await done();
     },
   });
+  const done = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['support-databases', database.projectId] });
+    toast.success('Support database deleted.');
+    await navigate(project.data ? `/projects/${database.projectId}` : '/', { replace: true, state: SETTLED });
+  };
   const exported = (format: 'csv' | 'json', words: string) => (
     <a className="font-medium text-foreground underline underline-offset-4" href={inboxApi.exportHref(database.id, format)} download>
       {words}
@@ -270,7 +284,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
         </Button>
         <ConfirmDialog
           open={open}
-          onOpenChange={(next) => (remove.reset(), setOpen(next))}
+          onOpenChange={(next) => remove.isBusy() || (remove.reset(), setOpen(next))}
           title={`Delete ${database.name}?`}
           confirmText={database.name}
           blocked={!impact.data}
@@ -281,10 +295,13 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
               <>
                 <p>
                   This deletes <strong className="numeric text-foreground">{pluralize(impact.data.conversations, 'conversation')}</strong> and{' '}
-                  <strong className="numeric text-foreground">{pluralize(impact.data.attachments, 'image')}</strong>.
+                  <strong className="numeric text-foreground">{pluralize(impact.data.attachments, 'attachment')}</strong>.
                   {impact.data.waitingForTeam > 0 ? <strong className="numeric text-foreground"> {pluralize(impact.data.waitingForTeam, 'waits', 'wait')} for your team.</strong> : null}
                 </p>
                 <p>{impact.data.notice}</p>
+                {impact.data.addresses.length > 0 ? (
+                  <p className="break-words text-foreground">Its support {impact.data.addresses.length === 1 ? 'address, to which a mailbox' : 'addresses, to which mailboxes'} may forward: {new Intl.ListFormat('en').format(impact.data.addresses)}.</p>
+                ) : null}
                 <p>
                   Before deleting, export the conversations {exported('json', 'as JSON')}, with every message, or {exported('csv', 'as CSV')}, one row each. Neither has what is in Filtered.
                 </p>
@@ -296,7 +313,7 @@ function DeletePanel({ database }: { database: SupportDatabase }) {
             )
           }
         >
-          <Problem>{remove.error ? errorText(remove.error, 'The deletion did not complete.') : null}</Problem>
+          <Problem>{remove.error ? errorText(remove.error, LOST_DELETION) : null}</Problem>
         </ConfirmDialog>
       </CardContent>
     </Card>

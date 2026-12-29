@@ -194,6 +194,12 @@ describe('Release 10 acceptance', () => {
       return made;
     };
     const working = () => h.ctx.db.execute(sql`update email_connections set state = 'ready', paused_by = null, paused_until = null, state_reasons = '[]'`);
+    /** A receiving domain on the test connection. */
+    const receiving = async () => {
+      await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) select 'rcd_1', ${id}, id, 'help.example.com' from email_connections where email_database_id = ${id} and provider = 'test' on conflict do nothing`);
+      return { receivingDomainId: 'rcd_1' };
+    };
+    const testConnection = (await h.ctx.db.execute<{ id: string }>(sql`select id from email_connections where email_database_id = ${id} and provider = 'test'`)).rows[0]!.id;
     return [
       // The email database, its settings, the shared routes.
       ['vkca', 'GET /'], ['-kca', 'PATCH /', { name: 'Harbour' }, { as: 'its name' }], ['-k-a', 'PATCH /', { timezone: 'Europe/Paris' }, { as: 'other settings' }], ['---a', 'PATCH /', { tracking: { opens: 'total' } }, { as: 'tracking' }],
@@ -282,6 +288,8 @@ describe('Release 10 acceptance', () => {
       ['vkca', 'GET /senders'], ['--ca', 'POST /senders', { label: 'a', fromName: 'a', fromAddress: 'z@mail.example.com' }], ['vkca', 'GET /senders/{senderId}'], ['--ca', 'PATCH /senders/{senderId}', { label: 'b' }], ['--ca', 'DELETE /senders/{senderId}', undefined, { path: async () => ({ senderId: await fresh.sender() }) }],
       ['vkca', 'GET /domains'], ['-kca', 'POST /domains', { connectionId: at.connectionId, domain: 'news.example.com' }], ['-kca', 'GET /connections/{connectionId}/domains'], ['vkca', 'GET /domains/{domainId}'], ['-kca', 'POST /domains/{domainId}/check'],
       ['-kca', 'DELETE /domains/{domainId}', undefined, { path: async () => ({ domainId: (await make('POST', '/domains', { connectionId: at.connectionId, domain: `d${(n += 1)}.example.com` })).id }) }], ['-kca', 'PUT /domains/{domainId}/return-path', { host: 'bounce.mail.example.com' }], ['--ca', 'POST /domains/{domainId}/resume'],
+      ['vkca', 'GET /receiving-domains'], ['---a', 'POST /receiving-domains', { connectionId: testConnection, domain: 'in.example.com' }], ['vkca', 'GET /receiving-domains/{receivingDomainId}', undefined, { path: receiving }], ['-kca', 'POST /receiving-domains/{receivingDomainId}/check', undefined, { path: receiving }],
+      ['---a', 'POST /receiving-domains/{receivingDomainId}/setup', { create: true }, { path: receiving }], ['---a', 'DELETE /receiving-domains/{receivingDomainId}', undefined, { path: receiving }],
       ['vkca', 'POST /inspect-domain', { domain: 'example.com' }], ['vkca', 'GET /link-domain'], ['---a', 'PUT /link-domain', { domain: null }], ['---a', 'POST /link-domain/check', undefined, { ok: [400] }],
       ['vkca', 'GET /deliverability'], ['vkca', 'GET /limits'], ['-k-a', 'PATCH /limits', { guard: { bouncePercent: 1 } }, { as: 'stricter' }], ['---a', 'PATCH /limits', { guard: { bouncePercent: 3 } }, { as: 'looser' }],
       ['-k-a', 'PATCH /limits', { frequencyCap: { messages: 2, days: 7 }, quietHours: { from: '22:00', to: '08:00' } }, { as: 'a cap and a night switched on' }],
@@ -383,8 +391,6 @@ describe('Release 10 acceptance', () => {
 
   // --- 7.3 -----------------------------------------------------------------------------
 
-  /** Codes 7.3 names whose cause is a later release's: `support_replies_pending` needs a linked support database (Release 13). */
-  const LATER_CODES = ['support_replies_pending'];
   /** Section 7.3 and 8.3 of the PRD, read from it, so that what is asked and what is tested cannot part. */
   const prd = readFileSync(new URL('../../../../docs/prd/email.md', import.meta.url), 'utf8');
   const section = (from: string, to: string) => prd.slice(prd.indexOf(from), prd.indexOf(to, prd.indexOf(from)));
@@ -437,6 +443,14 @@ describe('Release 10 acceptance', () => {
     };
     await cause('provider_refused', as('POST', '/domains', { connectionId: at.connectionId, domain: 'refused.example.com' }));
     await cause('preflight_failed', as('POST', `/sendings/${at.campaignId}/send`, { confirmRecipientCount: 0 }));
+    const { id: desk } = (await admin('POST', `/v1/projects/${projectId}/support-databases`, { name: 'Desk' })).json();
+    const supportBase = `/v1/support-databases/${desk}`;
+    await h.ctx.db.execute(sql`insert into email_receiving_domains (id, email_database_id, connection_id, name) values ('rcd_desk', ${id}, ${at.connectionId}, 'in.example.com')`);
+    expect((await admin('PUT', `${supportBase}/channel`, { emailDatabaseId: id, senderId: at.senderId, receivingDomainId: 'rcd_desk' })).statusCode).toBe(200);
+    const { conversationId, entryId } = (await admin('POST', `${supportBase}/conversations`, { from: 'team', userId: 'user-ada', subject: 'Hello', markdown: 'Hello' })).json();
+    await h.ctx.db.execute(sql`insert into support_deliveries (entry_id, participant_id, channel, support_database_id) select ${entryId}, id, 'email', ${desk} from support_participants where conversation_id = ${conversationId}`);
+    await cause('support_replies_pending', as('DELETE', ''));
+    expect((await admin('DELETE', supportBase, { confirm: 'Desk' })).statusCode).toBe(200);
     await h.ctx.db.execute(sql`insert into email_sendings (id, email_database_id, kind, name, state, draft, list_id) values ('cmp_1', ${id}, 'campaign', 'Spring', 'sending', '{}', ${at.listId})`);
     await stageBulk(h.ctx, id, 'mail.example.com', await marketingVersion(h.ctx, id, at.senderId!), 1);
     await cause('list_in_use', as('DELETE', `/lists/${at.listId}?confirm=Product%20updates`));
@@ -473,18 +487,17 @@ describe('Release 10 acceptance', () => {
 
     const asked = [...section('### 7.3', '## 8.').matchAll(/^\| (`.*?) \| ([\d, ]+) \|/gm)].flatMap(([, codes, statuses]) => codes!.split(', ').map((code, i): [string, number] => [code.replaceAll('`', ''), Number(statuses!.split(', ')[i] ?? statuses!.split(', ')[0])]));
     expect(asked.length).toBeGreaterThan(25);
-    for (const code of LATER_CODES) expect(ERROR_STATUS).not.toHaveProperty(code);
     // No route of an email database is a client's, the only one that answers
     // `…_inaccessible` for the other types. A segment that takes 20 seconds: `email-segments.test.ts`.
-    const elsewhere = [...LATER_CODES, 'email_database_inaccessible', 'query_limit_exceeded'];
+    const elsewhere = ['email_database_inaccessible', 'query_limit_exceeded'];
     expect(asked.filter(([code]) => !elsewhere.includes(code)).toSorted()).toEqual([...seen].toSorted());
-    for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible' && !LATER_CODES.includes(one))) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
+    for (const [code, status] of asked.filter(([one]) => one !== 'email_database_inaccessible')) expect([code, ERROR_STATUS[code as keyof typeof ERROR_STATUS]]).toEqual([code, status]);
   });
 
   // --- 8.3 -----------------------------------------------------------------------------
 
   /** Tools 8.3 names whose feature is a later release's: they are listed nowhere yet. */
-  const LATER_TOOLS = /_email_flows?(_|$)|^get_email_reply_settings$|_receiving_domains?$/;
+  const LATER_TOOLS = /_email_flows?(_|$)|^get_email_reply_settings$/;
 
   async function rpc(method: string, params: Json, secret = key.secret) {
     const answer = await h.app.inject({ method: 'POST', url: '/v1/mcp', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${secret}` }, payload: { jsonrpc: '2.0', id: 1, method, params } });
@@ -502,6 +515,7 @@ describe('Release 10 acceptance', () => {
     'GET /export/{what}': 'The same export as a file: export_email_data reads it a page at a time.',
     'GET /messages/{messageId}/events': 'get_email_message answers with them.',
     'GET /connections/{connectionId}': 'list_email_connections holds each whole.',
+    'GET /receiving-domains/{receivingDomainId}': 'list_email_receiving_domains holds each whole.',
     'GET /senders/{senderId}': 'list_email_senders holds each whole.',
     'GET /warmups/{warmupId}': 'get_email_deliverability holds each whole.',
     'GET /newsletters/free-slug': 'For the form, which shows the address before it is saved. save_newsletter makes a free one from the name.',
@@ -642,7 +656,7 @@ describe('Release 10 acceptance', () => {
     const permitted = [...new Set((await matrix(at, 'usr_x')).filter(([may]) => may.includes('k')).map(([, route]) => route))];
     const named = [...new Set([...section('### 8.3', '## 9.').matchAll(/`([a-z_]+)`/g).map(([, name]) => name!)].filter((name) => name.includes('_') && name !== 'eml_'))];
     const due = named.filter((name) => !LATER_TOOLS.test(name)).toSorted();
-    expect([named.length, due.length]).toEqual([122, 108]);
+    expect([named.length, due.length]).toEqual([122, 110]);
     const listed = (await rpc('tools/list', {})).tools as { name: string; annotations?: Json; description: string }[];
     const mine = listed.filter(({ name }) => /(^|_)(emails?|newsletters?)(_|$)/.test(name));
     expect(mine.map(({ name }) => name).toSorted()).toEqual(due);
@@ -788,6 +802,11 @@ describe('Release 10 acceptance', () => {
     const added = await tool('add_email_domain', { connectionId, domain: 'news.example.com' });
     await tool('check_email_domain', { domainId });
     await tool('inspect_email_domain', { domain: 'example.com' });
+    // A person adds it.
+    const { connections } = await tool('list_email_connections');
+    const { id: receivingDomainId } = await make('POST', '/receiving-domains', { connectionId: connections.find(({ test }: Json) => test).id, domain: 'help.example.com' });
+    expect(await tool('list_email_receiving_domains')).toMatchObject({ domains: [{ id: receivingDomainId, name: 'help.example.com' }] });
+    expect(await tool('check_email_receiving_domain', { receivingDomainId })).toMatchObject({ state: 'found', record: { type: 'MX' } });
     await tool('remove_email_domain', { domainId: added.id, confirm: 'news.example.com' });
     await tool('list_email_senders');
     await tool('get_email_deliverability');

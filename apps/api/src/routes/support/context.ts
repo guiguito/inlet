@@ -3,16 +3,17 @@ import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { ANALYTICS_LIMITS, identityUuidSchema, sanitizeText } from '@inlet/shared';
 import { normalizeAddress } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
-import { requireSupportDatabase } from '../../services/access.js';
+import { requireDatabase, requireSupportDatabase } from '../../services/access.js';
 import { clientGoneSignal } from '../../services/analytics-query.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { configPart, conversationsPart, crashesPart, emailPart, linksPart, submissionsPart, usagePart } from '../../services/support/context.js';
 import { linkCrashGroup, linksOf, unlinkCrashGroup } from '../../services/support/links.js';
 import { findConversations } from '../../services/support/lookup.js';
 import { findConversation } from '../../services/support/replies.js';
-import { emailMessageStateEnum } from '../../db/schema.js';
+import { supportOfSubmission } from '../../services/support/submissions.js';
+import { emailMessageStateEnum, emailSendingKindEnum } from '../../db/schema.js';
 import { withoutTheId } from '../erasures.js';
-import { errorsFor, projectIdParam } from '../schemas.js';
+import { errorsFor, projectIdParam, submissionIdParam } from '../schemas.js';
 import { conversationParams, readInletAs } from './conversations.js';
 
 /** What a conversation is tied to in the rest of Inlet (Customer Support 6.6, 7.2). The team's: no client route tells of it (SU-039). */
@@ -36,6 +37,34 @@ const linkSchema = z.discriminatedUnion('readable', [
   }),
 ]);
 const linksSchema = z.object({ links: z.array(linkSchema).describe('In the order they were linked.') });
+
+const openedFromSchema = z
+  .array(
+    z.object({
+      submissionId: z.string(),
+      readable: z.boolean().describe('Whether you can read its feedback database. The fields below are null otherwise.'),
+      deleted: z.boolean().describe('It was deleted since, or its database. Not told to who cannot read a database that is there.'),
+      feedbackDatabaseId: z.string().nullable(),
+      feedbackDatabaseName: z.string().nullable(),
+    }),
+  )
+  .describe('SU-010, SU-070: the submissions the conversation was opened from: none, one, or more after a merge.');
+const supportOfSubmissionSchema = z.object({
+  databases: z.array(
+    z.object({
+      supportDatabaseId: z.string(),
+      name: z.string(),
+      mayOpen: z.boolean().describe('You are a Creator or Admin there: `POST …/conversations` with `from: submission` opens one.'),
+      conversation: z
+        .object({ id: z.string(), number: z.int(), state: z.enum(['new', 'open', 'waiting', 'solved']), assignee: z.string().nullable().describe('The name of the member it is assigned to.'), filtered: z.boolean().describe('It is in Filtered.') })
+        .nullable()
+        .describe('The one that was opened from this submission.'),
+      pending: z.boolean().describe('SU-071: a rule asks for one, which Inlet opens within seconds, or tries again for a day.'),
+      problem: z.string().nullable().describe('Why there is none yet, or, once `pending` is false, why none was opened: a person may still do so.'),
+      unreachable: z.enum(['no_address', 'not_linked', 'suppressed', 'channel_problem']).nullable().describe('SU-070: to say before one is opened. Nobody would receive a reply: no address was given, the support database has no email, the address is suppressed, or email does not work there now.'),
+    }),
+  ),
+});
 
 const KINDS = ['user', 'installation', 'session', 'address', 'device'] as const;
 const foundBySchema = z.object({
@@ -76,6 +105,7 @@ const partSchema = z.discriminatedUnion('part', [
   z.object({
     part: z.literal('submissions'),
     claimed,
+    openedFrom: openedFromSchema,
     items: z
       .array(z.object({ feedbackDatabaseId: z.string(), feedbackDatabaseName: z.string(), submissionId: z.string(), receivedAt: z.date(), firstTextAnswer: z.string().nullable(), by: z.array(foundBySchema) }))
       .describe('SU-101: the latest 20.'),
@@ -118,7 +148,7 @@ const partSchema = z.discriminatedUnion('part', [
           id: z.string(),
           name: z.string(),
           contact: z.object({ id: z.string(), address: z.string() }).nullable(),
-          messages: z.array(z.object({ id: z.string(), subject: z.string().nullable().describe('Null until the message is written, as of a campaign that waits for its wave, when its content is not kept (`storeContent` false), and once it was deleted (`contentRemovedAt`).'), state: z.enum(emailMessageStateEnum.enumValues), storeContent: z.boolean(), contentRemovedAt: z.date().nullable(), at: z.date() })).describe('The last 5 of the contact; without a contact, those to the address.'),
+          messages: z.array(z.object({ id: z.string(), sendingKind: z.enum(emailSendingKindEnum.enumValues).describe('`support`: a reply of a support database, whose words are in its conversation alone.'), subject: z.string().nullable().describe('Null until the message is written, as of a campaign that waits for its wave, when its content is not kept (`storeContent` false), and once it was deleted (`contentRemovedAt`).'), state: z.enum(emailMessageStateEnum.enumValues), storeContent: z.boolean(), contentRemovedAt: z.date().nullable(), at: z.date() })).describe('The last 5 of the contact; without a contact, those to the address.'),
           suppressed: z.boolean().describe('Of the contact’s address, or without a contact of the person’s.'),
           by: z.array(foundBySchema),
         }),
@@ -201,6 +231,25 @@ export function supportContextRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         return withoutTheId(request, async () => ({ items: await findConversations(ctx, principal, request.params.projectId, request.body) }), 'finding conversations failed');
+      },
+    );
+
+    app.get(
+      '/feedback-databases/:databaseId/submissions/:submissionId/support-conversations',
+      {
+        schema: {
+          tags,
+          summary: 'Read what support has of a submission',
+          description: 'SU-070, SU-071, FR-213. Viewer or above of the feedback database. Each support database of the project that you can read, with the conversation opened from this submission, or why there is none; the others are not mentioned. `503 support_busy` when support does not answer within a second: it is then not known.',
+          params: submissionIdParam,
+          response: { 200: supportOfSubmissionSchema, ...errorsFor(401, 403, 404, 503) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { databaseId, submissionId } = request.params;
+        await requireDatabase(ctx.db, principal, databaseId, 'viewer');
+        return { databases: await supportOfSubmission(ctx, principal, databaseId, submissionId) };
       },
     );
 

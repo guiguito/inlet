@@ -1,0 +1,10 @@
+From: Ana Example <ana@example.org>
+To: help@support.example.com
+Subject: Re: The window
+Message-ID: <html@example.org>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><head><style>p { color: red }</style></head><body><div>It works now &amp; I am happy.</div><div>See <a href="https://example.org/a">this page</a></div>
+<div class="gmail_quote"><div class="gmail_attr">On Sat, Dec 12, 2026 at 10:00 AM Support &lt;<a href="mailto:help@support.example.com">help@support.example.com</a>&gt; wrote:<br></div>
+<blockquote class="gmail_quote"><div>Does it work?</div><blockquote>Earlier</blockquote></blockquote></div></body></html>

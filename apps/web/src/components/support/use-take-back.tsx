@@ -55,7 +55,7 @@ export function useTakeBack({ databaseId, userId, conversation, wanted, onDelete
       const deleted = 'error' in there && isGone(there.error);
       if (deleted) {
         // SU-073: the reply had opened it. What was written goes back to where it was written.
-        addOpening(whose, { userId: before.requester.userId ?? '', subject: before.subject, markdown: back.markdown });
+        addOpening(whose, { to: before.requester.userId === null ? 'email' : 'user', userId: before.requester.userId ?? '', email: before.requester.email ?? '', subject: before.subject, markdown: back.markdown });
         onDeleted();
         if (open === conversationId) go({ conversation: null, about: null }, { replace: true });
         queryClient.removeQueries({ queryKey: held?.[0] ?? ['support-conversation', databaseId, conversationId] });

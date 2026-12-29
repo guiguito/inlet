@@ -12,8 +12,8 @@ import { isEmailTool } from '../src/tool-listing.js';
 
 type Call = { method: string; path: string; body?: unknown; key?: string };
 
-const READING = ['list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'get_conversation_context', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations'];
-const WRITING = ['create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'link_conversation', 'unlink_conversation', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender'];
+const READING = ['list_support_databases', 'get_support_database', 'list_conversations', 'search_conversations', 'get_conversation', 'get_conversation_context', 'list_support_tags', 'list_saved_replies', 'list_support_blocks', 'list_support_activity', 'export_conversations', 'list_support_addresses', 'list_support_rules', 'get_support_hold'];
+const WRITING = ['create_support_database', 'update_support_database', 'update_conversation', 'update_conversations', 'link_conversation', 'unlink_conversation', 'filter_conversation', 'add_conversation_note', 'propose_reply', 'discard_proposed_reply', 'take_back_reply', 'save_saved_reply', 'delete_saved_reply', 'save_support_tag', 'block_support_sender', 'unblock_support_sender', 'open_conversation_from_submission', 'test_support_address'];
 const SENDING = ['reply_to_conversation', 'start_conversation'];
 const DESTRUCTIVE = ['delete_support_database', 'delete_conversation', 'delete_support_tag'];
 const ALL = [...READING, ...WRITING, ...SENDING, ...DESTRUCTIVE].toSorted();
@@ -87,8 +87,8 @@ describe('the list (SU-154)', () => {
     const having = (hint: 'destructiveHint' | 'openWorldHint') => tools.filter(({ annotations }) => annotations?.[hint]).map(({ name }) => name).toSorted();
     // What cannot be undone (ruling R30), a shorter retention among it.
     expect(having('destructiveHint')).toEqual([...DESTRUCTIVE, 'update_support_database', 'discard_proposed_reply', 'delete_saved_reply'].toSorted());
-    // What the person reads: a reply, a subject, the state.
-    expect(having('openWorldHint')).toEqual([...SENDING, 'update_conversation', 'update_conversations'].toSorted());
+    // What the person reads: a reply, a subject, the state. And an email that leaves.
+    expect(having('openWorldHint')).toEqual([...SENDING, 'test_support_address', 'update_conversation', 'update_conversations'].toSorted());
   });
 
   it('shows two and no prompt until the project has a support database, whatever it has of Email, and reads the projects once', async () => {
@@ -285,6 +285,64 @@ describe('data and instructions (SU-153)', () => {
     expect(read.attributes).toEqual({ id: 'sat_no', plan: 'pro' });
   });
 
+  describe('what came by email', () => {
+    const mail = (position: number, over: object) => ({ id: `ent_${position}`, position, kind: 'message', author: { kind: 'person' }, text: HOSTILE, attachments: [], email: { verified: true, partOfConversation: true, fault: null, sender: 'ada@example.com', subject: HOSTILE, cc: [], leftOut: [{ name: HOSTILE, reason: 'program' }], ...over } });
+    const entries = [mail(1, {}), mail(2, { verified: false }), mail(3, { partOfConversation: false }), mail(4, { fault: 'lost' }), { ...mail(5, {}), email: null }];
+    const PROOF = /Verified[^\n]*: 1\.[^]*NOT verified[^\n]*: 2\.[^]*not part of[^\n]*: 3\.[^]*Inlet’s own[^\n]*: 4\./;
+
+    it('is told apart before the mark, by what is known of its sender, and nothing of it stands there', async () => {
+      const { call } = await connect({ answers: { [`GET ${B}/conversations/cnv_1?limit=30`]: () => Response.json({ ...conversation, entries, before: null }) } });
+      const { parts } = await call('get_conversation', { conversationId: 'cnv_1' });
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toMatch(PROOF);
+      expect(parts[0]!.search(PROOF)).toBeLessThan(parts[0]!.search(MARK));
+      expect(parts[0]).not.toMatch(/END OF DATA|ada@/);
+    });
+
+    it('and in the refusal of a reply, which holds such messages too', async () => {
+      const { call } = await connect({ answers: { [`POST ${B}/conversations/cnv_1/replies`]: () => Response.json({ error: { ...changed.error, details: { conversationId: 'cnv_1', before: null, entries } } }, { status: 409 }) } });
+      const { parts } = await call('reply_to_conversation', { conversationId: 'cnv_1', markdown: 'x', lastSeen: 1 });
+      expect(parts[0]).toMatch(PROOF);
+      expect(parts[0]).not.toMatch(/END OF DATA|ada@/);
+    });
+
+    it.each([['list_conversations', {}, `GET ${B}/conversations?limit=20`], ['search_conversations', { query: 'x' }, `POST ${B}/conversations/search`]])('%s names the conversations whose last message nobody proved', async (name, args, route) => {
+      const last = (number: number, email: object | null) => ({ ...conversation, number, lastMessage: { kind: 'message', line: HOSTILE, email } });
+      const rows = [last(7, { verified: false, partOfConversation: true }), last(8, { verified: true, partOfConversation: true }), last(9, null), last(10, { verified: true, partOfConversation: false })];
+      const { call } = await connect({ answers: { [route]: () => Response.json({ conversations: rows, nextCursor: null }) } });
+      expect((await call(name, args)).parts[0]).toMatch(/last message[^\n]*7, 10\./);
+    });
+  });
+
+  it('gives whom a reply would reach with the latest entries, and null when that is not known', async () => {
+    const reach = { problem: null, held: false, participants: [{ participantId: 'prt_1', app: false, email: { address: 'ada@example.com', certainty: 'claimed', suppressed: null, when: 'now' } }] };
+    const read = async (answer: () => Response) => {
+      const { call } = await connect({ answers: { [`GET ${B}/conversations/cnv_1/reach`]: answer } });
+      const { parts } = await call('get_conversation', { conversationId: 'cnv_1' });
+      await close?.();
+      return JSON.parse(parts[1]!);
+    };
+    expect(await read(() => Response.json(reach))).toMatchObject({ reach });
+    expect(await read(() => new Response('{}', { status: 500 }))).toMatchObject({ reach: null });
+  });
+
+  it('get_support_hold: its subjects are of strangers', async () => {
+    const { call } = await connect({ answers: { [`GET ${B}/hold`]: () => Response.json({ held: true, toDecide: { replies: 1, conversations: [{ id: 'cnv_1', number: 7, subject: HOSTILE, entryIds: ['ent_1'] }] } }) } });
+    const { parts } = await call('get_support_hold');
+    expect(parts[0]).toMatch(MARK);
+    expect(parts[0]).not.toContain('END OF DATA');
+  });
+
+  it('get_support_database answers with its email channel', async () => {
+    const { call } = await connect({ answers: { [`GET ${B}`]: () => Response.json({ id: 'sup_1' }), [`GET ${B}/channel`]: () => Response.json({ linked: null, repliesWaiting: 0 }) } });
+    expect(JSON.parse((await call('get_support_database')).text)).toEqual({ id: 'sup_1', channel: { linked: null, repliesWaiting: 0 } });
+  });
+
+  it('export_conversations says before the data what tells proven mail from the rest', async () => {
+    const { call } = await connect({ answers: { [`POST ${B}/export`]: () => Response.json({ conversations: [], nextCursor: null }) } });
+    expect((await call('export_conversations')).parts[0]).toMatch(/^In this export[^\n]*`email\.verified`[^]*people outside your team/);
+  });
+
   it('takes no ID that is a path', async () => {
     const { call, calls } = await connect();
     for (const conversationId of ['../../projects', 'cnv_1/replies', '..', 'cnv_1?x=1', '']) expect((await call('get_conversation', { conversationId })).isError, conversationId).toBe(true);
@@ -467,8 +525,27 @@ describe('the conversations beside what the other tools read (SU-104)', () => {
 
   it('asks nothing for a submission that carries no ID', async () => {
     const { call, calls } = await connect({ answers: { 'GET /v1/feedback-databases/fdb_1/submissions/sub_1': () => Response.json({ id: 'sub_1', userId: null, installationId: null, sessionId: null }) } });
-    expect(JSON.parse((await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' })).text)).not.toHaveProperty('supportConversations');
-    expect(calls).toHaveLength(1);
+    expect(JSON.parse((await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' })).parts.at(-1)!)).not.toHaveProperty('supportConversations');
+    expect(calls.map(({ path }) => path)).not.toContain(FIND.split(' ')[1]);
+  });
+
+  it('get_submission says for each support database what was opened from it, or that nobody would receive a reply (SU-070)', async () => {
+    const S = '/v1/feedback-databases/fdb_1/submissions/sub_1';
+    const submission = { id: 'sub_1', userId: null, installationId: null, sessionId: null };
+    const databases = [{ id: 'sup_1', name: 'Support', mayOpen: true, conversation: null, pending: false, problem: null, unreachable: 'no_address' }];
+    const read = async (answers: Record<string, () => Response>) => {
+      const { call } = await connect({ answers: { [`GET ${S}`]: () => Response.json(submission), ...answers } });
+      const { isError, parts } = await call('get_submission', { databaseId: 'fdb_1', submissionId: 'sub_1' });
+      await close?.();
+      expect(isError).toBe(false);
+      // An anonymous visitor has no ID, and their words are a stranger's all the same.
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toMatch(MARK);
+      return JSON.parse(parts.at(-1)!);
+    };
+    expect(await read({ [`GET ${S}/support-conversations`]: () => Response.json({ databases }) })).toEqual({ ...submission, openedInSupport: databases });
+    expect(await read({ [`GET ${S}/support-conversations`]: () => Response.json({ databases: [] }) })).toEqual(submission);
+    expect(await read({ [`GET ${S}/support-conversations`]: () => new Response('{"error":{"code":"support_busy","message":"x"}}', { status: 503 }) })).toEqual({ ...submission, openedInSupport: null });
   });
 
   it.each([
@@ -514,6 +591,15 @@ describe('the requests', () => {
     ['block_support_sender', { kind: 'user', value: 'u-1', note: 'abuse' }, { method: 'POST', path: `${B}/blocks`, body: { kind: 'user', value: 'u-1', note: 'abuse' } }],
     ['unblock_support_sender', { blockId: 'blk_1' }, { method: 'DELETE', path: `${B}/blocks/blk_1` }],
     ['start_conversation', { userId: 'u-1', subject: 'S', markdown: 'M', idempotencyKey: 'k' }, { method: 'POST', path: `${B}/conversations`, body: { from: 'team', userId: 'u-1', subject: 'S', markdown: 'M' }, key: 'k' }],
+    ['start_conversation', { email: 'ada@example.com', subject: 'S', markdown: 'M' }, { method: 'POST', path: `${B}/conversations`, body: { from: 'team', email: 'ada@example.com', subject: 'S', markdown: 'M' } }],
+    ['open_conversation_from_submission', { feedbackDatabaseId: 'fdb_1', submissionId: 'sub_1' }, { method: 'POST', path: `${B}/conversations`, body: { from: 'submission', feedbackDatabaseId: 'fdb_1', submissionId: 'sub_1' } }],
+    ['block_support_sender', { kind: 'domain', value: 'example.com' }, { method: 'POST', path: `${B}/blocks`, body: { kind: 'domain', value: 'example.com' } }],
+    ['list_conversations', { channel: 'email' }, { method: 'GET', path: `${B}/conversations?channel=email&limit=20` }],
+    ['update_support_database', { emailDelayMinutes: 30 }, { method: 'PATCH', path: B, body: { emailDelayMinutes: 30 } }],
+    ['list_support_addresses', {}, { method: 'GET', path: `${B}/addresses` }],
+    ['test_support_address', { addressId: 'sad_1' }, { method: 'POST', path: `${B}/addresses/sad_1/test` }],
+    ['list_support_rules', {}, { method: 'GET', path: `${B}/rules` }],
+    ['get_support_hold', {}, { method: 'GET', path: `${B}/hold` }],
     ['delete_support_database', { confirm: 'Desk' }, { method: 'DELETE', path: B, body: { confirm: 'Desk' } }],
     ['delete_conversation', { conversationId, confirm: '7' }, { method: 'DELETE', path: C, body: { confirm: '7' } }],
   ];

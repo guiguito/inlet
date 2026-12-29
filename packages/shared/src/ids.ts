@@ -48,6 +48,8 @@ export const ID_PREFIXES = {
   emailNewsletter: 'nwl',
   emailIssue: 'iss',
   emailCampaign: 'cmp',
+  emailReceivingDomain: 'rcd',
+  emailInboundMail: 'inm',
   webhookEndpoint: 'whk',
   webhookDelivery: 'whd',
   // --- Customer Support (Release 13, Customer Support PRD section 9.3) ---
@@ -60,6 +62,8 @@ export const ID_PREFIXES = {
   supportTag: 'tag',
   savedReply: 'srp',
   supportBlock: 'blk',
+  supportAddress: 'sad',
+  submissionRule: 'srl',
 } as const;
 
 export type IdKind = keyof typeof ID_PREFIXES;

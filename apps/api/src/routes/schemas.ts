@@ -656,6 +656,9 @@ export const exportQuerySchema = z.object({
   format: z.enum(['json', 'csv']).default('json'),
 });
 
+/** Email EM-005, Customer Support SU-050. */
+export const acceptLosingRepliesQuery = z.object({ acceptLosingReplies: z.enum(['true', 'false']).default('false').describe('Replies that wait to leave by email are lost: they fail in their conversations.') });
+
 export const deletedSchema = z.object({
   deleted: z.literal(true),
   purgedKeys: z.int().describe('Screenshot objects queued for asynchronous purge (FR-027).'),

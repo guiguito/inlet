@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { MergeDialog } from './conversation-dialogs';
 import { askAgain, crashWord, useLinking, useStayed } from './link-dialog';
 import { CLAIMED, STATE_WORDS, capital, crashTitle, crashWords, isSeen, quoted, subjectOf } from './parts';
 
@@ -166,7 +167,8 @@ export function Caution({ className, children }: { className?: string; children:
   );
 }
 /** What of a conversation its own head warns of. */
-export const claimedOf = ({ requester }: SupportConversation): FoundBy['kind'][] => [...(requester.userId !== null && !requester.userIdVerified ? (['user'] as const) : []), ...(requester.emailCertainty === 'claimed' ? (['address'] as const) : [])];
+/** An address that a member gave is nobody's claim (SU-065). */
+export const claimedOf = ({ requester, participants }: SupportConversation): FoundBy['kind'][] => [...(requester.userId !== null && !requester.userIdVerified ? (['user'] as const) : []), ...(requester.emailCertainty === 'claimed' && !participants.some(({ isRequester, givenByMember }) => isRequester && givenByMember) ? (['address'] as const) : [])];
 /** The kinds named at the head of the panel, so that a part repeats its box only for another one (ruling B-R11). */
 export const Named = createContext<FoundBy['kind'][]>([]);
 /** SU-103: what a part was found by, before anything it is about. */
@@ -323,8 +325,11 @@ export function LinkedCrashes({ links, ...rest }: Linkable & { links: CrashLink[
 // --- The rest of Inlet --------------------------------------------------------------------------------
 
 /** SU-100. */
-export function OtherConversations({ part }: { part: ContextParts['conversations'] }) {
+export function OtherConversations({ part, databaseId, conversation, userId, editable, onMerged }: { part: ContextParts['conversations']; databaseId: string; conversation: SupportConversation; userId: string; editable: boolean; onMerged: (into: string) => void }) {
   const { to } = usePlace();
+  const [merging, setMerging] = useState<number | null>(null);
+  /** SU-017: of the same person, by what is proven on both. */
+  const isTheirs = (by: FoundBy[]) => by.some(({ kind, proof }) => kind === 'device' || (proof === 'verified' && (kind === 'user' || kind === 'address')));
   return (
     <>
       <Warning claimed={part.claimed} />
@@ -338,9 +343,15 @@ export function OtherConversations({ part }: { part: ContextParts['conversations
               Conversation {other.number}, <span className="font-medium text-foreground">{STATE_WORDS[other.state]}</span>, <span title={formatDateTime(other.lastEntryAt)}>{formatRelative(other.lastEntryAt)}</span>
             </p>
             <Found by={other.foundBy} />
+            {editable && conversation.filteredReason === null && isTheirs(other.foundBy) ? (
+              <Button variant="outline" size="sm" className="mt-1 h-7 px-2.5" aria-label={`Merge into conversation ${other.number}`} title="Make one of both, which keeps that number" onClick={() => setMerging(other.number)}>
+                Merge into it
+              </Button>
+            ) : null}
           </>
         )}
       </Some>
+      {merging === null ? null : <MergeDialog databaseId={databaseId} conversation={conversation} userId={userId} into={merging} onClose={() => setMerging(null)} onMerged={onMerged} />}
     </>
   );
 }
@@ -348,6 +359,26 @@ export function OtherConversations({ part }: { part: ContextParts['conversations
 export function Submissions({ part }: { part: ContextParts['submissions'] }) {
   return (
     <>
+      {part.openedFrom.length > 0 ? (
+        <div className="space-y-1">
+          <p className="text-xs font-medium">Opened from</p>
+          <ul className="space-y-1.5 text-[13px]">
+            {part.openedFrom.map((one) => (
+              <li key={one.submissionId}>
+                {one.readable && !one.deleted ? (
+                  <Link to={`/databases/${one.feedbackDatabaseId}/submissions/${one.submissionId}`} className={LINK}>
+                    A submission to <bdi>{one.feedbackDatabaseName}</bdi>
+                  </Link>
+                ) : one.deleted ? (
+                  'A submission that was deleted since'
+                ) : (
+                  'A submission you cannot open'
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <Warning claimed={part.claimed} />
       <Some items={part.items} keyOf={({ submissionId }) => submissionId} label="Submissions">
         {(one) => (
@@ -455,7 +486,7 @@ export function EmailOf({ part }: { part: ContextParts['email'] }) {
                 {(message) => (
                   <>
                     <p dir="auto" className="line-clamp-2 break-words text-left text-xs">
-                      {message.subject === null ? noSubject(message) : quoted(message.subject)}
+                      {message.sendingKind === 'support' ? 'A reply from a conversation' : message.subject === null ? noSubject(message) : quoted(message.subject)}
                     </p>
                     <p className={`numeric ${SMALL}`} title={formatDateTime(message.at)}>
                       {stateWords(message.state)}, {formatRelative(message.at)}

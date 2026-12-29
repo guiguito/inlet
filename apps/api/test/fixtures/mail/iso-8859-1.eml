@@ -1,0 +1,21 @@
+From: =?ISO-8859-1?Q?Zo=E9=20Exemple?= <writer@example.org>
+To: help@support.example.com
+Subject: =?ISO-8859-1?Q?Probl=E8me=20=E0=20l=27=E9cran?=
+Message-ID: <iso-8859-1@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset="ISO-8859-1"
+Content-Transfer-Encoding: 8bit
+
+Bonjour,
+La fenêtre reste fermée après la mise à jour. Où est passé le réglage ?
+
+--part
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=ISO-8859-1''re%E7u%20d%E9taill%E9.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--part--

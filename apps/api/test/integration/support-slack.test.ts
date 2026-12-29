@@ -472,6 +472,21 @@ describe('support Slack notifications', () => {
     expect(told.flat()).toEqual(Array(3).fill(`>${escaped}`));
   });
 
+  it('quotes nothing that is not proven to be the person’s, nor an older message in its place', async () => {
+    await settings({ contentLevel: 'answers' });
+    const { id, proof } = await opened(message('wordfirst'));
+    await later('3 minutes');
+    await patch(id, { state: 'waiting' });
+    await write(id, proof, 'wordforged');
+    for (const change of [sql`verdict = 'not_verified'`, sql`verdict = 'verified', participant_id = null`]) {
+      await h.ctx.db.execute(sql`update support_entries set ${change} where text = 'wordforged'`);
+      await h.ctx.db.execute(sql`update notification_deliveries set status = 'pending', attempts = 0, next_attempt_at = now() where kind = 'support_person_replied'`);
+      await announced();
+      expect(received).toHaveLength(1);
+      expect(JSON.stringify(received)).not.toContain('word');
+    }
+  });
+
   it('is never what a message waits for, and is not left behind by one that was not stored', async () => {
     const { id, proof } = await opened();
     await patch(id, { state: 'waiting' });

@@ -1,7 +1,9 @@
 import { getTableColumns, sql, type SQL } from 'drizzle-orm';
-import { boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
+import type { Sender } from '@inlet/shared/email';
 import type { SupportState, TagColor } from '@inlet/shared/support-core';
-import { projects, users } from './schema.js';
+import { feedbackDatabases, projects, users } from './schema.js';
+import { emailDatabases, emailReceivingDomains, emailSenders } from './schema-email.js';
 import { roleEnum } from './schema-enums.js';
 
 // ---------------------------------------------------------------------------
@@ -13,10 +15,13 @@ import { roleEnum } from './schema-enums.js';
 const SUPPORT_STATES = ['new', 'open', 'waiting', 'solved'] as const satisfies readonly SupportState[];
 export const supportStateEnum = pgEnum('inlet_support_state', SUPPORT_STATES);
 export const supportPriorityEnum = pgEnum('inlet_support_priority', ['normal', 'urgent']);
-export const supportSourceEnum = pgEnum('inlet_support_source', ['app', 'team', 'backend']);
-export const supportEmailCertaintyEnum = pgEnum('inlet_support_email_certainty', ['claimed', 'vouched']);
+export const supportSourceEnum = pgEnum('inlet_support_source', ['app', 'team', 'backend', 'email', 'submission']);
+/** `verified`: they wrote from it, and their provider's verdict says so (SU-055). */
+export const supportEmailCertaintyEnum = pgEnum('inlet_support_email_certainty', ['claimed', 'vouched', 'verified']);
 export const supportEntryKindEnum = pgEnum('inlet_support_entry_kind', ['message', 'reply', 'note', 'activity']);
-export const supportChannelEnum = pgEnum('inlet_support_channel', ['app']);
+export const supportChannelEnum = pgEnum('inlet_support_channel', ['app', 'email']);
+/** SU-068. `canceled`: it did not have to leave, as when it was read in the application, or was taken back. None is final: news may come after it. */
+export const supportDeliveryStateEnum = pgEnum('inlet_support_delivery_state', ['waiting', 'sent', 'delivered', 'bounced', 'failed', 'unknown', 'canceled']);
 
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
@@ -56,11 +61,38 @@ export const supportDatabases = pgTable(
     heldDeleted: integer('held_deleted').notNull().default(0),
     /** Section 9.3: never returned, exported or logged. */
     secret: text('secret').notNull(),
+    // --- The email channel, written by services/support/channel.ts ---
+    /** SU-050. Null: not linked. The three go one without the other only when what they name is deleted. */
+    emailDatabaseId: text('email_database_id').references((): AnyPgColumn => emailDatabases.id, { onDelete: 'set null' }),
+    emailSenderId: text('email_sender_id').references((): AnyPgColumn => emailSenders.id, { onDelete: 'set null' }),
+    /** Of the reply addresses. */
+    receivingDomainId: text('receiving_domain_id').references((): AnyPgColumn => emailReceivingDomains.id, { onDelete: 'set null' }),
+    /** SU-065: how long a reply waits to be read in the application before its email leaves. */
+    emailDelayMinutes: integer('email_delay_minutes').notNull().default(10),
+    /** SU-061. The texts, by canonical BCP 47 language, stay when it is off. */
+    acknowledges: boolean('acknowledges').notNull().default(false),
+    acknowledgements: jsonb('acknowledgements').$type<Record<string, string>>().notNull().default({}),
+    /** SU-083: in place of the members' own. */
+    commonSignature: text('common_signature'),
+    /** SU-130: what keeps the channel from working, as it was announced, and since when. Null: nothing. */
+    channelProblem: text('channel_problem'),
+    channelProblemSince: timestamp('channel_problem_since', { withTimezone: true }),
+    /** Section 11, a restore: as the columns of these names of `email_databases`, for the replies of this one. Written by services/support/hold.ts. */
+    releasedHoldLabel: text('released_hold_label'),
+    holdLabel: text('hold_label'),
+    holdSince: timestamp('hold_since', { withTimezone: true }),
+    holdLastActivityAt: timestamp('hold_last_activity_at', { withTimezone: true }),
+    holdLabelsIn: bigint('hold_labels_in', { mode: 'number' }),
     createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt,
     updatedAt,
   },
-  (table) => [index('support_databases_project_idx').on(table.projectId)],
+  (table) => [
+    index('support_databases_project_idx').on(table.projectId),
+    index('support_databases_email_idx').on(table.emailDatabaseId),
+    index('support_databases_sender_idx').on(table.emailSenderId),
+    index('support_databases_receiving_idx').on(table.receivingDomainId),
+  ],
 );
 
 /** Same shape as the other database memberships (Foundations 10.6, FD-007). */
@@ -119,16 +151,16 @@ export const supportDevices = pgTable(
 );
 
 /**
- * SU-064: who may no longer write. `value` is a device ID or a verified user ID, without a foreign key:
- * the block holds whether or not they are known here.
+ * SU-064: who may no longer write. `value` is a device ID or a verified user ID, without a foreign key: the block holds
+ * whether or not they are known here. Or an address or a domain, normalised.
  */
 export const supportBlocks = pgTable(
   'support_blocks',
   {
     id: text('id').primaryKey(),
     supportDatabaseId: databaseId(),
-    /** Text, because the email channel adds an address and a domain. */
-    kind: text('kind').$type<'device' | 'user'>().notNull(),
+    /** An address and a domain are of mail. */
+    kind: text('kind').$type<'device' | 'user' | 'address' | 'domain'>().notNull(),
     value: text('value').notNull(),
     note: text('note'),
     actorUserId: text('actor_user_id'),
@@ -199,6 +231,8 @@ export const supportConversations = pgTable(
     index('support_conversations_latest_idx').on(table.supportDatabaseId, table.lastEntryAt, table.id).where(sql`${table.filteredReason} is null and ${table.mergedInto} is null`),
     index('support_conversations_assignee_idx').on(table.supportDatabaseId, table.assigneeId, table.state),
     index('support_conversations_filtered_idx').on(table.supportDatabaseId, table.filteredAt, table.id).where(sql`${table.filteredReason} is not null`),
+    // SU-013: whether another goes on from this one.
+    index('support_conversations_continues_idx').on(table.continues).where(sql`${table.continues} is not null`),
     index('support_conversations_merged_idx').on(table.mergedInto).where(sql`${table.mergedInto} is not null`),
     index('support_conversations_snoozed_idx').on(table.supportDatabaseId, table.snoozedUntil, table.id).where(sql`${table.snoozedUntil} is not null or ${table.snoozedUntilReply} or ${table.snoozedGroup} is not null`),
     // Those that wait for a crash group, whatever the database: the worker asks for them every few seconds.
@@ -249,9 +283,22 @@ export const supportParticipants = pgTable(
     sessionIds: text('session_ids').array().notNull().default([]),
     /** The last client position they have read. */
     readClientPosition: integer('read_client_position').notNull().default(0),
+    /** SU-067: of the local part of their reply address alone, so that an answer still finds them when the receiving domain of the link has changed. The address is stored in clear nowhere but in the ledger of what arrived, for its 30 days. Null: nobody wrote to them by email yet. */
+    replyHash: text('reply_hash'),
+    /**
+     * SU-058: the member who added them, and when. Without `added_at` it is the requester of this conversation, or of one that was merged, and
+     * `added_by` is the member who gave their address, which goes before any other of theirs (SU-065): null when none did.
+     */
+    addedBy: text('added_by'),
+    addedAt: timestamp('added_at', { withTimezone: true }),
+    /** They receive nothing more since. The row stays, for their entries and their reply address. */
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    /** SU-142: the conversation they were the requester of until it was merged. An erasure then takes this one for theirs. With `added_at`: that of a row which a merge left aside, since the same person had been added to both. */
+    mergedFrom: text('merged_from'),
     createdAt,
   },
   (table) => [
+    uniqueIndex('support_participants_reply_idx').on(table.replyHash),
     index('support_participants_conversation_idx').on(table.conversationId),
     index('support_participants_user_idx').on(table.supportDatabaseId, table.userId),
     index('support_participants_device_idx').on(table.supportDatabaseId, table.deviceId),
@@ -306,6 +353,34 @@ export const supportEntries = pgTable(
     undo: jsonb('undo').$type<ReplyUndo>(),
     /** SU-017: of a reply the person had read before a merge, which may have placed it after one they had not. */
     readBeforeMerge: boolean('read_before_merge').notNull().default(false),
+    // --- Of a message that came by email, written by services/support/inbound.ts ---
+    /** SU-055: whether its sender is who it says. Null: it did not come by email. */
+    verdict: text('verdict').$type<'verified' | 'not_verified'>(),
+    /** SU-057: the address it came from, normalised. With no participant, that of somebody who is not part of the conversation. */
+    senderAddress: text('sender_address'),
+    /**
+     * SU-054: of a message that could not be had whole, whose `text` is then Inlet's words and not the sender's. `unreadable`: it could not be
+     * parsed, and the original is there to download. `lost`: it was never fetched, and only what the provider told is known. Null: it is whole.
+     */
+    mailFault: text('mail_fault').$type<'unreadable' | 'lost'>(),
+    /** SU-062. */
+    automatic: boolean('automatic').notNull().default(false),
+    /** SU-063: why the whole entry is folded, such as `blocked` or `spam`. */
+    foldedReason: text('folded_reason'),
+    /** SU-059: what stood after `text` in the message: what it quotes, and the signature. */
+    foldedText: text('folded_text'),
+    /** SU-058: normalised, for the team alone. */
+    cc: text('cc').array(),
+    /** SU-059: its HTML, a file of its own in storage, which goes with the entry. */
+    htmlKey: text('html_key'),
+    /** `email_inbound_mail.id`, which has the original for 30 days. Without a foreign key: that row goes first. */
+    inboundId: text('inbound_id'),
+    /** SU-056: its own `Message-ID`, with its angle brackets, for the threading of the answers. */
+    emailMessageId: text('email_message_id'),
+    /** SU-060: the files that were not kept, by name, and why. */
+    leftOut: jsonb('left_out').$type<{ name: string; reason: string }[]>(),
+    /** SU-083: of a reply, what its emails end with, as it was when it was sent. */
+    signature: text('signature'),
     createdAt,
     /** SU-111: without stemming. Never selected: see `supportEntryColumns`. */
     search: tsvector('search').generatedAlwaysAs((): SQL => sql`to_tsvector('simple', ${supportEntries.text})`),
@@ -316,6 +391,9 @@ export const supportEntries = pgTable(
     // The message ID before its author: a first message sent again without a proof is found by it alone.
     uniqueIndex('support_entries_client_message_idx').on(table.supportDatabaseId, table.clientMessageId, table.authorKey),
     index('support_entries_search_idx').using('gin', table.search),
+    index('support_entries_email_message_idx').on(table.supportDatabaseId, table.emailMessageId).where(sql`${table.emailMessageId} is not null`),
+    index('support_entries_sender_idx').on(table.supportDatabaseId, table.senderAddress).where(sql`${table.senderAddress} is not null`),
+    index('support_entries_inbound_idx').on(table.inboundId).where(sql`${table.inboundId} is not null`),
     index('support_entries_due_idx').on(table.leavesAt).where(sql`${table.kind} = 'reply' and ${table.releasedAt} is null`),
     check('support_entries_one_author', sql`num_nonnulls(${table.participantId}, ${table.userId}, ${table.credentialId}) <= 1`),
     check('support_entries_activity', sql`(${table.kind} = 'activity') = (${table.text} is null) and (${table.kind} = 'activity') = (${table.activityKind} is not null)`),
@@ -325,7 +403,7 @@ export const supportEntries = pgTable(
 );
 
 /**
- * SU-038: an image, re-encoded, of a person or of a member. It belongs to who uploaded it until an entry
+ * SU-038, SU-060: an image, re-encoded, or another file as it was, of a person or of a member. It belongs to who uploaded it until an entry
  * takes it (`bindAttachments`), and goes with that entry; its file is queued by whoever deletes it (FD-005).
  */
 export const supportAttachments = pgTable(
@@ -342,8 +420,12 @@ export const supportAttachments = pgTable(
     name: text('name').notNull(),
     /** What the sender said it was: believed by nothing. */
     declaredType: text('declared_type').notNull(),
+    /** What its bytes are. */
     storedType: text('stored_type').notNull(),
+    /** SU-059: what the HTML of the email it came with calls it, without brackets. */
+    contentId: text('content_id'),
     bytes: integer('bytes').notNull(),
+    /** Both 0 for a file that is not an image, and null in every answer. */
     width: integer('width').notNull(),
     height: integer('height').notNull(),
     storageKey: text('storage_key').notNull(),
@@ -435,6 +517,8 @@ export const supportMembers = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     /** Null: "Support". */
     shownName: text('shown_name'),
+    /** For emails. */
+    signature: text('signature'),
   },
   (table) => [primaryKey({ columns: [table.supportDatabaseId, table.userId] }), index('support_members_user_idx').on(table.userId)],
 );
@@ -481,6 +565,7 @@ export const supportKeyReplies = pgTable('support_key_replies', { entryId: text(
  * The first answer to a request that opens a conversation or adds a message, for 24 hours. It holds IDs, and
  * nothing of the person. `key` is a keyed hash, since a backend may name them in it. When what it sent is taken back or
  * deleted it stays, with neither hash, answer nor conversation, so that nothing is sent again.
+ * `acknowledged:` and a keyed hash of an address: it was sent an acknowledgement (SU-061, services/support/acknowledgement.ts).
  */
 export const supportIdempotencyKeys = pgTable(
   'support_idempotency_keys',
@@ -523,6 +608,175 @@ export const supportReadMarkers = pgTable(
   (table) => [primaryKey({ columns: [table.conversationId, table.userId] })],
 );
 
+// --- The email channel --------------------------------------------------------
+
+/** SU-052: an address people write to, of one support database in the deployment. Written by services/support/channel.ts. Unlinking deletes it. */
+export const supportAddresses = pgTable(
+  'support_addresses',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    receivingDomainId: text('receiving_domain_id')
+      .notNull()
+      .references((): AnyPgColumn => emailReceivingDomains.id, { onDelete: 'cascade' }),
+    /** Whole and normalised. */
+    address: text('address').notNull(),
+    name: text('name').notNull(),
+    /** Given to what it receives. Of `support_tags`, without a foreign key: one that is deleted is passed over. */
+    tagIds: text('tag_ids').array().notNull().default([]),
+    /** SU-062: when it was made, or its page last opened to set up forwarding: automatic mail opens conversations for 24 hours after. */
+    forwardingOpenedAt: timestamp('forwarding_opened_at', { withTimezone: true }).notNull().defaultNow(),
+    /** SU-053: the last message, a test apart. Written by services/support/channel.ts, as the times of a test. */
+    lastMailAt: timestamp('last_mail_at', { withTimezone: true }),
+    /** SU-053: the last test: what its message carries to be known by, when it was sent, and when it came back. */
+    testToken: text('test_token'),
+    testSentAt: timestamp('test_sent_at', { withTimezone: true }),
+    testReceivedAt: timestamp('test_received_at', { withTimezone: true }),
+    /** When a test came back for the last time, whichever: another one that is sent does not take it away. */
+    testBackAt: timestamp('test_back_at', { withTimezone: true }),
+    createdAt,
+  },
+  (table) => [uniqueIndex('support_addresses_address_idx').on(table.address), index('support_addresses_db_idx').on(table.supportDatabaseId), index('support_addresses_domain_idx').on(table.receivingDomainId)],
+);
+
+/**
+ * SU-066, SU-069: what a message of the kind `support` says, beside the replies, which are read from the timeline when it leaves.
+ * Written when it is queued (services/support/deliveries.ts), and not changed once the message was attempted, so that a batch in doubt is
+ * sent again with the same bytes. The email side writes `moved_at`, and the `Message-ID` where a provider tells it, alone. No foreign key to `email_messages`, whose log forgets its messages first.
+ */
+export const supportEmails = pgTable(
+  'support_emails',
+  {
+    /** `email_messages.id`. */
+    messageId: text('message_id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    /** `test`: of an address (SU-053), in no conversation. */
+    kind: text('kind').$type<'reply' | 'acknowledgement' | 'test'>().notNull(),
+    /** A merge moves it to the conversation that is left. */
+    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' }),
+    /** Whom it is for, and whose reply address it has. */
+    participantId: text('participant_id'),
+    /** The replies it holds, in order; none for an acknowledgement or a test. One joins only while the message was never attempted: the content is rebuilt from this list, never from `support_deliveries`, which a reply sent again leaves for another message. */
+    entryIds: text('entry_ids').array().notNull(),
+    sender: jsonb('sender').$type<Sender>().notNull(),
+    subject: text('subject').notNull(),
+    /** Those that thread it, and that say what is automatic. Never the reply address (SU-067), which is computed with this domain. */
+    headers: jsonb('headers').$type<{ name: string; value: string }[]>().notNull().default([]),
+    replyDomain: text('reply_domain'),
+    /** SU-066: the first about a conversation that did not begin by email: it says in one line where it comes from. */
+    introduces: boolean('introduces').notNull().default(false),
+    /** Words that are in no entry: of an acknowledgement or a test, all of them; of a reply that `introduces`, its first line. */
+    text: text('text'),
+    /** SU-056: the `Message-ID` between its brackets, where an event of the provider told it; else the provider's ID, which it begins with at Amazon SES, copied by the pass since the log forgets its own. */
+    providerMessageId: text('provider_message_id'),
+    /** When the message last changed state, until the pass has carried the news to `support_deliveries`. Null: nothing new. */
+    movedAt: timestamp('moved_at', { withTimezone: true }),
+    createdAt,
+  },
+  (table) => [
+    index('support_emails_db_idx').on(table.supportDatabaseId, table.createdAt),
+    index('support_emails_conversation_idx').on(table.conversationId),
+    index('support_emails_provider_idx').on(table.providerMessageId).where(sql`${table.providerMessageId} is not null`),
+    index('support_emails_moved_idx').on(table.movedAt).where(sql`${table.movedAt} is not null`),
+  ],
+);
+
+/**
+ * SU-065, SU-068: how one reply stands for one participant. Several of one participant may name one message, which holds them all. Sent again, it
+ * names the new message. Written by services/support/deliveries.ts. What the person read in the application is in `read_client_position`.
+ */
+export const supportDeliveries = pgTable(
+  'support_deliveries',
+  {
+    entryId: text('entry_id')
+      .notNull()
+      .references(() => supportEntries.id, { onDelete: 'cascade' }),
+    participantId: text('participant_id')
+      .notNull()
+      .references(() => supportParticipants.id, { onDelete: 'cascade' }),
+    channel: supportChannelEnum('channel').notNull(),
+    supportDatabaseId: databaseId(),
+    /** `support_emails.message_id`. Null: not queued yet, as while support is held. */
+    messageId: text('message_id'),
+    state: supportDeliveryStateEnum('state').notNull().default('waiting'),
+    /** Why it failed or was canceled: a code, or the reason of a suppression. */
+    reason: text('reason'),
+    stateAt: timestamp('state_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When its email may leave. 24 hours later one that still waits has failed (SU-050). */
+    dueAt: timestamp('due_at', { withTimezone: true }),
+    /** When they read it in the application, if its email had not left. */
+    readAt: timestamp('read_at', { withTimezone: true }),
+    /** When its failure opened the conversation or was written in the timeline, which happens once for a message. */
+    failureToldAt: timestamp('failure_told_at', { withTimezone: true }),
+    createdAt,
+  },
+  (table) => [
+    primaryKey({ columns: [table.entryId, table.participantId, table.channel] }),
+    index('support_deliveries_participant_idx').on(table.participantId),
+    index('support_deliveries_message_idx').on(table.messageId).where(sql`${table.messageId} is not null`),
+    index('support_deliveries_waiting_idx').on(table.dueAt).where(sql`${table.state} = 'waiting'`),
+    // With the one above, what `missedNews` compares each minute. A delivery leaves it once it is settled and told.
+    index('support_deliveries_unsettled_idx').on(table.state, table.stateAt).where(sql`${table.state} = 'sent' or (${table.state} in ('bounced', 'failed') and ${table.failureToldAt} is null)`),
+    index('support_deliveries_db_idx').on(table.supportDatabaseId),
+  ],
+);
+
+// --- Submissions ---------------------------------------------------------------
+
+/** SU-071: the submissions of a feedback database that open a conversation. Written by services/support/submissions.ts. */
+export const supportSubmissionRules = pgTable(
+  'support_submission_rules',
+  {
+    id: text('id').primaryKey(),
+    supportDatabaseId: databaseId(),
+    feedbackDatabaseId: text('feedback_database_id')
+      .notNull()
+      .references((): AnyPgColumn => feedbackDatabases.id, { onDelete: 'cascade' }),
+    /** A choice question, and the options that count. Both null: every submission. */
+    questionId: text('question_id'),
+    optionIds: text('option_ids').array(),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    /** What was stored before is not concerned. */
+    createdAt,
+  },
+  (table) => [
+    index('support_submission_rules_db_idx').on(table.supportDatabaseId),
+    index('support_submission_rules_feedback_idx').on(table.feedbackDatabaseId),
+    index('support_submission_rules_creator_idx').on(table.createdBy),
+    check('support_submission_rules_options', sql`(${table.questionId} is null) = (${table.optionIds} is null)`),
+  ],
+);
+
+/**
+ * SU-070: the one conversation of a submission in a support database, or the wish for one. The submission's own transaction writes the wish, of a
+ * rule, and must wait for nobody: hence no foreign key to the support database, whose deletion would hold it back. The support worker opens the
+ * conversation, and deletes a wish whose support database or submission is gone. The row of a conversation stays when its submission is deleted.
+ */
+export const supportSubmissionLinks = pgTable(
+  'support_submission_links',
+  {
+    supportDatabaseId: text('support_database_id').notNull(),
+    submissionId: text('submission_id').notNull(),
+    feedbackDatabaseId: text('feedback_database_id').notNull(),
+    /** Null: to be opened. */
+    conversationId: text('conversation_id').references((): AnyPgColumn => supportConversations.id, { onDelete: 'cascade' }),
+    /** Null: a person or a key opened it. */
+    ruleId: text('rule_id'),
+    attempts: integer('attempts').notNull().default(0),
+    /** Null once it is opened, or given up. */
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    /** Why there is no conversation yet, or will be none, in words. */
+    problem: text('problem'),
+    createdAt,
+  },
+  (table) => [
+    primaryKey({ columns: [table.supportDatabaseId, table.submissionId] }),
+    index('support_submission_links_submission_idx').on(table.submissionId),
+    index('support_submission_links_conversation_idx').on(table.conversationId),
+    index('support_submission_links_due_idx').on(table.nextAttemptAt).where(sql`${table.nextAttemptAt} is not null`),
+  ],
+);
+
 const { search: _search, ...entryColumns } = getTableColumns(supportEntries);
 /** What every query takes of an entry: its search index is for `where` alone, and as long as its text. */
 export const supportEntryColumns = entryColumns;
@@ -535,4 +789,9 @@ export type SupportDeviceRow = typeof supportDevices.$inferSelect;
 export type SupportConversationRow = typeof supportConversations.$inferSelect;
 export type SupportParticipantRow = typeof supportParticipants.$inferSelect;
 export type SupportAttachmentRow = typeof supportAttachments.$inferSelect;
+export type SupportAddressRow = typeof supportAddresses.$inferSelect;
+export type SupportEmailRow = typeof supportEmails.$inferSelect;
+export type SupportDeliveryRow = typeof supportDeliveries.$inferSelect;
+export type SupportSubmissionRuleRow = typeof supportSubmissionRules.$inferSelect;
+export type SupportSubmissionLinkRow = typeof supportSubmissionLinks.$inferSelect;
 export type SupportEntryRow = Omit<typeof supportEntries.$inferSelect, 'search'>;

@@ -8,7 +8,7 @@ import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
 import { requireManagementPrincipal } from '../../services/principal.js';
 import { oneLine } from '../../services/support/client.js';
-import { deleteSavedReply, deleteTag, listSavedReplies, listTags, readShownName, saveSavedReply, saveTag, setShownName, shownNameSchema } from '../../services/support/library.js';
+import { deleteSavedReply, deleteTag, listSavedReplies, listTags, readMember, saveSavedReply, saveTag, setMember, shownNameSchema, signatureSchema } from '../../services/support/library.js';
 import { databaseIdParam, errorsFor } from '../schemas.js';
 
 /** Tags, saved replies and the name a member is shown under (Customer Support 7.2, 7.3). A secret key or a session. */
@@ -45,7 +45,7 @@ const savedReplyBodySchema = z.strictObject({
 const savedReplyParams = databaseIdParam.extend({ savedReplyId: z.string().min(1) });
 const something = (body: object) => Object.values(body).some((value) => value !== undefined);
 
-const memberSchema = z.object({ shownName: z.string().describe('What people see on one’s replies.'), chosen: z.boolean().describe('False: it is the common one, "Support".') });
+const memberSchema = z.object({ shownName: z.string().describe('What people see on one’s replies.'), chosen: z.boolean().describe('False: it is the common one, "Support".'), signature: z.string().nullable().describe('Under one’s replies by email, unless the database has a common one.') });
 
 export function supportLibraryRoutes(ctx: AppContext): FastifyPluginAsyncZod {
   return async (app) => {
@@ -209,7 +209,7 @@ export function supportLibraryRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags,
-          summary: 'Read the name one is shown under',
+          summary: 'Read the name one is shown under, and one’s signature',
           description: 'SU-083. Creator or Admin, signed in.',
           params: databaseIdParam,
           response: { 200: memberSchema, ...errorsFor(401, 403, 404) },
@@ -217,7 +217,7 @@ export function supportLibraryRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       },
       async (request) => {
         const { userId, databaseId } = await memberAt(request, request.params.databaseId);
-        return readShownName(ctx.db, databaseId, userId);
+        return readMember(ctx.db, databaseId, userId);
       },
     );
 
@@ -226,17 +226,22 @@ export function supportLibraryRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       {
         schema: {
           tags,
-          summary: 'Choose the name one is shown under',
-          description: 'SU-083. Creator or Admin, signed in. In this database alone. Replies already written keep the name they were sent under.',
+          summary: 'Choose the name one is shown under, or one’s signature',
+          description: 'SU-083. Creator or Admin, signed in. In this database alone. Send only what changes. Replies already written keep the name and the signature they were sent with. The signature is for emails, and is not shown in the application; the common one of the database is used in its place.',
           params: databaseIdParam,
-          body: z.strictObject({ shownName: shownNameSchema.nullable().describe('At most 60 characters, for people outside the team to read. Null for "Support".') }),
+          body: z
+            .strictObject({
+              shownName: shownNameSchema.nullable().optional().describe('At most 60 characters, for people outside the team to read. Null for "Support".'),
+              signature: signatureSchema.nullable().optional().describe('Markdown, at most 1,000 characters. Null for none.'),
+            })
+            .refine(something, 'Send a name or a signature.'),
           response: { 200: memberSchema, ...errorsFor(400, 401, 403, 404) },
         },
       },
       async (request) => {
         const { userId, databaseId } = await memberAt(request, request.params.databaseId);
-        await setShownName(ctx, databaseId, userId, request.body.shownName);
-        return readShownName(ctx.db, databaseId, userId);
+        await setMember(ctx, databaseId, userId, request.body);
+        return readMember(ctx.db, databaseId, userId);
       },
     );
   };

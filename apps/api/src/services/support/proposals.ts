@@ -8,7 +8,7 @@ import { actorOf } from '../config-databases.js';
 import { answered } from './idempotency.js';
 import { announceProposal } from './notices.js';
 import { ConversationChanged, plainText, replyView, sendReply, type EntryView, type ReplyInput } from './replies.js';
-import { lockConversation } from './timeline.js';
+import { countsSql, lockConversation } from './timeline.js';
 
 /**
  * Proposed replies (SU-152): a key writes, and a member sends under their own name. One to a conversation, a
@@ -29,7 +29,7 @@ export type ProposalView = {
 };
 
 /** The person has written after the position a proposal was written at. By the index of the positions. */
-export const staleSql = (conversationId: SQLWrapper, lastSeen: SQLWrapper) => sql<boolean>`exists (select 1 from support_entries w where w.conversation_id = ${conversationId} and w.kind = 'message' and w.position > ${lastSeen})`;
+export const staleSql = (conversationId: SQLWrapper, lastSeen: SQLWrapper) => sql<boolean>`exists (select 1 from support_entries w where w.conversation_id = ${conversationId} and w.kind = 'message' and ${countsSql('w')} and w.position > ${lastSeen})`;
 
 export async function proposalOf(db: Db, conversationId: string): Promise<ProposalView | null> {
   const [row] = await db

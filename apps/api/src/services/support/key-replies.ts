@@ -4,6 +4,7 @@ import type { Db } from '../../db/index.js';
 import { supportDatabases, supportEntries, supportKeyReplies, type SupportConversationRow, type SupportDatabaseRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
+import { countsSql } from './timeline.js';
 
 /**
  * SU-151: whether a key may write to a person. What an agent reads here was written by strangers, some of
@@ -38,10 +39,12 @@ export async function requireKeyReplies(tx: Db, databaseId: string, what = 'repl
 export async function assertKeyMayReply(ctx: AppContext, tx: Db, { database }: Pick<SupportDatabaseAccess, 'database'>, conversation: SupportConversationRow): Promise<void> {
   await requireKeyReplies(tx, database.id);
   if (conversation.lastPosition > 0) {
+    const e = supportEntries;
+    // SU-151: what the person wrote themselves. By email, when their provider says that it was them: nothing that a stranger, a robot or a forger sends.
+    const theirs = sql`${countsSql('support_entries')} and ${e.verdict} is distinct from 'not_verified' and exists (select 1 from support_participants p where p.id = ${e.participantId} and p.added_at is null)`;
     // One a key added in their name does not count, on their behalf (SU-074) or through a client route, or an agent could answer itself.
     const lastKeyReply = sql`(select coalesce(max(r.position), 0) from support_entries r where r.conversation_id = ${conversation.id} and r.kind = 'reply' and r.credential_id is not null)`;
-    const e = supportEntries;
-    const since = await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), sql`${e.preparedByCredentialId} is null`, gt(e.position, lastKeyReply)));
+    const since = await tx.$count(e, and(eq(e.conversationId, conversation.id), eq(e.kind, 'message'), sql`${e.preparedByCredentialId} is null`, theirs, gt(e.position, lastKeyReply)));
     if (since === 0) throw limited('An API key replies once after each message the person wrote themselves, and they have written none since the last.');
   }
 

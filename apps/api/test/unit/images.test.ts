@@ -185,3 +185,15 @@ describe('processImage for a logo', () => {
     });
   });
 });
+
+describe('an image that takes long', () => {
+  it('is given up at its end of time, and is then as one that cannot be read', async () => {
+    const [width, height] = [5_000, 5_000];
+    const noise = Buffer.alloc(width * height);
+    for (let i = 0; i < noise.length; i += 1) noise[i] = (Math.imul(i, 0x2c1b3c6d) >>> 13) & 255;
+    const source = await sharp(noise, { raw: { width, height, channels: 1 } }).jpeg({ quality: 20 }).toBuffer();
+    const began = performance.now();
+    await expect(processScreenshot(source, Date.now() + 200)).rejects.toMatchObject({ code: 'unsupported_image_format' });
+    expect(performance.now() - began).toBeLessThan(8_000);
+  }, 30_000);
+});

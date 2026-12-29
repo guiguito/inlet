@@ -61,6 +61,11 @@ async function recordAndAnnounce(tx: Db, databaseId: string, kind: ActivityKind,
   return id;
 }
 
+/** SU-130: that the email channel stopped working, or with null that it works again. */
+export async function announceChannel(tx: Db, databaseId: string, code: string | null): Promise<void> {
+  await recordAndAnnounce(tx, databaseId, 'support_channel_problem', code === null ? { kind: 'channel_recovered', principal: null } : { kind: 'channel_problem', principal: null, details: { code } });
+}
+
 /** Longer than from one conversation of a selection to the next. */
 const SELECTION_GAP = sql`clock_timestamp() + interval '5 seconds'`;
 
@@ -83,16 +88,16 @@ export async function announceSelection(tx: Db, databaseId: string, principal: P
 /**
  * SU-041: together, once for an episode, which ends when an hour passes without another: `lastAt` is of the last one held.
  * An activity whose delivery is gone told nobody, and is no episode. In the transaction that holds this conversation,
- * which has the database's row since it took its number: two are never both the first.
+ * which has the database's row since it took its number: two are never both the first. `mail_held`: the same of too much mail (SU-063).
  */
-export async function announceHeld(tx: Db, { supportDatabaseId: databaseId }: SupportConversationRow): Promise<void> {
+export async function announceHeld(tx: Db, { supportDatabaseId: databaseId }: SupportConversationRow, kind: 'conversations_held' | 'mail_held' = 'conversations_held'): Promise<void> {
   const { rowCount } = await tx.execute(sql`
     update support_activity set details = jsonb_build_object('lastAt', now())
-     where id = (select id from support_activity where support_database_id = ${databaseId} and kind = 'conversations_held' order by id desc limit 1)
+     where id = (select id from support_activity where support_database_id = ${databaseId} and kind = ${kind} order by id desc limit 1)
        and (details ->> 'lastAt')::timestamptz > now() - interval '1 hour'
        and exists (select 1 from notification_deliveries d where d.support_activity_id = support_activity.id)`);
   if (rowCount) return;
-  await recordAndAnnounce(tx, databaseId, 'support_held', { kind: 'conversations_held', principal: null, details: { lastAt: new Date().toISOString() } });
+  await recordAndAnnounce(tx, databaseId, 'support_held', { kind, principal: null, details: { lastAt: new Date().toISOString() } });
 }
 
 /**

@@ -29,13 +29,16 @@ export function gateOf(connection: Pick<EmailConnectionRow, 'state' | 'pausedBy'
   return connection.state === 'paused' && connection.pausedBy === 'provider' && over && connection.consecutiveFailures >= FAILURES_TO_PAUSE ? 'probe' : 'closed';
 }
 
+/** Whether it takes a message now, to send at once or when a pause that has an end is over. */
+export const takesMessages = ({ state, pausedUntil }: Pick<EmailConnectionRow, 'state' | 'pausedUntil'>): boolean => state === 'ready' || state === 'limited' || (state === 'paused' && pausedUntil !== null);
+
 /**
  * EM-203: refuses what is asked for now on a connection nobody can say will send again: one that fails,
  * or that is paused without an end. One paused until a known time, for its quota or an outage, takes the
  * message, which waits: a receipt asked for during an outage must not be lost.
  */
 export function assertConnectionReady(connection: Pick<EmailConnectionRow, 'name' | 'state' | 'stateReasons' | 'pausedBy' | 'pausedUntil'>): void {
-  if (connection.state === 'ready' || connection.state === 'limited' || (connection.state === 'paused' && connection.pausedUntil !== null)) return;
+  if (takesMessages(connection)) return;
   const why = connection.stateReasons[0]?.message;
   const what = connection.state === 'failing' ? 'does not work' : connection.pausedBy === 'person' ? 'was paused' : 'was paused by the provider';
   throw apiError('connection_not_ready', `The connection ${connection.name} ${what}, so nothing was sent.${why ? ` ${why}` : ''}`, connection.stateReasons.map(({ code, message }) => ({ path: 'connection', code, message })));

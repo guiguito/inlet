@@ -6,7 +6,8 @@ import { cutShort } from './fake-resend.js';
 
 /**
  * A local stand-in for the SES v2, SQS and SNS APIs, in the three protocols they speak, for the real AWS SDK. Its
- * answers and refusals are those AWS gave on December 24, 2026, with addresses and account numbers replaced.
+ * answers and refusals are those AWS gave on December 24, 2026, with addresses and account numbers replaced. S3 and the
+ * receipt rules of SES v1 answer as the documentation says, read on December 27, 2026: the live check has yet to see them.
  */
 
 export const ACCOUNT = '123456789012';
@@ -16,6 +17,8 @@ export const SES_EVENTS = JSON.parse(readFileSync(new URL('../fixtures/ses-event
 
 type Answer = { status: number; name?: string; message?: string; body?: unknown };
 export type Sent = { FromEmailAddress: string; Destination: { ToAddresses: string[] }; Content: { Simple: any }; EmailTags: { Name: string; Value: string }[]; ConfigurationSetName?: string; ConfigurationOverrides?: unknown; ReplyToAddresses?: string[] };
+
+export type FakeRule = { Name: string; Recipients: string[]; bucket: string; topic: string; Enabled: boolean; ScanEnabled: boolean; prefix?: string; key?: string; /** Then a Stop action. */ stop?: boolean };
 
 export const refuses = (status: number, name: string, message: string): Answer => ({ status, name, message });
 export const denies = (action: string, resource = '*'): Answer => refuses(403, 'AccessDeniedException', `User: arn:aws:iam::${ACCOUNT}:user/inlet is not authorized to perform: ${action} on resource: ${resource} because no identity-based policy allows the ${action} action`);
@@ -28,6 +31,18 @@ export class FakeSes {
   queues = new Map<string, { attributes: Record<string, string>; messages: { id: string; body: string; hiddenUntil: number; receipts: number }[] }>();
   identities = new Map<string, Record<string, any>>([['mail.example.com', { IdentityType: 'DOMAIN', VerifiedForSendingStatus: true, VerificationStatus: 'SUCCESS', DkimAttributes: { SigningEnabled: true, Status: 'SUCCESS', Tokens: ['aaa', 'bbb', 'ccc'], SigningHostedZone: 'dkim.eu-west-1.amazonses.com', SigningAttributesOrigin: 'AWS_SES' } }]]);
   suppressed: { EmailAddress: string; Reason: string; LastUpdateTime: number }[] = [];
+  buckets = new Map<string, { objects: Map<string, Buffer>; policy?: any; closed?: string; lifecycle?: string }>();
+  /** Names of buckets that another account has. */
+  taken = new Set<string>();
+  ruleSets = new Map<string, FakeRule[]>();
+  activeSet: string | null = null;
+  /** How many times SES does not see yet that it may write to the bucket. */
+  unseenPolicies = 0;
+  /** Takes one CreateReceiptRule a second, as AWS does of every call but sending. */
+  throttled = false;
+  private lastRule = 0;
+  /** Answers for an object itself, in place of S3. */
+  onObject: ((response: ServerResponse) => void) | null = null;
   /** Actions the credential may not use. */
   denied = new Set<string>();
   /** Decides the answer to a send; undefined accepts it. `cut` closes the connection, `silence` never answers. */
@@ -76,6 +91,26 @@ export class FakeSes {
     const body = raw ? text : JSON.stringify({ Type: 'Notification', MessageId: randomUUID(), TopicArn: this.arn('sns', queue), Subject: 'Amazon SES Email Event Notification', Message: text, Timestamp: new Date().toISOString() });
     this.queues.get(queue)!.messages.push({ id: randomUUID(), body, hiddenUntil: 0, receipts: 0 });
   }
+  /** What "Set up receiving" makes, for one domain. */
+  withMail(name: string, bucket: string, domain: string): this {
+    const topic = this.arn('sns', name);
+    this.topics.set(topic, { policy: null, queues: new Set([this.arn('sqs', name)]) });
+    this.queues.set(name, { attributes: {}, messages: [] });
+    this.buckets.set(bucket, { objects: new Map() });
+    this.ruleSets.set('default', [{ Name: `${name.replace(/-mail$/, '')}-${createHash('sha256').update(domain).digest('hex').slice(0, 12)}`, Recipients: [domain], bucket, topic, Enabled: true, ScanEnabled: true }]);
+    this.activeSet = 'default';
+    return this;
+  }
+  /** The receipt SES publishes for an S3 action. */
+  receipt(name: string, bucket: string, { id = randomUUID().replaceAll('-', ''), recipients = ['help@in.example.com'], source = 'ada@example.org', verdicts = {} as Record<string, string> } = {}): any {
+    const status = (one: string) => ({ status: verdicts[one] ?? 'PASS' });
+    const timestamp = '2026-12-27T09:00:00.000Z';
+    return {
+      notificationType: 'Received',
+      receipt: { timestamp, processingTimeMillis: 406, recipients, spamVerdict: status('spam'), virusVerdict: status('virus'), spfVerdict: status('spf'), dkimVerdict: status('dkim'), dmarcVerdict: status('dmarc'), action: { type: 'S3', topicArn: this.arn('sns', name), bucketName: bucket, objectKey: id } },
+      mail: { timestamp, source, messageId: id, destination: ['everybody@example.com'], headersTruncated: false, headers: [{ name: 'Authentication-Results', value: 'mx.example.org; dmarc=pass' }], commonHeaders: { returnPath: source, from: ['Ada <ada@example.org>'], to: ['everybody@example.com'], messageId: '<1@example.org>', subject: 'The window' } },
+    };
+  }
   /** What is in the queue is given again at once. */
   reveal(): void {
     for (const queue of this.queues.values()) for (const message of queue.messages) message.hiddenUntil = 0;
@@ -95,6 +130,13 @@ export class FakeSes {
     if (this.slowMs > 0) await new Promise((resolve) => setTimeout(resolve, this.slowMs));
     const target = request.headers['x-amz-target'];
     const reply = (status: number, type: string, body: string, headers: Record<string, string> = {}) => response.writeHead(status, { 'content-type': type, ...headers }).end(body);
+    const signedFor = /\/([a-z0-9]+)\/aws4_request/.exec(String(request.headers.authorization))?.[1];
+    if (signedFor === 's3') {
+      const answer = this.s3(request, new URL(request.url!, 'http://x'), text);
+      if (answer === 'object') return this.onObject!(response);
+      if (answer.name) return void reply(answer.status, 'application/xml', `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${answer.name}</Code><Message>${answer.message}</Message><RequestId>1</RequestId></Error>`);
+      return void response.writeHead(answer.status, { 'content-type': 'application/xml' }).end(answer.body as Buffer | undefined);
+    }
     if (typeof target === 'string') {
       const action = target.split('.')[1]!;
       const answer = this.refused(`sqs:${action === 'DeleteMessageBatch' ? 'DeleteMessage' : action}`) ?? this.sqs(action, JSON.parse(text));
@@ -103,6 +145,11 @@ export class FakeSes {
     if (String(request.headers['content-type']).includes('x-www-form-urlencoded')) {
       const form = new URLSearchParams(text);
       const action = form.get('Action')!;
+      if (signedFor === 'ses') {
+        const answer = this.refused(`ses:${action}`) ?? this.receiptRules(action, form);
+        if (answer.name) return void reply(answer.status, 'text/xml', `<ErrorResponse><Error><Type>Sender</Type><Code>${answer.name}</Code><Message>${answer.message}</Message></Error><RequestId>1</RequestId></ErrorResponse>`);
+        return void reply(200, 'text/xml', `<${action}Response><${action}Result>${String(answer.body ?? '')}</${action}Result><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></${action}Response>`);
+      }
       const answer = this.refused(`SNS:${action}`) ?? this.sns(action, form);
       if (answer.name) return void reply(answer.status, 'text/xml', `<ErrorResponse><Error><Type>Sender</Type><Code>${answer.name}</Code><Message>${answer.message}</Message></Error><RequestId>1</RequestId></ErrorResponse>`);
       return void reply(200, 'text/xml', `<${action}Response><${action}Result>${String(answer.body ?? '')}</${action}Result><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></${action}Response>`);
@@ -118,7 +165,94 @@ export class FakeSes {
     const any = this.onAny(action);
     if (any) return any;
     if (![...this.denied].some((one) => one.toLowerCase() === action.toLowerCase())) return undefined;
-    return { ...denies(action), ...(action.startsWith('SNS') ? { name: 'AuthorizationError' } : action.startsWith('sqs') ? { name: 'AccessDenied' } : {}) };
+    return { ...denies(action), ...(action.startsWith('s3:') || /Receipt/.test(action) ? { name: 'AccessDenied' } : action.startsWith('SNS') ? { name: 'AuthorizationError' } : action.startsWith('sqs') ? { name: 'AccessDenied' } : {}) };
+  }
+
+  /** Path style, as the SDK writes it for a host that is a number. */
+  private s3(request: IncomingMessage, url: URL, text: string): Answer | 'object' {
+    const [, name = '', key = ''] = url.pathname.split('/').map(decodeURIComponent);
+    const is = (part: string) => url.searchParams.has(part);
+    const action = key ? (request.method === 'DELETE' ? 'DeleteObject' : 'GetObject')
+      : is('policy') ? 'PutBucketPolicy' : is('publicAccessBlock') ? 'PutBucketPublicAccessBlock' : is('lifecycle') ? 'PutLifecycleConfiguration' : request.method === 'PUT' ? 'CreateBucket' : 'ListBucket';
+    const refusal = this.refused(`s3:${action}`);
+    if (refusal) return refusal;
+    if (action === 'CreateBucket') {
+      if (this.taken.has(name)) return refuses(409, 'BucketAlreadyExists', 'The requested bucket name is not available.');
+      if (this.buckets.has(name)) return refuses(409, 'BucketAlreadyOwnedByYou', 'Your previous request to create the named bucket succeeded and you already own it.');
+      if (!text.includes(`<LocationConstraint>${REGION}</LocationConstraint>`)) return refuses(400, 'IllegalLocationConstraintException', 'The unspecified location constraint is incompatible for the region specific endpoint this request was sent to.');
+      this.buckets.set(name, { objects: new Map() });
+      return { status: 200 };
+    }
+    const bucket = this.buckets.get(name);
+    if (!bucket) return refuses(404, 'NoSuchBucket', 'The specified bucket does not exist');
+    if (request.headers['x-amz-expected-bucket-owner'] !== ACCOUNT) return refuses(403, 'AccessDenied', 'Access Denied');
+    if (action === 'PutBucketPolicy') return (bucket.policy = JSON.parse(text)), { status: 204 };
+    if (action === 'PutBucketPublicAccessBlock') return (bucket.closed = text), { status: 200 };
+    if (action === 'PutLifecycleConfiguration') return (bucket.lifecycle = text), { status: 200 };
+    if (action === 'ListBucket') return { status: 200, body: `<ListBucketResult><Name>${name}</Name><KeyCount>0</KeyCount><IsTruncated>false</IsTruncated></ListBucketResult>` };
+    if (action === 'DeleteObject') return bucket.objects.delete(key), { status: 204 };
+    if (this.onObject) return 'object';
+    const object = bucket.objects.get(key);
+    // Without the right to list, S3 does not say that there is no such object.
+    if (!object) return this.refused('s3:ListBucket') ?? refuses(404, 'NoSuchKey', 'The specified key does not exist.');
+    return { status: 200, body: object };
+  }
+
+  /** Whether a policy lets a rule through: by its exact name, or by a pattern where `ArnLike` says so. */
+  private allows(policy: any, set: string, rule: FakeRule): boolean {
+    const { StringEquals = {}, ArnLike = {} } = policy?.Statement[0].Condition ?? {};
+    const arn = `arn:aws:ses:${REGION}:${ACCOUNT}:receipt-rule-set/${set}:receipt-rule/${rule.Name}`;
+    const like = (pattern: string) => new RegExp(`^${pattern.split('*').map((part) => part.replace(/[.\\^$+?()[\]{}|]/g, '\\$&')).join('[^:]*')}$`).test(arn);
+    return StringEquals['AWS:SourceAccount'] === ACCOUNT && ([StringEquals['AWS:SourceArn'] ?? []].flat().includes(arn) || [ArnLike['AWS:SourceArn'] ?? []].flat().some(like));
+  }
+  /** Whether mail for a domain is written to its bucket and told of now. */
+  brings(domain: string): boolean {
+    const set = this.activeSet;
+    return set !== null && this.ruleSets.get(set)!.some((rule) => rule.Enabled && rule.Recipients.includes(domain) && this.allows(this.buckets.get(rule.bucket)?.policy, set, rule) && this.allows(this.topics.get(rule.topic)?.policy, set, rule));
+  }
+
+  private describe(name: string): Answer {
+    const rules = this.ruleSets.get(name)!.map((rule) => {
+      const s3 = `<member><S3Action><BucketName>${rule.bucket}</BucketName><TopicArn>${rule.topic}</TopicArn>${rule.prefix ? `<ObjectKeyPrefix>${rule.prefix}</ObjectKeyPrefix>` : ''}${rule.key ? `<KmsKeyArn>${rule.key}</KmsKeyArn>` : ''}</S3Action></member>`;
+      return `<member><Name>${rule.Name}</Name><Enabled>${rule.Enabled}</Enabled><ScanEnabled>${rule.ScanEnabled}</ScanEnabled><TlsPolicy>Optional</TlsPolicy><Recipients>${rule.Recipients.map((one) => `<member>${one}</member>`).join('')}</Recipients><Actions>${s3}${rule.stop ? '<member><StopAction><Scope>RuleSet</Scope></StopAction></member>' : ''}</Actions></member>`;
+    });
+    return { status: 200, body: `<Metadata><Name>${name}</Name><CreatedTimestamp>2026-12-27T09:00:00.000Z</CreatedTimestamp></Metadata><Rules>${rules.join('')}</Rules>` };
+  }
+
+  private receiptRules(action: string, form: URLSearchParams): Answer {
+    const name = form.get('RuleSetName') ?? '';
+    if (action === 'DescribeActiveReceiptRuleSet') {
+      if (this.activeSet === null) return { status: 200 };
+      return this.describe(this.activeSet);
+    }
+    if (action === 'DescribeReceiptRuleSet' && this.ruleSets.has(name)) return this.describe(name);
+    if (action === 'CreateReceiptRule' && this.throttled) {
+      if (Date.now() - this.lastRule < 1_000) return refuses(400, 'Throttling', 'Rate exceeded');
+      this.lastRule = Date.now();
+    }
+    if (action === 'CreateReceiptRuleSet') {
+      if (this.ruleSets.has(name)) return refuses(400, 'AlreadyExists', `Rule set already exists: ${name}`);
+      return this.ruleSets.set(name, []), { status: 200 };
+    }
+    const rules = this.ruleSets.get(name);
+    if (!rules) return refuses(400, 'RuleSetDoesNotExist', `Rule set does not exist: ${name}`);
+    if (action === 'DeleteReceiptRule') return this.ruleSets.set(name, rules.filter((one) => one.Name !== form.get('RuleName'))), { status: 200 };
+    if (action === 'SetActiveReceiptRuleSet') return (this.activeSet = name), { status: 200 };
+    const value = (key: string) => form.get(`Rule.${key}`) ?? '';
+    const rule: FakeRule = { Name: value('Name'), Recipients: [value('Recipients.member.1')], bucket: value('Actions.member.1.S3Action.BucketName'), topic: value('Actions.member.1.S3Action.TopicArn'), Enabled: value('Enabled') === 'true', ScanEnabled: value('ScanEnabled') === 'true' };
+    const at = rules.findIndex((one) => one.Name === rule.Name);
+    if (action === 'CreateReceiptRule' && at >= 0) return refuses(400, 'AlreadyExists', `Rule already exists: ${rule.Name}`);
+    if (action === 'UpdateReceiptRule' && at < 0) return refuses(400, 'RuleDoesNotExist', `Rule does not exist: ${rule.Name}`);
+    // SES tries what the rule names.
+    if (this.unseenPolicies > 0 || !this.allows(this.buckets.get(rule.bucket)?.policy, name, rule)) return (this.unseenPolicies -= 1), refuses(400, 'InvalidS3Configuration', `Could not write to bucket: ${rule.bucket}`);
+    if (!this.allows(this.topics.get(rule.topic)?.policy, name, rule)) return refuses(400, 'InvalidSnsTopic', `Invalid SNS topic: ${rule.topic}`);
+    for (const queue of this.topics.get(rule.topic)!.queues) this.put(queue.split(':').at(-1)!, 'Successfully validated SNS topic for Amazon SES event publishing.');
+    if (action === 'UpdateReceiptRule') return (rules[at] = rule), { status: 200 };
+    const After = form.get('After');
+    if (After && !rules.some((one) => one.Name === After)) return refuses(400, 'RuleDoesNotExist', `Rule does not exist: ${After}`);
+    // Without it, SES puts the rule first.
+    rules.splice(After ? rules.findIndex((one) => one.Name === After) + 1 : 0, 0, rule);
+    return { status: 200 };
   }
 
   private ses(method: string, url: URL, body: any): Answer | 'cut' | 'silence' {

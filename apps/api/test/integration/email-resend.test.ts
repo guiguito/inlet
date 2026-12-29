@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
-import { emailConnections, emailMessages, emailProviderEvents, emailSuppressions } from '../../src/db/schema.js';
+import { emailConnections, emailInboundMail, emailMessages, emailProviderEvents, emailSuppressions } from '../../src/db/schema.js';
 import { deliveryTimings } from '../../src/services/email/delivery-timings.js';
 import { forgetOldEvents } from '../../src/services/email/provider-events.js';
 import { EventPulls } from '../../src/services/email/provider-pulls.js';
@@ -10,9 +10,10 @@ import { createResendAdapter, resendAdapter } from '../../src/services/email/pro
 import { RESEND_EVENTS } from '../../src/services/email/providers/resend-events.js';
 import { asAdmin, createProject } from '../setup/api.js';
 import { TEST_ENCRYPTION_KEYS } from '../setup/config.js';
-import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, proxyPage, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
+import { domainOf, failure, FakeResend, FULL_KEY, HARD_BOUNCE, mailOf, proxyPage, receivedEvent, resendEvent, SENDING_KEY, signPost } from '../setup/fake-resend.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { deliver, marketingVersion, messagesOf, settleEvents, stageBulk, stateCounts } from '../setup/mail.js';
+import { receivingDomain } from '../setup/mailroom.js';
 
 /** A connection to Resend as a person makes it, through the API, with the queue behind it (EM-290 to EM-296, Email Delivery section 6). */
 
@@ -46,7 +47,7 @@ describe('a Resend connection', () => {
     await fake.stop();
   });
 
-  const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown) => asAdmin(h, method, `/v1/email-databases/${id}${path}`, body);
   /** Added through the API, then with a verified domain, which piece 9 will write, and a sender on every stream. */
   const connect = async (settings: object = {}): Promise<{ connectionId: string; senderId: string }> => {
     const made = await call('POST', '/connections', { name: 'Resend', provider: 'resend', settings: { apiKey: FULL_KEY, ...settings } });
@@ -96,6 +97,45 @@ describe('a Resend connection', () => {
 
     // Its name and its limits change, the webhook it created is still known.
     expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toEqual({ dailyLimit: 100, webhookId: webhook!.id });
+  });
+
+  it('receives for a domain from its set-up until it is deleted, and for the others of the connection all the same (EM-247, EM-297)', async () => {
+    const { connectionId } = await connect();
+    fake.domains.push(domainOf('in.example.com'), domainOf('in.example.net'));
+    const added = [];
+    for (const domain of ['in.example.com', 'in.example.net']) {
+      const answer = await call('POST', '/receiving-domains', { connectionId, domain });
+      expect([answer.statusCode, answer.json().record], answer.body).toEqual([201, null]);
+      added.push(answer.json().id as string);
+      const done = await call('POST', `/receiving-domains/${added.at(-1)}/setup`, { create: true });
+      expect(done.json(), done.body).toMatchObject({ created: true, warnings: [], domain: { name: domain, record: { type: 'MX', value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10 } } });
+    }
+    expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.com', 'in.example.net'] });
+    expect((await call('DELETE', `/receiving-domains/${added[0]}`)).json()).toEqual({ deleted: true, remainsAtProvider: [], keptAtProvider: [], keptFor: ['in.example.net'], setUpBy: 'inlet', note: null, problem: null });
+    expect((await connection(connectionId)).settings).toMatchObject({ webhookId: fake.webhooks[0]!.id, receivingDomains: ['in.example.net'] });
+    expect(fake.domains.map(({ capabilities }) => capabilities)).toMatchObject([{ receiving: 'disabled' }, { receiving: 'disabled' }, { receiving: 'enabled' }]);
+    // With the last one, the event that nobody needs any more is said.
+    expect((await call('DELETE', `/receiving-domains/${added[1]}`)).json()).toMatchObject({ keptFor: [], note: expect.stringContaining('email.received') });
+  });
+
+  it('is told of mail that arrives: nothing changes without a receiving domain, and with one it is never answered and lost (SU-054)', async () => {
+    const { connectionId } = await connect();
+    const secret = String(fake.webhooks[0]!.signing_secret);
+    const arrived = receivedEvent(mailOf('em_1', { to: ['help@in.example.com'] }));
+    expect((await post(connectionId, 'msg_1', arrived, secret)).json()).toEqual({ received: 1 });
+    await settleEvents(h.ctx);
+    expect(await h.ctx.db.select().from(emailProviderEvents)).toMatchObject([{ eventId: 'msg_1', payload: null, processedAt: expect.any(Date) }]);
+
+    // For the ledger, and not among the events.
+    await receivingDomain(h.ctx, id, connectionId, 'in.example.com');
+    await h.ctx.db.execute(sql`update email_connections set settings = settings || '{"receivingDomains": ["in.example.com"]}' where id = ${connectionId}`);
+    expect((await post(connectionId, 'msg_2', arrived, secret)).json()).toEqual({ received: 1 });
+    expect(await h.ctx.db.select().from(emailInboundMail)).toMatchObject([{ providerMessageId: 'em_1', recipient: 'help@in.example.com', state: 'stored' }]);
+    expect((await post(connectionId, 'msg_3', receivedEvent(mailOf('em_2', { to: ['cy@client.example'] })), secret)).statusCode).toBe(200);
+    expect((await h.ctx.db.select().from(emailProviderEvents)).map(({ eventId }) => eventId).sort()).toEqual(['msg_1', 'msg_3']);
+    expect((await connection(connectionId)).eventsUnmatched).toBe(1);
+    // What the set-up stored stays when a person changes a setting.
+    expect((await call('PATCH', `/connections/${connectionId}`, { settings: { dailyLimit: 100 } })).json().settings).toMatchObject({ receivingDomains: ['in.example.com'], dailyLimit: 100 });
   });
 
   it('accepts 99 of a hundred with an invalid address among them, each once (EM-223, EM-291)', async () => {

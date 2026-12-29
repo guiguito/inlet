@@ -220,6 +220,8 @@ export const ERROR_STATUS = {
   conversation_changed: 409,
   /** SU-017. */
   merge_refused: 409,
+  /** SU-064: the domain of a public mailbox provider. */
+  block_invalid: 400,
   /** A reply that nobody can receive. */
   recipient_unreachable: 409,
   /** SU-082: taking back a reply after its ten seconds. */
@@ -232,6 +234,12 @@ export const ERROR_STATUS = {
   key_reply_limit: 409,
   /** SU-005: names the limit reached. */
   support_limit_reached: 409,
+  /** SU-052: whose it is, is not said. */
+  support_address_taken: 409,
+  /** SU-070: one submission, one conversation in a support database. The details name it. */
+  submission_has_conversation: 409,
+  /** SU-050, EM-005: replies wait to leave by email, and would be lost. */
+  support_replies_pending: 409,
   /** SU-004: the database is being deleted, and nobody waits for that: nothing was written. SU-104: a lookup beside another page did not answer within a second. With `Retry-After`. */
   support_busy: 503,
 

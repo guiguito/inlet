@@ -262,14 +262,14 @@ describe('the library of a support database', () => {
     };
 
     it('is Support until they choose one, and stays on what was sent under it', async () => {
-      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false });
+      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false, signature: null });
       await reply();
-      expect(await ok(ana.call('PATCH', '/members/me', { shownName: ' Ana from\u0000\nHarbour\u202E ' }))).toEqual({ shownName: 'Ana from Harbour', chosen: true });
+      expect(await ok(ana.call('PATCH', '/members/me', { shownName: ' Ana from\u0000\nHarbour\u202E ' }))).toEqual({ shownName: 'Ana from Harbour', chosen: true, signature: null });
       await reply();
       await ok(ana.call('PATCH', '/members/me', { shownName: 'Annie' }));
       await reply(await addMember(h, s, 'ben'));
       await ok(ana.call('PATCH', '/members/me', { shownName: null }));
-      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false });
+      expect(await ok(ana.call('GET', '/members/me'))).toEqual({ shownName: 'Support', chosen: false, signature: null });
       await releaseDueReplies(h.ctx, Date.now() + 11_000);
       const read = (await s.client('GET', `/conversations/${id}`, undefined, { secret })).json() as ClientRead;
       expect(read.entries.filter(({ kind }) => kind === 'reply').map(({ author }) => author)).toEqual(['Support', 'Ana from Harbour', 'Support']);
@@ -336,12 +336,24 @@ describe('the library of a support database', () => {
         conversations_assigned: [{ count: 12 }, '12 conversations were assigned at once.'],
         notifications_changed: [{ changed: ['enabled', 'webhookUrl'], before: { enabled: true }, after: { enabled: false } }, 'Slack notifications changed: sending from on to off, webhook.'],
         conversations_held: [{}, 'Conversations began to be held in Filtered, because too many were opened at once.'],
+        mail_held: [{}, 'New conversations by email began to go in Filtered, because too much mail arrived at once.'],
         replies_proposed: [{}, 'Replies were proposed, and wait for a member.'],
         tag_deleted: [{ conversations: 100_000 }, 'A tag was deleted, and taken from 100,000 conversations.'],
         saved_reply_deleted: [{}, 'A saved reply was deleted.'],
         conversations_exported: [{ format: 'csv' }, 'Conversations were exported as CSV.'],
         person_exported: [{}, 'The conversations of one person were exported.'],
         person_erased: [{ conversations: 2 }, 'A person was erased, with 2 conversations.'],
+        channel_linked: [{}, 'Email was linked, and replies may leave by it.'],
+        channel_changed: [{}, 'The sender or the receiving domain of the email channel was changed.'],
+        channel_unlinked: [{ addresses: 2, repliesLost: 1, reason: 'email_database_deleted' }, 'Email was unlinked, since its email database was deleted. 2 support addresses went with it, and 1 reply that had not left.'],
+        address_added: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was added.'],
+        address_changed: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was changed.'],
+        address_deleted: [{ address: 'hello@in.example.com' }, 'The support address hello@in.example.com was deleted.'],
+        channel_problem: [{ code: 'receiving_domain' }, 'The email channel stopped working. Mail to a receiving domain that is used here does not arrive.'],
+        channel_recovered: [{}, 'The email channel works again.'],
+        rule_added: [{ options: 2 }, 'A rule was added: the new submissions with one of 2 answers of a feedback database open a conversation.'],
+        rule_deleted: [{}, 'A rule was removed: submissions open no conversation by it any more.'],
+        restore_released: [{ unknown: 1 }, 'It was released after a restore. 1 reply may have left or not, and is sent again only by a person.'],
       };
       for (const kind of SUPPORT_ACTIVITY_KINDS) {
         expect(supportActivityWords(kind, examples[kind][0])).toBe(examples[kind][1]);

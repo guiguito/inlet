@@ -28,8 +28,8 @@ import { registerCrashTools } from './crash-tools.js';
 import { registerConfigTools } from './config-tools.js';
 import { registerConfigDraftTools } from './config-draft-tools.js';
 import { registerConfigPublishTools } from './config-publish-tools.js';
-import { registerEmailTools } from './email-tools.js';
-import { CONVERSATIONS_ADDED, registerSupportTools, withConversations } from './support-tools.js';
+import { acceptLosingReplies, guard as guardEmail, losing, registerEmailTools } from './email-tools.js';
+import { CONVERSATIONS_ADDED, OPENED_ADDED, marked, openedInSupport, quoted, registerSupportTools, withConversations } from './support-tools.js';
 
 /**
  * The MCP tool surface (FR-120 to FR-125).
@@ -269,14 +269,16 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Read one submission',
       description:
-        `Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): \`userId\`, \`installationId\` and \`sessionId\`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage. ${CONVERSATIONS_ADDED}`,
+        `Includes the definition of the form version it was answered against, so answers can be read with the labels the respondent actually saw (FR-065), and the stable authenticated URL of each screenshot. Also the SDK identity the submission carried (FR-062, FR-204): \`userId\`, \`installationId\` and \`sessionId\`, null when absent; pass the installation ID or user ID to get_analytics_profile to see that respondent’s usage. ${CONVERSATIONS_ADDED} ${OPENED_ADDED}`,
       inputSchema: { databaseId, submissionId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     async ({ databaseId: id, submissionId: submission }) =>
       guard(async () => {
-        const found = await client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', `/v1/feedback-databases/${id}/submissions/${submission}`);
-        return withConversations(client, found, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, json);
+        const path = `/v1/feedback-databases/${id}/submissions/${submission}`;
+        const [found, opened] = await Promise.all([client.request<{ userId?: string | null; installationId?: string | null; sessionId?: string | null }>('GET', path), openedInSupport(client, path)]);
+        // Whoever fills in a form is a stranger, with an ID or without.
+        return withConversations(client, { ...found, ...opened }, { userIds: [found.userId], installationIds: [found.installationId], sessionIds: [found.sessionId] }, (value) => marked(quoted(value)));
       }),
   );
 
@@ -343,7 +345,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Check what deleting a database would destroy',
       description:
-        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, and what stays at the mail provider, conversations, those that wait for the team and images for a support database. Read this before any delete tool.',
+        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, the support databases that lose their email with it and their replies that wait to leave, and what stays at the mail provider, conversations, those that wait for the team, files and support addresses, to which mailboxes may go on forwarding, for a support database. Read this before any delete tool.',
       inputSchema: { databaseId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -695,15 +697,15 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Permanently delete a project',
       description:
-        'Deletes every feedback database, form version, response, screenshot and API key it contains, including the key you are using. Pass the project’s exact name as confirm.',
-      inputSchema: { projectId, confirm: z.string().describe('The project’s exact name.') },
+        'Deletes every database it contains, of every type, with all they hold, and its API keys, including the key you are using. Refused with email_sending_in_progress while a sending is in progress, and with support_replies_pending while replies of support wait to leave by email. Pass the project’s exact name as confirm.',
+      inputSchema: { projectId, confirm: z.string().describe('The project’s exact name.'), acceptLosingReplies },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    async ({ projectId: id, confirm }) =>
-      guard(async () => {
+    async ({ projectId: id, confirm, acceptLosingReplies: accepted }) =>
+      guardEmail(async () => {
         const project = await client.request<{ name: string }>('GET', `/v1/projects/${id}`);
         assertConfirmed(project.name, confirm);
-        return json(await client.request('DELETE', `/v1/projects/${id}`));
+        return json(await client.request('DELETE', `/v1/projects/${id}${losing(accepted)}`));
       }),
   );
 

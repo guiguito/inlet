@@ -307,6 +307,8 @@ What the PRDs said before Release 11 was built, and what they say now, where it 
 
 ## 7. Notion pending
 
+**Done on December 27, 2026:** the pages were brought to the mirror and read back equal. What follows is the record.
+
 The PRDs live in Notion and are mirrored in `docs/prd`. Nobody could write to those pages while this release was built: **the mirror is ahead**, and each page below has to be brought to it. Take the paragraph as it is in the mirror; `git diff 87c2e79 -- docs/prd` shows every word. Then run `node scripts/prd-parity.mjs` on an export of the page.
 
 | Page | Changed |

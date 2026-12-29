@@ -6,6 +6,7 @@ import { contactTransaction } from '../../src/services/email/contacts-transactio
 import { resolveDueBatches } from '../../src/services/email/doubtful.js';
 import { eraseEvents, EventStoreCopy, forgetErased } from '../../src/services/email/event-store.js';
 import { runImports } from '../../src/services/email/imports.js';
+import { storeNotices } from '../../src/services/email/inbound/mail.js';
 import { resendMessage } from '../../src/services/email/messages.js';
 import { suppressAddress } from '../../src/services/email/suppressions.js';
 import { sendTest } from '../../src/services/email/test-messages.js';
@@ -21,6 +22,7 @@ import { createHarness, signIn, type Harness } from '../setup/harness.js';
 import { fakeEvents } from '../setup/mail-events.js';
 import { connectFake, databaseRow, deliver, marketingVersion, messagesOf, stageBulk } from '../setup/mail.js';
 import { linkOf, press } from '../setup/public.js';
+import { mailFrom, noticeOf, receivingDomain } from '../setup/mailroom.js';
 import { addPeople } from '../setup/sendings.js';
 
 /** The project's erasure in email databases (Email PRD EM-145, EM-146, Foundations FD-033, the criterion of hub section 12). */
@@ -120,13 +122,20 @@ describe('erasing a person from email databases', () => {
     await h.ctx.db.execute(sql`insert into email_activity (email_database_id, kind, subject_id, details) values (${id}, 'contacts_bulk', ${contact.id}, ${JSON.stringify({ filter: now })}::jsonb)`);
     await ok('POST', '/events', { contact: { contactId: contact.id }, name: 'order_paid', eventId: `order-of-${user}`, params: { receipt_to: now } });
     await h.ctx.db.execute(sql`insert into email_audience (sending_id, contact_id, place, held_out) values ('cmp_1', ${contact.id}, 1, true)`);
+    // What she wrote to the team: one that waits, one whose original is here and that was dealt with, and one of somebody else about her.
+    await receivingDomain(h.ctx, id, connectionId);
+    const wrote = { from: `Ada <${now}>`, returnPath: now, subject: 'My order' };
+    await storeNotices(h.ctx, { id: connectionId, emailDatabaseId: id }, [noticeOf('waits', ['hello@help.example.com'], wrote), noticeOf('taken', ['hello@help.example.com'], { ...wrote, returnPath: '' }), noticeOf('other', ['hello@help.example.com'], { subject: `Order of ${now}` })]);
+    await h.ctx.storage.putBound(`email/${id}/inbound/taken.eml`, mailFrom(now), 'message/rfc822');
+    await h.ctx.db.execute(sql`update email_inbound_mail set state = 'done', storage_key = ${`email/${id}/inbound/taken.eml`}, outcome = 'entry', forgotten_at = now(), problem = ${`Refused ${now}`} where provider_message_id = 'taken'`);
+    await h.ctx.db.execute(sql`update email_inbound_mail set problem = ${`Refused ${now}`} where provider_message_id = 'other'`);
     await new EventStoreCopy(h.ctx).tick();
 
     const needles = [old, now, encodeURIComponent(now), Buffer.from(now.toLowerCase()).toString('base64').replace(/=+$/, ''), user, contact.id, name];
     // The import of the former address made her a contact again: two people, one of whom has it now.
     const before = await findPerson(h, needles);
     const tables = new Set(before.map((row) => row.split(':')[0]));
-    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_audience', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'object', 'event store']) {
+    for (const table of ['email_contacts', 'email_messages', 'email_provider_events', 'email_webhook_deliveries', 'email_suppressions', 'email_consent_records', 'email_imports', 'email_idempotency_keys', 'email_segments', 'email_incidents', 'email_activity', 'email_message_events', 'email_custom_events', 'email_audience', 'email_counters', 'email_templates', 'email_template_versions', 'email_webhook_endpoints', 'email_inbound_mail', 'object', 'event store']) {
       expect([...tables]).toContain(table);
     }
     const figures = await counters();
@@ -137,7 +146,7 @@ describe('erasing a person from email databases', () => {
     expect(counted).toMatchObject({ type: 'email', id, name: 'Harbour', status: 'counted' });
     const answer = await erase('address', now);
     expect(answer.databases).toEqual([{ type: 'email', id, name: 'Harbour', status: 'erased', deleted: counted.counts }]);
-    expect(counted.counts).toMatchObject({ contacts: 1, suppressions: 1, importFiles: 1 });
+    expect(counted.counts).toMatchObject({ contacts: 1, suppressions: 1, importFiles: 1, receivedMail: 2 });
     await erase('address', old);
     await runPurgeBatch(h.ctx);
 
@@ -149,6 +158,7 @@ describe('erasing a person from email databases', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     expect(await findPerson(h, needles)).toEqual([]);
+    expect((await h.ctx.db.execute(sql`select provider_message_id as id, state, notice ->> 'subject' as subject from email_inbound_mail order by 1`)).rows).toEqual([{ id: 'other', state: 'stored', subject: 'Order of [erased]' }, { id: 'taken', state: 'done', subject: null }, { id: 'waits', state: 'done', subject: null }]);
     // Who a sending was for is still so many, and one of them is nobody.
     expect((await h.ctx.db.execute(sql`select contact_id as who, place, held_out from email_audience`)).rows).toEqual([{ who: expect.stringMatching(/^gone_[0-9a-f-]{36}$/), place: 1, held_out: true }]);
 

@@ -2,7 +2,7 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
-import { supportAttachments, supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
+import { supportAddresses, supportAttachments, supportConversations, supportDatabases, type SupportDatabaseRow } from '../../db/schema.js';
 import type { OperatorLimits } from '../../env.js';
 import { randomToken } from '../../lib/crypto.js';
 import { apiError, errors } from '../../lib/errors.js';
@@ -10,7 +10,11 @@ import type { Principal } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField, personOnly, readLanguage } from '../email/databases.js';
 import { deleteNotificationRows } from '../projects.js';
+import { savedReplyGaps } from '@inlet/shared/support-core';
+import { here } from '../email/hold.js';
 import { recordSupportActivity } from './activity.js';
+import { forgetEmailsOfDatabase, forgetSentBy } from './forgotten-mail.js';
+import { readTexts } from './library.js';
 import { forgetSupportDatabase } from './proof.js';
 import { purgeSupportFiles } from './uploads.js';
 import { inDatabase } from './timeline.js';
@@ -24,6 +28,8 @@ const notFound = () => apiError('support_database_not_found', 'That support data
 
 /** SU-019. */
 const AUTO_SOLVE_DAYS = { min: 1, max: 90 };
+/** SU-065. */
+const EMAIL_DELAY_MINUTES_MAX = 1_440;
 
 export const supportRetentionBounds = (limits: OperatorLimits) => ({ min: limits.supportRetentionMonthsMin, max: limits.supportRetentionMonthsMax });
 
@@ -54,6 +60,9 @@ export async function createSupportDatabase(
         publicName: input.publicName ?? input.name,
         defaultLanguage,
         secret: randomToken(),
+        // Section 11: nothing of one made under a hold comes from a backup.
+        releasedHoldLabel: ctx.env.INLET_EMAIL_HOLD || null,
+        holdLabelsIn: here,
         createdBy: actorOf(input.principal).userId,
       })
       .returning();
@@ -62,7 +71,7 @@ export async function createSupportDatabase(
 }
 
 export type SupportDatabasePatch = {
-  [K in 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths']?: SupportDatabaseRow[K] | undefined;
+  [K in 'name' | 'publicName' | 'defaultLanguage' | 'userTokensRequired' | 'autoSolveDays' | 'keyReplies' | 'keyReplyName' | 'retentionMonths' | 'emailDelayMinutes' | 'commonSignature' | 'acknowledges' | 'acknowledgements']?: SupportDatabaseRow[K] | undefined;
 };
 
 /** What needs an Admin of the database or the project (SU-003); a name alone takes a Creator (Foundations 9.6). */
@@ -71,8 +80,23 @@ export function changesSupportSettings(patch: SupportDatabasePatch): boolean {
 }
 
 /** Recorded by name alone: the activity holds no text (SU-134). */
-const TEXTS = ['publicName', 'keyReplyName'] as const;
-const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'retentionMonths'] as const;
+const TEXTS = ['publicName', 'keyReplyName', 'commonSignature', 'acknowledgements'] as const;
+const VALUES = ['defaultLanguage', 'userTokensRequired', 'autoSolveDays', 'retentionMonths', 'acknowledges', 'emailDelayMinutes'] as const;
+
+/** SU-061, by canonical language. No text at all is for one that is off. */
+function readAcknowledgements(given: Record<string, string>): Record<string, string> {
+  if (Object.keys(given).length === 0) return {};
+  const texts = readTexts(given, 'acknowledgements');
+  for (const [language, text] of Object.entries(texts)) {
+    if (savedReplyGaps(text).length > 0) throw invalidField(`acknowledgements.${language}`, 'Values such as {{name}} are of saved replies, and would be sent as they are written.');
+  }
+  return texts;
+}
+/** Two that hold the same are the same: PostgreSQL keeps the languages in an order of its own. */
+const isSame = (a: unknown, b: unknown): boolean => {
+  const flat = (value: unknown) => (typeof value === 'object' && value !== null ? JSON.stringify(Object.entries(value).sort(([x], [y]) => (x < y ? -1 : 1))) : value);
+  return flat(a) === flat(b);
+};
 
 /**
  * SU-003 with the rows of 7.3: the caller has checked the role, this checks what a key may not do
@@ -86,14 +110,23 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
     const [row] = await tx.select().from(supportDatabases).where(eq(supportDatabases.id, databaseId)).for('no key update').limit(1);
     if (!row) throw notFound();
     const current = { ...row, retentionMonths: effectiveSupportRetention(row, limits) };
-    const asked = { ...patch, ...(patch.defaultLanguage === undefined ? {} : { defaultLanguage: readLanguage(patch.defaultLanguage) }) };
-    const set = Object.fromEntries(Object.entries(asked).filter(([field, value]) => value !== undefined && value !== current[field as keyof SupportDatabasePatch])) as SupportDatabasePatch;
+    const asked = { ...patch, ...(patch.defaultLanguage === undefined ? {} : { defaultLanguage: readLanguage(patch.defaultLanguage) }), ...(patch.acknowledgements && { acknowledgements: readAcknowledgements(patch.acknowledgements) }) };
+    const set = Object.fromEntries(Object.entries(asked).filter(([field, value]) => value !== undefined && !isSame(value, current[field as keyof SupportDatabasePatch]))) as SupportDatabasePatch;
     if (Object.keys(set).length === 0) return row;
 
     if (byKey) {
       if (set.publicName !== undefined) throw personOnly('change the public name');
       if (set.keyReplyName !== undefined) throw personOnly('change the name shown on key replies');
       if (set.keyReplies) throw personOnly('let keys reply to people');
+      if (set.commonSignature !== undefined) throw personOnly('change the common signature');
+      if (set.acknowledges !== undefined || set.acknowledgements !== undefined) throw personOnly('change the acknowledgement');
+    }
+    const after = { ...row, ...set };
+    if (after.acknowledges && after.acknowledgements[after.defaultLanguage] === undefined) {
+      throw invalidField('acknowledgements', `Write the acknowledgement in ${after.defaultLanguage}, the default language: whoever writes in a language that has no text is sent that one.`);
+    }
+    if (typeof set.emailDelayMinutes === 'number' && (set.emailDelayMinutes < 0 || set.emailDelayMinutes > EMAIL_DELAY_MINUTES_MAX)) {
+      throw invalidField('emailDelayMinutes', `A reply waits from 0 to ${EMAIL_DELAY_MINUTES_MAX.toLocaleString('en-US')} minutes to be read in the application before it is emailed.`);
     }
     const bounds = supportRetentionBounds(limits);
     if (typeof set.retentionMonths === 'number' && (set.retentionMonths < bounds.min || set.retentionMonths > bounds.max)) {
@@ -119,7 +152,7 @@ export async function updateSupportDatabase(ctx: AppContext, databaseId: string,
 }
 
 export const SUPPORT_DELETION_NOTICE =
-  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first.';
+  'Deleting removes the conversations with their entries, attachments and participants, the tags, saved replies and blocks, the memberships, invitations and notification settings. People can no longer read their conversations in the application. The export contains no attachment: download those you need first. A mailbox that forwards to one of its support addresses goes on forwarding, and nobody receives that mail: end it there.';
 
 /** SU-004, FD-008. An image no entry holds is nobody's to miss, and is not counted. */
 export async function supportDeletionImpact(db: Db, databaseId: string) {
@@ -132,15 +165,18 @@ export async function supportDeletionImpact(db: Db, databaseId: string) {
     .from(c)
     .where(and(eq(c.supportDatabaseId, databaseId), isNull(c.mergedInto)));
   const attachments = await db.$count(supportAttachments, and(eq(supportAttachments.supportDatabaseId, databaseId), isNotNull(supportAttachments.entryId)));
-  return { ...counts!, attachments, notice: SUPPORT_DELETION_NOTICE };
+  const addresses = await db.select({ address: supportAddresses.address }).from(supportAddresses).where(eq(supportAddresses.supportDatabaseId, databaseId)).orderBy(supportAddresses.address);
+  return { ...counts!, attachments, addresses: addresses.map(({ address }) => address), notice: SUPPORT_DELETION_NOTICE };
 }
 
-/** SU-004: the row takes everything with it by cascade but the notification rows and the files. */
+/** SU-004: the row takes everything with it by cascade but the notification rows, the files, and what the email log holds of its messages (SU-018). */
 export async function deleteSupportDatabase(ctx: AppContext, database: SupportDatabaseRow, confirm: string): Promise<void> {
   if (confirm.trim() !== database.name) throw apiError('confirmation_mismatch', 'Repeat the exact name of the support database as `confirm` to delete it.');
   try {
+    await forgetEmailsOfDatabase(ctx, database.id);
     await ctx.db.transaction(async (tx) => {
       await purgeSupportFiles(tx, sql`select ${database.id}`);
+      await forgetSentBy(tx, database.id);
       await deleteNotificationRows(tx, sql`select ${database.id}`);
       const deleted = await tx.delete(supportDatabases).where(eq(supportDatabases.id, database.id)).returning({ id: supportDatabases.id });
       if (!deleted[0]) throw notFound();

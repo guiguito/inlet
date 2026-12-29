@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 import { isId, newId } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
@@ -15,7 +15,7 @@ import { readUserToken, type UserTokenClaims } from '../user-tokens.js';
 import { recordSupportActivity } from './activity.js';
 import { moveClientLimits } from './client-limits.js';
 import { forgetDatabaseAnswers, listKey, personSees, type Owner } from './live.js';
-import { inDatabase, lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
+import { endOf, inDatabase, lockWholeConversations, rekeyMessages, shareDatabase } from './timeline.js';
 
 /**
  * Who a client request is (SU-030 to SU-035). The key is public and says which project; it takes a
@@ -162,6 +162,10 @@ export async function holdDevice(tx: Db, { databaseId, id }: Owner): Promise<voi
   const [row] = await tx.select({ id: supportDevices.id }).from(supportDevices).where(and(eq(supportDevices.id, id), isNull(supportDevices.claimedAt))).for('share');
   if (!row) throw participantInvalid();
 }
+
+/** The same for whoever writes in the name of a conversation's requester: a claim waits, and takes along the conversation this may open. */
+export const holdDeviceOf = (tx: Db, databaseId: string, conversationId: string) =>
+  tx.execute(sql`select id from support_devices where id in (select device_id from support_participants where conversation_id = ${endOf(databaseId, conversationId)} and is_requester) for share`);
 
 /**
  * SU-033: what the device wrote is another owner's from now on, and its secret ends. Once: the same

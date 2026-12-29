@@ -107,7 +107,9 @@ class Lookups {
     if (!known) this.texts.set(name, (known = this.ask(name, async () => (await this.resolver.resolveTxt(name)).map((parts) => parts.join('')))));
     return known;
   }
-  mx = (host: string) => this.ask(host, async (name) => (await this.resolver.resolveMx(name)).map(({ exchange }) => lower(exchange)));
+  /** The first to be asked first. That of RFC 7505, by which a domain takes no mail, names no host. */
+  mailHosts = (host: string) => this.ask(host, async (name) => (await this.resolver.resolveMx(name)).map(({ exchange, priority }) => ({ host: lower(exchange), priority })).filter(({ host: to }) => to !== '').sort((a, b) => a.priority - b.priority || (a.host < b.host ? -1 : 1)));
+  mx = async (host: string) => (await this.mailHosts(host))?.map(({ host: to }) => to) ?? null;
   cname = (host: string) => this.ask(host, async (name) => (await this.resolver.resolveCname(name)).map(lower));
   soa = (host: string) => this.ask(host, async (name) => [await this.resolver.resolveSoa(name)]);
   /** Of either kind. */
@@ -403,6 +405,17 @@ export async function inspectDomain({ domain, selectors, provider }: InspectionI
       partial: judged.some(({ status }) => status === 'unknown'),
       proposedDmarc: dmarc.status === 'missing' ? { type: 'TXT', name: `_dmarc.${domain}`, value: 'v=DMARC1; p=none' } : null,
     };
+  } finally {
+    dns.close();
+  }
+}
+
+/** Where the mail of a domain goes, and the zone that holds it (EM-247). `records` null: the DNS did not answer. */
+export async function mailRecordsOf(domain: string): Promise<{ records: { host: string; priority: number }[] | null; zone: string | null }> {
+  const dns = new Lookups();
+  try {
+    const [records, zone] = await Promise.all([dns.mailHosts(domain), zoneOf(dns, domain)]);
+    return { records, zone };
   } finally {
     dns.close();
   }

@@ -11,7 +11,7 @@ import { STATE_WORDS } from './parts';
 
 /** SU-110: what narrows a view, in the address under these names. `from` and `to` are days, the last one included. The page of
  * a crash group leads here with the last two (CR-122): they are not among the choices of the dialog, which leaves them as they are. */
-export const FILTERS = ['tag', 'assignee', 'priority', 'state', 'language', 'version', 'from', 'to', 'crashGroupId', 'waits'] as const;
+export const FILTERS = ['channel', 'tag', 'assignee', 'priority', 'state', 'language', 'version', 'from', 'to', 'crashGroupId', 'waits'] as const;
 export type Filters = Partial<Record<(typeof FILTERS)[number], string>>;
 
 export function useFilters(): Filters {
@@ -24,7 +24,8 @@ const midnight = (day: string, after = 0) => {
   const at = new Date(year!, month! - 1, date! + after);
   return Number.isNaN(at.getTime()) ? day : at.toISOString();
 };
-export const asQuery = ({ tag, assignee, priority, state, language, version, from, to, crashGroupId, waits }: Filters): SupportFilter => ({
+export const asQuery = ({ channel, tag, assignee, priority, state, language, version, from, to, crashGroupId, waits }: Filters): SupportFilter => ({
+  ...(channel ? { channel } : {}),
   ...(tag ? { tag } : {}),
   ...(assignee ? { assigneeId: assignee } : {}),
   ...(priority ? { priority } : {}),
@@ -40,6 +41,8 @@ export const asQuery = ({ tag, assignee, priority, state, language, version, fro
 export function filterWords(filters: Filters, nameOf: (id: string) => string, tagName: (id: string) => string, crash: string | null): { name: (typeof FILTERS)[number]; words: string }[] {
   const words = (name: (typeof FILTERS)[number], value: string): string => {
     switch (name) {
+      case 'channel':
+        return value === 'email' ? 'Began by email' : 'Did not begin by email';
       case 'tag':
         return `Tag ${tagName(value)}`;
       case 'assignee':
@@ -109,6 +112,14 @@ export function FiltersDialog({ databaseId, members, onClose }: { databaseId: st
                 select(id, 'priority', [
                   ['urgent', 'Urgent'],
                   ['normal', 'Not urgent'],
+                ])
+              }
+            </Field>
+            <Field label="How it began">
+              {(id) =>
+                select(id, 'channel', [
+                  ['email', 'By email'],
+                  ['app', 'Not by email'],
                 ])
               }
             </Field>

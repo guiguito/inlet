@@ -432,6 +432,12 @@ describe('email databases', () => {
         ['POST', `/v1/email-databases/${id}/domains/edm_1/check`],
         ['POST', `/v1/email-databases/${id}/domains/edm_1/resume`],
         ['PUT', `/v1/email-databases/${id}/domains/edm_1/return-path`, { host: null }],
+        ['GET', `/v1/email-databases/${id}/receiving-domains`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains`, { connectionId: 'ecn_1', domain: 'help.example.com' }],
+        ['GET', `/v1/email-databases/${id}/receiving-domains/rcd_1`],
+        ['DELETE', `/v1/email-databases/${id}/receiving-domains/rcd_1`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains/rcd_1/check`],
+        ['POST', `/v1/email-databases/${id}/receiving-domains/rcd_1/setup`, {}],
         ['POST', `/v1/email-databases/${id}/inspect-domain`, { domain: 'example.com' }],
         ['GET', `/v1/email-databases/${id}/link-domain`],
         ['PUT', `/v1/email-databases/${id}/link-domain`, { domain: null }],
@@ -462,7 +468,7 @@ describe('email databases', () => {
       // No route is left out: a later piece adds its own above.
       const paths = Object.entries((h.app.swagger() as { paths: Record<string, object> }).paths).filter(([path]) => path.includes('/email-databases'));
       const documented = paths.flatMap(([path, methods]) => Object.keys(methods).map((method) => `${method.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '*')}`));
-      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
+      const wildcard = (url: string) => url.replace(/\?.*/, '').replace(/versions\/\d+/, 'versions/*').replace(/(prj|eml|usr|inv|tpl|brd|med|ctc|lst|seg|imp|ecn|snd|msg|whk|whd|edm|rcd|cmp|nwl|iss)_[^/]+/g, '*').replace('/export/contacts', '/export/*').replace('/streams/transactional', '/streams/*').replace('/reports/transactional', '/reports/*').replace('/warmups/wup_1', '/warmups/*');
       expect(routes.map(([method, url]) => `${method} ${wildcard(url)}`).sort()).toEqual(documented.sort());
       for (const [method, url, payload] of routes) {
         const refused = await withKey(h.app, publishable.secret, method, url, payload);
@@ -566,6 +572,7 @@ describe('email databases', () => {
         remainsAtProvider: [{ connection: 'Test connection', kind: 'domain', name: 'mail.example.com' }],
         notice: expect.stringContaining('suppressions and opt-outs'),
       });
+      expect((await impact()).notice).toContain('The conversations of the support databases linked to it stay, without the originals');
       const counter = (day: string, test: boolean) => sql`insert into email_counters (email_database_id, sending_id, dimension, day, stream, sending_kind, on_test_connection, accepted) values (${id}, 'cmp_1', 'total', ${day}, 'marketing', 'campaign', ${test}, 3)`;
       const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
       // Test mail owes nothing, nor does what left more than 60 days ago.
@@ -644,7 +651,7 @@ describe('email databases', () => {
       expect(await h.ctx.db.select().from(emailDatabaseRemovals)).toEqual([]);
     });
 
-    it('waits for a message being queued and takes it with it, and lets none be queued after', async () => {
+    it.each([['before', 200], ['as', 0]] as const)('waits for the messages being queued and takes them with it, one that comes %s the first is committed too, and lets none be queued after', async (_when, head) => {
       const { id } = await create();
       const queue = async (db: Db, message: string) => {
         // The rule of docs/plans/email-release-10.md: lock the database, then insert.
@@ -667,14 +674,18 @@ describe('email databases', () => {
       await inserted;
       const deletion = asAdmin(h, 'DELETE', `/v1/email-databases/${id}`);
       await new Promise((resolve) => setTimeout(resolve, 200));
-      const after = h.ctx.db.transaction((tx) => queue(tx, 'msg_after'));
+      // A share of the lock is given past a deletion that waits. Which of the two comes first is PostgreSQL's to say, unless this one has a head start.
+      const during = h.ctx.db.transaction((tx) => queue(tx, 'msg_during'));
+      if (head) await new Promise((resolve) => setTimeout(resolve, head));
       commit();
       await before;
       expect((await deletion).statusCode).toBe(200);
-      expect(await after).toBe(false);
-      expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey)).toEqual(['email/msg_before.pdf']);
-      expect((await h.ctx.db.execute(sql`select id from email_messages`)).rows).toEqual([{ id: 'msg_before' }]);
-      expect(await runEmailRemovals(h.ctx)).toBe(1);
+      const taken = (await during) ? ['msg_before', 'msg_during'] : ['msg_before'];
+      if (head) expect(taken).toHaveLength(2);
+      expect(await h.ctx.db.transaction((tx) => queue(tx, 'msg_after'))).toBe(false);
+      expect((await h.ctx.db.select().from(storagePurgeQueue)).map((row) => row.storageKey).sort()).toEqual(taken.map((message) => `email/${message}.pdf`));
+      expect((await h.ctx.db.execute(sql`select id from email_messages order by id`)).rows).toEqual(taken.map((message) => ({ id: message })));
+      expect(await runEmailRemovals(h.ctx)).toBe(taken.length);
     });
 
     it('goes on where a restart stopped it, and after a failure', async () => {

@@ -1,14 +1,20 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { newId } from '@inlet/shared';
+import { domainToAscii } from '@inlet/shared/email';
 import type { AppContext } from '../../context.js';
+import { isAnyOf } from '../../db/any.js';
 import type { Db } from '../../db/index.js';
 import { supportBlocks, supportConversations, supportDatabases, supportDevices, supportParticipants, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { apiError } from '../../lib/errors.js';
 import type { Principal, SupportDatabaseAccess } from '../access.js';
 import { actorOf } from '../config-databases.js';
 import { invalidField } from '../email/databases.js';
+import { readAddress } from '../email/suppressions.js';
 import { recordSupportActivity } from './activity.js';
+import { purgeMail } from './files.js';
+import { emailsOf, forgetEmails, holdEmailDatabases } from './forgotten-mail.js';
 import { forgetConversations } from './idempotency.js';
+import { PUBLIC_MAILBOX_DOMAINS } from './inbound-rules.js';
 import { forgetDatabaseAnswers, forgetOwnerAnswers, personSees, type Owner } from './live.js';
 import { blockValues, deviceOwner, isErasedBlock, userOwner } from './proof.js';
 import { appendActivity, applyCause, databaseNotFound, inDatabase, lockConversation, lockForDeletion, requireRoom, shareDatabase, updateConversation, type Actor } from './timeline.js';
@@ -35,11 +41,21 @@ export async function refuseBlocked(tx: Db, owner: Owner): Promise<void> {
   if (await isBlocked(tx, owner)) throw apiError('support_blocked', 'You can no longer write here. What you have stays readable.');
 }
 
+const isOfClient = (kind: SupportBlockRow['kind']): boolean => kind === 'device' || kind === 'user';
 const ownerOfBlock = ({ supportDatabaseId, kind, value }: Pick<SupportBlockRow, 'supportDatabaseId' | 'kind' | 'value'>) => (kind === 'device' ? deviceOwner : userOwner)(supportDatabaseId, value);
 
 export const listBlocks = (db: Db, databaseId: string): Promise<SupportBlockRow[]> => db.select().from(b).where(eq(b.supportDatabaseId, databaseId)).orderBy(desc(b.createdAt), desc(b.id));
 
-export type BlockInput = { kind: 'device' | 'user'; value: string; note?: string | null | undefined };
+export type BlockInput = { kind: SupportBlockRow['kind']; value: string; note?: string | null | undefined };
+
+/** SU-064: as the address of a message is compared. The domain of a mailbox provider is everybody's. */
+function mailBlockValue(kind: 'address' | 'domain', value: string): string {
+  if (kind === 'address') return readAddress(value).key;
+  const domain = domainToAscii(value.trim().replace(/^@/, ''));
+  if (domain === null) throw invalidField('value', 'Give a domain such as example.com.');
+  if (PUBLIC_MAILBOX_DOMAINS.has(domain)) throw apiError('block_invalid', `Anybody may have a mailbox at ${domain}. Block the address, and not the domain.`, [{ path: 'value', code: 'block_invalid', message: 'Block the address of the person.' }]);
+  return domain;
+}
 
 /**
  * A device that signed in since is blocked as the user it became, as `claimDevice` does with a block that
@@ -49,6 +65,7 @@ export type BlockInput = { kind: 'device' | 'user'; value: string; note?: string
 export async function blockSender(ctx: AppContext, databaseId: string, principal: Principal, input: BlockInput): Promise<SupportBlockRow> {
   const max = ctx.env.limits.supportBlocksMax;
   let { kind, value } = input;
+  if (kind === 'address' || kind === 'domain') value = mailBlockValue(kind, value);
   try {
     return await ctx.db.transaction(async (tx) => {
       await shareDatabase(tx, databaseId);
@@ -84,7 +101,8 @@ export async function blockSender(ctx: AppContext, databaseId: string, principal
       return block;
     });
   } finally {
-    forgetOwnerAnswers(ownerOfBlock({ supportDatabaseId: databaseId, kind, value }));
+    // An address or a domain is of mail alone: no application is told of it.
+    if (isOfClient(kind)) forgetOwnerAnswers(ownerOfBlock({ supportDatabaseId: databaseId, kind, value }));
   }
 }
 
@@ -99,14 +117,17 @@ export async function unblock(ctx: AppContext, databaseId: string, principal: Pr
     });
   } finally {
     // Whose an erased one was is not known any more.
-    if (lifted) isErasedBlock(lifted.value) ? forgetDatabaseAnswers(databaseId) : forgetOwnerAnswers(ownerOfBlock(lifted));
+    if (lifted && isOfClient(lifted.kind)) isErasedBlock(lifted.value) ? forgetDatabaseAnswers(databaseId) : forgetOwnerAnswers(ownerOfBlock(lifted));
   }
 }
 
 // --- Filtered (SU-063) -----------------------------------------------------------------------------
 
-/** `held` is set where the conversation opens; `blocked` is of mail, which is filtered and not refused. */
-export type FilteredReason = 'held' | 'spam' | 'blocked';
+/**
+ * `held` is set where the conversation opens; what follows `spam` is of mail, which is filtered and not refused (inbound.ts): `too_many` from
+ * one address, `too_much_mail` for the database, `lost` before Inlet had it, `conversation_full` and `database_full` for want of room.
+ */
+export type FilteredReason = 'held' | 'spam' | 'blocked' | 'automatic' | 'too_many' | 'too_much_mail' | 'lost' | 'conversation_full' | 'database_full';
 
 /** Under the conversation's lock. The person is told nothing, and sees no difference. The 30 days run from the first reason. */
 export async function filterConversation(tx: Db, conversation: SupportConversationRow, reason: FilteredReason, actor: Actor): Promise<void> {
@@ -125,7 +146,7 @@ export const markSpam = (ctx: AppContext, databaseId: string, principal: Princip
 /** Whoever can read the conversations `ids` in the application. */
 export async function readersOf(tx: Db, databaseId: string, ids: string[]): Promise<Owner[]> {
   const p = supportParticipants;
-  const rows = await tx.select().from(p).where(and(inArray(p.conversationId, ids), eq(p.isRequester, true)));
+  const rows = await tx.select().from(p).where(and(isAnyOf(p.conversationId, ids), eq(p.isRequester, true)));
   return rows.flatMap(({ deviceId, userId, userIdVerified }) => [...(deviceId ? [deviceOwner(databaseId, deviceId)] : []), ...(userId && userIdVerified ? [userOwner(databaseId, userId)] : [])]);
 }
 
@@ -200,24 +221,37 @@ export async function deleteWhole(
   }
 }
 
-/** Who could read it, and the files it had, which are queued already. */
+/** Who could read it, and the files it had, which are queued already, as its HTML and originals are. */
 type Deleted = { owners: Owner[]; storageKeys: string[] };
 
 /**
- * The same in a transaction the caller has, and null for false: an erasure is one with its record (erasure.ts), and
- * holds every conversation it deletes. Nobody else waits with one in hand for another, so it waits for nobody in a circle.
- * The caller tells the owners once it has committed.
+ * The same in a transaction the caller has, and null for false. The caller tells the owners once it has committed. Of one conversation: after it the
+ * transaction holds messages and counters, which come after every conversation. An erasure, which takes many, does the same in steps (erasure.ts).
  */
-export async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string, first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true): Promise<Deleted | null> {
+async function deleteWholeIn(tx: Db, databaseId: string, conversationId: string, first: (tx: Db, conversation: SupportConversationRow) => Promise<boolean> = async () => true): Promise<Deleted | null> {
   const locked = await lockForDeletion(tx, databaseId, conversationId);
   if (!locked || !(await first(tx, locked.conversation))) return null;
-  const owners = await readersOf(tx, databaseId, locked.ids);
+  await holdEmailDatabases(tx, databaseId);
+  const deleted = await purgeWhole(tx, databaseId, locked.ids);
+  await forgetEmails(tx, await emailsOf(tx, locked.ids), 'conversation_deleted');
+  await dropWhole(tx, locked.ids);
+  return deleted;
+}
+
+/** Of conversations that are held, with those merged into them: their files, HTML and originals. The messages sent for them come after, whose locks are the last, and then the rows (`dropWhole`). */
+export async function purgeWhole(tx: Db, databaseId: string, ids: string[]): Promise<Deleted> {
+  const isIn = sql`conversation_id = any(${sql.param(ids)}::text[])`;
+  const owners = await readersOf(tx, databaseId, ids);
   const { rows } = await tx.execute<{ storage_key: string }>(sql`
     insert into storage_purge_queue (storage_key)
-    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where ${inArray(sql`e.conversation_id`, locked.ids)} returning storage_key`);
-  await forgetConversations(tx, locked.ids);
-  await tx.delete(c).where(inArray(c.id, locked.ids));
+    select a.storage_key from support_attachments a join support_entries e on e.id = a.entry_id where e.${isIn} returning storage_key`);
+  await purgeMail(tx, sql`select id from support_entries where ${isIn}`, databaseId, isIn);
   return { owners, storageKeys: rows.map((row) => row.storage_key) };
+}
+
+export async function dropWhole(tx: Db, ids: string[]): Promise<void> {
+  await forgetConversations(tx, ids);
+  await tx.delete(c).where(isAnyOf(c.id, ids));
 }
 
 /** SU-018: by an Admin, who repeats its number. One that was merged is deleted with the conversation it is in now, and not by its own ID. */

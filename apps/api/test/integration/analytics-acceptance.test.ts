@@ -453,7 +453,8 @@ describe('Release 8 acceptance', () => {
     /** One tool call; the parsed answer, or the error text when `failing`. */
     async function tool(name: string, args: Record<string, unknown>, failing = false): Promise<any> {
       const result = (await rpc('tools/call', { name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
-      const text = result.content[0]!.text;
+      // Last: a mark stands before what a stranger wrote.
+      const text = result.content.at(-1)!.text;
       expect(result.isError === true, `${name}: ${text.slice(0, 300)}`).toBe(failing);
       return failing ? text : JSON.parse(text);
     }

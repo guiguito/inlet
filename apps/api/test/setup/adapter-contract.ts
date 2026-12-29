@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Capabilities, EventRequest, OutgoingMessage, ProviderAccount, ProviderAdapter, ProviderClient, ProviderEvent } from '../../src/services/email/providers/contract.js';
+import type { Capabilities, EventRequest, OutgoingMessage, ProviderAccount, ProviderAdapter, ProviderClient, ProviderEvent, Verdicts } from '../../src/services/email/providers/contract.js';
 import { loadEnv } from '../../src/env.js';
 import { TEST_ENV } from './config.js';
 
@@ -36,6 +36,21 @@ export type AdapterFixture = {
   /** For a queue that hides for a while what it gave: ends that while. */
   reappears?: () => void;
   events: EventCase[];
+  /** For one that receives mail, with an account set up for it. */
+  receiving?: {
+    /** A message arrives, and the provider tells of it: in a queue, or in the post that is answered here. */
+    arrives: (mail: { original: Buffer; recipients: string[]; returnPath: string; verdicts: Verdicts }) => void | Omit<EventRequest, 'now'> | Promise<void>;
+    /** What it does not tell of a message. */
+    untold?: { returnPath?: true; verdicts?: (keyof Verdicts)[] };
+    /** It has no way to delete a message, so `forget` does nothing. */
+    keeps?: true;
+    /** The provider loses what it holds. */
+    loses: () => void;
+    /** It refuses the credential, for what it holds. Absent where there is none. */
+    refuses?: () => void;
+    /** It answers with a fault of its own. */
+    fails?: () => void;
+  };
   /** A post as the provider makes it, for a webhook. `at` is when it was signed, `secret` with what. */
   webhook?: { sign: (payloads: unknown[], options: { at: Date; secret: string }) => Omit<EventRequest, 'now'>; secret: string };
 };
@@ -215,6 +230,90 @@ export function adapterContract(name: string, open: () => AdapterFixture | Promi
       await again.done();
       fixture.reappears?.();
       expect((await client.pullEvents(AbortSignal.timeout(10_000))).events).toEqual([]);
+    });
+
+    describe('receiving (EM-210, EM-247, SU-054)', () => {
+      const signal = () => AbortSignal.timeout(10_000);
+      // Bytes that are no text, and lines ended in every way: nothing in them may change.
+      const original = Buffer.concat([Buffer.from('From: ada@example.org\r\nSubject: caf\u00e9\n\nHello\r'), Buffer.from([0, 0xff, 0xfe, 0x0d, 0x0a, 0x80])]);
+      const verdicts: Verdicts = { spam: 'gray', virus: 'pass', spf: 'fail', dkim: 'pass', dmarc: 'unknown' };
+      const recipients = ['help@in.example.com', 'reply+abc@in.example.com'];
+      const arrived = async (skip: (why: string) => never) => {
+        const fixture = await open();
+        if (!fixture.receiving) return skip(`${name} receives nothing here`);
+        const post = await fixture.receiving.arrives({ original, recipients, returnPath: '', verdicts });
+        const client = connect(fixture);
+        const receive = client.receive!;
+        /** From the queue, or from the post, which comes again until it is answered well. */
+        const told = async () => (post ? { notices: client.readEvents({ ...post, now: new Date() })!.flatMap(({ notice }) => notice ?? []), done: async () => undefined } : receive.pull!(signal()));
+        const { notices, done } = await told();
+        return { fixture, receiving: fixture.receiving, receive, notices, done, told, posted: Boolean(post) };
+      };
+
+      it('tells of each recipient of the envelope, and can be told so again until that is stored', async ({ skip }) => {
+        const { fixture, receiving, notices, done, told, posted } = await arrived(skip);
+        expect(notices.flatMap((one) => one.recipients).sort()).toEqual([...recipients].sort());
+        expect(new Set(notices.map(({ providerMessageId }) => providerMessageId)).size).toBe(1);
+        expect(notices[0]).toMatchObject({ providerMessageId: expect.stringMatching(/./), returnPath: receiving.untold?.returnPath ? null : '', receivedAt: expect.any(Date) });
+        fixture.reappears?.();
+        const again = await told();
+        expect(again.notices).toEqual(notices);
+        await done();
+        await again.done();
+        if (posted) return;
+        fixture.reappears?.();
+        expect((await told()).notices).toEqual([]);
+      });
+
+      it('gives the original byte for byte with the verdicts, from a notice that was stored, and after the queue forgot it', async ({ skip }) => {
+        const { receiving, receive, notices, done } = await arrived(skip);
+        await done();
+        const expected = { ...verdicts, ...Object.fromEntries((receiving.untold?.verdicts ?? []).map((name) => [name, 'unknown'])) };
+        const [notice] = notices;
+        const stored = { ...(JSON.parse(JSON.stringify(notice)) as typeof notice)!, receivedAt: notice!.receivedAt };
+        for (let time = 0; time < 2; time += 1) {
+          const fetched = await receive.fetch(stored, signal());
+          expect(fetched.original.equals(original)).toBe(true);
+          expect(fetched.verdicts).toEqual(expected);
+        }
+      });
+
+      it('forgets a message, twice without an error, and then says that it is gone', async ({ skip }) => {
+        const { receiving, receive, notices } = await arrived(skip);
+        await receive.forget(notices[0]!, signal());
+        await receive.forget(notices[0]!, signal());
+        if (receiving.keeps) return void expect((await receive.fetch(notices[0]!, signal())).original.equals(original)).toBe(true);
+        await expect(receive.fetch(notices[0]!, signal())).rejects.toMatchObject({ name: 'ReceivingFailure', reason: 'gone' });
+      });
+
+      it('stops receiving for a domain, twice without an error, and leaves what has arrived', async ({ skip }) => {
+        const { receive, notices } = await arrived(skip);
+        const down = receive.tearDown('in.example.com');
+        expect((await down.preview(signal())).resources).toEqual(expect.any(Array));
+        for (let time = 0; time < 2; time += 1) expect((await down.run(signal())).left).toEqual([]);
+        expect((await receive.fetch(notices[0]!, signal())).original.equals(original)).toBe(true);
+      });
+
+      it('tells what is gone from what is refused, and both from what is to be tried again', async ({ skip }) => {
+        const { fixture, receiving, receive, notices } = await arrived(skip);
+        if (receiving.fails) {
+          receiving.fails();
+          const error = await receive.fetch(notices[0]!, signal()).catch((one: unknown) => one);
+          expect(error).toBeInstanceOf(Error);
+          expect((error as Error).name).not.toBe('ReceivingFailure');
+        }
+        if (receiving.refuses) {
+          receiving.refuses();
+          for (const work of receiving.keeps ? [receive.fetch] : [receive.fetch, receive.forget]) {
+            const error = await work(notices[0]!, signal()).catch((one: unknown) => one);
+            expect(error).toMatchObject({ name: 'ReceivingFailure', reason: 'denied' });
+            for (const secret of Object.values(fixture.account.credential)) expect((error as Error).message).not.toContain(secret);
+          }
+        }
+        const other = await arrived(skip);
+        other.receiving.loses();
+        await expect(other.receive.fetch(other.notices[0]!, signal())).rejects.toMatchObject({ reason: 'gone' });
+      });
     });
   });
 }

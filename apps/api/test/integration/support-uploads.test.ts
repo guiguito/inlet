@@ -83,7 +83,7 @@ describe('images in a support conversation', () => {
     it('makes a device with the first one, whose secret the message then uses (SU-031)', async () => {
       const { attachment, proof } = await upload();
       expect(proof.secret).toMatch(/^isp_[\w-]{43}$/);
-      expect(attachment).toEqual({ id: expect.stringMatching(/^sat_/), name: 'screenshot.png', width: 60, height: 40 });
+      expect(attachment).toEqual({ id: expect.stringMatching(/^sat_/), name: 'screenshot.png', type: 'image/webp', bytes: expect.any(Number), width: 60, height: 40 });
       expect((await h.ctx.db.select().from(supportDevices))[0]!.lastUsedAt).toBeNull();
       const { conversation, entry, participantSecret } = await s.openAs(proof, message('Look', { attachmentIds: [attachment.id] }));
       expect(participantSecret).toBeNull();

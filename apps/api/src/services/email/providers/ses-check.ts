@@ -5,7 +5,8 @@ import type { Capabilities, CheckResult, Reason } from './contract.js';
 import { awsError, BAD_CREDENTIAL, deniedAction, isBadCredential, isDenied, isMissing, readQueueUrl, type SesClients } from './ses-clients.js';
 import type { SesQueue } from './ses-events.js';
 import { OVERRIDE_ACTION, requestOf } from './ses-send.js';
-import { PUBLISHED } from './ses-setup.js';
+import { receivesIn } from './ses-receive.js';
+import { isMailQueue, PUBLISHED } from './ses-setup.js';
 
 /** What a connection to SES can do now, and what stands in its way (EM-203, EM-215, EM-284, EM-286). */
 
@@ -19,6 +20,7 @@ export const assumed: Capabilities = {
   daily: { messages: null, window: 'rolling' },
   tracking: { control: 'message', state: 'unverified' },
   keepsUnsubscribeHeaders: true,
+  // Only in some regions, which a check looks at.
   receives: false,
   // 40 MB once encoded, through this version of the API.
   messageBytes: 40_000_000,
@@ -124,6 +126,7 @@ export async function checkSes(clients: SesClients, account: CheckedAccount, mem
         rate: { messages: known ? limit(quota?.MaxSendRate) : assumed.rate.messages, calls: null },
         daily: { messages: limit(quota?.Max24HourSend), window: 'rolling' },
         tracking,
+        receives: receivesIn(region),
         ...(accountId ? { account: `${accountId}/${region}` } : {}),
       },
       ...(quota?.SentLast24Hours === undefined ? {} : { usage: { messages: Math.ceil(quota.SentLast24Hours) } }),
@@ -141,6 +144,10 @@ export async function checkSes(clients: SesClients, account: CheckedAccount, mem
       if (configurationSet === null || queueUrl === null) return broken('no_events', 'No event arrives yet, so Inlet hears of no delivery, bounce or complaint, and this connection carries transactional messages only. Set up events.');
       const queue = readQueueUrl(queueUrl);
       if (!queue || queue.region !== region) return broken('queue_region', `The queue is not in the region ${region}. Events of SES go to a queue of the same region.`);
+      if (isMailQueue(queue.name)) {
+        say('queue_is_for_mail', `The queue ${queue.name} is that of the mail this connection receives, and reading it for events would delete the mail. Inlet does not. Set up events again, or enter the address of the event queue.`);
+        return { arrive: 'none', proof: null };
+      }
       const attributes = await ask(sqs.send(new GetQueueAttributesCommand({ QueueUrl: queueUrl, AttributeNames: ['QueueArn'] }), options), 'whether the queue is there');
       if (attributes === 'missing') return broken('queue_missing', `The queue ${queue.name} does not exist. Set up events again.`);
       if (memory.queue?.problem) return broken(memory.queue.problem.code, memory.queue.problem.message);

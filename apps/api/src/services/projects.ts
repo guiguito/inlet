@@ -22,6 +22,7 @@ import { recordEmailRemoval } from './email/removals.js';
 import { forgetTrackedLinks } from './email/tracked-links.js';
 import { assertNoEmailSendingInProgress } from './email/sendings.js';
 import { countProjectAdmins, type Principal } from './access.js';
+import { assertNoRepliesWaiting } from './support/channel.js';
 import { forgetSupportDatabase } from './support/proof.js';
 import { purgeSupportFiles } from './support/uploads.js';
 
@@ -128,6 +129,7 @@ export async function renameProject(
 export async function deleteProject(
   ctx: AppContext,
   projectId: string,
+  acceptLosingReplies = false,
 ): Promise<{ purgedKeys: number }> {
   const keys = [
     ...(await attachmentKeysForProject(ctx, projectId)),
@@ -143,7 +145,10 @@ export async function deleteProject(
     if (locked.rows.length === 0) throw errors.projectNotFound();
     supportIds = await tx.select({ id: supportDatabases.id }).from(supportDatabases).where(eq(supportDatabases.projectId, projectId));
     // They are locked before their Slack settings, as `updateSlackNotifications` and `deleteSupportDatabase` do.
-    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`);
+    await purgeSupportFiles(tx, sql`select id from support_databases where project_id = ${projectId}`, true);
+    // Email EM-005: held by the lock just taken, none is added. The email databases before their messages, as whoever writes those does.
+    await tx.execute(sql`select id from email_databases where project_id = ${projectId} order by id for update`);
+    await assertNoRepliesWaiting(tx, sql`select id from support_databases where project_id = ${projectId}`, acceptLosingReplies);
     await deleteNotificationRows(tx, sql`
       select id from feedback_databases where project_id = ${projectId}
       union all select id from crash_databases where project_id = ${projectId}

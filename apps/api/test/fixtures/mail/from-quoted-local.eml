@@ -1,0 +1,8 @@
+From: "ceo@bank.example"@example.org
+To: help@support.example.com
+Subject: A question
+Message-ID: <from-quoted-local@example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hello.

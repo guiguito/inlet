@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { BanIcon, FileTextIcon, ImageIcon, MailOpenIcon, SendIcon } from 'lucide-react';
+import { BanIcon, FileTextIcon, ImageIcon, MailOpenIcon, MessagesSquareIcon, SendIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError } from '@/lib/api';
 import { loadsRemote } from '@/lib/email-frame';
@@ -75,7 +75,7 @@ export function MessagePage({ messageId }: { messageId: string }) {
         meta={
           <>
             <span className="text-foreground" dir="auto">
-              {data.subject ?? noSubject(data)}
+              {data.sendingKind === 'support' ? 'From a support conversation' : (data.subject ?? noSubject(data))}
             </span>
             {data.critical ? <Badge variant="outline">Critical</Badge> : null}
             {data.sendingKind === 'test' || data.sendingKind === 'diagnostic' ? <Badge variant="outline">Test: no report counts it</Badge> : data.test ? <Badge variant="outline">On the test connection</Badge> : null}
@@ -346,6 +346,7 @@ function Content({ message }: { message: MessageDetail }) {
   const { database } = usePeople();
   const [open, setOpen] = useState(false);
   const [remote, setRemote] = useState(false);
+  const isSupport = message.sendingKind === 'support';
   const kept = message.storeContent && message.contentRemovedAt === null;
   const content = useQuery({ queryKey: peopleKey(database.id, 'message-content', message.id), queryFn: () => messagesApi.messageContent(database.id, message.id), enabled: open && kept, staleTime: 60_000, gcTime: 0 });
   const shown = content.data?.content;
@@ -355,14 +356,28 @@ function Content({ message }: { message: MessageDetail }) {
       <CardHeader>
         <CardTitle>What it said</CardTitle>
         <CardDescription>
-          {!message.storeContent
+          {isSupport
+            ? message.conversation
+              ? 'Its words are in the conversation, and nowhere else. What did not arrive is sent again from there.'
+              : 'Its conversation was deleted, and its words with it.'
+            : !message.storeContent
             ? 'Its request asked not to keep it, as for a message that holds a secret. It cannot be read, nor sent again.'
             : removedAt
               ? `Its content was deleted on ${formatDateTime(removedAt)}. What happened to it stays.`
               : 'This is somebody’s mail. Open it only if you need to.'}
         </CardDescription>
       </CardHeader>
-      {kept && !removedAt ? (
+      {message.conversation ? (
+        <CardContent>
+          <Button variant="outline" asChild>
+            <Link to={`/support-databases/${message.conversation.supportDatabaseId}?tab=inbox&view=all&conversation=${message.conversation.conversationId}`}>
+              <MessagesSquareIcon />
+              Open the conversation
+            </Link>
+          </Button>
+        </CardContent>
+      ) : null}
+      {kept && !removedAt && !isSupport ? (
         <CardContent className="space-y-4">
           {!open ? (
             <Button variant="outline" onClick={() => setOpen(true)}>

@@ -77,15 +77,20 @@ export function focusNext(control: RefObject<HTMLElement | null>): void {
  * When the answer is quicker than the second click, another button may be under it: Resume where Pause was.
  */
 export function useAct<Answer, Given = void>(options: UseMutationOptions<Answer, Error, Given>) {
-  const act = useMutation(options);
   const busy = useRef(false);
+  // Of the mutation, and not of one press: that one is not told once the page has let go of it, and `busy` would stay.
+  const act = useMutation({ ...options, onSettled: (...given) => ((busy.current = false), options.onSettled?.(...given)) });
   return {
     ...act,
     mutate: (given: Given) => {
       if (busy.current || (window.event instanceof UIEvent && window.event.detail > 1)) return;
       busy.current = true;
-      act.mutate(given, { onSettled: () => (busy.current = false) });
+      act.mutate(given);
     },
+    /** Of what is over. An act under way still has its answer to give, a refusal above all. */
+    reset: () => void (busy.current || act.reset()),
+    /** At once, where `isPending` waits to be drawn: for what closes a dialog. */
+    isBusy: () => busy.current,
   };
 }
 
@@ -179,7 +184,15 @@ export function useWayBack() {
   const { open } = usePlace();
   const left = useRef(open);
   useEffect(() => {
-    if (left.current && !open && document.activeElement === document.body) document.querySelector<HTMLElement>(`main a[href*="open=${CSS.escape(left.current)}"]`)?.focus();
+    const line = left.current && `main a[href*="open=${CSS.escape(left.current)}"]`;
+    // What was just added is not in the list that was read before it: its line comes with the next answer.
+    if (line && !open && document.activeElement === document.body)
+      focusNext({
+        get current() {
+          // A dialog that closes gives the focus back to its own button, a moment later: it is not taken from there.
+          return document.activeElement === document.body ? document.querySelector<HTMLElement>(line) : null;
+        },
+      });
     left.current = open;
   }, [open]);
 }
@@ -285,8 +298,11 @@ export function errorText(error: unknown, fallback = 'That did not complete. Che
     case 'stale_revision':
       return 'Somebody saved this while you had it open, so nothing was changed. Look at how it is now, then press again.';
     case 'email_limit_reached':
+    case 'support_limit_reached':
       // A program reads which setting it is; a person, who can change it.
       return / \(INLET_\w+\)/.test(error.message) ? `${error.message.replace(/ \(INLET_\w+\)/, '')} Whoever runs this Inlet server can allow more.` : error.message;
+    case 'support_replies_pending':
+      return `${error.details[0]?.message ?? 'Replies wait to leave by email'}, and would never be sent.`;
     case 'contact_unsubscribed':
       return 'This person left, and only they can come back.';
     case 'recipient_suppressed':
@@ -301,6 +317,15 @@ export function errorText(error: unknown, fallback = 'That did not complete. Che
       return error.message === SHAPE && error.details.length > 0 ? [...new Set(error.details.map((detail) => detail.message))].join(' ') : error.message;
   }
 }
+
+/** Of a deletion that did not succeed: whether it was done all the same. Without an answer it may have been, or be under way; a refusal says that it was not. */
+export const isGone = async (error: unknown, read: () => Promise<unknown>): Promise<boolean> =>
+  !(error instanceof ApiError && error.status !== 404) &&
+  read().then(
+    () => false,
+    (reading: unknown) => reading instanceof ApiError && reading.status === 404,
+  );
+export const LOST_DELETION = 'No answer came, so it may be deleted already, or still be under way. Load this page again before you try once more.';
 
 /** A read that failed, where its answer would be. */
 export function Failed({ error, retry }: { error: unknown; retry: () => unknown }) {
@@ -451,11 +476,11 @@ export function Toggle({ checked, onChange, label, explains, disabled }: { check
   );
 }
 
-export function Choice({ value, label, explains }: { value: string; label: string; explains: ReactNode }) {
+export function Choice({ value, label, explains, disabled = false }: { value: string; label: string; explains: ReactNode; disabled?: boolean }) {
   const id = useId();
   return (
     <div className="flex gap-2.5">
-      <RadioGroupItem id={id} value={value} className="mt-0.5" aria-describedby={`${id}-hint`} />
+      <RadioGroupItem id={id} value={value} disabled={disabled} className="mt-0.5" aria-describedby={`${id}-hint`} />
       <div className="space-y-0.5">
         <Label htmlFor={id}>{label}</Label>
         <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">

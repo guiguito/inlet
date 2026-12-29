@@ -1,0 +1,20 @@
+From: =?windows-1252?Q?J=F6rg=20Beispiel?= <writer@example.org>
+To: help@support.example.com
+Subject: =?windows-1252?Q?Preis=20in=20=80=20=96=20=84falsch=93?=
+Message-ID: <windows-1252@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset="windows-1252"
+Content-Transfer-Encoding: 8bit
+
+Der Preis „19 €“ ist falsch – bitte prüfen…
+
+--part
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=windows-1252''%DCbersicht%20%80.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--part--

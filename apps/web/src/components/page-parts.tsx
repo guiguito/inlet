@@ -27,13 +27,13 @@ export function Problem({ children }: { children: ReactNode }) {
 }
 
 /** A panel whose code is loaded when it is shown. After an upgrade of Inlet, the files an open page names are gone. */
-export class LazyPanel extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class LazyPanel extends Component<{ children: ReactNode; /** Of what may turn out to be nothing: null. */ fallback?: ReactNode }, { failed: boolean }> {
   override state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
   }
   override render() {
-    if (!this.state.failed) return <Suspense fallback={<Skeleton className="h-64" />}>{this.props.children}</Suspense>;
+    if (!this.state.failed) return <Suspense fallback={this.props.fallback === undefined ? <Skeleton className="h-64" /> : this.props.fallback}>{this.props.children}</Suspense>;
     return (
       <EmptyState
         title="This part of the page did not load"

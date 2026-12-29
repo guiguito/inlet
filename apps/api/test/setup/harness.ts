@@ -14,8 +14,10 @@ import { resetAnalyticsQueryState } from '../../src/services/analytics-query.js'
 import { bootstrapAdmin } from '../../src/services/bootstrap.js';
 import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 import { resetConfigDeliveryState } from '../../src/services/config-delivery.js';
+import { registerContentSource } from '../../src/services/email/outgoing.js';
 import { resetSupportState } from '../../src/services/support/live.js';
 import { resetSupportProofs } from '../../src/services/support/proof.js';
+import { supportSource } from '../../src/services/support/support-mail.js';
 import { forgetUserTokenSecret } from '../../src/services/user-tokens.js';
 import { ADMIN_EMAIL, ADMIN_PASSWORD, TEST_ENV } from './config.js';
 
@@ -47,6 +49,11 @@ const TABLES = [
   'email_sendings',
   'email_newsletter_slugs',
   'email_newsletters',
+  'support_submission_links',
+  'support_submission_rules',
+  'support_deliveries',
+  'support_emails',
+  'support_addresses',
   'support_conversation_tags',
   'support_crash_links',
   'support_tags',
@@ -81,6 +88,8 @@ const TABLES = [
   'email_attachments',
   'email_messages',
   'email_incidents',
+  'email_inbound_mail',
+  'email_receiving_domains',
   'email_warmups',
   'email_domains',
   'email_stream_assignments',
@@ -192,6 +201,8 @@ export async function createHarness(
   await storage.ensureBucket(true);
   await storage.ensureLifecycleRule();
 
+  // As the server does before its workers.
+  registerContentSource('support', supportSource);
   const app = await buildApp(ctx);
   await app.ready();
 

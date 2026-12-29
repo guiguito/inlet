@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -6,7 +7,7 @@ import { contactUserIdSchema, emailAddressSchema, normalizeAddress } from '@inle
 import { canonicalLocale, roleAtLeast, sanitizeText } from '@inlet/shared';
 import { SUPPORT_LIMITS, SUPPORT_VIEWS, TAG_COLORS } from '@inlet/shared/support-core';
 import type { AppContext } from '../../context.js';
-import type { SupportBlockRow, SupportConversationRow } from '../../db/schema.js';
+import { supportConversations, supportDeliveryStateEnum, supportEmailCertaintyEnum, supportSourceEnum, type SupportBlockRow, type SupportConversationRow } from '../../db/schema.js';
 import { readUpload } from '../../lib/multipart.js';
 import { apiError } from '../../lib/errors.js';
 import { requireSupportDatabase } from '../../services/access.js';
@@ -16,24 +17,35 @@ import { recordSupportActivity } from '../../services/support/activity.js';
 import { addOnBehalf, openOnBehalf } from '../../services/support/behalf.js';
 import { attributesSchema, oneLine } from '../../services/support/client.js';
 import { BULK_MAX, changeConversation, changeMany } from '../../services/support/changes.js';
+import { sendAgain } from '../../services/support/delivery-news.js';
+import { isHeld } from '../../services/email/hold.js';
+import { reach } from '../../services/support/deliveries.js';
 import { exportConversations, exportConversationsPage, exportPerson } from '../../services/support/exports.js';
 import { ENTRIES_MAX, listConversations, markReadByMember, readConversation, searchConversations } from '../../services/support/inbox.js';
 import { mergeConversation } from '../../services/support/merge.js';
+import { addParticipant, attachToUser, changeAddress, removeParticipant } from '../../services/support/participants.js';
 import { absent, present } from '../../services/support/presence.js';
 import { discardProposal, propose, readProposal, sendProposal } from '../../services/support/proposals.js';
 import { findConversation, saveDraft, sendReply, startConversation, teamOwner, undoReply, writeNote } from '../../services/support/replies.js';
 import { blockSender, deleteConversation, listBlocks, markSpam, restoreConversation, unblock } from '../../services/support/triage.js';
-import { attachmentNotFound, inDatabase } from '../../services/support/timeline.js';
+import { entryHtml, entryOriginal } from '../../services/support/files.js';
+import { openFromSubmission } from '../../services/support/submissions.js';
+import { attachmentNotFound, inDatabase, UNKNOWN_TYPE } from '../../services/support/timeline.js';
 import { attachmentFor, uploadForTeam } from '../../services/support/uploads.js';
 import { idempotencyKey } from '../email/messages.js';
+import { withoutTheId } from '../erasures.js';
 import { databaseIdParam, errorResponseSchema, errorsFor } from '../schemas.js';
+import { asDownload, sendAttachment } from './download.js';
 
 /** What the team does with conversations and the people in them (Customer Support 7.2, 7.3). A secret key or a session. */
 
+const FILTERED_REASONS =
+  'SU-063: `held`, `spam`, `blocked`, or of mail `automatic`, `too_many` from one address, `too_much_mail` for the database, `lost`, `conversation_full` or `database_full`. Null in the inbox.';
+
 const blockSchema = z.object({
   id: z.string().describe('Prefixed blk_.'),
-  kind: z.enum(['device', 'user']),
-  value: z.string().describe('The device participant’s ID, or the verified user ID. `erased:` and a keyed hash once the person was erased (SU-142): the block still holds.'),
+  kind: z.enum(['device', 'user', 'address', 'domain']),
+  value: z.string().describe('The device participant’s ID, the verified user ID, the address or the domain. `erased:` and a keyed hash once the person was erased (SU-142): the block still holds.'),
   note: z.string().nullable(),
   createdByUserId: z.string().nullable(),
   createdByCredentialId: z.string().nullable(),
@@ -48,18 +60,32 @@ const note = z
 const blockBodySchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('device'), value: z.string().min(1).max(64), note }),
   z.object({ kind: z.literal('user'), value: contactUserIdSchema, note }),
+  z.object({ kind: z.literal('address'), value: z.string().min(1).max(320), note }),
+  z.object({ kind: z.literal('domain'), value: z.string().min(1).max(255), note }),
 ]);
 const blockParams = databaseIdParam.extend({ blockId: z.string().min(1) });
 
+/** What is logged of a failure on the routes whose body names a person. */
+const OPENING = 'opening a conversation failed';
+const TAKING_PART = 'a change of who takes part failed';
+
 export const conversationParams = databaseIdParam.extend({ conversationId: z.string().min(1) });
+const entryParams = conversationParams.extend({ entryId: z.string().min(1) });
 const filteredSchema = z.object({
   id: z.string().describe('The conversation asked for, or the one it was merged into.'),
   state: z.enum(['new', 'open', 'waiting', 'solved']),
-  filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
+  filteredReason: z.string().nullable().describe(FILTERED_REASONS),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
 });
 
-const attachmentSchema = z.object({ id: z.string().describe('Prefixed sat_.'), name: z.string(), width: z.int(), height: z.int() });
+const attachmentSchema = z.object({
+  id: z.string().describe('Prefixed sat_.'),
+  name: z.string().describe('As its sender named it.'),
+  type: z.string().nullable().describe('SU-060: what its bytes are, whatever its name says. Null: not known.'),
+  bytes: z.int(),
+  width: z.int().nullable().describe('Null, as the height, for a file that is not an image: it is offered as a download, and never opened.'),
+  height: z.int().nullable(),
+});
 /** An entry as the team sees it. Never for a client. */
 export const entryViewSchema = z.object({
   id: z.string().describe('Prefixed ent_.'),
@@ -75,16 +101,39 @@ export const entryViewSchema = z.object({
   status: z.enum(['leaving', 'sent', 'read']).nullable().describe('Of a reply. `leaving`: its author can still take it back.'),
   leavesAt: z.date().nullable(),
   releasedAt: z.date().nullable(),
+  deliveries: z
+    .array(z.object({ participantId: z.string(), state: z.enum(supportDeliveryStateEnum.enumValues), reason: z.string().nullable(), address: z.string().nullable().describe('Where it went, which may not be their address now. Null while it is in no message, and once the email log no longer has it.'), stateAt: z.string(), readAt: z.string().nullable().describe('When they read it in the application, before its email had left.'), test: z.boolean().describe('It went through the test connection: nobody received it, whatever `state` says.') }))
+    .describe('SU-068. Of a reply: how it stands by email with each it is sent to, `canceled` when it did not have to leave. Empty when the application alone shows it.'),
   activity: z.object({ kind: z.string(), details: z.record(z.string(), z.unknown()) }).nullable(),
   mentions: z.array(z.string()),
   attachments: z.array(attachmentSchema),
+  email: z
+    .object({
+      verified: z.boolean().describe('SU-055: the mail provider says that the sender is who the message says. False: anybody may have written it.'),
+      sender: z.string().nullable().describe('Its address. Null when it is not known.'),
+      partOfConversation: z.boolean().describe('SU-057. False: somebody else, who receives no reply.'),
+      shownToPerson: z.boolean().describe('Their application shows it, if they have one: only what they wrote themselves, verified.'),
+      automatic: z.boolean().describe('SU-062: such as an out-of-office answer. It changed nothing.'),
+      fault: z.enum(['unreadable', 'lost']).nullable().describe('SU-054: `text` is then Inlet’s, and not the sender’s.'),
+      folded: z.string().nullable().describe('SU-063: `blocked` or `spam`, when all of it is folded.'),
+      subject: z.string().nullable().describe('Of this message, in the words of its sender.'),
+      foldedText: z.string().nullable().describe('SU-059: what it quotes, and its signature.'),
+      cc: z.array(z.string()).describe('SU-058. They receive nothing.'),
+      leftOut: z.array(z.object({ name: z.string(), reason: z.string() })).describe(
+          'SU-060: what of it is not here, and why: `program`, `infected`, `spam` or `blocked` for all files of such mail, `too_many_files` past 20, `too_large` past 25 MB in all, `not_scanned` when the scanner is there and did not get through it, `too_much_mail`, `too_long` for the end of a text, or `erased` for what it quoted of a person who was erased since (SU-142).',
+        ),
+      hasHtml: z.boolean().describe('SU-059: `/entries/{entryId}/html` gives it.'),
+      hasOriginal: z.boolean().describe('SU-140: an Admin can download it, for 30 days, from `/entries/{entryId}/original`.'),
+    })
+    .nullable()
+    .describe('Of a message that came by email, else null.'),
 });
 const stateSchema = z.enum(['new', 'open', 'waiting', 'solved']);
 const requesterSchema = z.object({
   id: z.string().describe('Prefixed prt_.'),
   name: z.string().nullable(),
   email: z.string().nullable(),
-  emailCertainty: z.enum(['claimed', 'vouched']).nullable().describe('`claimed`: typed by the person. `vouched`: given by the team’s backend.'),
+  emailCertainty: z.enum(supportEmailCertaintyEnum.enumValues).nullable().describe('`claimed`: typed by the person, or given by a member. `vouched`: given by the team’s backend. `verified`: they wrote from it, and their provider says so.'),
   userId: z.string().nullable(),
   userIdVerified: z.boolean().describe('False: the person claims that user ID. Do not disclose account details on that basis alone (SU-103).'),
 });
@@ -95,7 +144,7 @@ const conversationRowSchema = z.object({
   state: stateSchema,
   stateSince: z.date(),
   priority: z.enum(['normal', 'urgent']),
-  source: z.enum(['app', 'team', 'backend']),
+  source: z.enum(supportSourceEnum.enumValues),
   sourceLabel: z.string().nullable().describe('SU-074: where a backend says it comes from.'),
   language: z.string().nullable(),
   appVersion: z.string().nullable().describe('Of the latest message that gave one.'),
@@ -103,7 +152,7 @@ const conversationRowSchema = z.object({
   snoozedUntilReply: z.boolean(),
   snoozedGroup: z.string().nullable().describe('SU-015: the crash group whose resolution it waits for. What it is, `/links` says to who can read it.'),
   awaitingSince: z.date().nullable().describe('SU-124: since when the person waits for an answer.'),
-  filteredReason: z.string().nullable().describe('`held`, `spam` or `blocked`; null in the inbox.'),
+  filteredReason: z.string().nullable().describe(FILTERED_REASONS),
   filteredAt: z.date().nullable().describe('It is deleted 30 days later.'),
   createdAt: z.date(),
   lastEntryAt: z.date(),
@@ -113,7 +162,7 @@ const conversationRowSchema = z.object({
   assignee: z.object({ id: z.string(), name: z.string() }).nullable(),
   requester: requesterSchema,
   tags: z.array(z.object({ id: z.string(), name: z.string(), color: z.enum(TAG_COLORS) })),
-  lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean() }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
+  lastMessage: z.object({ kind: z.enum(['message', 'reply']), line: z.string(), leaving: z.boolean(), email: z.object({ verified: z.boolean(), sender: z.string().nullable(), partOfConversation: z.boolean() }).nullable().describe('Of a message that came by email: who sent it, and whether that is proven. It may not be the requester.') }).nullable().describe('The first line of the last message or reply. `leaving`: its author can still take it back.'),
   proposal: z.object({ stale: z.boolean() }).nullable().describe('SU-152: a reply waits there for a member to send it. `stale`: the person has written since what its author had read.'),
   unread: z.boolean().nullable().describe('SU-112: somebody else wrote since the reader’s own marker. Null for an API key.'),
   presence: z.array(z.object({ userId: z.string(), writing: z.boolean() })).describe('SU-084: the members looking at it now. Always empty for an API key.'),
@@ -125,6 +174,20 @@ const proposalSchema = z.object({
   createdAt: z.date().describe('Which proposal it is: send it back with `/proposal/send`.'),
   stale: z.boolean().describe('The person has written since what its author had read.'),
 });
+const participantSchema = z.object({
+  id: z.string().describe('Prefixed prt_.'),
+  isRequester: z.boolean().describe('The conversation is theirs. The others receive the replies sent since they were added, by email, and read nothing in the application.'),
+  name: z.string().nullable(),
+  email: z.string().nullable(),
+  emailCertainty: requesterSchema.shape.emailCertainty,
+  givenByMember: z.boolean().describe('SU-065: a member gave this address, and replies go to it before any other.'),
+  addedByUserId: z.string().nullable(),
+  addedAt: z.date().nullable(),
+  removedAt: z.date().nullable().describe('They receive nothing more since.'),
+  merged: z.boolean().describe('SU-017: a second row of somebody who had been added to both of two conversations that were merged. They go on by the other.'),
+});
+const participantParams = conversationParams.extend({ participantId: z.string().min(1) });
+const personMayReadAll = z.boolean().default(false).describe('Whoever asks knows that the person will read all of the conversation in the application.');
 const conversationViewSchema = conversationRowSchema.extend({
   mergedFrom: z.object({ id: z.string(), number: z.int() }).nullable().describe('SU-017: the conversation asked for, when it was merged into this one.'),
   continues: z.string().nullable().describe('SU-013: the earlier conversation it follows.'),
@@ -134,6 +197,7 @@ const conversationViewSchema = conversationRowSchema.extend({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()).describe('As the application sent them: claimed.'),
   requester: requesterSchema.extend({ deviceId: z.string().nullable().describe('What a block of kind `device` takes.'), installationId: z.string().nullable(), sessionId: z.string().nullable() }),
+  participants: z.array(participantSchema).describe('SU-058: the person first, then those whom a member added.'),
   entries: z.array(entryViewSchema).describe('The latest, or those before `before`, in their order: 200, or `limit`.'),
   before: z.int().nullable().describe('Pass it as `before` to read the entries before these. Null when there are none.'),
   readTo: z.int().nullable().describe('SU-112: the last position the reader marked as read. Null for an API key.'),
@@ -185,7 +249,7 @@ const personHeldSchema = z.object({
   number: z.int(),
   subject: z.string(),
   createdAt: z.date(),
-  source: z.enum(['app', 'team', 'backend']),
+  source: z.enum(supportSourceEnum.enumValues),
   sourceLabel: z.string().nullable(),
   language: z.string().nullable(),
   appVersion: z.string().nullable(),
@@ -193,6 +257,7 @@ const personHeldSchema = z.object({
   latestContext: z.record(z.string(), z.unknown()).nullable(),
   attributes: z.record(z.string(), z.unknown()),
 });
+const toldEntrySchema = z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), foldedText: z.string().nullable().describe('SU-059: of a message by email, its signature and what it quotes.'), attachments: z.array(z.string()).describe('By name.'), email: z.object({ verified: z.boolean(), subject: z.string().nullable(), leftOut: z.array(z.object({ name: z.string(), reason: z.string() })) }).nullable().describe('SU-055: of a message that came by email.') });
 const personConversationSchema = personHeldSchema.extend({
   merged: z.array(personHeldSchema).describe('SU-017: what the conversations merged into it still hold. Their entries are among its own.'),
   person: z
@@ -200,7 +265,7 @@ const personConversationSchema = personHeldSchema.extend({
       z.object({
         name: z.string().nullable(),
         email: z.string().nullable(),
-        emailCertainty: z.enum(['claimed', 'vouched']).nullable(),
+        emailCertainty: z.enum(supportEmailCertaintyEnum.enumValues).nullable(),
         userId: z.string().nullable(),
         userIdVerified: z.boolean(),
         deviceId: z.string().nullable(),
@@ -211,7 +276,8 @@ const personConversationSchema = personHeldSchema.extend({
       }),
     )
     .describe('What is held of them there. Several after a merge.'),
-  entries: z.array(z.object({ kind: z.enum(['message', 'reply']), at: z.date(), author: z.string().nullable().describe('Of a reply: the name the person sees.'), text: z.string(), attachments: z.array(z.string()).describe('By name.') })),
+  entries: z.array(toldEntrySchema),
+  unproven: z.object({ why: z.string(), messages: z.array(toldEntrySchema) }).describe('What came by email under their address without a proof that they wrote it.'),
 });
 const personExportSchema = z.object({
   supportDatabaseId: z.string(),
@@ -220,6 +286,7 @@ const personExportSchema = z.object({
   about: z.string(),
   conversations: z.array(personConversationSchema),
   claimed: z.array(personConversationSchema).describe('Whose author gave the user ID or the address without a proof (SU-035).'),
+  inOthers: z.object({ why: z.string(), messages: z.array(toldEntrySchema.extend({ conversation: z.int().describe('Its number.') })) }).describe('SU-057, SU-058: of an address, what came from it in conversations that are somebody else’s.'),
   notes: z.object({ why: z.string(), notes: z.array(z.object({ conversation: z.int().describe('Its number.'), at: z.date(), text: z.string(), attachments: z.array(z.string()) })) }).describe('The team’s, apart: the law of some countries includes them.'),
 });
 const countsSchema = z.object(Object.fromEntries(SUPPORT_VIEWS.map((view) => [view, z.int()])) as Record<(typeof SUPPORT_VIEWS)[number], z.ZodInt>);
@@ -232,10 +299,10 @@ const conversationChangedSchema = z
       details: z.object({ conversationId: z.string().describe('The one asked for, or the one it was merged into.'), before: z.int().nullable().describe('Not null: more was written than the entries here. Read it with `before` in the conversation, before sending.'), entries: z.array(entryViewSchema).describe('What was written after `lastSeen`, by anybody, their own entries included: the latest 50. All of the latest when it was merged since.') }),
     }),
   })
-  .describe('SU-082: something was written since, or the conversation was merged.');
+  .describe('SU-082: something was written since, whom a reply reaches was changed, or the conversation was merged.');
 
 const markdown = z.string().overwrite(sanitizeText).max(SUPPORT_LIMITS.replyMax).describe('Paragraphs, bold, italic, lists, quotes, links and code (SU-081).');
-const attachmentIds = z.array(z.string().max(64)).max(SUPPORT_LIMITS.imagesPerReply).default([]).describe('Images uploaded within the hour by the same member or key, 10 MB in all.');
+const attachmentIds = z.array(z.string().max(64)).max(SUPPORT_LIMITS.imagesPerReply).default([]).describe('SU-081: files uploaded within the hour by the same member or key, 10 MB in all. A reply that reaches the person in the application alone takes images alone.');
 const replyBodySchema = z.object({
   markdown,
   attachmentIds,
@@ -267,7 +334,7 @@ const openBodySchema = z.discriminatedUnion('from', [
     .strictObject({
       from: z.literal('team').describe('SU-073: its first entry is a reply to somebody who has not written.'),
       userId: contactUserIdSchema.optional().describe('They find it in the application, under a user token.'),
-      email: address.optional().describe('Answers `recipient_unreachable`: this release writes to nobody by email.'),
+      email: address.optional().describe('They receive it by email, and answer by it. `recipient_unreachable` where no email database is linked.'),
       subject: z.string().overwrite(oneLine).min(1).max(SUPPORT_LIMITS.subjectMax),
       markdown,
       assign: z.boolean().default(true).describe('Assign it to the member who opens it.'),
@@ -285,6 +352,11 @@ const openBodySchema = z.discriminatedUnion('from', [
       attributes: attributesSchema.optional(),
     })
     .refine(({ userId, email }) => userId !== undefined || email !== undefined, { path: ['userId'], message: 'Say whose message it is, with a user ID or an address.' }),
+  z.strictObject({
+    from: z.literal('submission').describe('SU-070: its first entries are the answers of a submission.'),
+    feedbackDatabaseId: z.string().min(1).max(64),
+    submissionId: z.string().min(1).max(64),
+  }),
 ]);
 const openedSchema = z.object({
   conversationId: z.string(),
@@ -432,6 +504,48 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       },
     );
 
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/entries/:entryId/html',
+      {
+        schema: {
+          tags,
+          summary: 'Read the HTML of a message that came by email',
+          description:
+            'SU-059, SU-067. Viewer or above. As a stranger wrote it: show it only in a sandboxed frame without scripts, under a policy that loads nothing remote. The images that it carries are written into it, and a reply address in it is replaced. `not_found` when it has none (`email.hasHtml`).',
+          params: entryParams,
+          response: { 200: z.object({ html: z.string() }), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { databaseId, conversationId, entryId } = request.params;
+        await requireSupportDatabase(ctx.db, principal, databaseId, 'viewer');
+        const html = await entryHtml(ctx, databaseId, conversationId, entryId);
+        return reply.header('cache-control', 'no-store').header('x-content-type-options', 'nosniff').send({ html });
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/entries/:entryId/original',
+      {
+        schema: {
+          tags,
+          summary: 'Download the original of a message that came by email',
+          description:
+            'SU-054, SU-140. Admin. The whole message as it was sent, with the files that were left out of the conversation, programs included, for a fault to be understood. Kept for 30 days, and `not_found` after them, or when a virus was found in it. Reply addresses are replaced (SU-067), so a signature in it may not verify any more. It is scanned again where a scanner is configured.',
+          params: entryParams,
+          response: { 200: { description: 'The message, in the format of RFC 5322.', content: { 'application/octet-stream': { schema: z.unknown() } } }, ...errorsFor(400, 401, 403, 404, 413, 500) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { databaseId, conversationId, entryId } = request.params;
+        await requireSupportDatabase(ctx.db, principal, databaseId, 'admin');
+        const original = await entryOriginal(ctx, databaseId, conversationId, entryId);
+        return asDownload(reply, UNKNOWN_TYPE, `filename="${entryId}.eml"`).send(original);
+      },
+    );
+
     app.post(
       '/support-databases/:databaseId/conversations/:conversationId/read',
       {
@@ -493,23 +607,17 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       {
         schema: {
           tags,
-          summary: 'Download an image of a conversation',
-          description: 'SU-038. Viewer or above. Of any entry. One that was not sent yet is `attachment_not_found`.',
+          summary: 'Download an image or a file of a conversation',
+          description: 'SU-038, SU-060. Viewer or above. Of any entry. Always a download: a file that is not an image is `application/octet-stream`, whatever its name says. One that was not sent yet is `attachment_not_found`.',
           params: databaseIdParam.extend({ attachmentId: z.string().min(1) }),
-          // The image is a stream, which no schema serializes.
-          response: { 200: { description: 'The image.', content: { 'image/webp': { schema: z.unknown() } } }, ...errorsFor(401, 403, 404) },
+          // The file is a stream, which no schema serializes.
+          response: { 200: { description: 'The file.', content: { 'image/webp': { schema: z.unknown() }, 'application/octet-stream': { schema: z.unknown() } } }, ...errorsFor(401, 403, 404) },
         },
       },
       async (request, reply) => {
         const attachment = await attachmentFor(ctx, { principal: await requireManagementPrincipal(ctx, request) }, request.params.attachmentId);
-        const object = attachment.supportDatabaseId === request.params.databaseId ? await ctx.storage.get(attachment.storageKey) : null;
-        if (!object) throw attachmentNotFound();
-        return reply
-          .type(attachment.storedType)
-          .header('cache-control', 'no-store')
-          .header('content-disposition', `attachment; filename="${attachment.id}.webp"`)
-          .header('x-content-type-options', 'nosniff')
-          .send(object.stream);
+        if (attachment.supportDatabaseId !== request.params.databaseId) throw attachmentNotFound();
+        return sendAttachment(ctx, reply, attachment);
       },
     );
 
@@ -538,7 +646,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Block a person',
           description:
-            'SU-064. Creator or Admin. A device participant or a verified user ID, who is refused with `support_blocked` when they write and still reads what they have. A device whose person signs in, or has signed in since, is blocked as that user ID. Blocking somebody again returns the block there is.',
+            'SU-064. Creator or Admin. A device participant or a verified user ID, who is refused with `support_blocked` when they write and still reads what they have. A device whose person signs in, or has signed in since, is blocked as that user ID. An address or a domain is of mail: what comes from it goes in Filtered, or is folded in a conversation that exists. The domain of a public mailbox provider is refused with `block_invalid`. Blocking somebody again returns the block there is.',
           params: databaseIdParam,
           body: blockBodySchema,
           response: { 201: blockSchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -577,11 +685,11 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Open a conversation',
           description:
-            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked.',
+            'With `from: team` (SU-073): Creator or Admin. A reply to one person who has not written, which leaves ten seconds later as any other; until then nobody is told of the conversation, and taking the reply back deletes it. An API key is refused with `key_replies_disabled` until an Admin lets keys reply. With `from: person` (SU-074): a secret key only, for your backend to bring in a message from elsewhere. The user ID is taken as verified and the address as vouched, and the team sees which key added it. Neither meets the limits of a person; `support_limit_reached` past those of the database, and `support_blocked` for somebody who is blocked, with `from: team` too. With `from: submission` (SU-070): Creator or Admin, or a key, who can read the submission, `submission_not_found` otherwise. It holds the text and choice answers, each under its question, and copies of the images; the user ID and the address are taken as claimed, and nothing is sent. `submission_has_conversation` when it has one here already, with its ID as the `code` of the detail.',
           params: databaseIdParam,
           headers: idempotencyHeaders,
           body: openBodySchema,
-          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 201: openedSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
         },
       },
       async (request, reply) => {
@@ -589,8 +697,9 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         const { body } = request;
         const key = idempotencyKey(request.headers);
-        if (body.from === 'team') return reply.code(201).send(await startConversation(ctx, access, principal, body, key));
-        return reply.code(201).send(await openOnBehalf(ctx, access, backendKey(principal), body, key));
+        if (body.from === 'team') return reply.code(201).send(await withoutTheId(request, () => startConversation(ctx, access, principal, body, key), OPENING));
+        if (body.from === 'submission') return reply.code(201).send(await withoutTheId(request, () => openFromSubmission(ctx, access, principal, body, key), OPENING));
+        return reply.code(201).send(await withoutTheId(request, () => openOnBehalf(ctx, access, backendKey(principal), body, key), OPENING));
       },
     );
 
@@ -612,6 +721,50 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         return reply.code(201).send(await addOnBehalf(ctx, access, backendKey(principal), request.params.conversationId, request.body.text, idempotencyKey(request.headers)));
+      },
+    );
+
+    app.get(
+      '/support-databases/:databaseId/conversations/:conversationId/reach',
+      {
+        schema: {
+          tags,
+          summary: 'Read whom a reply would reach',
+          description:
+            'SU-065, SU-068. Viewer or above. Each who takes part, the person first. `app`: their application shows it. `email`: null where no address is known or no email database is linked. A reply is refused with `recipient_unreachable`, `recipient_suppressed`, `connection_not_ready` or `domain_not_verified` when it would reach nobody.',
+          params: conversationParams,
+          response: {
+            200: z.object({
+              position: z.int().describe('The last entry that this takes into account: it is newer than any change of who takes part up to there.'),
+              problem: z.object({ code: z.enum(['connection_not_ready', 'domain_not_verified']), message: z.string() }).nullable().describe('SU-050: what keeps emails from leaving now. They wait, for 24 hours.'),
+              held: z.boolean().describe('Section 11: this support database or its email database was restored from a backup, and is not released. Emails wait until both are.'),
+              participants: z.array(
+                z.object({
+                  participantId: z.string(),
+                  app: z.boolean(),
+                  email: z
+                    .object({
+                      address: z.string(),
+                      certainty: z.enum(supportEmailCertaintyEnum.enumValues),
+                      suppressed: z.string().nullable().describe('Why nothing is sent to it, such as `hard_bounce`, `complaint` or `manual`.'),
+                      when: z.enum(['now', 'if_unread']).describe('`if_unread`: after the delay of the support database, unless they have read it in the application.'),
+                    })
+                    .nullable(),
+                }),
+              ),
+            }),
+            ...errorsFor(401, 403, 404),
+          },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        const id = await findConversation(ctx.db, database.id, request.params.conversationId);
+        // Before the rest is read: what changes meanwhile is then said to be missing, and not to be there.
+        const [at] = await ctx.db.select({ position: supportConversations.lastPosition }).from(supportConversations).where(eq(supportConversations.id, id));
+        const { channel, participants } = await reach(ctx.db, { id, supportDatabaseId: database.id });
+        return { position: at?.position ?? 0, problem: channel?.problem ?? null, held: channel !== null && (isHeld(ctx, database) || isHeld(ctx, channel.emailDatabase)), participants };
       },
     );
 
@@ -742,16 +895,97 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Merge a conversation into another',
           description:
-            'SU-017. Creator or Admin, signed in. It cannot be undone. Both must be of the same person, by the same verified user ID or the same device, else `merge_refused`. The entries of the first take their place by time in `into`, which keeps its assignee and subject, and the ID of the first leads to it from then on.',
+            'SU-017. Creator or Admin, signed in. It cannot be undone. Both must be of the same person, by the same verified user ID, the same device, or an address that is verified on both, else `merge_refused`. Where the person reads one of the two in the application and not the other, as one that began by email, they will read both: `confirmation_mismatch` until `personMayReadAll` is true. The entries of the first take their place by time in `into`, which keeps its assignee and subject, and the ID of the first leads to it from then on.',
           params: conversationParams,
-          body: z.object({ into: z.string().min(1).max(64).describe('The conversation that stays.') }),
+          body: z.object({ into: z.string().min(1).max(64).describe('The conversation that stays.'), personMayReadAll }),
           response: { 204: z.undefined().describe('Merged.'), ...errorsFor(400, 401, 403, 404, 409) },
         },
       },
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
-        await mergeConversation(ctx, access, principal, request.params.conversationId, request.body.into);
+        await mergeConversation(ctx, access, principal, request.params.conversationId, request.body.into, request.body.personMayReadAll);
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/participants',
+      {
+        schema: {
+          tags,
+          summary: 'Add somebody to a conversation',
+          description:
+            'SU-058. Creator or Admin, signed in: an API key is refused with `insufficient_scope`. By address, ten at most (`support_limit_reached`). `support_blocked` for one that is blocked. They receive the replies sent from then on, each as an email of their own, and nothing earlier; what they answer is shown to the team alone. Somebody who is there already is answered as they are. `recipient_unreachable` where no email database is linked.',
+          params: conversationParams,
+          body: z.strictObject({ email: address }),
+          response: { 201: participantSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return reply.code(201).send(await withoutTheId(request, () => addParticipant(ctx, access, principal, request.params.conversationId, request.body.email), TAKING_PART));
+      },
+    );
+
+    app.patch(
+      '/support-databases/:databaseId/conversations/:conversationId/participants/:participantId',
+      {
+        schema: {
+          tags,
+          summary: 'Change the address of the person',
+          description:
+            'SU-065. Creator or Admin, signed in. Of the person whose conversation it is. Replies go to it from then on, before any other address of theirs, and so do those that wait. It is `claimed`: their writing from it proves it, but nothing does where a device or a verified user ID reads the conversation in the application. `support_blocked` for one that is blocked. For somebody who was added, remove them and add the other address.',
+          params: participantParams,
+          body: z.strictObject({ email: address }),
+          response: { 204: z.undefined().describe('Replies go there.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await withoutTheId(request, () => changeAddress(ctx, access, principal, request.params.conversationId, request.params.participantId, request.body.email), TAKING_PART);
+        return reply.code(204).send();
+      },
+    );
+
+    app.delete(
+      '/support-databases/:databaseId/conversations/:conversationId/participants/:participantId',
+      {
+        schema: {
+          tags,
+          summary: 'Remove somebody who was added',
+          description: 'SU-058. Creator or Admin, signed in. They receive nothing more, the replies that wait included. What they still send to their reply address is added to the conversation, marked as from somebody who is not part of it.',
+          params: participantParams,
+          response: { 204: z.undefined().describe('Removed.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await withoutTheId(request, () => removeParticipant(ctx, access, principal, request.params.conversationId, request.params.participantId), TAKING_PART);
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/attach',
+      {
+        schema: {
+          tags,
+          summary: 'Attach a conversation to a user ID',
+          description:
+            'SU-032. Creator or Admin, signed in. For a conversation that began by email or on a device: whoever has a user token of that ID reads all of it in the application from then on, and answers there, so `confirmation_mismatch` until `personMayReadAll` is true, with what they will see. A subject that they are not shown to have written is replaced. A device that had it reads it no more, and a block on it holds for the user ID too. The user ID must be one that a user token or a secret key has given to the support of this project, and a conversation of another verified user ID is refused.',
+          params: conversationParams,
+          body: z.strictObject({ userId: contactUserIdSchema, personMayReadAll }),
+          response: { 204: z.undefined().describe('It is theirs.'), ...errorsFor(400, 401, 403, 404) },
+        },
+      },
+      async (request, reply) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        await withoutTheId(request, () => attachToUser(ctx, access, principal, request.params.conversationId, request.body), TAKING_PART);
         return reply.code(204).send();
       },
     );
@@ -819,7 +1053,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
           tags,
           summary: 'Reply to the person',
           description:
-            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything but an activity was written after `lastSeen`, by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
+            'SU-082. Creator or Admin. It leaves ten seconds later, and its author can take it back until then. Refused with `conversation_changed`, and the entries since, when anything was written after `lastSeen`, or whom a reply reaches was changed (no other activity counts), by the sender too, so that a reply sent twice leaves once; with `recipient_unreachable` when nobody would receive it; and in a filtered conversation until it is brought back. An API key is refused with `key_replies_disabled` until an Admin lets keys reply, and then with `key_reply_limit` past one reply after each message the person wrote themselves, or a hundred an hour in all (SU-151).',
           params: conversationParams,
           headers: idempotencyHeaders,
           body: replyBodySchema,
@@ -848,6 +1082,29 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         return undoReply(ctx, access, principal, request.params.conversationId, request.params.entryId);
+      },
+    );
+
+    app.post(
+      '/support-databases/:databaseId/conversations/:conversationId/replies/:entryId/resend',
+      {
+        schema: {
+          tags,
+          summary: 'Send a reply again by email',
+          description:
+            'SU-069. Creator or Admin, signed in: an API key is refused with `insufficient_scope`, whatever key replies say. To those whose email is `bounced`, `failed` or `unknown`, at the address they have now. For an unknown one, which may arrive twice, `mayReceiveTwice` is required. Refused with `sending_state_conflict` when nobody needs it, as when it was sent again already or was read in the application, and as a reply is when it would reach nobody.',
+          params: replyParams,
+          body: z.object({
+            participantIds: z.array(z.string().min(1)).min(1).max(20).optional().describe('Of those, only these. All of them by default.'),
+            mayReceiveTwice: z.boolean().default(false).describe('The person who asks knows that an `unknown` one may have arrived.'),
+          }),
+          response: { 200: entryViewSchema, ...errorsFor(400, 401, 403, 404, 409) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
+        return sendAgain(ctx, database, principal, request.params.conversationId, request.params.entryId, request.body);
       },
     );
 
@@ -918,8 +1175,8 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       {
         schema: {
           tags,
-          summary: 'Upload an image for a reply or a note',
-          description: 'SU-081. Creator or Admin. Multipart, with the image in a part named `file`: PNG, JPEG or WebP, at most 10 MB. It is encoded again without its metadata. Name it in `attachmentIds` within the hour.',
+          summary: 'Upload a file for a reply or a note',
+          description: 'SU-081. Creator or Admin. Multipart, with the file in a part named `file`, at most 10 MB. A PNG, JPEG or WebP is encoded again without its metadata, and any other file is kept as it is, by the type its bytes have; a program is refused. Name it in `attachmentIds` within the hour.',
           params: databaseIdParam,
           consumes: ['multipart/form-data'],
           response: { 201: attachmentSchema, ...errorsFor(400, 401, 403, 404, 413, 415, 500) },
@@ -929,7 +1186,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'creator');
         const { file, filename, mediaType } = await readUpload(request);
-        if (!file) throw apiError('validation_failed', 'Send the image in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
+        if (!file) throw apiError('validation_failed', 'Send the file in a part named file.', [{ path: 'file', code: 'required', message: 'file is required.' }]);
         return reply.code(201).send(await uploadForTeam(ctx, access, teamOwner(principal), file, filename, mediaType));
       },
     );
@@ -1009,7 +1266,7 @@ export function supportConversationRoutes(ctx: AppContext): FastifyPluginAsyncZo
       async (request, reply) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const access = await requireSupportDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        const person = await exportPerson(ctx, access, request.body);
+        const person = await withoutTheId(request, () => exportPerson(ctx, access, request.body), 'the export of a person failed');
         await inDatabase(ctx, access.database.id, (tx) => recordSupportActivity(tx, { databaseId: access.database.id, kind: 'person_exported', principal }));
         return reply.header('cache-control', 'no-store').send(person);
       },

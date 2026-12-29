@@ -47,10 +47,14 @@ export type ImageLimits = {
   maxStoredBytes: number;
   /** Names the thing in an error message, so a respondent reads about a screenshot. */
   noun?: string;
+  /** When to give up, as `Date.now()` has it. One encoder at work ends what it does, some seconds at most. */
+  until?: number;
 };
 
-export function processScreenshot(source: Buffer): Promise<ProcessedImage> {
+/** `until`: of the clock, after which it is given up as one that cannot be read. */
+export function processScreenshot(source: Buffer, until?: number): Promise<ProcessedImage> {
   return processImage(source, {
+    ...(until !== undefined && { until }),
     maxSourceBytes: LIMITS.imageMaxSourceBytes,
     maxPixels: LIMITS.attachmentMaxPixels,
     maxStoredBytes: LIMITS.imageMaxStoredBytes,
@@ -116,7 +120,7 @@ export async function processImage(
 
   let encoded: { data: Buffer; info: OutputInfo };
   try {
-    encoded = await encodeWithinBudget(source, limits.maxStoredBytes);
+    encoded = await encodeWithinBudget(source, limits.maxStoredBytes, limits.until);
   } catch {
     // Its header was read, and what follows is damaged or cut short.
     throw apiError('unsupported_image_format', 'That file is not a readable image.');
@@ -151,15 +155,21 @@ export async function processImage(
 async function encodeWithinBudget(
   source: Buffer,
   maxStoredBytes: number,
+  until = Infinity,
 ): Promise<{ data: Buffer; info: OutputInfo }> {
   // .rotate() applies the EXIF orientation before the tag is dropped, so a photo taken
   // sideways is stored the way the respondent saw it.
-  const encode = (quality: number, width?: number) =>
-    sharp(source, { failOn: 'error' })
+  const encode = async (quality: number, width?: number) => {
+    const left = until - Date.now();
+    if (left <= 0) throw new Error('No time is left for this image.');
+    return sharp(source, { failOn: 'error' })
+      // In whole seconds, and 0 is without end.
+      .timeout({ seconds: left === Infinity ? 0 : Math.ceil(left / 1_000) })
       .rotate()
       .resize(width === undefined ? {} : { width, withoutEnlargement: true })
       .webp({ quality })
       .toBuffer({ resolveWithObject: true });
+  };
 
   let best = await encode(STORED_IMAGE_QUALITY);
   if (best.data.length <= maxStoredBytes) return best;

@@ -1,4 +1,5 @@
 import type { Env } from '../../../env.js';
+import type { ReadMail } from '../inbound/read.js';
 
 /**
  * What an adapter is (EM-210 to EM-216): the code for one mail provider. It sends, reads the
@@ -47,8 +48,18 @@ export type Capabilities = {
   };
   /** Whether `List-Unsubscribe` reaches the recipient as we wrote it. */
   keepsUnsubscribeHeaders: boolean;
-  /** Release 12. */
-  receives: boolean;
+  /** Whether it receives mail (EM-247), as a check found it, and what it then says of a message. */
+  receives:
+    | false
+    | {
+        /** Whether it looks for spam and for viruses. Where it does not, its verdict is `unknown`. */
+        spam: boolean;
+        virus: boolean;
+        /** Whether a DKIM verdict of `pass` says that the signing domain is that of the `From` address (SU-055). */
+        dkimComparesFrom: boolean;
+        /** The largest message, in bytes. `fetch` gives none above it. */
+        largest: number;
+      };
   /** The largest message, attachments encoded. */
   messageBytes: number;
   customHeaders: number;
@@ -113,6 +124,8 @@ export type ReceivedEvent = {
   eventId: string;
   /** JSON. Kept seven days, and read by `interpretEvent`. */
   payload: unknown;
+  /** Set when it tells of a message that arrived for a receiving domain of this connection: it is then for the ledger of what arrives, and is not stored as an event. Null when it tells of one for none of them: to be counted (EM-247), and no more is known of it. */
+  notice?: ReceivedNotice | null;
 };
 
 export const PROVIDER_EVENTS = ['accepted', 'delayed', 'delivered', 'bounced', 'complained', 'suppressed', 'failed', 'informational'] as const;
@@ -125,6 +138,8 @@ export type ProviderEvent = {
   /** `OutgoingMessage.reference`, when the event carries it. */
   reference: string | null;
   providerMessageId: string | null;
+  /** The `Message-ID` that the message left with, between its brackets, where the provider tells it and it is not made of `providerMessageId`. */
+  messageIdHeader?: string;
   /** The address it is about, when the event names it. */
   recipient: string | null;
   /** For `bounced`. Undetermined counts as soft; without an SMTP status in `diagnostic`, a delivery outranks it. */
@@ -147,6 +162,89 @@ export type PulledEvents = {
   refused?: number;
   done: () => Promise<void>;
 };
+
+// --- Receiving (EM-210, EM-247, SU-051 to SU-055) ------------------------------------
+
+/** What the provider told of one message it received: proven to be of this connection, its content not read. */
+export type ReceivedNotice = {
+  /**
+   * The provider's, the same each time the message is told of. One message may be told of twice with different
+   * `recipients`, when they are of two receiving domains: it is still one message, with one original.
+   */
+  providerMessageId: string;
+  /**
+   * Those of the envelope that are of this connection, never those of the headers. At least one, as written. Where a provider
+   * does not tell the envelope (Resend), those it gives may come from headers: whoever writes one of this connection's
+   * addresses there could have written to it, so it opens nothing, and says no more of the sender than the envelope would.
+   */
+  recipients: string[];
+  /** Of the envelope. `''` for an empty one, which a bounce has, and null when it is not told. */
+  returnPath: string | null;
+  /** The next two are the sender's words, for a message whose content is never had. */
+  from: string | null;
+  subject: string | null;
+  receivedAt: Date;
+  /** What `fetch` and `forget` need, to be stored with the notice and given back as it is. Nobody else reads it. */
+  locator: Record<string, string>;
+};
+
+/** `gray`: looked at, and nothing certain. `unknown`: not looked at, or it failed. */
+export type Verdict = 'pass' | 'fail' | 'gray' | 'unknown';
+export type Verdicts = { spam: Verdict; virus: Verdict; spf: Verdict; dkim: Verdict; dmarc: Verdict };
+
+/**
+ * Why `fetch` or `forget` failed, when it is known. `gone`: the provider has it no more. `too_large`: above `largest`. Neither
+ * changes by trying again. `denied`: the credential may not, which a person can change. Anything else thrown is to be tried again.
+ */
+export class ReceivingFailure extends Error {
+  constructor(readonly reason: 'gone' | 'too_large' | 'denied', message: string) {
+    super(message);
+    this.name = 'ReceivingFailure';
+  }
+}
+
+type Resource = { kind: string; name: string };
+/** As `EventSetUp`, but for a preview that looks at the account first. It changes nothing, and is given also when the account does not answer. */
+export type ReceivingSetUp = {
+  /** `warnings`: what will keep mail from arriving, or will come with it. They stop nothing. */
+  preview: (signal: AbortSignal) => Promise<{ resources: Resource[]; template: string | null; templateSteps?: string[]; warnings: Reason[] }>;
+  run: (signal: AbortSignal, made?: (resource: Resource) => void) => Promise<{ settings: Record<string, unknown>; resources: Resource[]; warnings: Reason[] }>;
+};
+/** The end of receiving for one domain. What has arrived stays, to be fetched. `left` is of the set of rules that is active and of Inlet's own: a rule in another set of the account is not looked for. */
+export type ReceivingTearDown = {
+  preview: (signal: AbortSignal) => Promise<{ resources: Resource[] }>;
+  /** `resources`: what was deleted, as far as the provider says; nothing when it was gone already. `left`: what the credential may not delete, so that a person does, or may not look for, as its `kind` then says; empty when it is over. */
+  /** `settings`: to be merged into those of the connection, as those of `setUp`; absent when none changes. */
+  run: (signal: AbortSignal) => Promise<{ settings?: Record<string, unknown>; resources: Resource[]; left: Resource[] }>;
+  /** What goes on there all the same, in a sentence for a person, when there is something. */
+  note?: string;
+};
+
+/** The original is lost if it is forgotten before it is stored: `done` and `forget` are for after that, and each alone. */
+export type ReceivingOperations = {
+  /** Notices that wait in a queue; waits a little for one. `done`, once they are stored, forgets them there, and not the messages. Absent when they are posted, or before `setUp`. */
+  pull?: (signal: AbortSignal) => Promise<{ notices: ReceivedNotice[]; done: () => Promise<void> }>;
+  /** The original as it arrived, and what the provider found. Throws `ReceivingFailure`, or anything else to be tried again. */
+  fetch: (notice: ReceivedNotice, signal: AbortSignal) => Promise<{ original: Buffer; verdicts: Verdicts }>;
+  /** Deletes the provider's copy, where it can. One that is gone already is no error. */
+  forget: (notice: ReceivedNotice, signal: AbortSignal) => Promise<void>;
+  /** For a provider that posts its notices: those since a moment. Those known already do no harm. */
+  missed?: (since: Date, signal: AbortSignal) => Promise<ReceivedNotice[]>;
+  /** `others`: the other receiving domains of this connection, which are set up again with it. Throws `ProviderRefusal` where nothing can be received. */
+  setUp: (domain: string, others: string[]) => ReceivingSetUp;
+  tearDown: (domain: string) => ReceivingTearDown;
+  /** What keeps the mail of one domain from arriving, its MX record left aside; empty when nothing does. Throws when nothing was learnt. */
+  check: (domain: string, signal: AbortSignal) => Promise<Reason[]>;
+  /** The one MX record of the domain. */
+  mx: (domain: string, signal: AbortSignal) => Promise<{ host: string; priority: number }>;
+};
+
+/**
+ * SU-055: whether the sender is who the message says. By the provider's verdicts alone, and never without exactly one `From`
+ * address, since a verdict is of one domain. DMARC is `gray` where the domain publishes no record that can be used.
+ */
+export const verified = ({ dmarc, dkim }: Verdicts, { receives }: Pick<Capabilities, 'receives'>, read: Pick<ReadMail, 'from'>): boolean =>
+  receives !== false && read.from !== null && (dmarc === 'pass' || (dmarc === 'gray' && dkim === 'pass' && receives.dkimComparesFrom));
 
 // --- Checks and configuration -----------------------------------------------
 
@@ -282,6 +380,8 @@ export interface ProviderAdapter {
   readonly eventsInMemory?: true;
   /** What is assumed until a first check has answered. */
   readonly assumed: Capabilities;
+  /** The codes of `ReceivingOperations.check` that only say that Inlet cannot tell, or are of something else: mail may arrive every day all the same. Every other one keeps it away. */
+  readonly receivingDoubts?: readonly string[];
   form: (env: Env) => ProviderForm;
   /** One client for one connection, kept while its settings do not change. Opens nothing by itself. */
   connect: (account: ProviderAccount, env?: Env) => ProviderClient;
@@ -302,5 +402,7 @@ export interface ProviderClient {
   domains?: DomainOperations;
   suppressions?: SuppressionOperations;
   setUpEvents?: EventSetUp;
+  /** For a provider that receives mail in some account or region: `Capabilities.receives` says whether this one does. */
+  receive?: ReceivingOperations;
   close?: () => void;
 }

@@ -38,10 +38,15 @@ describe('the email domain tools', () => {
   it('say what they do, and offer nothing the matrix keeps for a person', async () => {
     const { client } = await connect();
     const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool.annotations]));
-    for (const name of ['list_email_domains', 'inspect_email_domain']) expect([isEmailTool(name), tools.get(name)?.readOnlyHint], name).toEqual([true, true]);
-    for (const name of ['add_email_domain', 'check_email_domain', 'set_email_return_path']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
+    for (const name of ['list_email_domains', 'inspect_email_domain', 'list_email_receiving_domains']) expect([isEmailTool(name), tools.get(name)?.readOnlyHint], name).toEqual([true, true]);
+    for (const name of ['add_email_domain', 'check_email_domain', 'set_email_return_path', 'check_email_receiving_domain']) expect(tools.get(name), name).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true });
     expect(tools.get('remove_email_domain')).toMatchObject({ destructiveHint: true });
-    expect([...tools.keys()].filter((name) => /link_domain|resume_email_domain/.test(name))).toEqual([]);
+    // The provider first, then the record, and no word of the provider before it answered.
+    const receiving = (await client.listTools()).tools.find(({ name }) => name === 'list_email_receiving_domains')!.description!;
+    expect(receiving.indexOf('the mail provider takes it')).toBeGreaterThan(0);
+    expect(receiving.indexOf('`record` is what')).toBeGreaterThan(receiving.indexOf('the mail provider takes it'));
+    expect(receiving).toMatch(/`problemsReadAt` is null/);
+    expect([...tools.keys()].filter((name) => /link_domain|resume_email_domain|(add|remove|delete|set_up)_email_receiving/.test(name))).toEqual([]);
   });
 
   it('make the requests of the API, and remove a domain only under its name', async () => {
@@ -57,6 +62,9 @@ describe('the email domain tools', () => {
     expect(calls.splice(0)).toEqual(['GET …/domains/edm_1']);
     await call('remove_email_domain', { domainId: 'edm_1', confirm: 'mail.example.com' });
     expect(calls).toEqual(['GET …/domains/edm_1', 'DELETE …/domains/edm_1']);
+    await call('list_email_receiving_domains');
+    await call('check_email_receiving_domain', { receivingDomainId: 'rcd_1' });
+    expect(calls.slice(-2)).toEqual(['GET …/receiving-domains', 'POST …/receiving-domains/rcd_1/check']);
     await call('lift_email_suppression', { address: 'a@example.com', reason: 'complaint', confirm: 'a@example.com', atProvider: true });
     expect(calls.at(-1)).toBe('POST …/suppressions/remove {"address":"a@example.com","reason":"complaint","confirm":"a@example.com","atProvider":true}');
   });

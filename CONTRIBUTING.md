@@ -339,6 +339,18 @@ node scripts/support-load.mjs run     # three minutes: the polls alone with thei
 For the usage part of the panel, start the profile `analytics` too, on two other processors (`cpuset: '2,3'`) with its port 8123 published, and give Inlet `INLET_ANALYTICS_NEW_EVENT_NAMES_PER_HOUR=100` and higher ingest limits (`INLET_LIMIT_ANALYTICS_PER_KEY_5M`, `INLET_LIMIT_ANALYTICS_PER_KEY_HOUR`) for `context`.
 Before `run`, wait until `system.merges` of ClickHouse is empty. `LOAD_SECONDS=660` gives the runs of DECISIONS §38.32.
 
+For mail, `LOAD_SES=9480` lets the script stand for Amazon SES on that port: 1,000 messages an hour arrive while everything else runs, half of them in answer to replies that left by email, and one of 40 MB at half the time. Add to the service `inlet`:
+
+```yaml
+    volumes: ['./scripts/config-load-probe.mjs:/probe/config-load-probe.mjs:ro', './scripts/support-load-ses.mjs:/probe/support-load-ses.mjs:ro']
+    environment:
+      NODE_OPTIONS: --import /probe/config-load-probe.mjs --import /probe/support-load-ses.mjs
+      LOAD_SES_AT: http://host.docker.internal:9480
+      INLET_ENCRYPTION_KEY: # openssl rand -base64 32
+```
+
+An inbox takes 1,000 messages an hour (`INLET_LIMIT_SUPPORT_MAIL_PER_HOUR`), and the ones after go to Filtered: leave an hour between runs that pass it together, or raise it. The memory of the message of 40 MB is `/sys/fs/cgroup/memory.peak` in the container.
+
 `crash` kills Inlet with `SIGKILL` while 20 clients write and 5 members reply, take back and send again, then checks that each message is stored once and each reply released once. It names the container it kills, and needs the limits of one person raised
 (`INLET_LIMIT_SUPPORT_OPENS_PER_HOUR=1000`, `INLET_LIMIT_SUPPORT_MESSAGES_PER_5M=10000`, `INLET_LIMIT_SUPPORT_READS_PER_MINUTE=6000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_HOUR=100000`, `INLET_LIMIT_SUPPORT_ANONYMOUS_OPENS_PER_ADDRESS_PER_HOUR=10000`):
 

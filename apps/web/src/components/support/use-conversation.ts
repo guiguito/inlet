@@ -95,12 +95,15 @@ const rows = (box: HTMLElement) => [...box.querySelectorAll<HTMLElement>('[data-
  * Measured against `[data-frame]`, whose place does not depend on what arrives. Of what was visible, most must stay: a
  * row that itself went elsewhere is not followed. `atTop: 'follows'` is for a list whose reader is at its beginning.
  */
-export function useStill(box: RefObject<HTMLElement | null>, { atTop = 'stays' }: { atTop?: 'stays' | 'follows' } = {}): () => void {
+export function useStill(box: RefObject<HTMLElement | null>, { atTop = 'stays', onMoved }: { atTop?: 'stays' | 'follows'; /** The reader had scrolled, and no event has said so yet. */ onMoved?: () => void } = {}): () => void {
   const places = useRef(new Map<string, number>());
+  /** Where the box was scrolled to when they were noted. */
+  const scrolled = useRef(0);
   const topOf = (element: HTMLElement) => element.getBoundingClientRect().top - (element.closest('[data-frame]')?.getBoundingClientRect().top ?? 0);
   const note = useCallback(() => {
     const area = box.current?.getBoundingClientRect();
     if (!area || !box.current) return;
+    scrolled.current = box.current.scrollTop;
     places.current = new Map(
       rows(box.current).flatMap((row) => {
         const { top, bottom } = row.getBoundingClientRect();
@@ -114,9 +117,14 @@ export function useStill(box: RefObject<HTMLElement | null>, { atTop = 'stays' }
       const before = places.current.get(row.dataset.still!);
       return before === undefined ? [] : [topOf(row) - before];
     });
-    const by = moves.toSorted((a, b) => a - b)[Math.floor(moves.length / 2)] ?? 0;
+    // A scroll is told of at the next frame. What is drawn before that finds the rows elsewhere because the reader went on, and must not take them back.
+    // Less to scroll than there was moves the box by itself, and that is no reader.
+    const { scrollTop, scrollHeight, clientHeight } = box.current;
+    const theirs = moves.length === 0 || scrolled.current > scrollHeight - clientHeight ? 0 : scrollTop - scrolled.current;
+    const by = (moves.toSorted((a, b) => a - b)[Math.floor(moves.length / 2)] ?? 0) + theirs;
     if (Math.abs(by) >= 1 && !(atTop === 'follows' && box.current.scrollTop === 0)) box.current.scrollTop += by;
     note();
+    if (Math.abs(theirs) >= 1) onMoved?.();
   });
   return note;
 }

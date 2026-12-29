@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ActProblem, ago, DnsRecord, DOMAIN_STATES, DomainStateWords, focusTitle, Note, State, useConnections, useSenders, useWritten } from './delivery-parts';
+import { ActProblem, ago, DnsRecord, DOMAIN_STATES, DomainStateWords, focusTitle, Note, PasteHelp, State, useConnections, useSenders, useWritten } from './delivery-parts';
 import { Failed, Field, peopleKey, useAct, usePeople, usePlace, ViewHeader } from './parts';
 
 const LOOK_AGAIN_MS = 5_000;
@@ -85,23 +85,9 @@ export function DomainPage({ domainId }: { domainId: string }) {
           {one.reason ? <Note tone={verified ? 'plain' : 'warn'}>{one.reason}</Note> : null}
           {one.howToVerify ? <Note tone="plain">{one.howToVerify}</Note> : null}
           {!verified && one.records.length > 0 ? (
-            <>
-              <p className="max-w-[84ch] text-sm">
-                <span className="font-medium">Which name to paste?</span>{' '}
-                {one.records.some(({ relativeName }) => relativeName !== null)
-                  ? 'Some providers add the domain to the name you type. If yours does, paste the short name, otherwise the whole one.'
-                  : 'The whole one, unless your provider adds the domain to the name you type. Then leave the domain off its end.'}
-              </p>
-              <details className="text-[13px]">
-                <summary className="text-muted-foreground">Still not found after an hour? What usually goes wrong</summary>
-                <ul className="mt-2 max-w-[84ch] list-disc space-y-1 pl-5">
-                  <li className="break-words">The name ends with the domain twice, as in {one.records[0]!.name}.{zone ?? one.name}. Paste the short name instead.</li>
-                  <li>The value of a CNAME or an MX got your domain added to its end. Put a dot after the value.</li>
-                  <li>The record goes through a proxy. At Cloudflare, choose “DNS only” for it.</li>
-                  {zone && zone !== one.name ? <li>It was created in a zone of its own for {one.name}, and the one in use is that of {zone}.</li> : null}
-                </ul>
-              </details>
-            </>
+            <PasteHelp name={one.records[0]!.name} zone={zone} of={one.name} short={one.records.some(({ relativeName }) => relativeName !== null)}>
+              <li>The record goes through a proxy. At Cloudflare, choose “DNS only” for it.</li>
+            </PasteHelp>
           ) : null}
           <p className="text-[13px] text-muted-foreground">
             {!verified && one.records.length > 0 ? `${found.length} of the ${one.records.length} your mail provider asks for ${found.length === 1 ? 'is' : 'are'} found. ` : ''}

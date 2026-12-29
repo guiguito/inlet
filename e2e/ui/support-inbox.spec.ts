@@ -237,7 +237,11 @@ test('two members see each other, and the second to send reads the new entry abo
   await reply(page).fill('Yes, in Settings.');
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
-  await other.unroute(`**/conversations/${id}?*`);
+  // It hears again once her own reply is on its way, and not before.
+  await other.route(`**/conversations/${id}/replies`, async (route) => {
+    await other.unroute(`**/conversations/${id}?*`);
+    await route.continue();
+  });
   await send(other).click();
   await expect(box(other).getByRole('alert')).toContainText('Your text is kept');
   await expect(reply(other)).toHaveValue('Yes, in');
@@ -280,6 +284,27 @@ test('however much was written since, all of it is there before one can send', a
   await expect(page.getByRole('button', { name: /new messages below/ })).toHaveCount(0);
   await send(page).click();
   await expect(timeline(page).locator('[data-kind="reply"]')).toHaveCount(1);
+  await ana.close();
+});
+
+test('a scroll is not undone by what is drawn before the browser tells of it', async ({ page, request, browser }) => {
+  const s = await seed(request, 'scroll');
+  const ana = await person(browser, s, { userId: 'user_ana', name: 'Ana Ruiz' });
+  const { id } = await ana.open('Entry 0');
+  for (let i = 1; i <= 40; i++) await ana.say(id, `Entry ${i}`);
+  await signIn(page);
+  await page.goto(inbox(s, `&conversation=${id}`));
+  await expect(timeline(page).locator('[data-kind="message"]')).toHaveCount(41);
+  await timeline(page).evaluate((region) => (region.scrollTop = 0));
+  await expect(timeline(page).getByText('Entry 0', { exact: true })).toBeInViewport();
+  // To the end, and in the same breath a key that draws the conversation again.
+  await timeline(page).evaluate((region) => {
+    region.scrollTop = region.scrollHeight;
+    region.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', bubbles: true }));
+  });
+  await expect(page.getByRole('menuitem', { name: 'Until they write' })).toBeVisible();
+  // Behind an open menu nothing has a role.
+  await expect(page.locator('[aria-label="Timeline"]').getByText('Entry 40', { exact: true })).toBeInViewport();
   await ana.close();
 });
 
@@ -519,6 +544,8 @@ test('a saved reply is found with a key, comes in the person’s language, and i
   await signIn(page);
   await page.goto(inbox(s, `&conversation=${id}`));
   await expect(reply(page)).toBeVisible();
+  // Neither the button nor the key does anything until it is known whom a reply reaches.
+  await expect(page.getByRole('button', { name: 'Saved replies' })).toBeEnabled();
   await page.keyboard.press(';');
   await page.getByRole('combobox', { name: 'Name or shortcut' }).fill('refund');
   await expect(page.getByRole('option')).toHaveCount(1);

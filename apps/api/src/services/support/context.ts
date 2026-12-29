@@ -13,6 +13,7 @@ import { emailOfPerson } from '../email/contacts-read.js';
 import { idsCarried, linkedCrashGroups, linkedSubmissions, readableDatabases, type IdentitySet, type LinkKind } from '../identity-links.js';
 import { placesFor, withinLimit, type Places } from './beside.js';
 import { linksOf } from './links.js';
+import { submissionsOf } from './submissions.js';
 import { findConversation } from './replies.js';
 
 /**
@@ -96,7 +97,7 @@ const idsOf = ({ userId, installationId, sessionIds }: SupportParticipantRow): I
 
 /**
  * Of the installation and the sessions, those that are known with another identity than the one proven here: a user ID in any
- * crash report or submission that the reader can read, a verified user ID or a vouched address in any other conversation of
+ * crash report or submission that the reader can read, a verified user ID, or a vouched or verified address, in any other conversation of
  * this support database. It is of the ID and not of what a part shows: Zoe's crashes name her, her submission may not, and
  * whoever sends her installation ID is shown both.
  */
@@ -151,14 +152,14 @@ export const crashesPart = (all: AppContext, principal: Principal, database: Sup
     }),
   );
 
-/** SU-101. */
+/** SU-101, and SU-010: those it was opened from, here and not with the links, which must be read while the submissions cannot be. */
 export const submissionsPart = (all: AppContext, principal: Principal, database: SupportDatabaseRow, conversationId: string, { gone }: Asked = {}) =>
   inParts(all, PLACES.submissions, gone, (read) =>
     read(async (ctx) => {
       const requester = await requesterOf(ctx, database.id, conversationId);
       const readable = await readableDatabases(ctx, principal, database.projectId);
       const { items } = await linkedSubmissions(ctx, readable.feedback, idsOf(requester), SHOWN);
-      return { part: 'submissions' as const, claimed: await claimedIn(ctx, submissions, readable, requester), items: proven(requester, items) };
+      return { part: 'submissions' as const, claimed: await claimedIn(ctx, submissions, readable, requester), items: proven(requester, items), openedFrom: await submissionsOf(ctx, principal, requester.conversationId) };
     }),
   );
 
@@ -181,22 +182,22 @@ async function othersOf(ctx: AppContext, database: SupportDatabaseRow, conversat
   // Nothing to look for is nobody, and never everybody.
   if (ways.length === 0) return { part: 'conversations', claimed: [], items: [] };
 
-  // Whichever participant has it: a merge leaves those of the other conversation, who are the same person.
+  // Whichever participant has it: a merge leaves those of the other conversation, who are the same person. Not whom a member added.
   const any = (way: SQL | null) => (way ? sql<boolean>`coalesce(bool_or(${way}), false)` : sql<boolean>`false`);
   const rows = await ctx.db
-    .select({ id: c.id, number: c.number, subject: c.subject, state: c.state, lastEntryAt: c.lastEntryAt, user: any(user), device: any(device), address: any(address), vouched: any(address && sql`(${address} and ${p.emailCertainty} = 'vouched')`) })
+    .select({ id: c.id, number: c.number, subject: c.subject, state: c.state, lastEntryAt: c.lastEntryAt, user: any(user), device: any(device), address: any(address), vouched: any(address && sql`(${address} and ${p.emailCertainty} <> 'claimed')`), proven: any(address && sql`(${address} and ${p.emailCertainty} = 'verified')`) })
     .from(p)
     .innerJoin(c, eq(c.id, p.conversationId))
-    .where(and(eq(p.supportDatabaseId, database.id), or(...ways), ne(c.id, own), isNull(c.mergedInto), isNull(c.filteredReason)))
+    .where(and(eq(p.supportDatabaseId, database.id), or(...ways), ne(c.id, own), isNull(p.addedAt), isNull(c.mergedInto), isNull(c.filteredReason)))
     .groupBy(c.id)
     .orderBy(desc(c.lastEntryAt), desc(c.id))
     .limit(SHOWN);
-  const items = rows.map(({ user: byUser, device: byDevice, address: byAddress, vouched, ...row }) => ({
+  const items = rows.map(({ user: byUser, device: byDevice, address: byAddress, vouched, proven, ...row }) => ({
     ...row,
     foundBy: [
       ...(byUser ? [{ kind: 'user', proof: 'verified' } as const] : []),
       ...(byDevice ? [{ kind: 'device', proof: 'verified' } as const] : []),
-      ...(byAddress ? [{ kind: 'address', proof: vouched && emailCertainty === 'vouched' ? 'vouched' : 'claimed' } as const] : []),
+      ...(byAddress ? [{ kind: 'address', proof: proven && emailCertainty === 'verified' ? 'verified' : vouched && emailCertainty !== 'claimed' ? 'vouched' : 'claimed' } as const] : []),
     ],
   }));
   return { part: 'conversations', claimed: emailCertainty === 'claimed' && items.some(({ foundBy }) => foundBy.every(({ kind }) => kind === 'address')) ? ['address'] : [], items };

@@ -62,6 +62,12 @@ export const fi: Words = {
     subject: 'Tilauksesi listalle {list} on voimassa',
     body: 'Tilauksesi listalle {list} on tallennettu. Viestit saapuvat tästä lähtien tähän osoitteeseen.',
   },
+  supportMessage: {
+    subject: 'Viestisi vastaanottajalle {sender}',
+    introduction: 'Tämä on vastaus viestiisi, jonka lähetit vastaanottajalle {sender}. Vastauksesi näkyy samassa keskustelussa. Jos et ole kirjoittanut vastaanottajalle {sender}, älä vastaa: joku muu on antanut tämän osoitteen.',
+    openingSubject: 'Uusi viesti, lähettäjä {sender}',
+    opening: 'Tämän viestin lähettäjä on {sender}. Vastauksesi näkyy samassa keskustelussa. Jos viestiä ei ole tarkoitettu sinulle, älä vastaa.',
+  },
   preferencesPage: {
     title: 'Sähköpostiasetuksesi',
     intro: 'Nämä valinnat koskevat osoitetta {email}.',

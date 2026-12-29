@@ -1,6 +1,6 @@
 # Known gaps
 
-What is known to be missing or weak, and is not planned in a release yet. Whoever closes one deletes its line. The plan of each release keeps its own list of what later pieces need.
+What is known to be missing or weak, and is not planned in a release yet. What is planned is in [ROADMAP.md](ROADMAP.md). Whoever closes one deletes its line. The plan of each release keeps its own list of what later pieces need.
 
 ## The platform
 
@@ -51,6 +51,29 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 | A regression may go untold | When a reply taken back in the same ten seconds restores the wait that the crash had ended |
 | An MCP tool drops an argument it does not know | At the top level, for every tool of the server, without a word. Inside an object, those of support refuse it |
 
+## Customer Support, stage C
+
+| Gap | What it means |
+| --- | --- |
+| The words of support emails in 18 languages were not read by a fluent person | The [list](plans/support-release-13-words.md) to read, before they are first used |
+| The mail of a domain that signs nothing is never verified | Its people are answered, and marked as not verified. Forwarding by a mailbox often leaves the signature as the only proof |
+| Received mail is read one message after the other | At a busy time a message may show some minutes late. Nothing is lost by it |
+| An answer that comes in without its reply address is found by its `References` alone | Where neither leads to a conversation, a new one opens |
+| The MX record of a receiving domain is asked of the server's own DNS resolver | One that keeps an old answer has the page say that there is no record yet, while mail arrives. Another resolver for the server settles it |
+| Not tried with real accounts: receiving through Resend, forwarding from Gmail and Microsoft 365, how mail programs show a thread | Amazon SES was ([DECISIONS](DECISIONS.md) 38.52) |
+| An old Office file, or a text that is not UTF-8, may have no known type | It is offered as a download, as any other file. Nothing says whether an old Office file has macros |
+| A program inside a ZIP is not looked for | Only a [scanner](DEPLOYMENT.md#malware-scanning) finds it |
+| An animated image in the HTML of a message is not shown there | It is among the files |
+| The acknowledgement is not in the conversation | The log of the email database has it |
+| The language of a person who writes by email is what their program says | Some programs write that of the program. The acknowledgement may then be in the wrong one |
+| An erasure does not find an address that somebody else wrote in the `To` of their email, nor every quote of the person in the emails of others | A quote that Inlet does not recognise, with the answer below or between its lines, or in a forwarded email. The answer of the erasure says which can stay. The original goes after 30 days |
+| A user ID can be attached to a conversation only while a proof of it is here | After the conversation that held it was deleted, the person has to sign in or write again first |
+| A submission may be stored without the conversation that a rule asks for | Only when a table is held for long and the server stops before it was tried again. The log names it, and a person can open one |
+| A support database takes 1,000 emails an hour by default | Beyond, new conversations wait in Filtered. A team that receives more raises `INLET_LIMIT_SUPPORT_MAIL_PER_HOUR` ([operator limits](DEPLOYMENT.md#operator-limits)) |
+| A provider that cannot be reached while receiving is set up answers `internal_error` | It reads as a fault of Inlet. Look at the network of the server, then set up again: it goes on from what was made |
+| The dialogs that delete a crash, analytics, config or feedback database say "did not complete" when no answer came | It may be deleted all the same. Load the page again before trying once more. Those of support and email say so |
+| The replies that wait are not counted before a project is deleted | The refusal says how many there are |
+
 ## Email
 
 | Gap | What it means |
@@ -63,8 +86,4 @@ What is known to be missing or weak, and is not planned in a release yet. Whoeve
 
 ## Documents
 
-The PRDs in `docs/prd` are ahead of their Notion pages since December 25, 2026. What each page of Email, and UX Analytics and Foundations for it, has to take is in [the acceptance document of Release 11](plans/email-release-11-acceptance.md#7-notion-pending). The others:
-
-- Customer Support: status, SU-004, SU-012, SU-015, SU-017, SU-072, SU-082, SU-085, SU-100 to SU-104, SU-110, SU-141, SU-142, SU-153, SU-162, SU-163, SU-165, SU-167 to SU-169, sections 5.7, 7.2, 7.4, 8.1, 8.3, 9.4, 12 and 13.
-- Crash Reports: CR-122. UX Analytics: AN-128, AN-205.
-- Foundations: status, FR-088, section 28.
+The Notion pages and `docs/prd` say the same since December 27, 2026. When a change reaches the mirror alone, its page and section are listed here until Notion has it.

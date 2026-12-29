@@ -44,6 +44,12 @@ const asksOfRows = (sql: string) => {
   });
 };
 
+/**
+ * Those let through. `reply_hash` (Customer Support SU-067) is a column of the same file, so it is null in every row that is there, and a unique
+ * index holds any number of nulls. The version before does not know the column, and writes null.
+ */
+const NO_ROW_BREAKS = ['CREATE UNIQUE INDEX "support_participants_reply_idx" ON "support_participants" USING btree ("reply_hash");'];
+
 describe('the PostgreSQL migrations', () => {
   it('the baseline of Release 10 is byte for byte what the live server applied', () => {
     // `git show 87c2e79:apps/api/drizzle/0000_initial_schema.sql | shasum -a 256`
@@ -54,7 +60,7 @@ describe('the PostgreSQL migrations', () => {
   it('a later migration only adds', () => {
     for (const statement of ['DROP INDEX "a"', 'DROP TABLE "a"', 'ALTER TABLE "a" DROP COLUMN "b"', 'ALTER TABLE "a" RENAME COLUMN "b" TO "c"', 'ALTER TABLE "a" ALTER COLUMN "b" SET DATA TYPE bigint', 'ALTER TABLE "a" ALTER COLUMN "b" SET NOT NULL', 'ALTER TABLE "a" ADD COLUMN "b" text NOT NULL;']) expect(refused(statement)).toEqual([statement]);
     const later = files.slice(1);
-    expect(later).toEqual(expect.arrayContaining(['0001_support.sql', '0002_support_links.sql', '0003_newsletters_and_campaigns.sql']));
+    expect(later).toEqual(expect.arrayContaining(['0001_support.sql', '0002_support_links.sql', '0003_newsletters_and_campaigns.sql', '0004_support_email.sql']));
     for (const name of later) expect(refused(read(name), files.slice(0, files.indexOf(name)).map(read).join('--> statement-breakpoint\n')), name).toEqual([]);
   });
 
@@ -89,7 +95,8 @@ describe('the PostgreSQL migrations', () => {
     // A column that has a value in every row at once may point at nothing.
     expect(file(column.replace(';', " DEFAULT 'x';"), foreign)).toEqual([foreign]);
     expect(file('CREATE INDEX "a_b_idx" ON "a" USING btree ("b");', column)).toEqual([]);
-    for (const name of files.slice(1)) expect(asksOfRows(read(name)), name).toEqual([]);
+    for (const name of files.slice(1)) expect(asksOfRows(read(name)).filter((one) => !NO_ROW_BREAKS.includes(one)), name).toEqual([]);
+    expect(read('0004_support_email.sql')).toContain('ALTER TABLE "support_participants" ADD COLUMN "reply_hash" text;');
   });
 
   // The migrator applies only what is dated after the last one it applied.

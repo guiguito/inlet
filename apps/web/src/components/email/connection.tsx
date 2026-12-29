@@ -6,7 +6,6 @@ import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { deliveryApi, WAITING_COUNTED, type Connection, type FollowedMessage, type ProviderForm, type Resource } from '@/lib/email-delivery';
 import { formatDateTime, pluralize } from '@/lib/format';
-import { CodeBlock } from '@/components/code-block';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { EmptyState } from '@/components/empty-state';
 import { AskBeforeLeaving } from '@/components/unsaved';
@@ -17,9 +16,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { complete, Permissions, ProviderFields, settingsFrom, typedFrom, type Typed } from './connection-form';
-import { ActProblem, ago, ConnectionState, CopyLine, DeliveryLink, DomainStateWords, EncryptionKeyMissing, Note, State, streamList, useDomains, useProviders, useSenders, useWritten } from './delivery-parts';
+import { ActProblem, ago, ConnectionState, CopyLine, DeliveryLink, DomainStateWords, EncryptionKeyMissing, Note, Remains, SetUpResources, SetUpTemplate, State, streamList, useDomains, useProviders, useSenders, useWritten } from './delivery-parts';
 import { waitText } from './message-words';
 import { Failed, Field, peopleKey, useAct, useEdits, usePeople, usePlace, ViewHeader } from './parts';
+import { ReceivingOf } from './receiving';
 import { NextStep } from './setup-steps';
 
 /** One connection (EM-200 to EM-206): what the last check found, its events, a message to try it, its settings, its end. */
@@ -50,6 +50,7 @@ export function ConnectionPage({ connectionId }: { connectionId: string }) {
           ) : (
             <>
               <DomainsOf connection={one} />
+              <ReceivingOf connection={one} />
               <SuppressionList connection={one} />
             </>
           )}
@@ -144,9 +145,10 @@ const WAY_OUT: Record<string, { card: string; label: string }> = {
   ...Object.fromEntries(
     ['no_events', 'no_event_destination', 'queue_not_subscribed', 'queue_missing', 'events_incomplete', 'queue_region', 'configuration_set_missing', 'webhook_missing', 'webhook_address', 'webhook_disabled', 'webhook_events_missing', 'signing_secret_missing', 'signing_secret_wrong'].map((code) => [code, { card: 'events', label: 'Set up events' }]),
   ),
-  ...Object.fromEntries(['credential_refused', 'credential_unreadable', 'no_identity', 'access_denied', 'sending_only', 'account_refused'].map((code) => [code, { card: 'settings', label: 'Replace the credential' }])),
+  ...Object.fromEntries(['credential_refused', 'credential_unreadable', 'no_identity', 'access_denied', 'sending_only', 'account_refused', 'receiving_permission'].map((code) => [code, { card: 'settings', label: 'Replace the credential' }])),
   daily_quota_used: { card: 'settings', label: 'Change the limits' },
   monthly_quota_used: { card: 'settings', label: 'Change the limits' },
+  ...Object.fromEntries(['receiving_settings', 'mail_queue_missing', 'mail_bucket_missing', 'receipt_rule_missing', 'receipt_rule_changed', 'receipt_rule_stopped', 'receiving_unread', 'webhook_receiving_missing'].map((code) => [code, { card: 'receiving', label: 'See its receiving domains' }])),
   no_verified_domain: { card: 'domains', label: 'See its domains' },
 };
 
@@ -333,14 +335,7 @@ function Events({ connection, form, canStore }: { connection: Connection; form: 
                   <p className="text-sm">
                     Inlet creates {preview.data.resources.length === 1 ? 'this' : 'these'} at {provider} and changes nothing else there. Doing it twice is harmless: it repairs what is missing.
                   </p>
-                  <ul className="divide-y rounded-md border text-sm">
-                    {preview.data.resources.map(({ kind, name }) => (
-                      <li key={`${kind} ${name}`} className="grid grid-cols-1 gap-x-4 px-3 py-2 sm:grid-cols-[12rem_minmax(0,1fr)]">
-                        <span className="first-letter:uppercase">{kind}</span>
-                        <code className="break-all font-mono text-[12.5px]">{name}</code>
-                      </li>
-                    ))}
-                  </ul>
+                  <SetUpResources resources={preview.data.resources} />
                 </div>
                 <Button disabled={create.isPending} onClick={() => create.mutate()}>
                   {create.isPending ? 'Setting up' : `Create ${preview.data.resources.length === 1 ? 'it' : 'them'} at ${provider}`}
@@ -352,24 +347,19 @@ function Events({ connection, form, canStore }: { connection: Connection; form: 
               <Skeleton className="h-24" />
             )}
             {preview.data?.template ? (
-              <details>
-                <summary className="text-sm font-medium">Create them yourself, with a template</summary>
-                <div className="space-y-3 pt-3 text-sm">
-                  <ol className="list-decimal space-y-1 pl-5">
-                    {(preview.data.templateSteps ?? []).map((step) => (
-                      <li key={step}>{step}</li>
-                    ))}
-                    <li>
-                      Copy them into the{' '}
-                      <button type="button" className="font-medium underline underline-offset-4" onClick={() => goTo('settings')}>
-                        settings of this connection
-                      </button>{' '}
-                      and save.
-                    </li>
-                  </ol>
-                  <CodeBlock code={preview.data.template} label="the template" className="[&_pre]:max-h-80 [&_pre]:overflow-y-auto" />
-                </div>
-              </details>
+              <SetUpTemplate
+                steps={preview.data.templateSteps}
+                template={preview.data.template}
+                last={
+                  <>
+                    Copy them into the{' '}
+                    <button type="button" className="font-medium underline underline-offset-4" onClick={() => goTo('settings')}>
+                      settings of this connection
+                    </button>{' '}
+                    and save.
+                  </>
+                }
+              />
             ) : null}
             {connection.eventAddress && form?.eventAddressHelp ? (
               <details open={create.error !== null || undefined}>
@@ -694,16 +684,6 @@ function Settings({ connection, form, canStore }: { connection: Connection; form
     </Card>
   );
 }
-
-const Remains = ({ remains }: { remains: Resource[] }) => (
-  <ul className="list-disc space-y-0.5 pl-5">
-    {remains.map(({ kind, name }) => (
-      <li key={`${kind} ${name}`} className="break-all">
-        {kind} {name}
-      </li>
-    ))}
-  </ul>
-);
 
 /** EM-206, EM-006: refused while something needs it, and said beforehand what stays at the provider. */
 function DeleteConnection({ connection, onDeleted }: { connection: Connection; onDeleted: (remains: Resource[]) => void }) {

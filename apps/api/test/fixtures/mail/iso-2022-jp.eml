@@ -1,0 +1,21 @@
+From: =?ISO-2022-JP?B?GyRCOCtLXEJATzobKEI=?= <writer@example.org>
+To: help@support.example.com
+Subject: =?ISO-2022-JP?B?GyRCMmhMTCQsMyskLSReJDskcxsoQg==?=
+Message-ID: <iso-2022-jp@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset="ISO-2022-JP"
+Content-Transfer-Encoding: 7bit
+
+こんにちは。
+更新の後、画面が開きません。
+
+--part
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="=?ISO-2022-JP?B?GyRCTk48fT1xGyhCLnBkZg==?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--part--

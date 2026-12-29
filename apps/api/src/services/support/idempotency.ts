@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { isAnyOf } from '../../db/any.js';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { supportIdempotencyKeys, type SupportDatabaseRow } from '../../db/schema.js';
@@ -75,7 +76,7 @@ export async function answered(db: Db, database: SupportDatabaseRow, key: string
 /** What these keys sent is taken back or deleted: that is all they still know. The hash goes too, or it would confirm a guess of what was written. */
 const forgetAnswers = (tx: Db, which: SQL | undefined) => tx.update(k).set({ conversationId: null, requestHash: '', answer: {} }).where(which);
 export const forgetReply = (tx: Db, conversationId: string, entryId: string) => forgetAnswers(tx, and(eq(k.conversationId, conversationId), sql`${k.answer} ->> 'entryId' = ${entryId}`));
-export const forgetConversations = (tx: Db, ids: string[]) => forgetAnswers(tx, inArray(k.conversationId, ids));
+export const forgetConversations = (tx: Db, ids: string[]) => forgetAnswers(tx, isAnyOf(k.conversationId, ids));
 
 /** One that somebody is deleting is left to them, so that this never waits with others in hand. */
 export const forgetOldKeys = (db: Db) =>

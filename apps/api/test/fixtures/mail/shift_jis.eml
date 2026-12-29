@@ -1,0 +1,21 @@
+From: =?Shift_JIS?B?jKmWe4nUjnE=?= <writer@example.org>
+To: help@support.example.com
+Subject: =?Shift_JIS?B?lVyOpoLMluKR6A==?=
+Message-ID: <shift_jis@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="part"
+
+--part
+Content-Type: text/plain; charset="Shift_JIS"
+Content-Transfer-Encoding: 8bit
+
+ソフトの表示が変です。
+能力表も見えません。
+
+--part
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="=?Shift_JIS?B?lFyXzZVcLnBkZg==?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--part--

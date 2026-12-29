@@ -111,8 +111,8 @@ const ofMessage = (message: MessageFacts, event: WebhookEventName, occurredAt: D
   },
 });
 
-/** A test and a diagnostic are written to the team, and are nobody's news. */
-const isOwn = ({ sendingKind }: MessageFacts): boolean => sendingKind === 'test' || sendingKind === 'diagnostic';
+/** A test and a diagnostic are written to the team, and are nobody's news. What becomes of a reply is told by its conversation (EM-095). */
+const isOwn = ({ sendingKind }: MessageFacts): boolean => sendingKind === 'test' || sendingKind === 'diagnostic' || sendingKind === 'support';
 
 /** What a change of messages tells, called where they are written: each outcome once, when it is first known, or known better. */
 export async function tellOutcomes(tx: Db, changes: readonly { before: MessageFacts; after: MessageFacts }[]): Promise<void> {

@@ -5,6 +5,7 @@ import { dnsLookups } from '../../src/services/email/domain-inspection.js';
 
 /** A DNS server a test fills in, over UDP and, for answers that do not fit, TCP. Names it does not know do not exist. */
 
+/** `MX`: a host, or `20 host` for another priority than 10. `.` is that of a domain that takes no mail (RFC 7505). */
 type Records = { TXT?: string[]; MX?: string[]; CNAME?: string; SOA?: true };
 const TYPES = { CNAME: 5, SOA: 6, MX: 15, TXT: 16 } as const;
 const [NXDOMAIN, SERVFAIL] = [3, 2];
@@ -88,7 +89,7 @@ export class FakeDns {
     }
     if (found === 'silent') return null;
     if (typeof found === 'object' && type) {
-      const data = type === 'TXT' ? (found.TXT ?? []).map(chunks) : type === 'MX' ? (found.MX ?? []).map((host) => Buffer.concat([Buffer.from([0, 10]), encodeName(host)])) : type === 'CNAME' ? (found.CNAME ? [encodeName(found.CNAME)] : []) : found.SOA ? [Buffer.concat([encodeName('ns.example'), encodeName('root.example'), Buffer.alloc(20)])] : [];
+      const data = type === 'TXT' ? (found.TXT ?? []).map(chunks) : type === 'MX' ? (found.MX ?? []).map((record) => { const [host = '', priority = '10'] = record.split(' ').reverse(); return Buffer.concat([Buffer.from([0, Number(priority)]), encodeName(host)]); }) : type === 'CNAME' ? (found.CNAME ? [encodeName(found.CNAME)] : []) : found.SOA ? [Buffer.concat([encodeName('ns.example'), encodeName('root.example'), Buffer.alloc(20)])] : [];
       for (const one of data) add(name, type, one);
       count += data.length;
     }

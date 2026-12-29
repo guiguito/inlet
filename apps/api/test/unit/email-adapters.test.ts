@@ -1,9 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { headerText, mailbox } from '../../src/services/email/providers/headers.js';
-import { testAdapter } from '../../src/services/email/providers/test.js';
+import { arrivesInTest, testAdapter } from '../../src/services/email/providers/test.js';
 import { adapterContract, contractMessage } from '../setup/adapter-contract.js';
 import { BATCHES_WITH_KEYS, every, FakeProvider, signFakeEvent } from '../setup/fake-provider.js';
 
@@ -11,11 +12,18 @@ import { BATCHES_WITH_KEYS, every, FakeProvider, signFakeEvent } from '../setup/
 
 adapterContract('test', () => {
   let calls = 0;
+  // Its mail is kept by connection.
+  const connectionId = `ecn_${randomUUID()}`;
+  const ids: string[] = [];
   const event = (type: string, more: object = {}) => (reference: string) => ({ type, at: '2026-12-24T09:00:00Z', reference, providerMessageId: 'test-1', recipient: 'a@test.inlet', ...more });
   return {
     adapter: { ...testAdapter, connect: (account) => { const client = testAdapter.connect(account); return { ...client, send: (messages, options) => { calls += 1; return client.send(messages, options); } }; } },
-    account: { connectionId: 'ecn_1', settings: {}, credential: {}, signingSecret: null },
+    account: { connectionId, settings: {}, credential: {}, signingSecret: null },
     situations: { accepted: () => undefined },
+    receiving: {
+      arrives: ({ original, verdicts, ...told }) => void ids.push(arrivesInTest(connectionId, original, told, verdicts)),
+      loses: () => ids.forEach((id) => void testAdapter.connect({ connectionId, settings: {}, credential: {}, signingSecret: null }).receive!.forget({ locator: { id } } as never, AbortSignal.timeout(1_000))),
+    },
     callsSeen: () => calls,
     events: [
       { type: 'delivered', payload: event('delivered') },

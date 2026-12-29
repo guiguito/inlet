@@ -42,7 +42,7 @@ import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-sl
 import { buildConfigSlackMessage } from './config-slack-message.js';
 import { countsOf } from './email/reports.js';
 import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-message.js';
-import { buildSupportSlackMessage, type SupportDatabaseNews } from './support-slack-message.js';
+import { buildSupportSlackMessage, type ChannelProblem, type SupportDatabaseNews } from './support-slack-message.js';
 import type { Principal } from './access.js';
 import { recordSupportActivity } from './support/activity.js';
 import { endOf, shareDatabase } from './support/timeline.js';
@@ -757,7 +757,7 @@ type ConversationKind = Extract<SupportNotificationKind, 'support_conversation_o
 type ActivityKind = Exclude<SupportNotificationKind, 'support_conversation_opened' | 'support_person_replied'>;
 
 /** The inbox of a support database, at a conversation or a view. */
-const supportInboxUrl = (ctx: AppContext, databaseId: string, at = ''): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/support-databases/${databaseId}?tab=inbox${at}`;
+const supportInboxUrl = (ctx: AppContext, databaseId: string, at = '', tab = 'inbox'): string => `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/support-databases/${databaseId}?tab=${tab}${at}`;
 
 const sends = ({ enabled, webhookUrl, mutedKinds }: SlackNotificationRow, kind: SupportNotificationKind): boolean => enabled && webhookUrl !== null && !mutedKinds.includes(kind);
 
@@ -765,7 +765,7 @@ const sends = ({ enabled, webhookUrl, mutedKinds }: SlackNotificationRow, kind: 
  * Customer Support SU-131: from the conversation as it stands, or the one it was merged into (SU-017). Nothing is said of one that
  * is in Filtered since (SU-063), nor of an
  * assignment once the conversation was merged or given to another: it would name somebody it was not about. What the person wrote is read only when it may be sent:
- * what opened the conversation when that is announced, else their last message.
+ * what opened the conversation when that is announced, else their last message. Of one that nothing proves to be theirs, not a word.
  */
 async function renderConversation(ctx: AppContext, kind: ConversationKind, conversationId: string, assignedTo: string | null, databaseId: string): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const c = supportConversations;
@@ -781,7 +781,7 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
       announced: sql<number>`(select a.number from support_conversations a where a.id = ${conversationId})`,
       tags: sql<string[]>`array(select g.name from support_conversation_tags t join support_tags g on g.id = t.tag_id where t.conversation_id = ${c.id} order by g.name_key)`,
       excerpt: sql<string | null>`case when ${slackNotifications.contentLevel} = 'answers' then (
-        select e.text from support_entries e where e.conversation_id = ${c.id} and e.kind = 'message'
+        select case when e.participant_id is not null and e.verdict is distinct from 'not_verified' and e.mail_fault is null then e.text end from support_entries e where e.conversation_id = ${c.id} and e.kind = 'message' and not e.automatic and e.folded_reason is null
          order by case when ${kind === 'support_conversation_opened'} and ${c.id} = ${conversationId} then e.position else -e.position end limit 1) end`,
     })
     .from(c)
@@ -801,16 +801,16 @@ async function renderConversation(ctx: AppContext, kind: ConversationKind, conve
 /** SU-130: how many wait is counted now, and nothing is said once none does. What a departure left or a selection gave is counted as it was then. */
 async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ details: supportActivity.details, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
+    .select({ activity: supportActivity.kind, details: supportActivity.details, subject: users.displayName, databaseId: supportDatabases.id, databaseName: supportDatabases.name, settings: slackNotifications })
     .from(supportActivity)
     .innerJoin(supportDatabases, eq(supportDatabases.id, supportActivity.supportDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, supportActivity.supportDatabaseId))
     .leftJoin(users, eq(users.id, supportActivity.subjectId))
     .where(eq(supportActivity.id, activityId));
   if (!found || !sends(found.settings, kind)) return 'nothing';
-  const { details, subject, databaseId, databaseName, settings } = found;
+  const { activity, details, subject, databaseId, databaseName, settings } = found;
   const send = (view: string, about: SupportDatabaseNews) =>
-    about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view), settings }) };
+    'count' in about && about.count === 0 ? ('nothing' as const) : { url: settings.webhookUrl!, message: buildSupportSlackMessage({ ...about, databaseName, url: supportInboxUrl(ctx, databaseId, view, 'count' in about ? undefined : 'channels'), settings }) };
   const c = supportConversations;
   const mine = eq(c.supportDatabaseId, databaseId);
   switch (kind) {
@@ -819,7 +819,9 @@ async function renderSupportActivity(ctx: AppContext, kind: ActivityKind, activi
     case 'support_unassigned':
       return send('&view=unassigned', { kind, count: Number(details.count), accessRemoved: details.reason === 'access_removed' });
     case 'support_held':
-      return send('&view=filtered', { kind, count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, 'held'))) });
+      return send('&view=filtered', { kind, mail: activity === 'mail_held', count: await ctx.db.$count(c, and(mine, eq(c.filteredReason, activity === 'mail_held' ? 'too_much_mail' : 'held'))) });
+    case 'support_channel_problem':
+      return send('&panel=email', { kind, problem: (details.code as ChannelProblem | undefined) ?? null });
     case 'support_proposals_waiting':
       return send('', { kind, count: await ctx.db.$count(c, and(mine, isNull(c.filteredReason), sql`${c.id} in (select conversation_id from support_proposals)`)) });
   }

@@ -25,6 +25,7 @@ import {
   credentialIdParam,
   credentialSchema,
   credentialWithSecretSchema,
+  acceptLosingRepliesQuery,
   deletedSchema,
   errorsFor,
   feedbackDatabaseSchema,
@@ -127,15 +128,16 @@ export function projectRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Projects'],
           summary: 'Permanently delete a project',
           description:
-            'Deletes its feedback databases, forms, submissions, attachments, memberships and credentials (FR-026). Screenshot objects are purged asynchronously (FR-027).',
+            'Deletes its feedback databases, forms, submissions, attachments, memberships and credentials (FR-026). Screenshot objects are purged asynchronously (FR-027). Refused with `email_sending_in_progress` while a sending is in progress, and with `support_replies_pending` while replies of a support database wait to leave by email, unless `acceptLosingReplies=true` (Email EM-005).',
           params: projectIdParam,
-          response: { 200: deletedSchema, ...errorsFor(401, 403, 404) },
+          querystring: acceptLosingRepliesQuery,
+          response: { 200: deletedSchema, ...errorsFor(400, 401, 403, 404, 409) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         await requireProject(ctx.db, principal, request.params.projectId, 'admin');
-        const { purgedKeys } = await deleteProject(ctx, request.params.projectId);
+        const { purgedKeys } = await deleteProject(ctx, request.params.projectId, request.query.acceptLosingReplies === 'true');
         return { deleted: true as const, purgedKeys };
       },
     );

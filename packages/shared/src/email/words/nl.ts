@@ -62,6 +62,12 @@ export const nl: Words = {
     subject: 'Uw aanmelding voor {list} is actief',
     body: 'Uw aanmelding voor {list} is verwerkt. Vanaf nu ontvangt u de berichten op dit adres.',
   },
+  supportMessage: {
+    subject: 'Uw bericht aan {sender}',
+    introduction: 'Dit is een antwoord op uw bericht aan {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Hebt u niet aan {sender} geschreven, antwoord dan niet: iemand anders heeft dit adres opgegeven.',
+    openingSubject: 'Een bericht van {sender}',
+    opening: 'Dit is een bericht van {sender}. Wat u terugschrijft, verschijnt in dat gesprek. Is het niet voor u bestemd, antwoord dan niet.',
+  },
   preferencesPage: {
     title: 'Uw e-mailvoorkeuren',
     intro: 'Deze keuzes gelden voor {email}.',
