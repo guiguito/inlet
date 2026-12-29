@@ -787,9 +787,11 @@ Do not call `init` in a handler of push messages or a background task: that is D
 
 Nothing is sent but what each section above says under "What is sent", what you pass, and the SDK's name and version. The SDK reads no advertising or vendor identifier, no model or name of the device, and no account. The server sees the network address of every request, as any server does: it records it with a feedback submission alone.
 
+A person's no is written past every bound of the SDK. **On a device that is completely full it may be lost** with the run that heard it: keep the answer yourself, and pass it on at each start, as [Consent comes first](#consent-comes-first) says.
+
 **On the device,** in the application's support folder under `inlet/` (`inlet-debug/` for a debug build; on Android in the folder beside it that is never backed up): the installation ID, the person's no, what waits to be sent, the config answers, the mark of each run, and the secret of Customer Support. Never a picture. A file that is damaged is ignored.
 
-**On the web** all of that is in `localStorage`, under keys that begin with `inlet_flutter:`, and every page of the same origin can read it. Reports, config answers, submissions and the support secret are written there whatever the person said about analytics.
+**On the web** all of that is in `localStorage`, under keys that begin with `inlet_flutter:`, and every page of the same origin can read it. Reports, config answers, submissions and the support secret are written there whatever the person said about analytics. So are the mark of each run, which is a random ID, when each crash was last reported (`dedupe-…`), when config was last fetched (`configat-…`) and which runs were seen (`runs-seen`).
 
 **For an application that children use:** leave analytics off and do not turn it on; `installationId: false`, never turned on; `identity: false` for crash and feedback; set no user ID; leave out Customer Support; make forms without an address, a free text or a picture. What still leaves: errors with the kind of system, a config fetch with the system, version and language, and the network address with a submission. The law that applies is yours, the publisher's, to know.
 
