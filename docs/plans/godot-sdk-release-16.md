@@ -291,7 +291,7 @@ func test_ready_is_a_boolean_and_ends_when_the_module_closes() -> void
 
 ### Task 5: Feedback
 
-**Requirements:** GD-070 to GD-073, section 12; FR-190 to FR-205, FR-214. Read `packages/sdk/src/feedback/{controller,gateway,transport}.ts`, `packages/shared/src/feedback-core.ts`.
+**Requirements:** GD-070 to GD-073, section 12; FR-190 to FR-205. Read `packages/sdk/src/feedback/{controller,gateway,transport}.ts`, `packages/shared/src/feedback-core.ts`.
 
 **Files:** create `addons/inlet/feedback/*`, `tests/unit/test_{answer_rules,feedback_session,pictures}.gd`, `tests/contract/test_feedback.gd`; modify `inlet.gd` (`take_screenshot`).
 
