@@ -140,6 +140,33 @@ void main() {
     expect((await one.submit()).status, SubmitStatus.accepted);
   });
 
+  test('a required picture that is on its way is not missing, and a question that does not exist takes nothing', () async {
+    final (_, server) = await started();
+    final form = FeedbackServer.wholeForm();
+    final pages = form['pages']! as List<Map<String, Object?>>;
+    ((pages.last['elements']! as List<Map<String, Object?>>).last)['required'] = true;
+    server.form = form;
+    final said = <String>[];
+    final listening = Inlet.debugMessages.listen((message) => said.add(message.text));
+    addTearDown(listening.cancel);
+    final gate = Completer<void>();
+    server.answers['/attachments'] = (ask) async {
+      await gate.future;
+      server.answers.clear();
+      return server.serve(ask);
+    };
+    final one = await session();
+    one.setAnswer('nothing', {'value': 'x'});
+    final adding = one.addScreenshot('shot', png);
+    final sending = one.submit();
+    gate.complete();
+    await adding;
+    expect((await sending).status, SubmitStatus.accepted);
+    expect((server.stored.values.single['answers']! as Map<String, Object?>).keys, unorderedEquals(['door', 'shot']));
+    await settle();
+    expect(said.where((text) => text.contains('no question')), hasLength(1));
+  });
+
   test('submit from a listener of the snapshot does what it says, and twice is once', () async {
     final (_, server) = await started();
     final one = await session(answered: false);

@@ -102,6 +102,10 @@ final class FeedbackSession {
   void setAnswer(String questionId, Map<String, Object?>? answer) {
     if (!_may('setAnswer') || _isSettled) return;
     _module.core.safely(null, () {
+      if (!_questions.containsKey(questionId)) {
+        _module.core.warn('setAnswer: the form has no question of that ID, and what was given is left out.');
+        return;
+      }
       if (answer == null) {
         _answers.remove(questionId);
       } else {
@@ -419,7 +423,9 @@ final class FeedbackSession {
     }
     if (_isClosed) return _failSubmit(_closedError);
     if (_isDisposed) return const SubmitResult(SubmitStatus.failed, error: _sessionClosed);
-    final details = _check(_form.pages);
+    // What a picture under way will answer is not missing: all is checked again once it has arrived.
+    final details = _check(_form.pages)
+      ..removeWhere((one) => one.code == 'missing_required_answer' && (_shots[one.questionId]?.uploads.isNotEmpty ?? false));
     if (details.isNotEmpty) {
       _goToFirstFailure(details);
       return SubmitResult(SubmitStatus.invalid, details: details);
