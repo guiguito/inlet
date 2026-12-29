@@ -83,8 +83,9 @@ key at all.
 ## The client feedback flow
 
 Four calls collect one response. `inlet-sdk/feedback` makes all four for you and is
-documented in [packages/sdk/README.md](../packages/sdk/README.md#feedback); what follows
-is the contract underneath it, for any language or runtime the SDK does not cover.
+documented in [packages/sdk/README.md](../packages/sdk/README.md#feedback); a Godot game has the
+[`addons/inlet` addon](../packages/godot/addons/inlet/README.md). What follows
+is the contract underneath both, for any language or runtime the SDK does not cover.
 
 **These four routes answer cross-origin requests**, so a browser on
 `https://app.example.com` can collect into `https://inlet.example.com` with no reverse

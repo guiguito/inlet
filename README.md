@@ -100,7 +100,8 @@ The same loop, asked in plain words to an agent connected to Inlet:
 
 `inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
 which only your backend may call:
-browsers, Electron, React Native and Node.
+browsers, Electron, React Native and Node. Games made with Godot 4.5 and later have their own
+[addon](packages/godot/addons/inlet/README.md), with the same five modules in GDScript.
 
 ```ts
 import * as crash from 'inlet-sdk/crash/browser';
@@ -324,9 +325,10 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 | [SUPPORT.md](docs/SUPPORT.md) | Support, from nothing: the two proofs of who is asking, your backend's route, the module in an application, what an agent may do, reports, ratings, webhooks and the personal data it holds. |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Configuration, reverse proxies, managed PostgreSQL and S3, the optional analytics event store, backups, upgrades. |
 | [packages/sdk](packages/sdk/README.md) | `inlet-sdk` for integrators: every module and runtime, what is sent and what never is. |
+| [Godot addon](packages/godot/addons/inlet/README.md) | `inlet-godot` for game developers: install, the five modules, the web and phones, what to declare to the stores. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
-| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
+| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), the [Godot SDK](docs/prd/godot-sdk.md), and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
 | [ROADMAP.md](docs/ROADMAP.md) | What is built, what is being built, what comes next. |
 | [GAPS.md](docs/GAPS.md) | What is known to be missing or weak, and is in no release yet. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |

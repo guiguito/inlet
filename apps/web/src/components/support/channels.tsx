@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type SupportDatabase } from '@/lib/api';
 import { supportSnippets, userTokenRoute } from '@/lib/support-snippets';
+import { godotSupportSnippets } from '@/lib/godot-snippets';
 import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
 import { CopyField } from '@/components/copy-field';
 import { Choice } from '@/components/email/parts';
@@ -17,6 +18,7 @@ export default function ChannelsPanel({ database }: SupportPanelProps) {
   const publishable = (credentials.data ?? []).filter((credential) => credential.type === 'publishable' && !credential.revokedAt && credential.key);
   const [signIn, setSignIn] = useState(database.userTokensRequired);
   const baseUrl = window.location.origin;
+  const target = { baseUrl, publishableKey: publishable[0]?.key ?? 'ipk_your_publishable_client_key', databaseId: database.id, signIn };
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(20rem,26rem)_minmax(0,1fr)]">
@@ -86,13 +88,13 @@ export default function ChannelsPanel({ database }: SupportPanelProps) {
           <CardHeader>
             <CardTitle>{signIn ? '2. Put support in your app' : 'Put support in your app'}</CardTitle>
             <CardDescription>
-              With <code className="font-mono">inlet-sdk</code> 0.6.0 or later. It draws nothing: you show the conversations with your own components. The “Customer support” section of its README has every option, and
+              With <code className="font-mono">inlet-sdk</code> 0.6.0 or later, or the Godot addon. It draws nothing: you show the conversations with your own components. The “Customer support” section of its README has every option, and
               examples with React and Vue.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <CodeBlock code="npm install inlet-sdk" label="the command" />
-            <RuntimeSnippets snippets={supportSnippets({ baseUrl, publishableKey: publishable[0]?.key ?? 'ipk_your_publishable_client_key', databaseId: database.id, signIn })} testIdPrefix="support-snippet-" />
+            <RuntimeSnippets snippets={[...supportSnippets(target), ...godotSupportSnippets(target)]} testIdPrefix="support-snippet-" />
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">Write a first message from your app: it shows in the Inbox within seconds.</p>
           </CardContent>
         </Card>

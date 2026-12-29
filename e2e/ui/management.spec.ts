@@ -217,6 +217,9 @@ test.describe('the management interface', () => {
     await expect(page.getByText(`import * as feedback from 'inlet-sdk/feedback/browser';`)).toBeVisible();
     await expect(page.getByText(`feedbackDatabaseId: '${databaseId}'`)).toBeVisible();
     await expect(page.locator('pre', { hasText: 'curl' }).first()).toContainText(publishableKey);
+    // GD-093: and Godot.
+    await expect(page.getByTestId('feedback-snippet-Godot')).toContainText(`#   feedback/database_id  ${databaseId}`);
+    await expect(page.getByTestId('feedback-snippet-Godot')).toContainText('Inlet.feedback.create_session()');
 
     // --- Submit through the reference renderer ------------------------------
     await page.goto(`/render/${databaseId}?key=${encodeURIComponent(publishableKey)}`);

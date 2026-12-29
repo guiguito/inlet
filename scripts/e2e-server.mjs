@@ -45,11 +45,13 @@ for (const statement of [`DROP DATABASE IF EXISTS ${DATABASE}`, `CREATE DATABASE
 // Build what the server actually serves, so the suite tests the shipped artefacts.
 // The web app goes to the run's own directory. The rest of the build is rewritten in place;
 // the server loads it into memory when it starts.
-execFileSync('npm', ['run', 'build'], {
-  cwd: repoRoot,
-  stdio: 'inherit',
-  env: { ...process.env, INLET_WEB_OUT_DIR: WEB_DIST },
-});
+// INLET_E2E_BUILD=0 serves what was built before, for a run that changes nothing of it (packages/godot).
+if (process.env.INLET_E2E_BUILD !== '0')
+  execFileSync('npm', ['run', 'build'], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+    env: { ...process.env, INLET_WEB_OUT_DIR: WEB_DIST },
+  });
 
 const child = spawn('node', ['--import', './e2e/server-watch.mjs', '--import', './e2e/server-fakes.mjs', 'apps/api/dist/server.js'], {
   cwd: repoRoot,

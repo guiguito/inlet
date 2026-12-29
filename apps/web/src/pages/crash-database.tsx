@@ -24,6 +24,7 @@ import { DatabaseSwitcher } from '@/components/database-switcher';
 import { EmptyState } from '@/components/empty-state';
 import { NotifyPanel } from '@/components/notify-panel';
 import { Badge } from '@/components/ui/badge';
+import { godotCrashSnippet } from '@/lib/godot-snippets';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -695,6 +696,7 @@ ${options(release)}
             runtime: 'React Native',
             code: `import AsyncStorage from '@react-native-async-storage/async-storage';\nimport { AppState, Platform } from 'react-native';\nimport * as crash from 'inlet-sdk/crash/react-native';\n\n// React Native 0.74 or later. The modules are passed in; the entry imports nothing.\ncrash.init({\n${options("'1.0.0'")}\n  Platform,\n  storage: AsyncStorage,\n});\n\n// ErrorUtils is React Native's global. The handler it replaces still runs.\ncrash.installReactNativeHandlers({ ErrorUtils, AppState });`,
           },
+          godotCrashSnippet({ baseUrl: origin, publishableKey: key, databaseId }),
             ]}
           />
         </CardContent>

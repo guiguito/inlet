@@ -66,6 +66,15 @@ at the top of a database page does the same for the current project.
 The accent color follows the type of the open database: ochre for feedback, coral for crash
 reports, blue for analytics, violet for remote config, magenta for email, moss green for support.
 
+## A game made with Godot
+
+A Godot project does not use `inlet-sdk`: it has its own addon, `addons/inlet`, for Godot 4.5 and later on desktop, phones and the
+web. It reports crashes, usage, feedback and support messages and reads remote config. Begin with its
+[README](../packages/godot/addons/inlet/README.md): five steps to a first report. Every **Integrate** and **Collect** place of this
+interface has a **Godot** snippet with your address, key and database ID, and the demo project in
+[packages/godot/demo](../packages/godot/demo) has a scene for each module to copy. A released game does not report script errors;
+the README says what to do about it.
+
 ## Your first form in five minutes
 
 1. Sign in. **New project**, give it a name.

@@ -135,6 +135,11 @@ test('History: compare, roll back, copy to draft, Integrate, and unpublish', asy
     await page.getByRole('tab', { name: runtime, exact: true }).click();
     await expect(page.getByTestId(`config-snippet-${runtime}`)).toBeVisible();
   }
+  // GD-093: Godot, without an installation ID until consent, and the defaults as the JSON file it reads.
+  await page.getByRole('tab', { name: 'Godot', exact: true }).click();
+  await expect(page.getByTestId('config-snippet-Godot')).toContainText('#   config/installation_id  off');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download as JSON for Godot' }).click()]);
+  expect(download.suggestedFilename()).toMatch(/-active-defaults\.json$/);
   const ts = await (await request.get(`${base}/export?source=active&format=ts`)).text();
   expect(ts).toContain('new_checkout: false');
   expect(await page.getByTestId('config-defaults-ts').textContent()).toBe(ts);

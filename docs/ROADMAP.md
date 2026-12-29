@@ -2,7 +2,7 @@
 
 What is built, what is being built and what comes next, on one page. What each release holds is in its PRD, what is known to be weak and has no release is in [GAPS.md](GAPS.md), and why something was left out is in [DECISIONS.md](DECISIONS.md). There are no dates: a release is ready when it is.
 
-Updated on December 28, 2026, and with every merge that changes a line of it.
+Updated on December 29, 2026, and with every merge that changes a line of it.
 
 ## Released
 
@@ -20,10 +20,11 @@ These go out together once Customer Support is on `main`.
 | Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
 | Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
+| Release 16: the Godot SDK, `inlet-godot` 0.1.0, to be tried on real phones first ([list](godot-release-checklist.md)) | [packages/godot](../packages/godot/addons/inlet/README.md), [requirements](prd/godot-sdk.md) |
 
 ## Being built
 
-Nothing at the moment.
+Release 17: the Flutter SDK, `inlet_flutter`, for every client-side feature on Android, iOS, the web and computers.
 
 ## Next
 
