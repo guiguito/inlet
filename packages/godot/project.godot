@@ -1,0 +1,26 @@
+; The demo of the Godot SDK, in which its tests run too.
+config_version=5
+
+[application]
+
+config/name="Inlet demo"
+config/version="1.0.0"
+config/features=PackedStringArray("4.5")
+
+[debug]
+
+gdscript/warnings/exclude_addons=false
+gdscript/warnings/directory_rules={}
+gdscript/warnings/untyped_declaration=2
+gdscript/warnings/unsafe_property_access=2
+gdscript/warnings/unsafe_method_access=2
+gdscript/warnings/unsafe_cast=2
+gdscript/warnings/unsafe_call_argument=2
+gdscript/warnings/return_value_discarded=0
+gdscript/warnings/inference_on_variant=2
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true

@@ -136,3 +136,32 @@ jobs:
       # AN-239: packs the tarball, installs it into a React Native 0.74 project and bundles
       # every entry a React Native application imports, for iOS and Android.
       - run: npm run test:metro -w inlet-sdk
+
+  godot:
+    name: Godot SDK on Godot ${{ matrix.godot }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        godot: ['4.5.2', '4.6.3', '4.7.2', '4.8']
+    env:
+      GODOT_VERSION: ${{ matrix.godot }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Pinned with its checksum in packages/godot/tools/godot-releases.json.
+      - name: Cache Godot
+        uses: actions/cache@v4
+        with:
+          path: .dev/godot
+          key: godot-${{ matrix.godot }}-${{ runner.os }}-${{ runner.arch }}
+
+      - run: node packages/godot/tools/test.mjs unit

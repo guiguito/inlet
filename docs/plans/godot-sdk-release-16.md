@@ -61,13 +61,13 @@ packages/godot/
     support/   support.gd conversation.gd outbox.gd secret.gd markdown.gd
   demo/                            scenes to copy
   tests/       run.gd  unit/  contract/  speed/  examples/*.json
-  tools/       godot.mjs  with-server.mjs  write-examples.mjs  export-web.mjs  pack.mjs
-packages/sdk/test/godot-examples.test.ts
+  tools/       godot.mjs  test.mjs  with-server.mjs  export-web.mjs  pack.mjs
+packages/sdk/test/godot-examples.ts  godot-examples.test.ts   the cases, and the files compared with them
 e2e/godot/                         the web export in browsers
 .github/workflows/ci.yml           a job `godot`, beside the others
 ```
 
-`packages/godot` has a `package.json` that is private, for its scripts alone.
+`packages/godot` has no `package.json`: it is not a package of npm, and as a workspace it would be in the lock file and in every image. Its commands are `npm run test:godot` and `npm run godot:examples` at the root.
 
 ---
 
@@ -83,20 +83,9 @@ By the controller. Nothing of the addon is written here.
 - `node tools/with-server.mjs --slot=n -- <command>`: starts `scripts/e2e-server.mjs`, makes a project with its keys and one database of each kind, a published form with every type of question and a config version, and gives them to the command in `INLET_TEST_*`.
 - `tests/examples/{text,events,fingerprint,answers,config,patterns}.json`, each a list of `{ "name", "in", "out" }`, written by `tools/write-examples.mjs` from the functions of `@inlet/shared` and of `packages/sdk/src/crash/redaction.ts`.
 
-- [ ] **Step 1:** The tools, tried on this machine with 4.8 and 4.5.2.
-- [ ] **Step 2:** One small project for each question of section 14, "To try on real engines", on 4.5.2 and 4.8, in editor runs, debug and release exports, and on the web in Chrome, Firefox and Safari. Phones: what an Android emulator shows; what only a phone shows is asked of the owner, and stays open with the PRD's alternative until then.
-- [ ] **Step 3:** `docs/plans/godot-sdk-release-16-engine.md`: each question, how it was tried, the answer by version, and what follows. Where the answer is no, amend the PRD as section 14 says, in the same commit.
-- [ ] **Step 4:** `write-examples.mjs`. At least: every normaliser of the fingerprint alone and in pairs, with text outside ASCII and lone surrogates; every bound at its value, one below and one above, counted in UTF-16; the placeholder user IDs; each reason an event or an answer is refused; every type against every read of config.
-- [ ] **Step 5:** `godot-examples.test.ts`: writes the examples in memory and compares them with the files.
+- [x] Done on December 29, 2026. What the engine answered: [godot-sdk-release-16-engine.md](godot-sdk-release-16-engine.md).
 
-```ts
-it('has the examples that the shared code gives today');           // fails with: run npm run examples -w inlet-godot
-it('has an example for every reason an event is refused');
-it('has an example for every reason an answer is refused');
-```
-
-- [ ] **Step 6:** The CI job `godot`: a matrix of the four versions, `unit` only until Task 2 adds `contract`. The binaries are cached as RustFS and ClickHouse are.
-- [ ] **Step 7:** Run `npm test -w inlet-sdk -- godot-examples` (3 pass) and the runner on an empty folder (exit 0). Commit.
+How a test is run, from the root: `node packages/godot/tools/test.mjs unit [filter] [--godot=4.5.2|all]`, and `INLET_TEST_SLOT=3 node packages/godot/tools/with-server.mjs --built -- node packages/godot/tools/test.mjs contract`. The second gives `INLET_TEST_URL`, `_PROJECT`, `_PUBLISHABLE`, `_SECRET` (Admin of the project, makes databases), `_FEEDBACK`, `_CRASH`, `_ANALYTICS`, `_CONFIG`, `_SUPPORT`. The examples are `text`, `events`, `fingerprint`, `answers` and `patterns`; what config answers is in its own tests, since the shared code has no function for it.
 
 ---
 

@@ -1,0 +1,58 @@
+{
+  "4.5.2": {
+    "darwin-arm64": [
+      "Godot_v4.5.2-stable_macos.universal.zip",
+      "0b309feb20b5d6169abbb3a01563dbec0779c2172308c91f0183d0b141b15b5a6a072b388ae2dfc762f7c04da8ae2da9e1e7475d23bc3d24b1824aded2b5d7c0"
+    ],
+    "linux-x64": [
+      "Godot_v4.5.2-stable_linux.x86_64.zip",
+      "e3ce6194b6d4d2dcef5e5b5136752c084d9d8b9071c10bc2d2011b947ec7439a257c8d23c541cb30699f16d9edea6dff36e6e84d2bec14a8fe9b4e9aacbe5a8d"
+    ],
+    "templates": [
+      "Godot_v4.5.2-stable_export_templates.tpz",
+      "003aa33743f58fb657717f090fc872ed3975e48d08a6012201a2259970d458a63d4d8a83090585307c23455ebfa4e6e0050e1057761c34863536095e3fcfab6c"
+    ]
+  },
+  "4.6.3": {
+    "darwin-arm64": [
+      "Godot_v4.6.3-stable_macos.universal.zip",
+      "0155bbc8dcf179edab4ef08e3dbbd4480d7434ab1990cb3fb25517d453b1b65787c7fe6dfc8824b15ff25e1fdcec59e8584f765054106894fee00311868c3964"
+    ],
+    "linux-x64": [
+      "Godot_v4.6.3-stable_linux.x86_64.zip",
+      "a035258da32b77f966a5376f9fa29c30a6adde826a85ba918e1605bd1fc9823eba7d85f1dd5e748956bd2ba72827c0025ffa11bb82aec91128c407a2e723c99c"
+    ],
+    "templates": [
+      "Godot_v4.6.3-stable_export_templates.tpz",
+      "da606b61c10157844f8300172df374472665f95015495cb1a7cd132c40ede404faa96cc1016a4b9662db9909ddea69632c4948b2cd11163438dad4808881fb68"
+    ]
+  },
+  "4.7.2": {
+    "darwin-arm64": [
+      "Godot_v4.7.2-stable_macos.universal.zip",
+      "38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b9818255d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca"
+    ],
+    "linux-x64": [
+      "Godot_v4.7.2-stable_linux.x86_64.zip",
+      "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"
+    ],
+    "templates": [
+      "Godot_v4.7.2-stable_export_templates.tpz",
+      "ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079"
+    ]
+  },
+  "4.8": {
+    "darwin-arm64": [
+      "Godot_v4.8-stable_macos.arm64.zip",
+      "3df1db4f3b3ecfaf9d759166e3129881a3cf88e3c2ad9190cbd6d7831c42826aa13aa468e71d83c27368c6fabd0f5689b6902ce3ce350e60a04ac081ae8991b5"
+    ],
+    "linux-x64": [
+      "Godot_v4.8-stable_linux.x86_64.zip",
+      "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
+    ],
+    "templates": [
+      "Godot_v4.8-stable_export_templates.tpz",
+      "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307"
+    ]
+  }
+}
