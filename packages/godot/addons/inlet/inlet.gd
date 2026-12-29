@@ -15,10 +15,13 @@ const HALF_OF_ITS_COURSE := 0.5
 ## What the SDK does, in detail. Also printed with the setting `inlet/debug`.
 signal debug_message(message: String, detail: Variant)
 
-# The five modules, in the order they start: each task adds its own, `var crash := InletCrash.new(_core, &"crash")`, and its name
-# to `_modules`.
 var _core := Core.new(self)
-var _modules: Array[Module] = []
+
+## What goes wrong in the game (GD-040).
+var crash := InletCrash.new(_core, &"crash")
+
+# In the order they start: crash, analytics, config, feedback, support. Each task adds its own here and above.
+var _modules: Array[Module] = [crash]
 
 # Started, and not told of their first frame yet.
 var _new: Array[Module] = []

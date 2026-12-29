@@ -223,12 +223,12 @@ func test_no_installation_id_is_attached_to_a_crash_while_analytics_is_off() -> 
 
 **Consumes:** the core of Task 2, `runs.found_dead` above all; `examples/{fingerprint,patterns}.json`.
 
-**Produces:** `class_name InletCrash` with the calls of GD-040; `class_name InletRedaction` with `by_shape`, `by_pattern`, `keep` as callables and `except(patterns: Array[RegEx]) -> Callable`; `is_watching() -> bool`, which Task 4 reads for `crashReporting`.
+**Produces:** `class_name InletCrash` with the calls of GD-040; `class_name InletRedaction` with `by_shape`, `by_pattern`, `keep` as callables and `except(patterns: Array[RegEx]) -> Callable`; the signals `sent(id, report, envelope)` and `dropped(id, reason, detail)`; `is_watching() -> bool`, which Task 4 reads for `crashReporting`.
 
 - `catcher.gd` extends `Logger`. Its `_log_error` holds a `Mutex`, copies type, text, place and frames, and returns. A flag for each thread tells an error raised while a hook or the SDK runs.
 - An error is of the game when a frame is in-app. Pushed errors are known by the function name `push_error` that the engine gives.
 
-- [ ] **Step 1:** Failing tests, the examples, and:
+- [x] **Step 1:** Failing tests, the examples, and:
 
 ```gdscript
 func test_the_same_error_at_600_frames_is_one_report() -> void
@@ -245,11 +245,11 @@ func test_capture_error_gives_its_id_at_once_and_dropped_gives_the_same_one() ->
 func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id() -> void
 ```
 
-- [ ] **Step 2:** Envelope, fingerprint and redaction, until the examples pass.
-- [ ] **Step 3:** Catcher, queue and client. `sent` and `dropped` with the reasons of CR-108.
-- [ ] **Step 4:** Unclean ends, from `runs.found_dead`.
-- [ ] **Step 5:** `test_crash.gd` against the server: a report becomes a group with the expected title; a batch; a refusal that is not sent again; a killed process whose report arrives at the next start. The process is one the test started, stopped by its own PID.
-- [ ] **Step 6:** Speed of the logger's call for a repeated error. All four versions pass. Commit.
+- [x] **Step 2:** Envelope, fingerprint and redaction, until the examples pass.
+- [x] **Step 3:** Catcher, queue and client. `sent` and `dropped` with the reasons of CR-108.
+- [x] **Step 4:** Unclean ends, from `runs.found_dead`.
+- [x] **Step 5:** `test_crash.gd` against the server: a report becomes a group with the expected title; a batch; a refusal that is not sent again; a killed process whose report arrives at the next start. The process is one the test started, stopped by its own PID.
+- [x] **Step 6:** Speed of the logger's call for a repeated error. All four versions pass. Commit.
 
 ---
 
@@ -424,4 +424,14 @@ Lines that a later task needs, added by each task as it ends.
 
 **Task 4.** `analytics/enabled`, the opt-out (`store.write(Identity.OPT_OUT, …)`) and its precedence are the module's; `identity.set_analytics_on` makes the installation, and `identity.forget()` does all of AN-225 but the queue of events. Set `identity.session_timeout`. The installation known at `_start` may be another one's at the first frame, when two first launches began together: read it when an event is written, from `_first_frame` on. Another window of the game that says forget is followed within a minute: `identity.forget()` then runs here too, so `_forget` of analytics also turns the module off, writing nothing, and drops its queue. Config asks `installation_id_for(&"config")` only while its own option allows it, and calls `drop_installation_id()` when it no longer does. For 2 ms a frame with an answer of 512 KB: use `body` as it comes, do not copy it deeply nor spell its keys again as a whole, keep it in memory rather than `read` it again, and store it with `write_large`. Reading the stored answer at the start takes about 12 ms here, once, within the 30 of a start; on the web, reading and writing an answer hold the frame, and the README gives the figure.
 
-**Task 8.** `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.
+### From Task 3
+
+- **Hooks.** `_core.ask(hook, value)` calls `before_send`, `redaction` or any synchronous hook: null when it broke, and nothing that goes wrong in it is captured. It gives null also for an object, which is what a coroutine returns: `get_user_token` needs its own call. A hook given as an option that is no function must let nothing through, not be left out (`_hook` in crash.gd).
+- **Errors of the SDK.** An error whose first frame is in `res://addons/inlet/` is never captured. On a thread of its own, or where an engine error is to be expected, `Quiet.begin()` and `Quiet.end()` say so for a build without call stacks. Nothing that can fail comes between them. Never `push_error`.
+- **Signals** of a module that drops: `dropped(id, reason, detail)`, `id` empty when there is none.
+- **Reports** wait under `report-<run>-<number>_<id>-<ending>`. A capture by hand extends the session, an error captured by itself does not: a game that fails on its menu is not played.
+- `Inlet.crash.is_watching()` is for `crashReporting` (GD-047). `runs.watched_for` keeps the end of a build with another crash database for that build.
+- To list the store's keys costs 0.6 ms for twenty files here: keep your own list of what waits, and read the folder in `_runs_looked_at`.
+- Tests: `tests/crash_case.gd` is an autoload whose module sends to `tests/fake_requests.gd`. `tests/mistakes.gd` makes the engine say what it says of mistakes; a new version of Godot is tried by `test_redaction.gd`, and its new sentences go to `SHAPES` in redaction.gd and to `godot-shapes.json`.
+
+**Task 8.** `tools/crash-exported.mjs`, under `with-server.mjs`, exports the game of `tests/exported` for macOS with 4.5.2 and 4.8, runs it, kills it, and asks Inlet what came: five minutes, `--quick` one. It is not in CI, for the templates. `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.
