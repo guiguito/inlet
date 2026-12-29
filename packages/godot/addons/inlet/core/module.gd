@@ -74,6 +74,10 @@ func _may(call: StringName) -> bool:
 # --- What a module writes again, all on the main thread ---
 
 
+## Whether `auto_start` may start it, or only the game's own code (GD-055).
+func _starts_by_itself() -> bool:
+	return true
+
 ## The options that have no setting, with their defaults. What `init` is given is of the same kind, and of any where it is null.
 func _defaults() -> Dictionary:
 	return {}

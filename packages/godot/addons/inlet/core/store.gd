@@ -99,6 +99,11 @@ func write_large(key: String, value: Dictionary) -> void:
 	write(key, value)
 
 
+## Whether `write_large` is still at a key: another write of it now would wait for that one.
+func is_writing(key: String) -> bool:
+	return _is_being_written(key)
+
+
 ## The game ends: what `write_large` began is finished.
 func finish() -> void:
 	pass

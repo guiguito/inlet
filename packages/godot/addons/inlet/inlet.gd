@@ -19,9 +19,13 @@ var _core := Core.new(self)
 
 ## What goes wrong in the game (GD-040).
 var crash := InletCrash.new(_core, &"crash")
+## How the game is used (GD-050).
+var analytics := InletAnalytics.new(_core, &"analytics")
+## Values the team changes without an update (GD-060).
+var config := InletConfig.new(_core, &"config")
 
 # In the order they start: crash, analytics, config, feedback, support. Each task adds its own here and above.
-var _modules: Array[Module] = [crash]
+var _modules: Array[Module] = [crash, analytics, config]
 
 # Started, and not told of their first frame yet.
 var _new: Array[Module] = []
@@ -38,6 +42,8 @@ func _init() -> void:
 	_core.identity.forgotten.connect(_forget)
 	_core.started.connect(_started_one)
 	_core.runs.looked.connect(_runs_looked_at)
+	analytics.crash_reporting = crash.is_watching
+	config.record_experiments = analytics.record_experiments
 	# GD-004: here and not in `_ready`, before the scripts of the other autoloads are read.
 	if _core.common["auto_start"] == true:
 		_start_those_with_a_database()
@@ -112,7 +118,7 @@ func _start_those_with_a_database() -> void:
 	if _core.requests == null and not _is_past_first_frame and Core.Settings.wrong(_core.common) != "":
 		return
 	for module: Module in _modules:
-		if not module._is_started and Core.Settings.of(module._name)["database_id"] != "":
+		if not module._is_started and Core.Settings.of(module._name)["database_id"] != "" and module._starts_by_itself():
 			module.init()
 
 

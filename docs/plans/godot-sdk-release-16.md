@@ -435,3 +435,12 @@ Lines that a later task needs, added by each task as it ends.
 - Tests: `tests/crash_case.gd` is an autoload whose module sends to `tests/fake_requests.gd`. `tests/mistakes.gd` makes the engine say what it says of mistakes; a new version of Godot is tried by `test_redaction.gd`, and its new sentences go to `SHAPES` in redaction.gd and to `godot-shapes.json`.
 
 **Task 8.** `tools/crash-exported.mjs`, under `with-server.mjs`, exports the game of `tests/exported` for macOS with 4.5.2 and 4.8, runs it, kills it, and asks Inlet what came: five minutes, `--quick` one. It is not in CI, for the templates. `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.
+
+### From Task 4
+
+- **Modules.** `inlet.gd` sets `analytics.crash_reporting = crash.is_watching` and `config.record_experiments = analytics.record_experiments`: one module reaches another through a `Callable` set there. `module._starts_by_itself()` says whether `auto_start` may start it (analytics: not on a dedicated server).
+- **Core.** `health.is_known()` tells a capability that is not served from a server that did not answer. `store.is_writing(key)`: a second `write_large` of a key waits for the first, so `config.gd` writes at the next frame, once, and not while one is under way.
+- **Analytics.** `dropped(id, reason, detail)`. `track`'s `timestamp` is seconds since 1970 or RFC 3339 text. A hook or a signal handler may call `set_enabled(false, true)`: what goes on after it looks at `_generation`, as any coroutine of a module should.
+- **Tests.** `tests/analytics_case.gd` is an autoload whose modules talk to `tests/fake_server.gd` (health, batches, fetches, `next` for one answer). Its `after` waits a frame before it frees the game: a test resumed by a signal of the SDK would otherwise free it in the middle of the SDK's work. A database of analytics just made may answer `503` with `Retry-After`: a contract test waits it out.
+
+**Task 7.** For the README: `Inlet.analytics` and `Inlet.config` with `before_send`, `attributes`, `standard_events`, `updated(activated, staged)`, `failed(reason, detail)`; a defaults file must be part of the export; on the web a config answer is read and written on the game's thread.

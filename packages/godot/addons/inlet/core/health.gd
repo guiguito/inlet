@@ -45,6 +45,11 @@ func knows(capability: String) -> bool:
 	return _capabilities.has(capability)
 
 
+## Whether it has answered once: what it does not list is then not there, rather than not known.
+func is_known() -> bool:
+	return _is_known
+
+
 func _is_due() -> bool:
 	return _is_asking or (_pacer.is_open() and (not _is_known or _clock.ticks() - _asked_at >= AGAIN))
 
