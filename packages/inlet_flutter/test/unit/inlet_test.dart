@@ -536,6 +536,30 @@ void main() {
       expect(device.everything, isNot(contains(id)));
     });
 
+    test('before the folder is known, and closed at once: the next one forgets, and so does the one that is over', () async {
+      for (final again in [true, false]) {
+        final device = FakeDevice();
+        final clock = FakeClock();
+        final one = Harness(device: device, clock: clock);
+        one.init();
+        await settle();
+        one.probe.record('a');
+        final id = one.core.identity.installationFor(isConfig: false)!;
+        one.kill();
+        final two = Harness(device: device, clock: clock);
+        final folder = two.platform.folder = Completer();
+        two.init();
+        two.core.identity.forget();
+        unawaited(Inlet.close());
+        if (again) two.init();
+        await clock.pass(const Duration(seconds: 3));
+        folder.complete();
+        await settle();
+        expect(device.everything, isNot(contains(id)));
+        two.kill();
+      }
+    });
+
     test('it is told to a module that never started, and another window follows within a minute', () async {
       final device = FakeDevice();
       final clock = FakeClock();

@@ -1,0 +1,218 @@
+/**
+ * The core in the pages of real browsers, from another origin than Inlet's, whose place a small server takes here (FL-021, FL-031,
+ * FL-033, FL-035): node tool/web.mjs [chromium|firefox|webkit] [--js|--wasm] [--flutter=3.50.4]
+ * test/web/page/main.dart does what its address says, and prints what it found.
+ */
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as playwright from '@playwright/test';
+import { LATEST, run } from './flutter.mjs';
+
+const asked = process.argv.slice(2);
+const version = asked.find((one) => one.startsWith('--flutter='))?.slice(10) ?? LATEST;
+const names = asked.filter((one) => !one.startsWith('--'));
+const kinds = ['js', 'wasm'].filter((kind) => !['--js', '--wasm'].some((one) => asked.includes(one)) || asked.includes(`--${kind}`));
+
+const root = mkdtempSync(path.join(tmpdir(), 'inlet-flutter-web-'));
+const cwd = path.join(root, 'inlet_flutter');
+
+/** Builds the page once for each compiler. Nothing of it comes from another address. */
+async function build(kind) {
+  const out = path.join(root, kind);
+  const { status } = await run(version, ['build', 'web', '--no-pub', '--no-web-resources-cdn', '--no-wasm-dry-run', '--target=test/web/page/main.dart', `--output=${out}`, ...(kind === 'wasm' ? ['--wasm'] : [])].filter((one) => kind === 'js' || one !== '--no-wasm-dry-run'), { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
+  if (status !== 0) throw new Error(`The page was not built as ${kind}.`);
+  return out;
+}
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
+const listen = (handler) => new Promise((resolve) => {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+const pages = (folder) => listen((request, response) => {
+  try {
+    const name = decodeURIComponent(new URL(request.url, 'http://x').pathname);
+    const body = readFileSync(path.join(folder, name === '/' ? 'index.html' : path.normalize(name)));
+    response.writeHead(200, { 'content-type': TYPES[path.extname(name === '/' ? '.html' : name)] ?? (name === '/' ? 'text/html' : 'application/octet-stream') }).end(body);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+
+/** Inlet's rules for other origins (apps/api/src/app.ts), and what arrived. */
+const arrived = [];
+let redirects = false;
+const elsewhere = await listen((request, response) => {
+  arrived.push({ elsewhere: true, url: request.url });
+  response.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end('{}');
+});
+const inlet = await listen((request, response) => {
+  const chunks = [];
+  request.on('data', (chunk) => chunks.push(chunk)).on('end', () => {
+    const body = Buffer.concat(chunks);
+    if (request.method !== 'OPTIONS') arrived.push({ url: request.url, headers: request.headers, body });
+    const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After' };
+    if (redirects) return response.writeHead(307, { ...cors, location: `http://127.0.0.1:${elsewhere.address().port}${request.url}` }).end();
+    if (request.method === 'OPTIONS') return response.writeHead(204, { ...cors, 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token' }).end();
+    response.writeHead(request.url === '/v1/health' ? 200 : 201, { ...cors, 'content-type': 'application/json', 'retry-after': '7' }).end(JSON.stringify({ capabilities: [], length: body.length }));
+  });
+});
+const inletUrl = `http://127.0.0.1:${inlet.address().port}`;
+
+const until = async (what, why) => {
+  const end = Date.now() + 40_000;
+  while (!what()) {
+    if (Date.now() > end) throw new Error(why());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+function trials(browser, origin, kind) {
+  async function open(context, query) {
+    const page = await context.newPage();
+    const told = [];
+    const console = [];
+    page.on('console', (message) => (message.text().startsWith('TRIAL ') ? told.push(JSON.parse(message.text().slice(6))) : console.push(message.text())));
+    page.on('pageerror', (error) => console.push(String(error)));
+    await page.goto(`${origin}/?${new URLSearchParams({ url: inletUrl, ...query })}`);
+    const next = async () => {
+      await until(() => told.length > 0, () => `The page said nothing: ${console.join('\n')}`);
+      return told.shift();
+    };
+    return { page, next, console };
+  }
+  const isolated = async (work, script) => {
+    const context = await browser.newContext();
+    if (script) await context.addInitScript(script);
+    try {
+      return await work(context);
+    } finally {
+      await context.close();
+    }
+  };
+
+  return {
+    'two pages of one origin are one session and one installation, and lose nothing of each other’s': () => isolated(async (context) => {
+      const first = await open(context, { do: 'write', name: 'one' });
+      const one = await first.next();
+      assert.ok(one.session && one.installation && !one.ephemeral, JSON.stringify(one));
+      assert.ok(one.browser, JSON.stringify(one));
+      assert.equal(one.told.filter((what) => what === 'announced').length, 1);
+      const two = await (await open(context, { do: 'write', name: 'two' })).next();
+      assert.deepEqual([two.session, two.installation], [one.session, one.installation]);
+      assert.ok(!two.told.includes('announced'));
+      assert.equal(two.waiting, 10);
+      const [three, four] = await Promise.all(['three', 'four'].map(async (name) => (await open(context, { do: 'write', name })).next()));
+      assert.equal(three.session, four.session);
+      // Neither sees at once what the other writes at that moment. The next page does.
+      await first.page.goto(`${origin}/?${new URLSearchParams({ url: inletUrl, do: 'write', name: 'five' })}`);
+      const again = await first.next();
+      assert.deepEqual([again.session, again.waiting], [one.session, 25]);
+      if (kind === 'js') assert.equal(one.wasm, false);
+      else console.log(`          compiled to ${one.wasm ? 'WebAssembly' : 'JavaScript, which this browser is given'}`);
+    }),
+
+    'a request outlives the page, up to 60 KiB of them': async () => {
+      // Playwright closes a page of the other two without its last event.
+      for (const how of browser.browserType().name() === 'chromium' ? ['hidden', 'closed', 'left'] : ['hidden', 'left']) {
+        await isolated(async (context) => {
+          const { page, next } = await open(context, { do: 'leave', name: how });
+          await next();
+          arrived.length = 0;
+          if (how === 'hidden') {
+            await page.evaluate(() => {
+              Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+              document.dispatchEvent(new Event('visibilitychange'));
+            });
+            assert.deepEqual((await next()).sent, [true, true, false]);
+          }
+          if (how === 'closed') await page.close({ runBeforeUnload: true });
+          if (how === 'left') await page.goto('about:blank');
+          const found = () => arrived.filter(({ body }) => body?.toString().includes(`"${how}"`)).length;
+          await until(() => found() >= 2, () => `${how}: ${found()} of 2 arrived`);
+        });
+      }
+    },
+
+    'an upload arrives with its proof, and no header but those allowed': () => isolated(async (context) => {
+      arrived.length = 0;
+      const told = await (await open(context, { do: 'send' })).next();
+      assert.deepEqual([told.status, told.progress, told.retryAfter], [201, [1], 7]);
+      assert.ok(told.body.length > 300_000);
+      assert.equal(arrived.find(({ url }) => url.endsWith('/attachments')).headers['x-inlet-intent-token'], 'secret');
+      // The browser's own, which no page can leave out, and ours. `referer` is not among them.
+      const allowed = /^(authorization|content-type|x-inlet-intent-token|accept|accept-encoding|accept-language|connection|content-length|host|origin|user-agent|cache-control|pragma|priority|dnt|sec-.*)$/;
+      for (const { headers } of arrived) for (const name of Object.keys(headers)) assert.match(name, allowed);
+    }),
+
+    'an upload that is redirected is refused and named, and the second address hears nothing': () => isolated(async (context) => {
+      redirects = true;
+      arrived.length = 0;
+      try {
+        const { next, console } = await open(context, { do: 'send' });
+        const told = await next();
+        assert.deepEqual([told.status, told.reason], [0, 'network']);
+        assert.equal(told.messages.filter((message) => message.includes('redirect')).length, 1, JSON.stringify([told.messages, arrived.map(({ url }) => url), console]));
+        assert.ok(!arrived.some((one) => one.elsewhere));
+      } finally {
+        redirects = false;
+      }
+    }),
+
+    'errors of timers and futures are heard by the zone of app, and told again by the page': () => isolated(async (context) => {
+      const { heard, told } = await (await open(context, { do: 'errors' })).next();
+      assert.deepEqual(heard, ['Bad state: in a future', 'Bad state: in a timer']);
+      assert.equal(told, 2);
+    }),
+
+    'a browser that refuses to store, or is full': async () => {
+      for (const [how, script] of Object.entries({
+        refused: () => Object.defineProperty(window, 'localStorage', { get: () => { throw new DOMException('The operation is insecure.', 'SecurityError'); } }),
+        full: () => { Storage.prototype.setItem = () => { throw new DOMException('Full.', 'QuotaExceededError'); }; },
+      })) {
+        await isolated(async (context) => {
+          const told = await (await open(context, { do: 'write', name: how })).next();
+          assert.deepEqual([told.ephemeral, told.waiting], [true, 5], how);
+        }, script);
+      }
+    },
+  };
+}
+
+let failed = 0;
+const servers = [];
+try {
+  cpSync(fileURLToPath(new URL('..', import.meta.url)), cwd, { recursive: true, filter: (from) => !/[\\/](\.dart_tool|build|pubspec\.lock)$/.test(from) });
+  mkdirSync(path.join(cwd, 'web'));
+  writeFileSync(path.join(cwd, 'web/index.html'), '<!DOCTYPE html><html><head><base href="$FLUTTER_BASE_HREF"><title>Inlet</title></head><body><script src="flutter_bootstrap.js" async></script></body></html>');
+  if ((await run(version, ['pub', 'get'], { cwd, stdio: 'ignore' })).status !== 0) throw new Error('pub get failed.');
+  for (const kind of kinds) {
+    const server = await pages(await build(kind));
+    servers.push(server);
+    for (const name of names.length > 0 ? names : ['chromium', 'firefox', 'webkit']) {
+      const browser = await playwright[name].launch();
+      console.log(`${name}, ${kind}`);
+      try {
+        for (const [title, trial] of Object.entries(trials(browser, `http://localhost:${server.address().port}`, kind))) {
+          try {
+            await trial();
+            console.log(`  ok    ${title}`);
+          } catch (error) {
+            failed += 1;
+            console.log(`  FAIL  ${title}\n${error.stack}`);
+          }
+        }
+      } finally {
+        await browser.close();
+      }
+    }
+  }
+} finally {
+  for (const server of [...servers, inlet, elsewhere]) server.close();
+  rmSync(root, { recursive: true, force: true });
+}
+process.exit(failed === 0 ? 0 : 1);

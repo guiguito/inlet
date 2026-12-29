@@ -119,6 +119,7 @@ final class Identity {
     _active = before._active;
     _hadSession = before._hadSession;
     sessionTimeout = before.sessionTimeout;
+    _wasForgottenEarly = before._wasForgottenEarly;
   }
 
   // --- The session (FL-021, FL-022) ---
@@ -276,13 +277,13 @@ final class Identity {
   /// The installation is not on the device, so that the next run is another (FL-033). Known once the store is open.
   bool get isEphemeral => !_store.isLasting(Store.installation);
 
-  /// The folder is known: who said yes or no before it is followed now.
-  void storeOpened() {
+  /// The folder is known: who said yes or no before it is followed now. A core that [isOver] only forgets.
+  void storeOpened({bool isOver = false}) {
     if (_wasForgottenEarly) {
       _wasForgottenEarly = false;
       _ears.forgotten();
     }
-    if (_isAnalyticsOn) {
+    if (_isAnalyticsOn && !isOver) {
       _installation = _storedOrMade();
       _ears.identityChanged();
     }

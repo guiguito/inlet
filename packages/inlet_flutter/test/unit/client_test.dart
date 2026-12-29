@@ -74,6 +74,15 @@ void main() {
     expect(client.sendAndLeave('/x', Body.json({})), isNull);
   });
 
+  test('a key and a database that are refused are said, each once, and nothing else is', () async {
+    for (final (status, code) in [(401, 'unauthenticated'), (404, 'config_database_not_found'), (403, 'config_database_inaccessible'), (401, 'invalid_user_token'), (404, 'form_not_published'), (500, 'x')]) {
+      platform.answer = (_) => jsonAnswer(status, {'error': {'code': code}});
+      await client.send('POST', '/v1/config-databases/cfg_1/fetch');
+    }
+    expect(said, [contains('publishableKey'), contains('cfg_1'), contains('cfg_1')]);
+    expect(said.join(), isNot(contains('ipk_x')));
+  });
+
   test('a form of fields and a file', () {
     final body = Body.form({'a"\r\n': '1'}, name: 'file', filename: 'é".png', mediaType: 'image/png', bytes: Uint8List.fromList([1, 2, 3]));
     final text = utf8.decode(body.parts.first);

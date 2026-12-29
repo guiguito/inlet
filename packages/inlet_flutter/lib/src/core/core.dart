@@ -293,12 +293,13 @@ final class InletCore implements IdentityEars {
 
   /// FL-006: as `app` returns, at each later call of the SDK, and at the latest as its future ends, where one is made.
   void lookForBinding({bool orMake = false}) {
-    if (_hasBinding || isMuted || !_hasModules) return;
+    if (_hasBinding || _isOver || isMuted || !_hasModules) return;
     safely(null, () {
       final binding = bindingHere() ?? (orMake ? _zone.run(WidgetsFlutterBinding.ensureInitialized) : null);
       if (binding == null) return;
       _hasBinding = true;
-      _listen(binding);
+      // One that closes already is only here to write what waited.
+      if (!isClosing) _listen(binding);
       unawaited(safelyLater(null, _open));
     });
   }
@@ -309,9 +310,9 @@ final class InletCore implements IdentityEars {
     final asked = release == null && read != null && !isClosing ? _zone.run(() => _versionOf(read)) : null;
     final folder = platform.mode == BuildMode.debug ? 'inlet-debug' : 'inlet';
     store.open(await within(_openTimeout, () => platform.openStore(folder)));
+    identity.storeOpened(isOver: _isOver);
     if (_isOver) return;
     runs.touch();
-    identity.storeOpened();
     if (asked != null) release = await asked;
     if (_isOver) return;
     final known = release;
@@ -366,6 +367,7 @@ final class InletCore implements IdentityEars {
   }
 
   void _touchEachMinute() => after(Runs.touchEvery, () {
+    _touchEachMinute();
     if (_hasLeft && !isPhone && platform.os.platform != 'web') {
       // It was asked whether it may quit, and did not.
       _hasLeft = false;
@@ -374,7 +376,6 @@ final class InletCore implements IdentityEars {
     }
     identity.followTheDevice();
     runs.touch();
-    _touchEachMinute();
   });
 
   // --- What happens to the application ---

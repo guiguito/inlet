@@ -69,7 +69,7 @@ final class WebPlatform implements InletPlatform {
 
   Future<HttpAnswer> _fetch(HttpAsk ask, {web.AbortSignal? signal, bool keepalive = false}) async {
     final headers = web.Headers();
-    ask.headers.forEach(headers.set);
+    ask.headers.forEach((name, value) => headers.set(name, value));
     final init = web.RequestInit(
       method: ask.method,
       headers: headers,

@@ -78,12 +78,12 @@ final class Client {
     if (!_isOpen) return _nothing('network');
     final answer = await _platform.send(_ask(method, path, headers, body, timeout, onProgress));
     if (!_isOpen) return _nothing('network');
-    return _read(answer);
+    return _read(answer, path);
   }
 
   /// The web, as the page is hidden: a request that outlives it. Null when it was not sent, and what it held waits.
   Future<Answer>? sendAndLeave(String path, Body body, {Map<String, String> headers = const {}}) =>
-      _isOpen ? _platform.sendAndLeave(_ask('POST', path, headers, body, timeout, null))?.then(_read) : null;
+      _isOpen ? _platform.sendAndLeave(_ask('POST', path, headers, body, timeout, null))?.then((answer) => _read(answer, path)) : null;
 
   HttpAsk _ask(String method, String path, Map<String, String> headers, Body? body, Duration timeout, void Function(double)? onProgress) => HttpAsk(
     method,
@@ -98,15 +98,17 @@ final class Client {
     onProgress: onProgress,
   );
 
-  Future<Answer> _read(HttpAnswer answer) async {
+  Future<Answer> _read(HttpAnswer answer, String path) async {
     switch (answer.failure) {
       case null:
         _isExplained = true;
         final isJson = answer.headers['content-type']?.toLowerCase().contains('json') ?? false;
         final seconds = int.tryParse(answer.headers['retry-after'] ?? '') ?? 0;
+        final body = !isJson ? null : answer.bytes.length > _much ? await compute(readJsonBytes, answer.bytes) : readJsonBytes(answer.bytes);
+        _sayWhatWasRefused(answer.status, body, path);
         return Answer(
           answer.status,
-          body: !isJson ? null : answer.bytes.length > _much ? await compute(readJsonBytes, answer.bytes) : readJsonBytes(answer.bytes),
+          body: body,
           bytes: answer.bytes,
           // Past a day it is a mistake.
           retryAfter: Duration(seconds: seconds.clamp(0, 86400)),
@@ -124,6 +126,17 @@ final class Client {
         _neverAnswered();
     }
     return _nothing('network');
+  }
+
+  /// FL-016: a key or a database, without which nothing ever arrives. What else is refused is the module's to tell.
+  void _sayWhatWasRefused(int status, Object? body, String path) {
+    if (body case {'error': {'code': final String code}}) {
+      if (status == 401 && const {'unauthenticated', 'invalid_api_key', 'revoked_api_key'}.contains(code)) {
+        _sayPlainly('the server refused publishableKey. Is it a key of this Inlet that nobody revoked?');
+      } else if (code.endsWith('_database_inaccessible') || code.endsWith('_database_not_found')) {
+        _sayPlainly('the server has no database ${path.split('/').elementAtOrNull(3)} for this publishableKey.');
+      }
+    }
   }
 
   static Answer _nothing(String reason) => Answer(0, reason: reason, bytes: Uint8List(0));
