@@ -405,3 +405,11 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 - `lib/src/feedback/pictures.dart`: `fitPicture(image, mostBytes:, mostPixels:)` gives PNG bytes or null, and clones the image within the call, so its owner may dispose it at once; `sniffMediaType(bytes)` gives `image/png`, `image/jpeg`, `image/webp` or nothing.
 - A queue of one's own under `submission-`: written before the first send, a drain that one caller holds at a time, a retry armed by `core.after`, and what a screen awaits ended at `stop` by `_unlessClosed`. Not `Future.any` with a future that lasts as long as the module: it keeps what came first, a picture included.
 - `test/support/feedback_server.dart` answers the four routes with the rules of an intent. `App.init` takes `feedback`; `real_inlet.start` returns its `OnDisk`, whose `loses` drops an answer the server gave.
+
+### From Task 6, support
+
+- **Calls.** `Inlet.support.openConversation(text:, images:, subject:, email:, name:)`, `conversation(id)` (the same object at each call, so it may be made in a build), `snapshot`, `errors`, `refresh`, `setAttributes`, `forget`, `flush`. A `Conversation`: `snapshot`, `send(text)`, `addImage(image, name:)`, `removeImage`, `loadImage`, `discard`, `markRead`, `rate(answer, comment:)`, `release`. An `Entry` is sealed: `SentEntry` or `PendingEntry`.
+- **A picture is uploaded once its message is sent,** not as it is added: its state is `added` until then.
+- **The example.** Copy `ConversationScreen` of the README, which `support_screen_test.dart` compares and runs: covered by a route or a tab, it stops asking. `replySpan` for `SentEntry.markdown`, `Text` for all else.
+- **Core.** `InletModule.hearsOfEveryUser` tells `userChanged` also to a module that has not started or is closed. `InletPlatform.openChannel` is what the tabs of an origin tell one another, in memory alone; null outside the web.
+- **Tests.** `test/support/support_server.dart` is an Inlet in memory with the rules a client can meet (`travel` holds an answer back, `always` answers another thing); give its `serve` to a second `App` for another process beside the same server.

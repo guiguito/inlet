@@ -56,6 +56,18 @@ const feedbackAnswer = (url) => url.endsWith('/form')
   : url.endsWith('/submission-intents') ? { intentId: 'int_1', token: 'tok', formVersion: 1, expiresAt: new Date(Date.now() + 1_800_000).toISOString() }
   : url.endsWith('/attachments') ? { attachmentId: 'att_1', mediaType: 'image/webp', width: 1, height: 1, bytes: 1 }
   : { submissionId: 'sub_1', status: 'accepted', formVersion: 1, createdAt: '' };
+/** One conversation of one device, whose cursor is how many replies it has. */
+const supportState = { secret: 'isp_web', replies: 0, polls: { shownSeconds: 1, foregroundSeconds: 1 } };
+const supportAnswer = ({ method, url, headers }, body) => {
+  if (url.endsWith('/health')) return { capabilities: ['support'] };
+  const { replies, polls, secret } = supportState;
+  const conversation = { id: 'cnv_web', number: 1, subject: 'from a page', state: 'open', writable: true, createdAt: '', unread: replies, continues: null, lastEntry: null, rating: null };
+  if (method === 'POST') return { conversation, entry: { id: 'ent_1', position: 1, kind: 'message', at: '', text: 'from a page', messageId: JSON.parse(body).messageId, attachments: [] }, participantSecret: secret };
+  if (headers['inlet-participant'] !== secret) return { cursor: 'none', polls, canWrite: true, conversations: [] };
+  return url.endsWith(`cursor=c${replies}`) ? { notModified: true, polls } : { cursor: `c${replies}`, polls, canWrite: true, conversations: [conversation] };
+};
+/** Whether this Inlet serves Customer Support, and nothing else. */
+let isSupport = false;
 const elsewhere = await listen((request, response) => {
   arrived.push({ elsewhere: true, url: request.url });
   response.writeHead(200, { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }).end('{}');
@@ -69,7 +81,8 @@ const inlet = await listen((request, response) => {
     if (redirects) return response.writeHead(307, { ...cors, location: `http://127.0.0.1:${elsewhere.address().port}${request.url}` }).end();
     if (request.method === 'OPTIONS') return response.writeHead(204, { ...cors, 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token' }).end();
     if (isFailing && request.url.endsWith('/submit')) return response.writeHead(500, cors).end();
-    const answer = request.url.includes('/fdb_web/') ? feedbackAnswer(request.url)
+    const answer = isSupport ? supportAnswer(request, body)
+      : request.url.includes('/fdb_web/') ? feedbackAnswer(request.url)
       : request.url.endsWith('/reports') ? { reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false }
       : request.url.endsWith('/reports/batch') ? { results: JSON.parse(body).reports.map((_, index) => ({ ok: true, index, reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false })) }
       : !listed ? { capabilities: [], length: body.length }
@@ -133,6 +146,37 @@ function trials(browser, origin, kind) {
         assert.deepEqual(JSON.parse(sent[0].body).answers, { words: { value: 'from a page' }, shot: { attachmentIds: ['att_1'] } });
       } finally {
         isFailing = false;
+      }
+    }),
+    'of two tabs one asks for the conversations of both, and the other goes on when it is closed': () => isolated(async (context) => {
+      isSupport = true;
+      supportState.replies = 0;
+      arrived.length = 0;
+      const gets = () => arrived.filter(({ url }) => url.includes('/client/conversations')).length;
+      try {
+        const one = await open(context, { do: 'support', writes: 'yes' });
+        assert.equal((await one.next()).subject, 'from a page');
+        const two = await open(context, { do: 'support' });
+        const found = await two.next();
+        assert.deepEqual([found.subject, found.unread], ['from a page', 0]);
+        assert.doesNotMatch(JSON.stringify(found.messages), /isp_|from a page/);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const before = gets();
+        await new Promise((resolve) => setTimeout(resolve, 8000));
+        // Each by itself would ask eight times.
+        assert.ok(gets() - before >= 5 && gets() - before <= 11, `${gets() - before} requests in 8 seconds`);
+        supportState.replies = 1;
+        for (const { next } of [one, two]) {
+          let told = await next();
+          while (told.unread !== 1) told = await next();
+        }
+        await one.page.close();
+        const alone = gets();
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        assert.ok(gets() - alone >= 3, `${gets() - alone} requests in 5 seconds`);
+        assert.equal(arrived.filter(({ url, headers }) => url.includes('/client/') && headers['inlet-participant'] && headers['inlet-participant'] !== 'isp_web').length, 0);
+      } finally {
+        isSupport = false;
       }
     }),
     'of two tabs one fetches the configuration for both, and they are one session': () => isolated(async (context) => {

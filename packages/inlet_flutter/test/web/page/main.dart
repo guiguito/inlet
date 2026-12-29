@@ -10,6 +10,7 @@ import 'package:inlet_flutter/src/core/client.dart';
 import '../../support/probe_module.dart';
 import 'crash.dart';
 import 'feedback.dart';
+import 'support.dart';
 
 void tell(Map<String, Object?> what) => Zone.root.print('TRIAL ${jsonEncode(what)}');
 
@@ -18,6 +19,7 @@ void main() {
   if (asked['do'] == 'tabs') return unawaited(tabs(asked['url'] ?? ''));
   if (asked['do'] == 'quick') return unawaited(quick(asked['url'] ?? ''));
   if (asked['do'] == 'feedback') return unawaited(feedback(asked['url'] ?? '', later: asked['later'] == 'yes', tell: tell));
+  if (asked['do'] == 'support') return support(asked['url'] ?? '', writes: asked['writes'] == 'yes', tell: tell);
   if (asked['do'] == 'crash') return unawaited(crashes(asked['url'] ?? '', hasApp: asked['app'] == 'yes', tell: tell));
   final messages = <String>[];
   Inlet.restartForTest(null, probes: (core) => [ProbeModule(core)], probeOptions: {'probe': const ProbeOptions(databaseId: 'prb_one')});

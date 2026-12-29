@@ -537,6 +537,47 @@ void main() {
     });
   });
 
+  test('a process killed as it made the device holds back the next for no longer than a request', () async {
+    final (app, server) = await started();
+    final never = Completer<void>();
+    server.travel = (_) => never.future;
+    Inlet.support.openConversation(text: 'Hello');
+    await settle();
+    expect(app.device.values.keys.where((key) => key.startsWith('support-lock')), hasLength(1));
+    app.kill();
+    server.travel = null;
+    await started(device: app.device, clock: app.clock, beside: server);
+    Inlet.support.openConversation(text: 'next');
+    await app.clock.pass(const Duration(seconds: 22));
+    expect(server.texts, ['Hello', 'next']);
+    await app.clock.pass(const Duration(minutes: 4));
+    expect([server.texts, app.device.values.keys.where((key) => key.startsWith('support-lock'))], [['Hello', 'next'], <Object>[]]);
+  });
+
+  test('hooks that sign out, forget, write or close within themselves do no harm', () async {
+    for (final what in ['out', 'forget', 'write', 'close']) {
+      var isFirst = true;
+      late SupportServer server;
+      final (app, made) = await started(userId: 'ana', options: SupportOptions(databaseId: 'sup_one', beforeSend: (message) {
+        if (isFirst) {
+          isFirst = false;
+          if (what == 'out') Inlet.setUserId(null);
+          if (what == 'forget') unawaited(Inlet.support.forget());
+          if (what == 'write') Inlet.support.openConversation(text: 'within');
+          if (what == 'close') unawaited(Inlet.close());
+        }
+        return message;
+      }));
+      server = made;
+      Inlet.support.openConversation(text: 'private');
+      await app.clock.pass(const Duration(seconds: 5));
+      expect(server.texts.toSet(), switch (what) { 'write' => {'private', 'within'}, 'close' => {'private'}, _ => <String>{} }, reason: what);
+      if (what != 'write') expect(list.conversations, isEmpty, reason: what);
+      expect(waiting(app.device), what == 'out' ? hasLength(1) : isEmpty, reason: what);
+      app.kill();
+    }
+  });
+
   group('two runs', () {
     test('close and init in one turn send each message once, to its own database', () async {
       final (app, server) = await started();

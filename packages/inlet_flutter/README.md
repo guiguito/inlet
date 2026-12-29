@@ -8,6 +8,7 @@ Crash reports, UX analytics, remote config, feedback and customer support for Fl
 - [UX analytics](#ux-analytics)
 - [Remote config](#remote-config)
 - [Feedback](#feedback)
+- [Customer support](#customer-support)
 - [Delivery](#delivery)
 - [On the web](#on-the-web)
 - [On phones](#on-phones)
@@ -477,6 +478,172 @@ A submission carries the session and, when set, the user, and the installation w
 | `timeout` | 20 s | of one request, uploads excepted |
 
 `createSession` also takes `formVersion`, `clientContext` (merged over the options') and `retainScreenshotBytes` (`true`: kept in memory to upload again should an intent run out). `flush` sends what waits.
+
+## Customer support
+
+People write to your team from inside the application, with pictures, and read the answers there. The team answers from the inbox of a support database (`sup_…`). The module draws nothing: it gives snapshots, and you draw them.
+
+**Say who is signed in at every start, at every sign-in and at every sign-out:** `Inlet.setUserId(id)`, and `Inlet.setUserId(null)` or `Inlet.reset()` when nobody is, also at a start with nobody. The user ID is in memory alone. It is what keeps one person's conversations from the next one who uses the device.
+
+```dart
+support: const SupportOptions(databaseId: 'sup_…'),
+```
+
+```dart
+final conversation = Inlet.support.openConversation(text: 'The export stays empty.');
+```
+
+A message is in the snapshot at once as `sending`, is kept until the server has it, across restarts too, and becomes `sent` or `failed`. At most 20 wait at a time, for seven days.
+
+### Showing it
+
+`Inlet.support.snapshot` is a `ValueListenable` of the list: `conversations`, `unread`, `canWrite` (false for a person whom the team blocked) and `status`. `Inlet.support.conversation(id)` gives one of them, whose `snapshot` holds the `entries`. A conversation that waits to be opened is in the list too, with the number 0 and an ID that goes on leading to it while the application runs.
+
+**Listening is what makes the SDK ask:** every five seconds for a conversation, every minute for the list, and not while the application is hidden. When the last widget that listens is gone, nothing more is asked for. A widget that is covered, by another route or in the other tab of a stack, still listens. This screen stops then:
+
+```dart
+class ConversationScreen extends StatefulWidget {
+  const ConversationScreen({super.key, required this.id});
+
+  final String id;
+
+  @override
+  State<ConversationScreen> createState() => _ConversationScreenState();
+}
+
+class _ConversationScreenState extends State<ConversationScreen> {
+  late final conversation = Inlet.support.conversation(widget.id);
+
+  @override
+  void dispose() {
+    conversation.release(); // takes back the pictures that were not sent
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Not covered by another route, nor in a tab that is not shown.
+    final isShown = (ModalRoute.isCurrentOf(context) ?? true) && Visibility.of(context);
+    return ValueListenableBuilder(
+      valueListenable: isShown ? conversation.snapshot : AlwaysStoppedAnimation(conversation.snapshot.value),
+      builder: (context, now, _) {
+        if (isShown) conversation.markRead(); // the team sees that the reply was read
+        return ListView(
+          children: [
+            for (final entry in now.entries)
+              switch (entry) {
+                SentEntry(:final markdown?) => Text.rich(replySpan(markdown, onLink: openLink)),
+                SentEntry(:final text) => Text(text),
+                PendingEntry(:final text, reason: null) => Text('$text (sending)'),
+                PendingEntry(:final text) => Text('$text (not sent)'),
+              },
+          ],
+        );
+      },
+    );
+  }
+}
+```
+
+`replySpan` draws the marks a reply may have: bold, italic, lists, quotes, links and code. It draws no picture, and opens no link but `http`, `https` and `mailto`. A link takes the keyboard and a screen reader. Without `onLink` its address is written behind its words. Its words take the style around the text, so give both one with `DefaultTextStyle.merge`. **Open a link outside of the application,** with [`url_launcher`](https://pub.dev/packages/url_launcher):
+
+```dart
+void openLink(Uri address) => launchUrl(address, mode: LaunchMode.externalApplication);
+```
+
+What a person wrote is plain text: draw it with `Text`, and never with `replySpan`.
+
+### Pictures
+
+`conversation.addImage` takes what [`addScreenshot`](#pictures) takes, a `Uint8List` of a PNG, JPEG or WebP of at most 10 MB, or a `ui.Image`, which is made to fit. It goes with the next `send`, at most five with one, and **nothing of it leaves the device before that**. `removeImage` takes one back, and `release` all of them. Pictures are in memory alone: a message whose pictures were lost before they left, as by a restart, is `failed` with the reason `imagesLost`.
+
+An entry lists its `attachments`. `loadImage` asks for one, each time, as whoever is there at that moment, so keep what you show:
+
+```dart
+final file = await conversation.loadImage(attachment.id);
+final bytes = file.bytes;
+if (bytes != null && file.isImage) return Image.memory(bytes, cacheWidth: 800, semanticLabel: attachment.name);
+```
+
+A file that is no image (`isImage` is false) may be anything that somebody sent by email. Offer to save it, and never open it by yourself.
+
+### People who sign in
+
+Without a token, whoever wrote is known by a secret kept on the device, and reads the answers on that device alone. With `getUserToken` they find their conversations on every device, and the team knows who they are. It asks **your backend**, which alone holds a secret key:
+
+```
+POST /v1/projects/<project>/user-tokens     Authorization: Bearer isk_…
+{"userId": "user_42"}                       answers {"token": "iut_…"}
+```
+
+```dart
+support: SupportOptions(databaseId: 'sup_…', getUserToken: askMyBackend),
+```
+
+```dart
+/// The token of who is signed in there, null when nobody is, and an error when it cannot be told.
+Future<String?> askMyBackend() async {
+  final answer = await http.post(Uri.parse('https://api.example.com/support-token'), headers: mySession);
+  if (answer.statusCode == 401) return null;
+  if (answer.statusCode != 200) throw Exception('No token.');
+  return (jsonDecode(answer.body) as Map<String, dynamic>)['token'] as String;
+}
+```
+
+- It is asked only while a user ID is set, for a token of that ID, which is kept in memory alone and asked for again a minute before it ends.
+- `null` means that nobody is signed in: the person writes as the device. When it throws, messages wait and the status is `waitingForToken`: nothing is ever sent as nobody instead.
+- What somebody wrote before signing in becomes theirs as they do. A change of person empties every snapshot at once. What the person before had not sent waits, unseen, for their return.
+
+### Asking whether it was solved
+
+When ratings are on, `canRate` is true once the team has solved the conversation. An answer is not kept for later, so say so when it did not arrive:
+
+```dart
+if (now.canRate)
+  TextButton(
+    onPressed: () async {
+      final result = await conversation.rate(RatingAnswer.yes);
+      if (!result.isOk) sayThatItDidNotArrive();
+    },
+    child: const Text('Yes, this solved my problem'),
+  ),
+```
+
+`RatingAnswer.no` opens the conversation again. Either takes a `comment`.
+
+### What is sent, and what is kept
+
+The text and what you give with it, the platform, the system, the runtime, the version, build and ID of the application, the language, your attributes, and the session, the user and, while analytics is on, the installation. `identity: false` sends none of the last three. `beforeSend` sees each message first, as a map with the fields of the API.
+
+`Inlet.support.forget()` deletes the secret of the device and every message that waits, whoever wrote it. **What was written without a token can then not be read in the application any more.** On the web every page of the same origin can read the secret; `keepSecret: false` keeps it for the page alone.
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseId` | required | `sup_…` |
+| `getUserToken` | none | above |
+| `attributes` | none | of everybody, at most 20: a `bool`, a number or up to 256 characters. `setAttributes` adds those of who is there now |
+| `locale` | the person's | a BCP 47 tag |
+| `identity` | `true` | |
+| `beforeSend` | none | gives the message back, changed or not, or `null` to drop it. When it throws, the message fails |
+| `timeout` | 20 s | of one request; six times that for a picture |
+| `keepSecret` | `true` | the web alone |
+
+`refresh` asks now, `discard` takes a failed message away, and `flush` sends what waits.
+
+### When something fails
+
+`Inlet.support.errors` is a stream of a `reason`, with the server's `status` and `code` when it answered. It never holds what was written, nor a proof.
+
+| Reason | |
+| --- | --- |
+| `network`, `timeout` | no answer of Inlet's; it is tried again |
+| `rateLimited` | too many at once; a message waits, and a picture of somebody without a token is left out |
+| `refused` | the server does not take it: `code` says why |
+| `notFound` | not there, or not for who is there now |
+| `capabilityMissing` | this Inlet does not serve Customer Support; asked again every ten minutes |
+| `tokenUnavailable` | `getUserToken` gave none, or one of another user |
+| `blocked` | the team blocked this person |
+| `imagesLost` | of a message alone |
 
 ## Delivery
 
