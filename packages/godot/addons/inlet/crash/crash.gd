@@ -427,7 +427,8 @@ func _judge(whole: Dictionary, run: Dictionary) -> void:
 	# AN-150: a crash ends its session whether or not its report is one of those that leave.
 	var ends_a_session: bool = not _core.is_muted() and (_core.identity.is_analytics_on() or (not run.is_empty() and _ids_of(run)["session_id"] != ""))
 	var rate: float = _options["sample_rate"]
-	var is_sampled := randf() < rate
+	# With numbers of its own: a game that gave the engine a seed counts on the next one.
+	var is_sampled := rate >= 1.0 or RandomNumberGenerator.new().randf() < rate
 	if not ends_a_session and not is_sampled:
 		_drop(id, "sampled")
 		return
