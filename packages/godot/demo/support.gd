@@ -8,6 +8,7 @@ var _picture: Image
 var _ids: PackedStringArray = []
 # `take_screenshot` hides this screen for a moment: it was not left.
 var _is_shooting := false
+var _had_focus := false
 
 @onready var state: Label = %State
 @onready var conversations: HFlowContainer = %Conversations
@@ -26,6 +27,17 @@ func _ready() -> void:
 	(%NotHelped as Button).pressed.connect(rate.bind("no"))
 	message.text_submitted.connect(func(_text: String) -> void: write())
 	visibility_changed.connect(_listen)
+
+
+## A button that hid itself, or a list that was drawn again, took the focus with it: it goes to the first control of this screen.
+func _process(_delta: float) -> void:
+	var at := get_viewport().gui_get_focus_owner()
+	if at != null:
+		_had_focus = is_ancestor_of(at)
+	elif _had_focus and is_visible_in_tree():
+		var first := find_next_valid_focus()
+		if first != null:
+			first.grab_focus()
 
 
 func _listen() -> void:

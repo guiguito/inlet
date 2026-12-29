@@ -4,6 +4,7 @@ extends VBoxContainer
 
 var session: InletFeedbackSession
 var _drawn_page := -1
+var _had_focus := false
 var _errors: Dictionary[String, Label] = {}
 var _pictures: Dictionary[String, VBoxContainer] = {}
 ## What each attachment looks like: the player sees what will be sent.
@@ -26,10 +27,25 @@ func _ready() -> void:
 	send.pressed.connect(_submit)
 
 
+## A button that hid itself, or a list that was drawn again, took the focus with it: it goes to the first control of this screen.
+func _process(_delta: float) -> void:
+	var at := get_viewport().gui_get_focus_owner()
+	if at != null:
+		_had_focus = is_ancestor_of(at)
+	elif _had_focus and is_visible_in_tree():
+		var first := find_next_valid_focus()
+		if first != null:
+			first.grab_focus()
+
+
 func open_form() -> void:
 	open.disabled = true
 	state.text = "Reading the form…"
-	var made: Dictionary = await Inlet.feedback.create_session()
+	show_session(await Inlet.feedback.create_session())
+
+
+## What `create_session` gave.
+func show_session(made: Dictionary) -> void:
 	open.disabled = false
 	if not made["ok"]:
 		var error: Dictionary = made["error"]

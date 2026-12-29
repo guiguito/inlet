@@ -32,6 +32,7 @@ text = "Did this solve your problem?"
 custom_minimum_size = Vector2(260, 0)
 
 [node name="Helped" type="Button" parent="Rating"]
+focus_neighbor_right = NodePath("../NotHelped")
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
@@ -40,6 +41,7 @@ text = "Yes"
 size_flags_horizontal = 3
 
 [node name="NotHelped" type="Button" parent="Rating"]
+focus_neighbor_left = NodePath("../Helped")
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
@@ -59,6 +61,7 @@ unique_name_in_owner = true
 layout_mode = 2
 
 [node name="Send" type="Button" parent="Actions"]
+focus_neighbor_right = NodePath("../Picture")
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
@@ -67,6 +70,8 @@ text = "Send"
 size_flags_horizontal = 3
 
 [node name="Picture" type="Button" parent="Actions"]
+focus_neighbor_left = NodePath("../Send")
+focus_neighbor_right = NodePath("../New")
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
@@ -75,6 +80,7 @@ text = "Attach a picture of what is behind"
 size_flags_horizontal = 3
 
 [node name="New" type="Button" parent="Actions"]
+focus_neighbor_left = NodePath("../Picture")
 unique_name_in_owner = true
 layout_mode = 2
 custom_minimum_size = Vector2(0, 44)
