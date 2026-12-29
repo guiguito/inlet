@@ -87,11 +87,11 @@ By the controller. Nothing of the package is written here but its skeleton.
 - `test/support/examples.dart`: `List<Example> examples(String name)`, from `packages/godot/tests/examples/*.json`.
 - `strict` analysis: `strict-casts`, `strict-inference`, `strict-raw-types`, `public_member_api_docs`, `unawaited_futures`, `discarded_futures`, all as errors.
 
-- [ ] **Step 1:** The tools, on the three versions, with an empty package. `flutter pub publish --dry-run` gives no warning but that of its version.
-- [ ] **Step 2:** One small application for each question of section 14, "To try before building": on this Mac, an Android emulator (15, and 7 or the oldest image there is), an iPhone simulator, Chromium, Firefox and WebKit. Windows, Linux and iOS in release: what CI's machines show; what only a device shows stays open, with the PRD's alternative.
-- [ ] **Step 3:** `flutter-sdk-release-17-engine.md`: each question, how it was tried, the answer by version, what follows. Where it is no, the PRD changes in the same commit.
-- [ ] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, once with the lowest versions of the dependencies, `contract` on the oldest and the latest from Task 2 on. A weekly run on Flutter's beta, which warns and blocks nothing.
-- [ ] **Step 5:** Commit.
+- [x] **Step 1:** The tools, on the three versions, with an empty package. `flutter pub publish --dry-run` gives no warning but that of its version.
+- [x] **Step 2:** One small application for each question of section 14, "To try before building": on this Mac, an Android emulator (15, and 7 or the oldest image there is), an iPhone simulator, Chromium, Firefox and WebKit. Windows, Linux and iOS in release: what CI's machines show; what only a device shows stays open, with the PRD's alternative.
+- [x] **Step 3:** `flutter-sdk-release-17-engine.md`: each question, how it was tried, the answer by version, what follows. Where it is no, the PRD changes in the same commit.
+- [x] **Step 4:** The CI job `flutter`: the analyser and `unit` on the three versions, once with the lowest versions of the dependencies, `contract` on the oldest and the latest from Task 2 on. A weekly run on Flutter's beta, which warns and blocks nothing.
+- [x] **Step 5:** Commit.
 
 ---
 
@@ -208,7 +208,7 @@ test('names replaced by the compiler are the same marker in two builds, on the V
 test('a trace of 300 frames beside a context of 12 KiB is accepted by the server');
 test('what Flutter calls silent is not captured');
 test('the application’s package is the one that holds main, also when a package of the team calls init');
-test('a coded trace gives offsets, and a text that flutter symbolize reads, without an address, a process or a thread');
+test('a coded trace gives offsets, and a text that the decoder of Dart reads, without an address, a process or a thread');
 test('a trace of the web gives the file’s base name and never the page’s address');
 test('the same error at 600 frames is one report');
 test('a beforeSend that throws lets nothing through and is not captured');
@@ -218,7 +218,7 @@ test('a killed run is one unclean end, in the version that ran, to the database 
 ```
 
 - [ ] **Step 2:** Trace, envelope, fingerprint, redaction. **Step 3:** Handlers, queue, client. **Step 4:** Unclean ends.
-- [ ] **Step 5:** Contract tests. `tool/obfuscated.mjs`: a release for Android with `--obfuscate --split-debug-info`, a report read back from a real Inlet, and `flutter symbolize` naming the function and the line.
+- [ ] **Step 5:** Contract tests. `tool/obfuscated.mjs`: a release for Android with `--obfuscate --split-debug-info`, a report read back from a real Inlet, and Dart's decoder (`native_stack_traces`) naming the function and the line, on the oldest and the latest Flutter.
 - [ ] **Step 6:** Three versions. Commit.
 
 ---

@@ -66,7 +66,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 
 ### 5.3 A Report From an Obfuscated Release
 1. A report arrives whose frames are numbers. It says for which build and architecture.
-2. The developer copies its trace into a file and runs `flutter symbolize` with the symbols they kept from that build.
+2. The developer copies its trace into a file and gives it to Dart's own decoder with the symbols they kept from that build.
 3. They read the function and the line. Nothing left their machine for it.
 
 ### 5.4 Change a Screen Without a Release
@@ -130,7 +130,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 **Where it happened**
 - **FL-050:** A plain trace shall give frames as CR-093 says: a file by its `package:` path, in-app when it is of the application's package or of one named in `appPackages`; every other package is `<external>` and keeps its function, `dart:` files included. The application's package is the outermost one in the stack of the call of `init`, which is the one that holds `main`, also where a package of the team's own calls `init` for it; a debug build says which it took. Lines that mark an asynchronous gap are left out.
 - **FL-051:** A coded trace shall give one frame for each address of the application's code, in-app, whose function is its offset, `+0x14a38b`. Reports of one place in one build therefore group together, and the same place in the next build makes another group: the README says it where it is read first, and that a build without `--split-debug-info` does not have it.
-- **FL-052:** With a coded trace, the report's context shall hold, under `flutter`, the build ID, the architecture and the trace in the form that `flutter symbolize` reads, made of these and the offsets alone: no process, thread or memory address. It holds the first frames that fit in 6 KiB, and is shortened, or left out, before a report is refused for the size of a context that the application gave. The README shall show the command.
+- **FL-052:** With a coded trace, the report's context shall hold, under `flutter`, the build ID, the architecture and the trace in the form that Dart's decoder, `native_stack_traces`, reads. Its addresses are counted from the start of the application's own library: no process, thread or address of the memory. It holds the first frames that fit in 6 KiB, and is shortened, or left out, before a report is refused for the size of a context that the application gave. The README shall show the command, and say that `flutter symbolize` holds an older decoder from Flutter 3.47 on, which reads no trace of those versions.
 - **FL-053:** On the web, frames shall be the compiled file by its base name with its line and column, or for WebAssembly the function's number and offset, in-app when they are of the script that holds the call of `init`. Never the address of the page or of the script.
 - **FL-054:** An envelope shall carry the platform `other`, the runtime `flutter` with its version, the operating system (9.3) and the release. Nothing else is ever added by itself: printed lines, the widget tree, the names of routes, the values that Flutter's diagnostics hold, environment variables, and paths of the build machine or of the person's device.
 
@@ -286,7 +286,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 
 **Crash**
 - `int.parse('Alice')`, `jsonDecode('{"password": hunter2')`, a call of a missing method on `'Alice'`, `Uri.parse` of an address, a failed connection and a `PlatformException` with a person's name each give a report that holds none of these words, on Android, as JavaScript and as WebAssembly. Each still says what kind of failure it was.
-- A build with `--obfuscate --split-debug-info` gives reports that group by place, and the trace copied from Inlet, given to `flutter symbolize` with the symbols of that build, names the function and the line. Neither the report nor the trace holds a memory address, a process or a thread. One with 300 frames, beside a context of 12 KiB of the application's own, is accepted.
+- A build with `--obfuscate --split-debug-info` gives reports that group by place, and the trace copied from Inlet, given to Dart's decoder with the symbols of that build, names the function and the line. Neither the report nor the trace holds a memory address, a process or a thread. One with 300 frames, beside a context of 12 KiB of the application's own, is accepted.
 - With another tool's handlers installed before, both hear of every error, once.
 - A picture that does not load is not reported.
 - An error at each of 600 frames makes one report.
@@ -320,7 +320,7 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 ## 13. Risks and Mitigations
 - **Three SDKs drift apart.** One source of examples (FL-100), one rule for new modules (FL-104), and one table of differences on each SDK's page.
 - **Flutter changes four times a year.** The suite runs on the oldest and the latest, and weekly on the beta, whose failures warn and do not block.
-- **A team that obfuscates sees a new group for each release.** The README says so first, `flutter symbolize` gives the place, and the message and type group what they can. Symbolication on the server is the later path of Crash Reports (section 14).
+- **A team that obfuscates sees a new group for each release.** The README says so first, Dart's decoder gives the place, and the message and type group what they can. Symbolication on the server is the later path of Crash Reports (section 14).
 - **The default redaction hides what a team wrote itself.** As in `inlet-sdk`, and said in the same place, with the policy for messages that hold no person's data.
 - **Unclean ends that are not crashes** make the crash-free rate lower than the truth. FL-048 lists them, and the README says so beside the figure.
 - **A dependency that asks for a newer Dart than the oldest supported.** Ranges are wide, and continuous integration resolves the lowest versions once.
@@ -357,25 +357,23 @@ Futures that end in a value: `ready` and `refresh` a `bool`; `getForm`, `createS
 - After the back button, Android detaches the first run and runs `main` again in the same process.
 - Android's `no_backup` folder can be made from Dart, and Android's own code leaves it out of every copy.
 - An error that a zone passes on is told again by the page, as another object, in the three browsers.
-- One error of a nearly empty screen has 218 frames, 20 KB in the form that `flutter symbolize` reads.
-- With `--split-debug-info`, a trace has addresses, and the names of classes are two letters, those of Flutter included. `flutter symbolize` reads one from which process, thread and memory addresses were taken out.
+- One error of a nearly empty screen has 218 frames, 20 KB in the form that Dart's decoder reads.
+- With `--split-debug-info`, a trace has addresses, and the names of classes are two letters, those of Flutter included. Dart's decoder reads one from which process, thread and memory addresses were taken out, for Android and macOS, on Flutter 3.44 and 3.50; `flutter symbolize` does not from 3.47 on.
+- macOS asks an application before it quits. Android tells one that is swiped away, or left with the back button, `hidden` and then `detached`.
 - On the web every class name is replaced, those of Dart included.
 - The messages of Dart quote the text parsed, the document and the receiver, on all of them.
 - Dart's text for the version of Android holds the build and the device's kind. The C library gives `15`.
 - The version of Flutter is known to a released application.
 - The compiler may name another function of the same machine code at the top of a trace, one of Flutter's for one of the application: the first frame of the application is right.
 
-**To try before building** — what is not settled, and what is done if the answer is no
+**To try before building** — what is not settled, and what is done if the answer is no. What was answered since is in `docs/plans/flutter-sdk-release-17-engine.md`
 
 | Question | If the answer is no |
 | --- | --- |
-| Does `flutter symbolize` read a trace that was cut? | The trace is left out rather than cut |
-| Does a closed window, on macOS, Windows and Linux, leave time to write? | The mark is judged by the time since the last touch as well, and the README says which system |
-| Is an application swiped away on iOS and Android always hidden first? | An end within a second of losing the focus is not reported |
+| Does a closed window, on Windows and Linux, leave time to write? | The mark is judged by the time since the last touch as well, and the README says which system |
+| Is an application swiped away on iOS always hidden first? | An end within a second of losing the focus is not reported |
 | Do `rename` over an open file and `localStorage` from two tabs hold as they do for `inlet-sdk`? | Two files take turns, as in `inlet-godot` |
 | Does a request go on once iOS has paused the application, and for how long? | What waits leaves at the next start |
-| Does `flutter symbolize` read traces of iOS and macOS made in the same way? | The README says for which systems it does |
-| Do `HttpOverrides` and a refused redirect hold with the client of each platform? | The redirect is refused by its status |
 | Is the C library's function there on Android 7, the oldest that Flutter supports, and on 32 bits? | The version is left out below the first where it is |
 | What do a release build on iOS and one on Windows add, in time and size? | The budget is what is measured, and the README gives it |
 
@@ -428,7 +426,7 @@ What the research changed in this PRD:
 | Where a page keeps what waits | IndexedDB | `localStorage` | `localStorage` | 9.4 |
 | Queues | One for an application's crashes, one for its events | One for each database | One for each database | 9.4 |
 | The default redaction | Sentences of JavaScript | Of Godot | Of Dart and Flutter | FL-044 |
-| Traces without names | As the bundle has them | None without a setting | Offsets, and a trace for `flutter symbolize` | FL-051, FL-052 |
+| Traces without names | As the bundle has them | None without a setting | Offsets, and a trace for Dart's decoder | FL-051, FL-052 |
 | Session in a browser | Shared by the tabs | One for each load | Shared by the tabs | FL-021 |
 | Activity | Events, captures, submissions, return | And the player's input, but no error captured by itself | As `inlet-sdk`, but no error captured by itself | FL-022 |
 | Runs on behalf of others | Server mode in Node | None | None | 3.2 |
