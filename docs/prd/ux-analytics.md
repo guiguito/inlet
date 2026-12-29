@@ -26,7 +26,7 @@ Inlet's users already send it their feedback and their crashes. What they cannot
 
 ## 3. Goals and Non-Goals
 ### 3.1 Goals
-- Accept named product events from any JavaScript runtime — browsers and web views, Electron, React Native, Node, Bun and Deno — through one SDK module or one HTTP call.
+- Accept named product events from any JavaScript runtime — browsers and web views, Electron, React Native, Node, Bun and Deno — and from games made with Godot (Godot SDK PRD), through one SDK module or one HTTP call.
 - Answer, with exact numbers, how many installations and users are active, new and returning, on which platforms, versions, countries and experiment variants.
 - Let a team browse every event it sends, chart any of them by day, week, month or year with series side by side, and filter by every standard dimension and by params.
 - Build closed and open funnels and watch their conversion change day by day, week by week or month by month.

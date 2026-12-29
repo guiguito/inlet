@@ -30,6 +30,7 @@ Nothing at the moment.
 | Order | What | Where it is described | Plan |
 | --- | --- | --- | --- |
 | 1 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
+| 2 | Release 16: the Godot SDK, `inlet-godot` | [Godot SDK](prd/godot-sdk.md) | [Plan](plans/godot-sdk-release-16.md) |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
 | Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |
