@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
+import { GUARD } from '@inlet/shared/email';
 import { emailMessageEvents, emailSendings } from '../../src/db/schema.js';
 import { runEmailRetention } from '../../src/services/email/retention.js';
 import { drainSendings } from '../../src/services/email/sending-runner.js';
@@ -68,11 +69,18 @@ describe('reports of issues and campaigns', () => {
       for (const { html } of all) for (const [, path] of [...html!.matchAll(/https:\/\/inlet\.example\.com(\/e\/[lo]\/[\w.-]+)/g)].filter(() => random() < 0.4)) await h.app.inject({ url: path!, headers: random() < 0.9 ? BROWSER : { 'user-agent': 'curl/8' } });
       await flushTracking(h.ctx);
     };
+    let hardBounces = 0;
+    let complaints = 0;
     const news = async () => {
       const found = (await stagedOf(h.ctx, id)).filter(({ acceptedAt }) => acceptedAt !== null);
       const events: FakeEvent[] = found.flatMap(({ id: one }) => {
         const some = (share: number, type: string, more: FakeEvent = {}) => (random() < share ? [provider.event(type, one, { occurredAt: new Date(Date.now() - Math.floor(random() * 5_000)).toISOString(), ...more })] : []);
-        return [...some(0.8, 'delivered'), ...some(0.1, 'bounced', { bounceClass: 'soft' }), ...some(0.05, 'bounced', { bounceClass: 'hard' }), ...some(0.05, 'complained')];
+        // Fewer than the guard needs to pause it (EM-260): a paused campaign releases no wave.
+        const bounced = hardBounces < GUARD.bounces.minimum - 1 ? some(0.05, 'bounced', { bounceClass: 'hard' }) : [];
+        const complained = complaints < GUARD.complaints.minimum - 1 ? some(0.05, 'complained') : [];
+        hardBounces += bounced.length;
+        complaints += complained.length;
+        return [...some(0.8, 'delivered'), ...some(0.1, 'bounced', { bounceClass: 'soft' }), ...bounced, ...complained];
       });
       const mixed = [...events, ...events].sort(() => random() - 0.5);
       for (let at = 0; at < mixed.length; at += 30) await provider.post(mixed.slice(at, at + 30).filter((one, k, all) => all.findIndex((other) => other.id === one.id) === k));
