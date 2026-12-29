@@ -256,9 +256,13 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_FOCUS_OUT:
 			_go_away()
 		NOTIFICATION_APPLICATION_PAUSED:
+			# It comes after the loss of the focus, which may have sent already, and before what the game does of both.
+			_sent_at = -INF
 			_go_away()
+			_core.is_put_away = true
 			_core.runs.rest(true)
 		NOTIFICATION_APPLICATION_RESUMED:
+			_core.is_put_away = false
 			_core.runs.rest(false)
 			_come_back()
 		NOTIFICATION_APPLICATION_FOCUS_IN:

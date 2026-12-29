@@ -285,6 +285,8 @@ func _capture(what: Dictionary, options: Dictionary) -> String:
 	_tags_lock.unlock()
 	if not _catcher.add(what):
 		_drop.call_deferred(what["id"], "queue-full")
+	elif _core.is_put_away and OS.get_thread_caller_id() == OS.get_main_thread_id():
+		_away(true)
 	return what["id"]
 
 

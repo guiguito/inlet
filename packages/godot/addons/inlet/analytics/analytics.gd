@@ -748,6 +748,9 @@ func _write() -> void:
 
 
 func _arm_writing() -> void:
+	if _core.is_put_away and _may_write:
+		_away(true)
+		return
 	if not _is_writing and not _is_leaving:
 		_is_writing = true
 		_core.after(WRITE_AFTER, _write_some.bind(_generation))

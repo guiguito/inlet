@@ -170,3 +170,12 @@ func test_an_error_before_the_first_frame_waits_for_the_hooks() -> void:
 		return envelope
 	var report := (await reports(1))[0]
 	check_equal(report["tags"], {"hooked": "yes"})
+
+
+func test_what_the_game_captures_as_a_phone_puts_it_away_is_written_without_a_frame() -> void:
+	await start()
+	await frames(5)
+	inlet.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var id := crash.capture_message("put away")
+	check(id != "" and inlet._core.store.keys("report-").size() == 1, "written")
+	inlet.notification(Node.NOTIFICATION_APPLICATION_RESUMED)

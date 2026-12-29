@@ -24,6 +24,9 @@ var clock: Clock
 var store: Store
 var identity: Identity
 var runs: Runs
+## A phone has put the game away: no frame may come any more. The autoload hears of it before the game's own nodes, so what
+## those record then is written and sent at once.
+var is_put_away := false
 ## These three are there once `connect_to` was given an address and a key that are right, before any module starts.
 var requests: Requests
 var health: Health

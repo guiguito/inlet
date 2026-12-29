@@ -672,3 +672,20 @@ func test_who_comes_back_does_not_wait_for_what_failed_while_there_was_no_networ
 	analytics._back(5.0)
 	analytics._tick()
 	check(await until(func() -> bool: return not server.events().is_empty(), 3.0), "analytics")
+
+
+func test_what_the_game_tracks_as_a_phone_puts_it_away_is_written_and_sent_without_a_frame() -> void:
+	await start()
+	await frames(20)
+	inlet.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	analytics.track("focus_lost")
+	inlet.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	# The game's own nodes hear of it after the autoload, and no frame comes any more.
+	analytics.track("put_away")
+	var kept := ""
+	for name: String in DirAccess.get_files_at(FOLDER):
+		kept += FileAccess.get_file_as_string(FOLDER + name)
+	check(kept.contains("focus_lost") and kept.contains("put_away"), "written")
+	inlet.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	analytics.track("back_again")
+	check(await until(func() -> bool: return analytics._queue.items.is_empty()), "all of it leaves")

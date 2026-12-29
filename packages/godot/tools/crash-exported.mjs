@@ -37,7 +37,7 @@ async function build(version, { kind, stacks }) {
   const settings = path.join(copy, 'project.godot');
   const head = `[application]\nrun/main_scene="res://tests/exported/game.tscn"\nrun/flush_stdout_on_print=true\nconfig/use_custom_user_dir=true\nconfig/custom_user_dir_name="${name}"`;
   const inlet = `[inlet]\n\nbase_url="${env('URL')}"\npublishable_key="${env('PUBLISHABLE')}"\ncrash/database_id="${crash}"\n\n`;
-  writeFileSync(settings, readFileSync(settings, 'utf8').replace('config/name="Inlet demo"', `config/name="${name}"`).replace('[application]', head).replace('[debug]\n', `[debug]\n\nsettings/gdscript/always_track_call_stacks=${stacks}`).replace('[editor_plugins]', `${inlet}[editor_plugins]`));
+  writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^run\/main_scene=.*\n/m, '').replace('config/name="Inlet demo"', `config/name="${name}"`).replace('[application]', head).replace('[debug]\n', `[debug]\n\nsettings/gdscript/always_track_call_stacks=${stacks}`).replace('[editor_plugins]', `${inlet}[editor_plugins]`));
   writeFileSync(path.join(copy, 'export_presets.cfg'), `[preset.0]\nname="mac"\nplatform="macOS"\nrunnable=true\nexport_filter="all_resources"\nexport_path=""\n[preset.0.options]\nbinary_format/architecture="universal"\napplication/bundle_identifier="test.inlet.${kind}"\ncodesign/codesign=1\n`);
   userDirs.push(path.join(homedir(), 'Library/Application Support', name));
   const run = (...args) => spawnSync(executable, ['--headless', '--path', copy, ...args], { encoding: 'utf8', timeout: 600_000 });
