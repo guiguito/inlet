@@ -12,7 +12,11 @@ It sends to **Inlet**, a server you host yourself. You get five things:
 It is GDScript alone: no native library, no build step. It works with Godot 4.5 and later,
 on Windows, macOS, Linux, Android, iOS and the web. Use any module without the others.
 
-It draws nothing. You make the screens. The demo project has scenes you can copy.
+It draws nothing. You make the screens. The demo project, in `packages/godot/demo` of the
+[Inlet repository](https://github.com/guiguito/inlet), has scenes you can copy.
+
+It adds about 285 KB to an export. All five modules are in it, used or not. You can leave the
+editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your export preset.
 
 ## Five steps to your first report
 
@@ -642,8 +646,10 @@ func report(picture_question: String, menu: Control) -> void:
 window.
 
 `add_screenshot` takes an `Image`, a texture, the bytes of a picture, or a path. An `Image` is
-made smaller to fit the question. A file that is too large is refused. Making a picture ready
-takes a moment, and a very noisy one takes a few seconds: do it while a menu is open. Godot
+made smaller to fit the question. A file that is too large is refused. Making a picture of
+1080 lines ready takes about a tenth of a second on a recent Mac, and a third of a second for a
+very noisy one. A picture of 2160 lines can take up to 3 seconds. A phone is slower, and on the
+web without threads the game waits: do it while a menu is open. Godot
 does not tell how much of an upload has left, so show a spinner without a percentage.
 Screenshots are never written to the device.
 
