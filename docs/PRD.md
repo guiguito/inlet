@@ -20,7 +20,7 @@ Which release is built, and what comes next, is in [ROADMAP.md](ROADMAP.md).
 | [In-App Messages](prd/in-app-messages.md) ([Notion](https://app.notion.com/p/440d33dfffca81eab829e06f25b1900b)) | In-app databases, prompts and the feed, audiences, triggers, pacing, question prompts, holdouts, MCP and `inlet-sdk/inapp` (`IM-xxx`). Release 14, specified |
 | [Experiments](prd/experiments.md) ([Notion](https://app.notion.com/p/440d33dfffca8156b3ecf1bf64fe629b)) | Experiments that measure the splits of Remote Config with the events of UX Analytics: enrolment, metrics, planning, verdicts, decisions, MCP (`EX-xxx`). Release 15, specified |
 | [Godot SDK](prd/godot-sdk.md) ([Notion](https://app.notion.com/p/444d33dfffca812e8ea7d3ef65f16e53)) | `inlet-godot`, the addon that gives a Godot project the client modules of `inlet-sdk`: crash, analytics, config, feedback and support, and what differs and why (`GD-xxx`). Release 16, specified |
-| [Flutter SDK](prd/flutter-sdk.md) ([Notion](NOTION_URL)) | `inlet_flutter`, the package that gives a Flutter application the client modules of `inlet-sdk`, on its six platforms and without native code of its own, and what differs and why (`FL-xxx`). Release 17, specified |
+| [Flutter SDK](prd/flutter-sdk.md) ([Notion](https://app.notion.com/p/445d33dfffca8139a4cbff451c594138)) | `inlet_flutter`, the package that gives a Flutter application the client modules of `inlet-sdk`, on its six platforms and without native code of its own, and what differs and why (`FL-xxx`). Release 17, specified |
 
 Foundations and Feedback Collection share one section numbering, so that `FR-xxx` citations in
 the source, the tests and [DECISIONS.md](DECISIONS.md) resolve. A gap in the numbering means
