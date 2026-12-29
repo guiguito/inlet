@@ -460,3 +460,9 @@ Lines that a later task needs, added by each task as it ends.
 - **Tests.** `tests/support_case.gd` drives a module over a core whose time the test moves (`pass_time`) and an Inlet in memory (`fake_support.gd`); `done(coroutine)` waits for one. `with-server.mjs` lets a secret key answer people in the support database, and has ratings on.
 
 **Task 7.** For the README: call `Inlet.set_user_id(id)` at each start and sign-in, `Inlet.set_user_id(null)` or `Inlet.reset()` at each sign-out, also at a start where nobody is signed in. `get_user_token` gives a token, or `false` for a user who has none and writes as the device; null and an empty text are what a function that broke gives, and messages then wait. Connect a method of the scene to `changed`: Godot does not take away the connection of a lambda that uses nothing of its scene. Show `InletText.to_bbcode(entry.markdown)` in a `RichTextLabel` with `bbcode_enabled`, everything else in a `Label`, and open a clicked meta with `OS.shell_open`. Two windows that write their very first message at once have a secret each, and after a restart one is found.
+
+### From Task 7
+
+- The demo is `packages/godot/demo` (now the project's main scene), a screen for each module. It keeps what is typed in `user://demo.cfg`. **Task 8**, the web export of the demo: `tools/export-web.mjs <folder>` without a scene exports it.
+- `node packages/godot/tools/pack.mjs` writes `packages/godot/build/inlet-godot-<version>.zip`, and fails when plugin.cfg, `core/context.gd` and CHANGELOG.md disagree on the version.
+- `tests/unit/test_readme.gd` holds the README's blocks and the interface's Godot snippets to the addon, and its tables to the code: a new option, call, signal or reason needs its row. A changed snippet of `apps/web/src/lib/godot-snippets.ts` needs `npm run godot:examples`.
