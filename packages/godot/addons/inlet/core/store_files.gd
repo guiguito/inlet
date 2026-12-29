@@ -91,6 +91,9 @@ static func _number_of(text: String) -> int:
 
 func write_large(key: String, value: Dictionary) -> void:
 	_join(key)
+	if _going.has(key):
+		write(key, value)
+		return
 	_waiting[key] = value
 	if is_held:
 		return
@@ -138,6 +141,7 @@ func _is_being_written(key: String) -> bool:
 func finish() -> void:
 	for key: String in _threads.keys():
 		_join(key)
+	super()
 
 
 func write(key: String, value: Dictionary, for_good: bool = false) -> bool:

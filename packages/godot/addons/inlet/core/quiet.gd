@@ -6,6 +6,26 @@ static var _lock := Mutex.new()
 # How deep each is, and whether a script failed there.
 static var _depths: Dictionary[int, int] = {}
 static var _broken: Dictionary[int, bool] = {}
+static var _is_listening := false
+
+
+## So that `end` knows, also in a game without the crash module, whose logger asks `hears`.
+class Ears:
+	extends Logger
+	## `hears`, which an inner class does not see by its name.
+	var hear: Callable
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor: bool, type: int, _traces: Array[ScriptBacktrace]) -> void:
+		hear.call(type == ERROR_TYPE_SCRIPT)
+
+
+## Before a hook is called, on the main thread. Never undone, as the crash module's own logger is not.
+static func listen() -> void:
+	if not _is_listening:
+		_is_listening = true
+		var ears := Ears.new()
+		ears.hear = hears
+		OS.add_logger(ears)
 
 
 static func begin() -> void:

@@ -1,6 +1,7 @@
 import { CRASH_LIMITS, computeFingerprint, effectiveFingerprintParts, normalizeCrashMessage, type CrashEnvelopeLike } from '@inlet/shared/crash-core';
 import { ANALYTICS_LIMITS, PLACEHOLDER_USER_IDS, isPlaceholderUserId, validateEvent } from '@inlet/shared/analytics-core';
 import { validateAnswers, type AnswersInput, type FormDefinition } from '@inlet/shared/feedback-core';
+import { parseReply, type ReplyInline } from '@inlet/shared/support-markdown';
 import { normalizeUuid, sha256Hex, truncateText } from '@inlet/shared/text';
 import { redactPatterns } from '../src/crash/redaction.js';
 
@@ -122,4 +123,32 @@ const answers = (): Example[] => GIVEN.flatMap(([name, asked, answer]) => [false
   return { name: `${name}, ${required ? 'required' : 'optional'}: ${JSON.stringify(answer)}`, in: { definition, answers: input }, out: result.ok ? { ok: true, answers: result.answers } : { ok: false, codes: result.details.map(({ code }) => code) } };
 }));
 
-export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
+/** The Markdown of a reply, as the BBCode that `InletText.to_bbcode` writes of its nodes (GD-084). */
+const escaped = (value: string) => value.replace(/[[\]]/g, (c) => (c === '[' ? '[lb]' : '[rb]'));
+const encoded = (href: string) => href.replace(/[[\]"'\\]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+const inline = (nodes: ReplyInline[]): string => nodes.map((node) => {
+  if ('text' in node) return node.type === 'code' ? `[code]${escaped(node.text)}[/code]` : escaped(node.text);
+  if (node.type === 'link') return `[url=${encoded(node.href)}]${inline(node.children)}[/url]`;
+  return node.type === 'bold' ? `[b]${inline(node.children)}[/b]` : `[i]${inline(node.children)}[/i]`;
+}).join('');
+const bbcode = (markdown: string): string => parseReply(markdown).map((block) => {
+  if (block.type === 'code') return `[code]${escaped(block.text)}[/code]`;
+  if (block.type === 'list') return `[indent]${block.items.map((item, i) => `${block.ordered ? `${i + 1}.` : '•'} ${inline(item).replaceAll('\n', '\n  ')}`).join('\n')}[/indent]`;
+  return block.type === 'quote' ? `[indent]${inline(block.children)}[/indent]` : inline(block.children);
+}).join('\n\n');
+const REPLIES = [
+  '', 'plain', 'Hi **Ana**, see [this](https://a.example).', '*a* _b_ ***c*** `**d**` \\*e\\*', '<b>x</b> {{name}} {% if %}', '2 * 3 * 4', 'snake_case_name', '**open', '[1] and [2]', '# title', '`', '****', '2. second', '```see the logs, please',
+  '1. one\n\n2. two\n   still two\n\n> said\n> again\n```js\n**a**\n\nb\n```', '- a\r\n- b\rc', 'a\n\n\nb', '1. a\n1) b\n2) c\n- d', '```\n[img]x[/img]', '````\n```\n````', '```a\nb', '`[b]`', '``a``', 'a ``b` c',
+  '[img]https://a.example/x.png[/img]', '[url=javascript:alert(1)]x[/url]', '[[b]](https://a.example)', '[lb]', '\\[b\\]', '[a](https://a.example/[img]x)', '[a](https://a.example/"\'\\)', '![a](https://a.example)', '[a [b](https://b.example) c](https://a.example)',
+  ...['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'java\tscript:alert(1)', '\u0001javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'res://a.gd', 'user://a', '//evil.example', '/path', 'https:relative', 'https://', 'HTTP://a.example', 'https://en.wikipedia.org/wiki/A_(b)', 'mailto:a@b.example', 'https://u:p@a.example:80/x?y#z', 'https://a.example:x', 'https://a b', `https://a.example/${'x'.repeat(2_030)}`, `https://a.example/${'x'.repeat(2_031)}`].map((address) => `[x](${address})`),
+  '[a **b *c __d _e_ d__ c* b** a](https://a.example)', '\u00a0- a\u00a0', '_é_ é_a_ 中_a_ 😀_a_', '***a** b*', '***a* b**', '*a**b*', '**a*b**',
+];
+const markdown = (): Example[] => {
+  const atoms = ['*', '**', '_', '`', '[', ']', '(', ')', '](https://a.example)', '](mailto:a@b.co)', '>', '-', ' ', '1. ', '2. ', '```', '\n', '\\', 'a', 'é', '7', '\t', '[url=x]', '[/b]'];
+  let seed = 1;
+  const random = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+  const made = Array.from({ length: 1_500 }, () => Array.from({ length: 1 + random(24) }, () => atoms[random(atoms.length)]).join(''));
+  return [...REPLIES, ...made].map((source, i) => ({ name: `reply ${i}`, in: source, out: bbcode(source) }));
+};
+
+export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });

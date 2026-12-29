@@ -45,6 +45,8 @@ var own_run := ""
 var _lasts := false
 var _waiting: Dictionary[String, Variant] = {}
 var _sizes: Dictionary[String, int] = {}
+## Removed, but the device would not let go of them: for this run they are not there, and they are removed as soon as they can be.
+var _going: Dictionary[String, bool] = {}
 var _is_counted := false
 var _was_refused := false
 var _is_writing_what_waits := false
@@ -72,7 +74,7 @@ func read(key: String) -> Dictionary:
 	if _waiting.get(key) is Dictionary:
 		var waiting: Dictionary = _waiting[key]
 		return waiting.duplicate(true)
-	var value: Variant = Json.read(_load(key))
+	var value: Variant = Json.read(_load(key)) if not _going.has(key) else null
 	return value if value is Dictionary else {}
 
 
@@ -83,8 +85,9 @@ func write(key: String, value: Dictionary, for_good: bool = false) -> bool:
 	if text == "":
 		said.emit("What was to be kept as %s nests too deep, and was not." % key)
 		return false
-	if not is_held and _make_room(key, _measure(text)) and _save_with_room(key, text, for_good):
+	if not is_held and _make_room(key, _measure(text)) and _save_with_room(key, text, for_good or _going.has(key)):
 		_waiting.erase(key)
+		_going.erase(key)
 		_sizes[key] = _measure(text) * (2 if _sizes.has(key) else 1)
 		_write_what_waits()
 		return true
@@ -110,9 +113,9 @@ func discard(key: String) -> void:
 	_waiting.erase(key)
 
 
-## The game ends: what `write_large` began is finished.
+## The game ends: what `write_large` began is finished, and what could not be removed is tried a last time.
 func finish() -> void:
-	pass
+	_remove_again()
 
 
 ## Adds rows at the end, in one go. As `write` for the rest.
@@ -125,8 +128,10 @@ func append(key: String, added: Array[Dictionary]) -> bool:
 		if line != "":
 			lines.append(line)
 	var text := "\n".join(lines) + "\n"
+	if _going.has(key):
+		remove(key)
 	# Behind rows that wait already, or they would change places.
-	if not is_held and not _waiting.has(key) and _make_room(key, _measure(text)) and _add(key, text):
+	if not is_held and not _waiting.has(key) and not _going.has(key) and _make_room(key, _measure(text)) and _add(key, text):
 		_sizes[key] = _sizes.get(key, 0) + _measure(text)
 		_write_what_waits()
 		return true
@@ -141,7 +146,7 @@ func append(key: String, added: Array[Dictionary]) -> bool:
 
 func rows(key: String) -> Array[Dictionary]:
 	var found: Array[Dictionary] = []
-	for line: String in _lines(key).split("\n", false):
+	for line: String in _lines(key).split("\n", false) if not _going.has(key) else PackedStringArray():
 		var row: Variant = Json.read(line)
 		if row is Dictionary:
 			var whole: Dictionary = row
@@ -153,15 +158,26 @@ func rows(key: String) -> Array[Dictionary]:
 
 
 func has(key: String) -> bool:
-	return _waiting.has(key) or _exists(key)
+	return _waiting.has(key) or (not _going.has(key) and _exists(key))
 
 
-## Whether nothing is left of it.
+## Whether nothing is left of it. If not, it is as if there were nothing all the same, and it is tried again with each write that
+## succeeds, the mark of the run's every minute among them.
 func remove(key: String) -> bool:
 	_waiting.erase(key)
 	_sizes.erase(key)
+	_going.erase(key)
 	_delete(key)
-	return not _exists(key)
+	if _exists(key):
+		_going[key] = true
+	return not _going.has(key)
+
+
+func _remove_again() -> void:
+	for key: String in _going.keys():
+		# Written again meanwhile, and that waits: it takes the place of what is there.
+		if not _waiting.has(key):
+			remove(key)
 
 
 ## Reads a value and removes it, for one caller alone: nothing when another run was first.
@@ -176,6 +192,8 @@ func take(key: String) -> Dictionary:
 func keys(prefix: String) -> PackedStringArray:
 	var found: PackedStringArray = []
 	var all := _list()
+	for key: String in _going:
+		all.erase(key)
 	for key: String in _waiting:
 		all[key] = 0
 	for key: String in all:
@@ -199,6 +217,7 @@ func _refused() -> void:
 
 
 func _write_what_waits() -> void:
+	_remove_again()
 	# Each that succeeds comes back here.
 	if _waiting.is_empty() or _is_writing_what_waits:
 		return
@@ -252,6 +271,8 @@ func _evictable(key: String) -> PackedStringArray:
 func _evict(key: String) -> void:
 	if remove(key):
 		evicted.emit(key)
+	else:
+		_going.erase(key)
 
 
 static func _is_always_written(key: String) -> bool:

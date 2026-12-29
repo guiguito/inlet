@@ -38,6 +38,8 @@ async function seed() {
     URL: E2E.baseUrl, PROJECT: project, PUBLISHABLE: await key('publishable'), SECRET: await key('secret'),
     FEEDBACK: await database('feedback'), CRASH: await database('crash'), ANALYTICS: await database('analytics', { timezone: 'UTC' }), CONFIG: await database('config'), SUPPORT: await database('support'),
   };
+  // Only a signed-in Admin lets a key answer people (SU-151).
+  await call('PATCH', `/support-databases/${env.SUPPORT}`, { keyReplies: true, keyReplyName: 'Sam', ratings: true });
   const choice = (id, label, selection, letters) => ({ id, type: 'choice', label, required: false, optionKind: 'text', selection, orientation: 'vertical', options: letters.map((one) => ({ id: `op_${one.repeat(12)}`, label: one })) });
   await call('PUT', `/feedback-databases/${env.FEEDBACK}/form/draft`, { definition: { pages: [
     { id: 'pg_111111111111', elements: [{ id: 'el_000000000001', type: 'title', text: 'The third level' }, { ...choice('el_000000000002', 'Which door?', 'single', ['a', 'b', 'c']), required: true }, choice('el_000000000003', 'Which keys?', 'multi', ['d', 'e', 'f'])] },

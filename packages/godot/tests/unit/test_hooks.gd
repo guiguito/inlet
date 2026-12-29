@@ -38,6 +38,17 @@ func test_a_hook_gives_its_answer_and_one_that_broke_gives_nothing() -> void:
 	check(not Quiet.hears(false), "the thread is quiet for ever")
 
 
+func test_a_null_that_was_meant_is_told_from_a_hook_that_broke() -> void:
+	expected_errors = ["Nonexistent function 'nothing_like_it'"]
+	check_equal(core.answer_of(func(_value: int) -> Variant: return null, 1), {"given": null})
+	check_equal(core.answer_of(func(_value: int) -> Variant:
+		var nobody: Variant = null
+		@warning_ignore("unsafe_method_access")
+		nobody.nothing_like_it()
+		return 1, 1), {}, "a script failed in it")
+	check_equal(core.answer_of(func() -> Variant: return 1, 1), {}, "it takes no argument")
+
+
 func test_a_quiet_thread_is_not_another() -> void:
 	Quiet.begin()
 	Quiet.begin()

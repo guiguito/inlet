@@ -132,15 +132,24 @@ func is_on_main(call: String) -> bool:
 ## editor run and a debug export can tell. An error within is never one of the game, or it would call the hook again. An object is
 ## no answer of a hook, and one that waits gives such, which the engine would let no function here pass on.
 func ask(hook: Callable, with: Variant) -> Variant:
+	return answer_of(hook, with).get("given")
+
+
+## The same as `{given}`, and nothing at all when it broke, for who must tell a null that was meant.
+func answer_of(hook: Callable, with: Variant) -> Dictionary:
 	if not hook.is_valid():
-		return null
+		return {}
+	Quiet.listen()
 	Quiet.begin()
 	# `call` with a function that takes no argument would end this function too, before the line after.
 	var given: Variant = hook.callv([with])
 	var is_broken := Quiet.end()
 	if given is Object:
 		warn("before_send and redaction may not wait, and give no object. What they were asked for does not leave.")
-	return null if is_broken or given is Object else given
+	# One that takes no argument is not called, and the engine says nothing of it.
+	if given == null and hook.get_argument_count() == 0:
+		return {}
+	return {} if is_broken or given is Object else {"given": given}
 
 
 func _is_new(message: String) -> bool:

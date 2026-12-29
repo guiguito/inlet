@@ -23,6 +23,16 @@ class Disk:
 		return false if is_full else super(key, text)
 
 
+## A device that lets go of nothing, while it `holds`.
+class Holding:
+	extends StoreFiles
+	var holds := true
+
+	func _delete(key: String) -> void:
+		if not holds:
+			super(key)
+
+
 func before() -> void:
 	after()
 
@@ -432,3 +442,25 @@ func test_the_folder_is_the_players_alone() -> void:
 		check_equal(FileAccess.get_unix_permissions(FOLDER) & 511, 448)
 	else:
 		check(true, "this system knows no such thing")
+
+
+func test_what_the_device_would_not_remove_is_not_there_and_goes_as_soon_as_it_can() -> void:
+	StoreFiles.new(FOLDER).write("secret", {"a": 1})
+	var before_it: Array[Dictionary] = [{"n": 1}]
+	StoreFiles.new(FOLDER).append("rows", before_it)
+	var store := Holding.new(FOLDER)
+	check(not store.remove("secret") and not store.remove("rows"), "refused")
+	check(not store.has("secret") and store.read("secret").is_empty() and store.take("secret").is_empty() and store.rows("rows").is_empty(), "as if it were not there")
+	check_equal(store.keys(""), PackedStringArray())
+	# New ones do not bring the old ones back.
+	var after_it: Array[Dictionary] = [{"n": 2}]
+	store.append("rows", after_it)
+	check_equal(store.rows("rows"), after_it)
+	store.write("secret", {"b": 2})
+	check_equal(store.read("secret"), {"b": 2})
+	check(not (_bytes("secret.a.json") + _bytes("secret.b.json")).get_string_from_utf8().contains('"a"'), "in neither file")
+	check(not store.remove("secret"), "refused again")
+	store.holds = false
+	store.write("other", {})
+	check_equal(StoreFiles.new(FOLDER).read("secret"), {})
+	check_equal(StoreFiles.new(FOLDER).rows("rows"), after_it)

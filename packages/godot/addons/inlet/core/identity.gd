@@ -27,6 +27,8 @@ const RESET := &"reset"
 signal session_started(trigger: StringName)
 ## Empty when nobody is signed in.
 signal user_changed(id: String)
+## Said again while nobody is, as at a start after the session ended: SU-165 deletes the proof of who was here then.
+signal nobody_again()
 ## AN-225: the installation ID leaves everything that waits.
 signal forgotten()
 ## What `for_the_mark` gives is another.
@@ -99,6 +101,8 @@ func current_user_id() -> String:
 func set_user_id(id: Variant) -> void:
 	var user := "" if id == null else Text.truncate(str(id), LONGEST_USER_ID)
 	if user == _user:
+		if user == "":
+			nobody_again.emit()
 		return
 	_user = user
 	user_changed.emit(user)

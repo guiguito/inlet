@@ -25,9 +25,11 @@ var analytics := InletAnalytics.new(_core, &"analytics")
 var config := InletConfig.new(_core, &"config")
 ## What a player answers to a form of the team (GD-070).
 var feedback := InletFeedback.new(_core, &"feedback")
+## What a player writes to the team, and its answers (GD-080).
+var support := InletSupport.new(_core, &"support")
 
 # In the order they start: crash, analytics, config, feedback, support. Each task adds its own here and above.
-var _modules: Array[Module] = [crash, analytics, config, feedback]
+var _modules: Array[Module] = [crash, analytics, config, feedback, support]
 
 # Started, and not told of their first frame yet.
 var _new: Array[Module] = []
