@@ -425,3 +425,231 @@ func test_a_hook_or_a_listener_that_forgets_leaves_nothing_behind_and_stops_noth
 	server.asked.clear()
 	analytics.track("still_leaving")
 	check(names(await flush()).has("still_leaving"), "nothing leaves any more")
+
+
+func _count(events: Array[Dictionary], name: String) -> int:
+	return names(events).count(name)
+
+
+func test_close_and_init_in_one_run_keep_what_waited() -> void:
+	server.is_off = true
+	await start()
+	analytics.track("old")
+	analytics._write()
+	analytics.close()
+	check(analytics.init({"database_id": DATABASE}), "again")
+	await frames(3)
+	analytics.track("new")
+	analytics._write()
+	online()
+	var events := await flush()
+	check_equal([_count(events, "app_installed"), _count(events, "old"), _count(events, "new")], [1, 1, 1], str(names(events)))
+	# And through another database: what waited for the first one is read again.
+	server.is_off = true
+	analytics.track("for_the_first")
+	analytics._write()
+	analytics.close()
+	analytics.init({"database_id": "adb_other0000000"})
+	await frames(3)
+	analytics.close()
+	analytics.init({"database_id": DATABASE})
+	await frames(3)
+	analytics.track("newer")
+	analytics._write()
+	online()
+	server.asked.clear()
+	events = await flush()
+	check_equal([_count(events, "for_the_first"), _count(events, "newer")], [1, 1], str(names(events)))
+
+
+func test_close_and_init_before_the_first_frame_lose_nothing() -> void:
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.track("early")
+	analytics.close()
+	analytics.init({"database_id": DATABASE})
+	await enter()
+	var events := await flush()
+	check_equal(names(events), PackedStringArray(["app_installed", "app_started", "early"]))
+
+
+func test_what_was_held_for_another_database_is_told_and_the_install_is_said_again() -> void:
+	game()
+	analytics.init({"database_id": "adb_other0000000"})
+	analytics.track("early")
+	analytics.close()
+	analytics.init({"database_id": DATABASE})
+	await enter()
+	var events := await flush()
+	check_equal(names(events), PackedStringArray(["app_installed", "app_started"]))
+	check_equal(drops.map(func(drop: Array) -> String: return drop[0]), ["disabled", "disabled", "disabled"])
+
+
+func test_a_session_is_announced_once_however_often_analytics_is_started() -> void:
+	await start()
+	analytics.close()
+	analytics.init({"database_id": DATABASE})
+	await frames(3)
+	check_equal(_count(await flush(), "app_started"), 1)
+
+
+func test_the_events_of_the_start_carry_the_variant_of_this_launch() -> void:
+	await start()
+	analytics.record_experiments({"door": "a", "old": "x"})
+	await flush()
+	inlet.free()
+	server.asked.clear()
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.track("given", {"experiments": {"door": "c"}})
+	# The config module, which starts after this one.
+	analytics.record_experiments({"door": "b"})
+	await enter()
+	var events := await flush()
+	check_equal(events[0]["name"], "app_started")
+	check_equal(events[0].get("experiments"), {"door": "b"})
+	check_equal(events[1].get("experiments"), {"door": "c"})
+
+
+func test_what_was_answered_does_not_come_back_with_its_segment() -> void:
+	await start({"batch_size": 2, "flush_interval": 100.0})
+	await flush()
+	server.asked.clear()
+	server.is_off = true
+	for number: int in 4:
+		analytics.track("e%d" % number)
+	analytics._write()
+	online()
+	server.next = [{"route": "/batch", "status": 200, "body": {"accepted": 1, "rejected": [{"index": 1, "code": "event_blocked"}]}}, {"route": "/batch", "status": 500}]
+	await flush()
+	var answered := server.events().slice(0, 2)
+	kill()
+	server.asked.clear()
+	await start({"flush_interval": 100.0})
+	inlet._core.runs.look_again()
+	await frames(10)
+	var events := await flush()
+	for event: Dictionary in answered:
+		check(not events.any(func(one: Dictionary) -> bool: return one["eventId"] == event["eventId"]), "%s came back" % event["name"])
+	check_equal([_count(events, "e2"), _count(events, "e3")], [1, 1])
+
+
+func test_options_of_a_wrong_kind_stop_nothing() -> void:
+	await start({"standard_events": {"app_started": "no", "app_installed": 0}})
+	analytics.track("a")
+	check_equal(names(await flush()), PackedStringArray(["app_installed", "app_started", "a"]))
+
+
+func test_experiments_of_a_wrong_kind_before_the_first_frame_raise_nothing() -> void:
+	var store := StoreFiles.new(FOLDER)
+	store.write(Identity.STATE, {"config": ["ghost", "door"], "experiments": {"door": "a"}})
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.track("a", {"experiments": "nonsense"})
+	analytics.record_experiments({"door": "b"})
+	await enter()
+	check_equal(names(await flush()), PackedStringArray(["app_installed", "app_started"]))
+	check_equal(drops.map(func(drop: Array) -> String: return drop[0]), ["bounds"])
+
+
+func test_a_no_before_the_first_frame_writes_the_no_alone() -> void:
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.set_attribution("ad")
+	analytics.track("early")
+	analytics.set_enabled(false)
+	await enter()
+	await tree.create_timer(0.8).timeout
+	check(_opted_out(), "no opt-out")
+	check_equal([_installation(), StoreFiles.new(FOLDER).keys(Identity.STATE), StoreFiles.new(FOLDER).keys("events-")], ["", PackedStringArray(), PackedStringArray()])
+	check_equal(server.asked, [] as Array[Dictionary])
+	analytics.set_enabled(true)
+	check_equal(names(await flush()), PackedStringArray(["app_installed", "app_started"]))
+
+
+func test_off_and_on_before_the_first_frame_say_a_crash_once() -> void:
+	game()
+	inlet._core.identity.flag_crash({"session_id": "0193f2a4-7c1e-7abc-8def-0123456789ab", "installation_id": "", "kind": "unclean-exit", "at": 1_800_000_000_000}, true)
+	analytics.init({"database_id": DATABASE})
+	analytics.set_enabled(false)
+	analytics.set_enabled(true)
+	await enter()
+	var events := await flush()
+	check_equal([_count(events, "session_crashed"), _count(events, "app_installed"), _count(events, "app_started")], [1, 1, 1], str(names(events)))
+
+
+func test_two_first_launches_at_once_say_the_install_once() -> void:
+	game()
+	var first := inlet
+	analytics.init({"database_id": DATABASE})
+	game()
+	var second := inlet
+	analytics.init({"database_id": DATABASE})
+	tree.root.add_child(first)
+	await frames(3)
+	tree.root.add_child(second)
+	await frames(3)
+	await first.analytics.flush()
+	await second.analytics.flush()
+	check_equal(_count(server.events(), "app_installed"), 1)
+	server.asked.clear()
+	first.free()
+	second.free()
+	await start()
+	check_equal(_count(await flush(), "app_installed"), 0)
+
+
+func test_a_window_whose_neighbour_forgot_and_agreed_again_takes_the_new_id() -> void:
+	server.is_off = true
+	await start()
+	analytics.track("of_the_old")
+	analytics._write()
+	var old := analytics.get_installation_id()
+	var other := StoreFiles.new(FOLDER)
+	# As the neighbour did: forgot all of it, and agreed again.
+	other.remove(Identity.STATE)
+	other.remove(Identity.INSTALLATION)
+	other.write(Identity.INSTALLATION, {"id": "0193f2a4-7c1e-4abc-8def-0123456789ab"})
+	inlet._touch_once()
+	check_equal(analytics.get_installation_id(), "0193f2a4-7c1e-4abc-8def-0123456789ab")
+	check(not on_disk(old), "the old ID is still there")
+	online()
+	analytics.track("of_the_new")
+	var events := await flush()
+	check(not Json.write(events).contains(old), "the old ID left")
+	check_equal(_count(events, "of_the_new"), 1)
+
+
+func test_null_in_a_call_keeps_the_sticky_values_and_close_sends_what_waits() -> void:
+	await start({"attribution": "ad", "experiments": {"door": "a"}, "flush_interval": 100.0})
+	await flush()
+	server.asked.clear()
+	analytics.track("a", {"attribution": null, "experiments": null})
+	analytics.close()
+	check(await until(func() -> bool: return not server.events().is_empty(), 2.0), "close sent nothing")
+	await frames(5)
+	var event := server.events()[0]
+	check_equal([event.get("attribution"), event.get("experiments")], ["ad", {"door": "a"}])
+	check_equal(StoreFiles.new(FOLDER).keys("events-"), PackedStringArray())
+
+
+func test_closed_while_segments_are_read_the_next_init_reads_the_rest() -> void:
+	server.is_off = true
+	await start()
+	for number: int in 250:
+		analytics.track("e")
+	analytics._write()
+	kill()
+	await start()
+	inlet._core.runs.look_again()
+	check(analytics._queue.is_loading(), "nothing to read")
+	analytics.close()
+	await frames(5)
+	analytics.init({"database_id": DATABASE})
+	await frames(5)
+	inlet._core.runs.look_again()
+	await frames(10)
+	# By themselves, without a `flush` that would read them all.
+	check(not analytics._queue.is_loading(), "they are not read")
+	online()
+	check_equal(_count(await flush(), "e"), 250)

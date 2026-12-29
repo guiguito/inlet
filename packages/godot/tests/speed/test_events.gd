@@ -51,6 +51,24 @@ func test_a_segment_read_in_a_frame() -> void:
 	check(analytics._queue.items.size() > 100, "nothing read")
 
 
+func test_a_segment_read_into_a_full_queue() -> void:
+	server.is_off = true
+	await start()
+	for number: int in 100:
+		analytics.track("e", {"params": {"number": number}})
+	analytics._write()
+	kill()
+	await start({"flush_interval": 100.0})
+	for number: int in 1000:
+		analytics.track("e", {"params": {"number": number}})
+	analytics._write()
+	inlet._core.runs.look_again()
+	analytics._queue.look_for_others()
+	var before_it := Time.get_ticks_usec()
+	analytics._queue.load_next()
+	_within("a segment into a full queue", _ms(before_it), 2.0)
+
+
 func test_a_config_read_and_an_answer_of_half_a_megabyte() -> void:
 	var values := {}
 	for number: int in 500:

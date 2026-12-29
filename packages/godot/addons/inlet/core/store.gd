@@ -104,6 +104,12 @@ func is_writing(key: String) -> bool:
 	return _is_being_written(key)
 
 
+## Forgets what waits in memory for a key, and leaves what is on the device: for what a player refused before the first frame
+## wrote it.
+func discard(key: String) -> void:
+	_waiting.erase(key)
+
+
 ## The game ends: what `write_large` began is finished.
 func finish() -> void:
 	pass

@@ -1,6 +1,7 @@
 extends RefCounted
 ## The events that wait (AN-231, GD-032, 9.4): in memory, the oldest first, and on the device in segments of at most a hundred,
-## added at the end by the run that writes them, each removed once all of it was answered or dropped.
+## added at the end by the run that writes them, each removed once all of it was answered or dropped. Until then, a row
+## `{gone}` names those of it that were, so that no start brings them back (AN-233).
 ##
 ## An item is `{event, standard, resolve, text, segment}`: the envelope as it leaves, whether it is one of the SDK's own,
 ## whether `crashReporting` is still to be decided, its JSON once it was made, and its key once it is written.
@@ -12,6 +13,9 @@ const Text := preload("../core/text.gd")
 
 const SEGMENT := 100
 
+## The last segment each run numbered: a module that is closed and started again adds to no file of before.
+static var _numbered: Dictionary[String, int] = {}
+
 var items: Array[Dictionary] = []
 var most := 1000
 
@@ -22,7 +26,6 @@ var _unwritten: Array[Dictionary] = []
 ## The items of each segment that are not answered.
 var _left: Dictionary[String, int] = {}
 var _segment := ""
-var _segments := 0
 var _rows := 0
 # Segments of other runs still to be read.
 var _to_load: PackedStringArray = []
@@ -49,9 +52,10 @@ func add(one: Dictionary) -> Array[Dictionary]:
 func write(count: int = 1 << 30) -> bool:
 	while count > 0 and not _unwritten.is_empty():
 		if _segment == "" or _rows >= SEGMENT:
-			_segments += 1
+			var run := _core.runs.id()
+			_numbered[run] = _numbered.get(run, 0) + 1
 			_rows = 0
-			_segment = Store.key_of(Store.EVENTS, _core.runs.id(), "%06d" % _segments, _ending)
+			_segment = Store.key_of(Store.EVENTS, run, "%06d" % _numbered[run], _ending)
 		var taken := _unwritten.slice(0, mini(mini(count, SEGMENT - _rows), _unwritten.size()))
 		_unwritten = _unwritten.slice(taken.size())
 		var added: Array[Dictionary] = []
@@ -82,42 +86,56 @@ func rewrite(one: Dictionary) -> void:
 
 ## Answered or dropped: it leaves memory, and its segment once all of it did.
 func remove(gone: Array[Dictionary]) -> void:
+	# The IDs that leave each segment. An item is marked rather than looked for: a comparison reads the whole of it.
+	var named: Dictionary[String, PackedStringArray] = {}
 	for one: Dictionary in gone:
-		var at := items.find(one)
-		if at < 0:
+		if one.has("gone"):
 			continue
-		items.remove_at(at)
-		_unwritten.erase(one)
+		one["gone"] = true
 		var segment: String = one["segment"]
-		if segment == "":
-			continue
-		_left[segment] -= 1
-		if _left[segment] <= 0:
+		if _left.has(segment):
+			var ids: PackedStringArray = named.get(segment, PackedStringArray())
+			var event: Dictionary = one["event"]
+			ids.append(str(event.get("eventId")))
+			named[segment] = ids
+	items = items.filter(_stays)
+	_unwritten = _unwritten.filter(_stays)
+	for segment: String in named:
+		_left[segment] -= named[segment].size()
+		if _left[segment] > 0:
+			_core.store.append(segment, [{"gone": named[segment]}] as Array[Dictionary])
+		else:
 			_left.erase(segment)
 			_core.store.remove(segment)
 			if segment == _segment:
 				_segment = ""
 
 
+static func _stays(one: Dictionary) -> bool:
+	return not one.has("gone")
+
+
 func _bound() -> Array[Dictionary]:
 	var gone: Array[Dictionary] = []
-	while items.size() - gone.size() > most:
-		# The oldest event of the game first, a standard one last.
-		var oldest: Dictionary = {}
-		for one: Dictionary in items:
-			if not one["standard"] and not gone.has(one):
-				oldest = one
-				break
-		gone.append(oldest if not oldest.is_empty() else items[gone.size()])
-	remove(gone)
+	var over := items.size() - most
+	# The oldest events of the game first, standard ones last.
+	for is_standard: bool in [false, true]:
+		for one: Dictionary in items if gone.size() < over else []:
+			if one["standard"] == is_standard:
+				gone.append(one)
+				if gone.size() == over:
+					break
+	if not gone.is_empty():
+		remove(gone)
 	return gone
 
 
-## Segments that another run left and that are free now (9.4).
+## Segments that are free now (9.4): those another run left, and those this one wrote before the module was closed for
+## another database.
 func look_for_others() -> void:
 	var tail := "-" + _ending
 	for key: String in _core.store.keys(Store.EVENTS + "-"):
-		if key.ends_with(tail) and Store.run_of(key) != _core.runs.id() and not _left.has(key) and not _to_load.has(key) and _core.runs.is_free(key):
+		if key.ends_with(tail) and not _left.has(key) and not _to_load.has(key) and _core.runs.is_free(key):
 			_to_load.append(key)
 
 
@@ -134,19 +152,27 @@ func load_next() -> Array[Dictionary]:
 	# By their ID: a row written again replaces the one before. What a file holds may have been changed by anybody: the
 	# server says what else is wrong with it.
 	var found: Dictionary[String, Dictionary] = {}
+	var gone: Array = []
 	for row: Dictionary in _core.store.rows(key):
+		if row.has("gone"):
+			gone.append_array(Json.list_of(row, "gone"))
+			continue
 		var event := Json.dictionary_of(row, "event")
 		var id := Text.normalize_uuid(Json.text_of(event, "eventId"))
 		if id != "":
 			var one := item(event, Json.yes_of(row, "standard"), Json.yes_of(row, "resolve"))
 			one["segment"] = key
+			one["old"] = true
 			found[id] = one
+	for id: Variant in gone:
+		found.erase(str(id))
 	if found.is_empty():
 		_core.store.remove(key)
 		return []
 	_left[key] = found.size()
+	# In front of what this start of the module tracked.
 	var at := 0
-	while at < items.size() and Store.run_of(str(items[at]["segment"])) != _core.runs.id() and items[at]["segment"] != "":
+	while at < items.size() and items[at].has("old"):
 		at += 1
 	for one: Dictionary in found.values():
 		items.insert(at, one)

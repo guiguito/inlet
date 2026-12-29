@@ -148,9 +148,21 @@ func _read_installation_again() -> void:
 		analytics_switched.emit()
 
 
-## Each minute: another window of the game may have been told to forget, and this one then forgets too.
+## Each minute: another window of the game may have been told to forget, and this one then forgets too. If it has agreed
+## again since, the ID on the device is another: this one takes it, and the old one leaves what waits.
 func follow_the_device() -> void:
-	if _is_analytics_on and not is_ephemeral() and not _store.has(INSTALLATION) and _store.has(OPT_OUT):
+	if not _is_analytics_on or is_ephemeral():
+		return
+	var stored := Text.normalize_uuid(Json.text_of(_store.read(INSTALLATION), "id"))
+	if stored == _installation:
+		return
+	if stored != "":
+		_installation = stored
+		_session = ""
+		_was_started = false
+		analytics_switched.emit()
+		forgotten.emit()
+	elif _store.has(OPT_OUT):
 		forget()
 
 

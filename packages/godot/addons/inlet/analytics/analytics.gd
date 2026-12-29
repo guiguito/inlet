@@ -36,7 +36,11 @@ var crash_reporting := Callable()
 
 var _is_on := false
 var _is_attached := false
+## Past the first frame: before it, events are held and nothing is written that a no would have to take back.
 var _may_write := false
+## Closed, and still sending what waited.
+var _is_closing := false
+var _database := ""
 var _is_leaving := false
 var _is_dedicated := OS.has_feature("dedicated_server")
 ## `enabled` of `init`, in code: it wins over the setting and over what the player chose before (GD-050).
@@ -169,21 +173,24 @@ func record_experiments(experiments: Dictionary) -> void:
 
 
 func _start() -> void:
-	_generation += 1
 	_is_leaving = false
-	_is_sending = false
-	_is_resting = false
-	_is_writing = false
-	_is_waiting = false
-	_is_loading = false
-	_held = []
-	_announced = {}
-	_leaving_with_page = []
-	_pacer = Pacer.new(_core.clock)
+	_is_closing = false
 	var queue_size: int = _options["queue_size"]
 	var batch_size: int = _options["batch_size"]
 	var minutes: int = _options["session_timeout_minutes"]
-	_queue = EventQueue.new(_core, str(_options["database_id"]), queue_size)
+	# Started again for the same database, the queue goes on: what was held, what waits and what is on its way are its own.
+	var database := str(_options["database_id"])
+	var was_held: Array[Dictionary] = []
+	if database != _database:
+		_database = database
+		_generation += 1
+		_reset_sending()
+		was_held = _held
+		_held = []
+		_leaving_with_page = []
+		_pacer = Pacer.new(_core.clock)
+		_queue = EventQueue.new(_core, database, queue_size)
+	_queue.most = maxi(queue_size, 1)
 	_most_in_a_batch = clampi(batch_size, 1, MOST_BATCH)
 	_core.identity.session_timeout = clampi(minutes, 1, 240) * 60.0
 	if _options["before_send"] != null:
@@ -196,7 +203,8 @@ func _start() -> void:
 	var standard: Dictionary = _options["standard_events"]
 	_standard = {}
 	for name: String in ["app_installed", "app_updated", "app_started", "session_crashed"]:
-		_standard[name] = standard.get(name, true) != false
+		var switched: Variant = standard.get(name)
+		_standard[name] = not (switched is bool and switched == false)
 	_context = {"platform": Context.platform(), "os": Context.os(), "runtime": Context.runtime(), "sdk": Context.sdk()}
 	if Context.locale() != "":
 		_context["locale"] = Context.locale()
@@ -211,6 +219,8 @@ func _start() -> void:
 	_core.identity.session_started.connect(_on_session)
 	_core.identity.crash_flagged.connect(_send_crash)
 	_core.store.evicted.connect(_on_evicted)
+	if not was_held.is_empty():
+		_drop_held(was_held)
 	if _enabled_in_code == true or (_enabled_in_code == null and _options["enabled"] == true and not _core.store.has(Identity.OPT_OUT)):
 		_enable()
 	elif _enabled_in_code == false:
@@ -222,8 +232,8 @@ func _first_frame() -> void:
 	var held := _held
 	_held = []
 	for one: Dictionary in held:
-		_stamp(one)
-		_accept(one)
+		if _stamp(one):
+			_accept(one)
 	_write()
 	if _is_on and not _core.is_muted():
 		# AN-241: asked at enable, so that a page that closes before its first batch knows whether it may send.
@@ -267,8 +277,11 @@ func _page_hidden() -> void:
 		var came := func(status: int) -> void:
 			for one: Dictionary in batch:
 				_leaving_with_page.erase(one)
-			if generation == _generation and ((status >= 200 and status < 300) or (status >= 400 and status < 500 and status != 429 and status != 413)):
+			var is_refused := status >= 400 and status < 500 and status != 429 and status != 413
+			if generation == _generation and ((status >= 200 and status < 300) or is_refused):
 				_queue.remove(batch)
+				for one: Dictionary in batch if is_refused else []:
+					_drop(str(one["event"]["eventId"]), "refused", {"code": "http_%d" % status})
 		if not _core.page.send_and_leave(_path(), {}, _body(batch), came):
 			return
 		_leaving_with_page.append_array(batch)
@@ -276,9 +289,12 @@ func _page_hidden() -> void:
 
 
 func _forget() -> void:
-	# Another window of the game may be the one that was told to: off here too, writing nothing.
-	_is_on = false
-	_is_attached = false
+	# Another window of the game may be the one that was told to: off here too, writing nothing. When it has agreed again
+	# since, this one has its new ID, stays on, and lets go of what had the old one.
+	var is_replaced := _is_on and _core.identity.is_analytics_on()
+	_is_on = is_replaced
+	_is_attached = is_replaced
+	_is_closing = false
 	_generation += 1
 	_held = []
 	_leaving_with_page = []
@@ -287,15 +303,23 @@ func _forget() -> void:
 	_config_keys = []
 	_announced = {}
 	# What was armed or on its way answers to the generation before.
+	_reset_sending()
+	if is_replaced:
+		_queue.remove(_queue.items.duplicate())
+		_read_state()
+		return
+	if _queue != null:
+		_queue.clear()
+	for key: String in _core.store.keys(Store.EVENTS + "-"):
+		_core.store.remove(key)
+
+
+func _reset_sending() -> void:
 	_is_sending = false
 	_is_resting = false
 	_is_writing = false
 	_is_waiting = false
 	_is_loading = false
-	if _queue != null:
-		_queue.clear()
-	for key: String in _core.store.keys(Store.EVENTS + "-"):
-		_core.store.remove(key)
 
 
 func _send_all() -> void:
@@ -317,11 +341,12 @@ func _close() -> void:
 	_core.identity.session_started.disconnect(_on_session)
 	_core.identity.crash_flagged.disconnect(_send_crash)
 	_core.store.evicted.disconnect(_on_evicted)
+	# What waits begins to leave, and the game is not held for it.
+	_is_closing = _is_on
 	_is_on = false
 	_is_attached = false
-	_may_write = false
-	_generation += 1
 	_core.identity.set_analytics_on(false)
+	_send_what_waits()
 
 
 # --- Enable and disable (AN-225) ---
@@ -330,13 +355,15 @@ func _close() -> void:
 ## AN-228: the installation, the standard events in their order, the session, and what an earlier run left.
 func _enable() -> void:
 	_is_on = true
+	_is_closing = false
 	_core.store.remove(Identity.OPT_OUT)
 	_apply_config()
 	_core.identity.set_analytics_on(true)
 	var installation := _core.identity.installation_id_for(&"analytics")
 	var state := _core.store.read(Identity.STATE)
 	var app: Dictionary = _context["app"]
-	if Json.text_of(state, "installed") != installation:
+	var is_held_already := _held.any(func(one: Dictionary) -> bool: return one["event"]["name"] == "app_installed")
+	if Json.text_of(state, "installed") != installation and not is_held_already:
 		_send_standard("app_installed", {})
 		state["installed"] = installation
 	var version: String = app["version"]
@@ -367,9 +394,40 @@ func _enable() -> void:
 func _disable(by_choice: bool) -> void:
 	_is_on = false
 	_is_attached = false
+	_is_closing = false
 	_core.identity.set_analytics_on(false)
+	if not _may_write:
+		_take_back()
 	if by_choice:
 		_write_opt_out()
+
+
+## A no before the first frame: what analytics kept in memory for that frame is not written (AN-225), and what it held is
+## not sent. A crash flag of an earlier run goes back to wait for a yes.
+func _take_back() -> void:
+	var flags := _core.identity.pending_flags()
+	for key: String in [Identity.INSTALLATION, Identity.STATE, Identity.FLAGS]:
+		_core.store.discard(key)
+	var kept := _core.identity.pending_flags()
+	for flag: Dictionary in flags:
+		if not kept.has(flag):
+			_core.identity.flag_crash(flag, true)
+	var held := _held
+	_held = []
+	_drop_held(held)
+
+
+## Held events that will not be sent are told, and what they would have said is said again.
+func _drop_held(held: Array[Dictionary]) -> void:
+	for one: Dictionary in held:
+		var event: Dictionary = one["event"]
+		if event["name"] == "app_installed":
+			var state := _core.store.read(Identity.STATE)
+			if state.erase("installed"):
+				_core.store.write(Identity.STATE, state, true)
+		elif event["name"] == "app_started":
+			_announced.erase(event.get("sessionId"))
+		_drop(str(event["eventId"]), "disabled", {"name": event["name"]})
 
 
 func _write_opt_out() -> void:
@@ -391,7 +449,7 @@ func _read_state() -> void:
 			_put_experiment(key, str(kept[key]))
 	var named: Dictionary = _options["experiments"]
 	for key: Variant in Json.list_of(state, "config"):
-		if key is String and not named.has(key):
+		if key is String and not named.has(key) and _experiments.has(key):
 			_config_keys.append(str(key))
 	if str(_options["attribution"]) != "":
 		_attribution = Text.truncate(str(_options["attribution"]), EventRules.LONGEST_ATTRIBUTION)
@@ -456,7 +514,15 @@ func _track(name: String, options: Dictionary, at: int) -> void:
 		return
 	# Activity first: a session that is over begins anew, so its `app_started` is queued ahead of this event (AN-229).
 	var session := _core.identity.session_id(true)
-	_admit(EventQueue.item(_envelope(name, options, at, session), false))
+	var one := EventQueue.item(_envelope(name, options, at, session), false)
+	if not _may_write:
+		var experiments: Variant = options.get("experiments")
+		var own: Array = []
+		if experiments is Dictionary:
+			var given: Dictionary = experiments
+			own = given.keys().map(func(key: Variant) -> String: return str(key))
+		one["own"] = own
+	_admit(one)
 
 
 ## Section 9.1. What it does not have is left out, and what is of a wrong kind stays, for the rules to refuse.
@@ -477,10 +543,15 @@ func _envelope(name: String, options: Dictionary, at: int, session: String) -> D
 		event["installationId"] = installation
 	if _core.identity.current_user_id() != "":
 		event["userId"] = _core.identity.current_user_id()
-	var attribution: Variant = options.get("attribution", _attribution)
+	# A null keeps the sticky one, as in `inlet-sdk`.
+	var attribution: Variant = options.get("attribution")
+	if attribution == null:
+		attribution = _attribution
 	if attribution != null and str(attribution) != "":
 		event["attribution"] = attribution
-	var experiments: Variant = options.get("experiments", {})
+	var experiments: Variant = options.get("experiments")
+	if experiments == null:
+		experiments = {}
 	if experiments is Dictionary:
 		var own: Dictionary = experiments
 		var all := _experiments.merged(own, true)
@@ -506,26 +577,50 @@ func _admit(one: Dictionary) -> void:
 	if _may_write:
 		_accept(one)
 	else:
+		# Those of the config module among its experiments: its answer of this launch may change them.
+		one["from_config"] = _config_keys.duplicate()
 		_held.append(one)
 
 
-# What was not known before the first frame.
-func _stamp(one: Dictionary) -> void:
+# What was not known before the first frame. False when the event is not to be sent.
+func _stamp(one: Dictionary) -> bool:
 	var event: Dictionary = one["event"]
 	var installation := _core.identity.installation_id_for(&"analytics") if _is_on else ""
+	# Of two first launches at once, the one whose ID was written is the install: the other takes that ID, and says none.
+	if event["name"] == "app_installed" and one["standard"] and installation != "" and event.get("installationId") != installation:
+		var state := _core.store.read(Identity.STATE)
+		state["installed"] = installation
+		_write_state(state)
+		return false
 	if installation != "" and not one.has("flag"):
 		event["installationId"] = installation
 	if _core.identity.is_ephemeral():
 		event["ephemeral"] = true
 	if one["standard"] and _core.identity.current_user_id() != "" and not event.has("userId"):
 		event["userId"] = _core.identity.current_user_id()
-	# The config module's answer of this launch was activated after an event of the start was made.
+	_stamp_experiments(one, event)
+	return true
+
+
+## The config module's answer of this launch was activated after an event of the start was made: its variants are those of
+## the event, beneath what the call itself gave.
+func _stamp_experiments(one: Dictionary, event: Dictionary) -> void:
+	var given: Variant = event.get("experiments", {})
+	if not given is Dictionary:
+		return
+	var had: Dictionary = given
+	var experiments := had.duplicate()
+	var own: Array = one.get("own", [])
+	for key: Variant in Json.list_of(one, "from_config"):
+		if not own.has(key) and not _experiments.has(key):
+			experiments.erase(key)
 	for key: String in _config_keys:
-		var experiments: Dictionary = event.get("experiments", {})
-		if not experiments.has(key):
-			experiments = experiments.duplicate()
+		if not own.has(key) and (experiments.has(key) or experiments.size() < EventRules.MOST_EXPERIMENTS):
 			experiments[key] = _experiments[key]
-			event["experiments"] = experiments
+	if experiments.is_empty():
+		event.erase("experiments")
+	else:
+		event["experiments"] = experiments
 
 
 ## AN-222, AN-234: the server's rules, then `before_send`, then the rules again on what it gave.
@@ -677,9 +772,12 @@ func _load() -> void:
 
 
 func _load_one(generation: int) -> void:
-	if generation != _generation or not _is_started or _is_leaving:
+	if generation != _generation:
 		return
+	# Also when closed meanwhile: the next `init` goes on.
 	_is_loading = false
+	if not _is_started or _is_leaving:
+		return
 	_dropped_all(_queue.load_next(), "queue-full")
 	if _queue.is_loading():
 		_load()
@@ -695,7 +793,7 @@ func _on_evicted(key: String) -> void:
 
 
 func _may_send() -> bool:
-	return _is_started and _is_on and _may_write and not _is_leaving and not _core.is_muted() and _pacer.is_open()
+	return (_is_started and _is_on or _is_closing) and _may_write and not _is_leaving and not _core.is_muted() and _pacer.is_open()
 
 
 func _interval() -> float:
@@ -726,7 +824,7 @@ func _tick() -> void:
 
 ## Starts a round: everything that waits at this moment, one batch after the other.
 func _send_what_waits() -> void:
-	if not _is_started:
+	if not _is_started and not _is_closing:
 		return
 	_due = _queue.items.size()
 	_send_one()
@@ -766,6 +864,8 @@ func _rested(generation: int) -> void:
 	_is_resting = false
 	if _due > 0 or _queue.items.size() >= _most_in_a_batch:
 		_send_one()
+	else:
+		_is_closing = false
 	_arm_sending()
 
 

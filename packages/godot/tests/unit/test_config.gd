@@ -231,7 +231,7 @@ func test_ready_is_a_boolean_and_ends_when_the_module_closes() -> void:
 	config.close()
 	await frames(2)
 	check_equal(results, [false, false])
-	check_equal(config.get_int("boss_health", 1), 1)
+	check_equal(config.get_int("boss_health", 1), 300)
 	await tree.create_timer(1.2).timeout
 	check_equal(failures_heard, [] as Array[Array])
 
@@ -379,3 +379,137 @@ func test_a_stored_answer_that_was_tampered_with_is_read_without_an_error() -> v
 	server.is_off = true
 	await run()
 	check_equal(config.get_int("boss_health"), 240)
+
+
+func test_a_user_set_after_a_read_and_before_the_first_frame_gets_their_values() -> void:
+	await seed_answer({"boss_health": 240})
+	server.config = answer({"boss_health": 5}, {"version": 2})
+	await run({}, false)
+	config.get_int("boss_health")
+	inlet.set_user_id("u1")
+	await enter()
+	await config.ready()
+	check_equal(config.get_int("boss_health"), 5)
+
+
+func _write_record(change: Callable) -> void:
+	var store := StoreFiles.new(FOLDER)
+	var key := store.keys("config-")[0]
+	var record := store.read(key)
+	change.call(record)
+	store.write(key, record, true)
+
+
+func test_an_answer_that_waits_for_another_user_is_never_activated() -> void:
+	await seed_answer({"boss_health": 240})
+	_write_record(func(record: Dictionary) -> void:
+		var active: Dictionary = record["active"]
+		var staged := active.duplicate(true)
+		active["user_id"] = "u1"
+		staged.merge({"user_id": "u2", "etag": "theirs", "values": {"boss_health": 666}}, true)
+		record["staged"] = staged)
+	server.is_off = true
+	await run({"user_id": "u1"})
+	check_equal(config.activate(), PackedStringArray())
+	check_equal(config.get_int("boss_health"), 240)
+
+
+func test_a_return_after_a_launch_fetch_that_failed_fetches_at_once() -> void:
+	await seed_answer({"boss_health": 240})
+	server.next = [{"status": 500}]
+	await run()
+	await config.ready()
+	server.asked.clear()
+	server.config = answer({"boss_health": 5}, {"version": 2})
+	config._is_mobile = true
+	config._away(false)
+	config._back(2.0)
+	check(await until(func() -> bool: return not server.fetches().is_empty(), 1.0), "no fetch")
+
+
+func test_refresh_before_the_first_frame_is_true_and_fresh_when_nothing_changed() -> void:
+	await seed_answer({"boss_health": 240})
+	server.next = [{"status": 200, "body": {"notModified": true, "refreshIntervalSeconds": 3600}}]
+	await run({}, false)
+	var results: Array = []
+	var go := func() -> void:
+		var is_ok := await config.refresh()
+		results.append_array([is_ok, config.get_details("boss_health")["stale"]])
+	go.call()
+	await enter()
+	await frames(5)
+	check_equal(results, [true, false])
+
+
+func test_stored_values_of_a_wrong_type_raise_nothing() -> void:
+	await seed_answer({"boss_health": 240})
+	_write_record(func(record: Dictionary) -> void:
+		record["v"] = "1"
+		record["interval"] = "soon"
+		record["fetched_at"] = [])
+	server.is_off = true
+	await run()
+	check_equal(config.get_int("boss_health"), 300)
+	inlet.free()
+	_write_record(func(record: Dictionary) -> void:
+		record["v"] = 1
+		var active: Dictionary = record["active"]
+		active["user_id"] = 5
+		active["app"] = "no")
+	await run({}, false)
+	inlet.set_user_id("u1")
+	await enter()
+	check_equal(config.get_int("boss_health"), 300)
+	inlet.free()
+	server.is_off = false
+	server.next = [{"status": 200, "body": {"notModified": "yes", "etag": "e", "values": {}}}]
+	await run()
+	await config.ready()
+	check_equal(config.get_int("boss_health"), 300)
+
+
+func test_a_clock_set_back_delays_no_refresh() -> void:
+	server.config = answer({"boss_health": 240})
+	await run()
+	await config.ready()
+	var clock := preload("res://tests/fake_clock.gd").new()
+	clock.ms = int(Time.get_unix_time_from_system() * 1000.0) - 36_000_000
+	clock.seconds = Time.get_ticks_msec() / 1000.0
+	inlet._core.clock = clock
+	config._away(false)
+	config._back(1.0)
+	check(config._next_in <= 3600.0, "asked again in %s s" % config._next_in)
+
+
+func test_on_a_computer_it_goes_on_while_the_window_is_not_minimised() -> void:
+	server.config = answer({"boss_health": 240})
+	await run()
+	await config.ready()
+	var armed := config._timer
+	config._away(false)
+	check_equal(config._timer, armed, "the refresh was stopped at the loss of the focus")
+	server.asked.clear()
+	config._is_minimised = func() -> bool: return true
+	config._due(config._timer)
+	await frames(5)
+	check_equal(server.asked.size(), 0, "asked while minimised")
+	config._is_minimised = func() -> bool: return false
+	config._due(config._timer)
+	check(await until(func() -> bool: return not server.fetches().is_empty(), 1.0), "no fetch")
+
+
+func test_a_string_name_default_takes_the_remote_text() -> void:
+	server.config = answer({"greeting": "yo"})
+	await run({"defaults": {"greeting": &"hi"}})
+	await config.ready()
+	check_equal(config.get_string("greeting"), "yo")
+
+
+func test_reads_go_on_answering_after_close() -> void:
+	server.config = answer({"boss_health": 240}, {"experiments": {"door": "a"}})
+	await run()
+	await config.ready()
+	config.close()
+	check_equal([config.get_int("boss_health"), config.get_value("boss_health"), config.get_experiments()], [240, 240, {"door": "a"}])
+	check_equal(config.get_all()["boss_health"], 240)
+	check_equal(config.get_details("boss_health")["source"], "remote")

@@ -66,7 +66,8 @@ var _has_fetched := false
 var _is_fetching := false
 var _is_switched := false
 var _is_stopped := false
-var _is_foreground := true
+## A phone put the game away.
+var _is_away := false
 var _is_context_due := false
 var _is_installation_on := true
 var _failures := 0
@@ -82,6 +83,14 @@ var _reported: Dictionary[String, bool] = {}
 var _is_mobile := OS.has_feature("mobile")
 ## Windows of a web page share their answers (RC-123).
 var _is_shared := OS.has_feature("web")
+var _is_minimised := func() -> bool: return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MINIMIZED
+## Of the last fetch that succeeded, or of the one whose answer the launch adopted: by both clocks, as `clock.since` takes it.
+var _fetched_moment := PackedFloat64Array()
+## Seconds to the next refresh, as last scheduled.
+var _next_in := 0.0
+var _user_at_start := ""
+## `init` succeeded once: after `close`, reads go on answering with what is held, as in `inlet-sdk`.
+var _was_started := false
 
 
 func _defaults() -> Dictionary:
@@ -107,45 +116,45 @@ func ready(seconds: float = READY_TIMEOUT) -> bool:
 ## The active value of a key, else its default, else `fallback`. A remote value of another kind than the default is left
 ## out and reported. A number keeps what it is: whole when it has no decimals and the default is whole (GD-062).
 func get_value(key: String, fallback: Variant = null) -> Variant:
-	return _pick(key, _wanted(key), fallback)["value"] if _may(&"get_value") else fallback
+	return _pick(key, _wanted(key), fallback)["value"] if _may_read(&"get_value") else fallback
 
 
 func get_bool(key: String, fallback: bool = false) -> bool:
-	return _pick(key, "boolean", fallback)["value"] if _may(&"get_bool") else fallback
+	return _pick(key, "boolean", fallback)["value"] if _may_read(&"get_bool") else fallback
 
 
 ## A remote number without decimals, else the default when it is whole, else `fallback`.
 func get_int(key: String, fallback: int = 0) -> int:
-	return _pick(key, "integer", fallback)["value"] if _may(&"get_int") else fallback
+	return _pick(key, "integer", fallback)["value"] if _may_read(&"get_int") else fallback
 
 
 func get_number(key: String, fallback: float = 0.0) -> float:
-	if not _may(&"get_number"):
+	if not _may_read(&"get_number"):
 		return fallback
 	var value: float = _pick(key, "number", fallback)["value"]
 	return value
 
 
 func get_string(key: String, fallback: String = "") -> String:
-	return _pick(key, "string", fallback)["value"] if _may(&"get_string") else fallback
+	return _pick(key, "string", fallback)["value"] if _may_read(&"get_string") else fallback
 
 
 ## Any JSON value, read-only.
 func get_json(key: String, fallback: Variant = null) -> Variant:
-	return _pick(key, "", fallback)["value"] if _may(&"get_json") else fallback
+	return _pick(key, "", fallback)["value"] if _may_read(&"get_json") else fallback
 
 
 ## `{value, source, version, fetched_at, stale}`: the source is `remote`, `default` or `fallback`; `stale` means that no
 ## fetch has succeeded since the launch (RC-113).
 func get_details(key: String) -> Dictionary:
-	if not _may(&"get_details"):
+	if not _may_read(&"get_details"):
 		return {"value": null, "source": "fallback", "version": null, "fetched_at": null, "stale": true}
 	return _pick(key, _wanted(key), null)
 
 
 ## Every active remote value, with the defaults beneath them.
 func get_all() -> Dictionary:
-	if not _may(&"get_all"):
+	if not _may_read(&"get_all"):
 		return {}
 	_was_read = true
 	var all := Json.dictionary_of(_active, "values").duplicate()
@@ -158,7 +167,7 @@ func get_all() -> Dictionary:
 
 ## Experiment to variant, of the active answer.
 func get_experiments() -> Dictionary:
-	if not _may(&"get_experiments"):
+	if not _may_read(&"get_experiments"):
 		return {}
 	_was_read = true
 	return Json.dictionary_of(_active, "experiments").duplicate()
@@ -166,7 +175,10 @@ func get_experiments() -> Dictionary:
 
 ## Activates the answer that waits; the keys whose value changed (RC-115).
 func activate() -> PackedStringArray:
-	if not _may(&"activate") or _staged.is_empty():
+	if not _may(&"activate"):
+		return PackedStringArray()
+	_drop_what_is_not_theirs()
+	if _staged.is_empty():
 		return PackedStringArray()
 	var next := _staged
 	_staged = {}
@@ -211,6 +223,11 @@ func get_installation_id() -> String:
 	return _installation() if _may(&"get_installation_id") else ""
 
 
+## For a read: as `_may`, and yes for a module that was closed, whose values stay.
+func _may_read(call: StringName) -> bool:
+	return _core.is_on_main("config." + call) if _was_started else _may(call)
+
+
 # --- The module's life ---
 
 
@@ -226,7 +243,9 @@ func _start() -> void:
 	_is_unwritten = false
 	_is_write_due = false
 	_is_switched = false
-	_is_foreground = true
+	_is_away = false
+	_fetched_moment = PackedFloat64Array()
+	_was_started = true
 	_is_context_due = false
 	_failures = 0
 	_reported = {}
@@ -237,9 +256,10 @@ func _start() -> void:
 	_merge_attributes(given)
 	if str(_options["user_id"]) != "":
 		_core.identity.set_user_id(_options["user_id"])
+	_user_at_start = _core.identity.current_user_id()
 	_core.identity.user_changed.connect(_on_user)
 	var record := _core.store.read(_key())
-	if record.get("v") == 1:
+	if Json.whole_of(record, "v") == 1:
 		_server_interval = maxi(Json.whole_of(record, "interval"), 0)
 		_fetched_at = maxi(Json.whole_of(record, "fetched_at"), 0)
 		_active = _answer_of(record, "active")
@@ -251,28 +271,36 @@ func _first_frame() -> void:
 	# A game that says who is signed in from the `_ready` of an autoload says it before the first fetch: values kept for
 	# somebody else do not apply, unless one was read already (RC-114, RC-117).
 	var user := _core.identity.current_user_id()
-	if user != "" and not _active.is_empty() and _active.get("user_id") != user and not _was_read:
+	var is_theirs := not _active.is_empty() and Json.text_of(_active, "user_id") == user
+	if user != "" and not _active.is_empty() and not is_theirs and not _was_read:
 		_launch_on_what_is_kept(false)
 	_has_fetched = true
-	_is_switched = false
+	# A change of user, unless what was kept is already theirs, as with `userId` given to `init` of `inlet-sdk`.
+	_is_switched = user != _user_at_start and not is_theirs
 	_launch_fetch()
 
 
 func _away(_may_send: bool) -> void:
 	_write()
-	_is_foreground = false
-	_timer += 1
+	# GD-063: a computer's game is in the foreground, with the focus or without, while its window is not minimised.
+	if _is_mobile:
+		_is_away = true
+		_timer += 1
 
 
 func _back(seconds: float) -> void:
-	_is_foreground = true
+	_is_away = false
 	if _is_mobile and seconds >= RELAUNCH_AFTER:
 		# GD-063: a launch again.
 		_reset_launch()
 		activate()
 		_fetch()
 		return
-	var due := (_fetched_at + int(_interval() * 1000.0) - _core.clock.now()) / 1000.0
+	# Nothing yet in this launch: the retry that waits may be far away.
+	if not _is_answered:
+		_fetch()
+		return
+	var due := _interval() - (_core.clock.since(_fetched_moment) if not _fetched_moment.is_empty() else 0.0)
 	if due <= 0.0:
 		_fetch()
 	else:
@@ -290,6 +318,7 @@ func _close() -> void:
 	_write()
 	_generation += 1
 	_timer += 1
+	_attributes = {}
 	_core.identity.user_changed.disconnect(_on_user)
 	_settle(false)
 	if _is_fetching:
@@ -420,14 +449,18 @@ func _wait_for_the_launch() -> bool:
 
 
 # RC-117: the values before stay until the new user's answer, and nothing waits for later.
-func _on_user(user: String) -> void:
-	if not _has_fetched:
-		return
-	_is_switched = true
-	if not _staged.is_empty() and Json.text_of(_staged, "user_id") != user:
+func _on_user(_user: String) -> void:
+	_drop_what_is_not_theirs()
+	if _has_fetched:
+		_is_switched = true
+		_context_changed()
+
+
+## An answer that waits was fetched for one user, version and build: for another it is never activated.
+func _drop_what_is_not_theirs() -> void:
+	if not _staged.is_empty() and not _is_bound(_staged, false):
 		_staged = {}
 		_persist()
-	_context_changed()
 
 
 # --- Reads ---
@@ -444,7 +477,7 @@ static func _kind(value: Variant) -> String:
 			return "boolean"
 		TYPE_INT, TYPE_FLOAT:
 			return "number"
-		TYPE_STRING:
+		TYPE_STRING, TYPE_STRING_NAME:
 			return "string"
 	return "json"
 
@@ -537,12 +570,17 @@ func _jittered() -> float:
 
 func _schedule(seconds: float) -> void:
 	_timer += 1
-	if _is_started and not _is_stopped and _is_foreground:
-		_core.after(seconds, _due.bind(_timer))
+	_next_in = minf(seconds, _interval() * (1.0 + JITTER))
+	if _is_started and not _is_stopped and not _is_away:
+		_core.after(_next_in, _due.bind(_timer))
 
 
 func _due(timer: int) -> void:
-	if timer == _timer and _is_started:
+	if timer != _timer or not _is_started:
+		return
+	if _is_minimised.call() == true:
+		_schedule(60.0)
+	else:
 		_fetch()
 
 
@@ -551,6 +589,7 @@ func _launch_fetch() -> void:
 	var age := (_core.clock.now() - _fetched_at) / 1000.0
 	var held := _staged if not _staged.is_empty() else _active
 	if _is_shared and not held.is_empty() and _is_bound(held, false) and age >= 0.0 and age < _interval():
+		_fetched_moment = [_core.clock.ticks() - age, _core.clock.now() / 1000.0 - age]
 		_is_answered = true
 		_is_fresh = true
 		_settle(_staged.is_empty())
@@ -610,6 +649,7 @@ func _fetch_once(generation: int) -> bool:
 	_failures = 0
 	_pacer.answered()
 	_fetched_at = _core.clock.now()
+	_fetched_moment = _core.clock.moment()
 	_server_interval = Json.whole_of(answer, "interval")
 	# RC-117: an answer for a user who has since changed is dropped, and the new one's asked at once.
 	if user != _core.identity.current_user_id():
@@ -631,10 +671,11 @@ func _fetch_once(generation: int) -> bool:
 				_staged = ours
 		if switched and not _staged.is_empty():
 			activate()
+		# Before those who wait are let go: they read at once.
+		_is_fresh = true
 		if not _is_answered:
 			_is_answered = true
 			_settle(_staged.is_empty())
-		_is_fresh = true
 		_persist()
 	_schedule(_jittered())
 	return true
@@ -687,7 +728,7 @@ func _exchange(generation: int, user: String) -> Dictionary:
 	var interval := Json.whole_of(body, "refreshIntervalSeconds")
 	if interval <= 0:
 		interval = _server_interval if _server_interval > 0 else INTERVAL_DEFAULT * 60
-	if status == 200 and body.get("notModified") == true:
+	if status == 200 and Json.yes_of(body, "notModified"):
 		return {"interval": interval, "answer": {}}
 	if status == 200 and body.get("etag") is String and body.get("values") is Dictionary:
 		var app := {"version": _core.common["version"], "build": _core.common["build"]}
