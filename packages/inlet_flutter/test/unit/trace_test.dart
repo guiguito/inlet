@@ -35,6 +35,19 @@ void main() {
     expect(Home.of('').packages, isEmpty);
   });
 
+  test('without the frame of main it is the innermost, as another tool may have called back', () {
+    const callback = '''
+#0      Inlet.init (package:inlet_flutter/src/inlet.dart:150:10)
+#1      start.<anonymous closure> (package:shop/start.dart:5:3)
+#2      ToolFlutter.init (package:tool_flutter/tool.dart:80:20)
+<asynchronous suspension>
+''';
+    expect(Home.of(callback).package, 'shop');
+    expect(Home.of('$callback#3      main (package:shop_app/main.dart:4:3)').package, 'shop_app');
+    expect(Home.of('$callback#3      main.<anonymous closure> (package:shop_app/main.dart:4:3)').package, 'shop_app');
+    expect(Home.of('package:inlet_flutter/src/inlet.dart 1:2  init\npackage:shop/main.dart 4:3  main\npackage:tool/zone.dart 1:1  run').package, 'shop');
+  });
+
   test('a plain trace gives a file of the application by its package, and of others the function alone', () {
     final frames = readTrace('''
 #0      Shop.pay.<anonymous closure> (package:shop/src/shop.dart:12:5)

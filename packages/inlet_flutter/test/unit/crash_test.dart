@@ -101,6 +101,44 @@ void main() {
       expect(device.reports, hasLength(2));
     });
 
+    test('two exceptions captured without a trace in two places are two, each at its caller', () async {
+      final device = CrashCase()..start(crash: options(redaction: keepMessages, dedupe: null));
+      importCart();
+      exportCart();
+      await device.pass();
+      final tops = [for (final report in device.reports) ((report['exception']! as Map<String, Object?>)['frames']! as List<Object?>).first! as Map<String, Object?>];
+      expect(tops.map((frame) => frame['function']), ['importCart', 'exportCart']);
+      expect(device.dropped, isEmpty);
+    });
+
+    test('one captured without a trace, and then heard by a handler, is one report', () async {
+      final device = CrashCase()..start();
+      final error = Exception('once');
+      final id = Inlet.crash.captureException(error);
+      PlatformDispatcher.instance.onError?.call(error, at('elsewhere'));
+      await device.pass();
+      expect(device.reports.map((one) => one['eventId']), [id]);
+    });
+
+    test('two errors with the same throwing function on top are two', () async {
+      final device = CrashCase()..start(crash: options(appPackages: ['shop']));
+      for (final place in ['pay', 'refund']) {
+        PlatformDispatcher.instance.onError?.call(StateError('no'), StackTrace.fromString('dart-sdk/lib/errors.dart 307:3  throw_\npackage:shop/a.dart 9:7  $place'));
+      }
+      await device.pass();
+      expect(device.reports, hasLength(2));
+      expect(device.dropped, isEmpty);
+    });
+
+    test('an error whose toString captures itself, or whose type throws, comes to an end', () async {
+      final device = CrashCase()..start();
+      final id = Inlet.crash.captureException(_Recursive(), stackTrace: at('a'));
+      final other = Inlet.crash.captureException(_Typeless(), stackTrace: at('b'));
+      await device.pass();
+      expect(device.reports.map((one) => one['eventId']), [id, other]);
+      expect(device.reports.map(messageOf), ['<redacted>', '']);
+    });
+
     test('what Flutter calls silent is not captured, and is passed on', () async {
       final heard = <Object>[];
       FlutterError.onError = (details) => heard.add(details.exception);
@@ -595,6 +633,22 @@ void main() {
       expect((device.core.store.read(device.core.store.keys('dedupe-').single)?['byFingerprint'] as Map<String, Object?>?)?.length, 2);
     });
 
+    test('one that went since the device is full may be reported again', () async {
+      final device = CrashCase()..start();
+      device.platform.answer = null;
+      Inlet.crash.captureMessage('one');
+      await device.pass();
+      final store = device.core.store;
+      device.device.most = device.device.sizes().values.fold<int>(0, (sum, one) => sum + one) + 100;
+      store.write('support-participant-x', {'a': 'x' * 300});
+      expect(device.kept, isEmpty);
+      await device.pass();
+      expect(device.dropped.map((one) => one.reason), [DropReason.queueFull]);
+      device.device.most = 5 * 1024 * 1024;
+      Inlet.crash.captureMessage('one');
+      expect(device.kept, hasLength(1));
+    });
+
     test('off, nothing is captured or sent, and what waits stays unless it is dropped', () async {
       final device = CrashCase()..start();
       device.platform.answer = null;
@@ -688,4 +742,27 @@ void main() {
       device.end();
     }
   });
+}
+
+@pragma('vm:never-inline')
+void importCart() => Inlet.crash.captureException(const FormatException('No cart'));
+
+@pragma('vm:never-inline')
+void exportCart() => Inlet.crash.captureException(const FormatException('No cart'));
+
+class _Recursive implements Exception {
+  static int _asked = 0;
+
+  @override
+  String toString() {
+    // Without an end here, a mistake would freeze the test.
+    if (_asked++ > 20) return 'Alice';
+    Inlet.crash.captureException(_Recursive(), stackTrace: at('inside $_asked'));
+    return 'Alice';
+  }
+}
+
+class _Typeless implements Exception {
+  @override
+  Type get runtimeType => throw StateError('Alice');
 }

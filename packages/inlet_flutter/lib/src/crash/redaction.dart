@@ -54,7 +54,8 @@ final _patterns = [
 ///   api    a name that no compiler replaces, as one of a browser or of an option.
 ///   arg    a parameter, which is written into the code as a text.
 ///   code   of a `PlatformException`.    channel  stays when it is one of Flutter's own plugins.
-///   n      a number, and nothing else.  time  a duration.
+///   n      a number of the code's own, as a bound, a line or a status.  value  one that was given, which may be somebody's: never stays.
+///   time   a duration.
 ///   at     where in a text that was parsed, or nothing.
 ///   io     what `dart:io` adds: of it, the number that the system gave stays, and why a certificate was refused.
 ///   file, source   of Flutter itself.
@@ -120,24 +121,24 @@ final _sentences = [
   // Of ranges, with a name and without.
   for (final name in const ['', 'RangeError ({arg}): '])
     for (final what in const [
-      'Invalid value: Not in inclusive range {n}..{n}: {n}', 'Invalid value: Only valid value is {n}: {n}', 'Invalid value: Valid value range is empty: {n}',
-      'Invalid value: Not greater than or equal to {n}: {n}', 'Invalid value: Not less than or equal to {n}: {n}', 'Value not in range: {n}',
-      'Index out of range: index should be less than {n}: {n}', 'Index out of range: index must not be negative: {n}',
-      'Index out of range: no indices are valid: {n}', 'Index out of range: {n}',
+      'Invalid value: Not in inclusive range {n}..{n}: {value}', 'Invalid value: Only valid value is {n}: {value}', 'Invalid value: Valid value range is empty: {value}',
+      'Invalid value: Not greater than or equal to {n}: {value}', 'Invalid value: Not less than or equal to {n}: {value}', 'Value not in range: {value}',
+      'Index out of range: index should be less than {n}: {value}', 'Index out of range: index must not be negative: {value}',
+      'Index out of range: no indices are valid: {value}', 'Index out of range: {value}',
     ])
       '$name$what',
-  'Offset ({n}) must be a multiple of BYTES_PER_ELEMENT ({n})',
+  'Offset ({value}) must be a multiple of BYTES_PER_ELEMENT ({n})',
   // Of arguments.
   for (final what in const [
-    '{n}', 'Truncated URI', 'Illegal percent encoding in URI', 'Invalid URL encoding', 'Illegal character in path', 'Both path and pathSegments specified',
-    'Both query and queryParameters specified', 'Not a capture group name: {x}', 'Iterables do not have same length.', 'Exponent must not be negative: {n}',
-    'Index inside surrogate pair: {n}', 'Length must be a non-negative integer: {n}', 'Offset is outside the bounds of the DataView', 'offset is outside the bounds of the DataView', 'Out of bounds access',
+    '{value}', 'Truncated URI', 'Illegal percent encoding in URI', 'Invalid URL encoding', 'Illegal character in path', 'Both path and pathSegments specified',
+    'Both query and queryParameters specified', 'Not a capture group name: {x}', 'Iterables do not have same length.', 'Exponent must not be negative: {value}',
+    'Index inside surrogate pair: {value}', 'Length must be a non-negative integer: {value}', 'Offset is outside the bounds of the DataView', 'offset is outside the bounds of the DataView', 'Out of bounds access',
     'byteOffset modulo TypedArray.BYTES_PER_ELEMENT must be 0',
     'start offset of {api} should be a multiple of {n}', 'Invalid internet address {x}', 'No host specified in URI {x}', "Unsupported scheme '{x}' in URI {x}",
-    'Invalid port {n}', 'Socket is closed', 'Invalid file mode for this operation', 'Illegal argument in isolate message: {x}', 'Illegal argument in isolate message{x}',
+    'Invalid port {value}', 'Socket is closed', 'Invalid file mode for this operation', 'Illegal argument in isolate message: {x}', 'Illegal argument in isolate message{x}',
   ])
     'Invalid argument(s): $what',
-  'Invalid argument: {n}',
+  'Invalid argument: {value}',
   "Invalid argument: Instance of '{type}'",
   'Invalid argument(s) ({arg}): Must not be null',
   for (final what in const [
@@ -171,7 +172,7 @@ final _sentences = [
     'Scheme not starting with alphabetic character', 'Illegal scheme character', 'Invalid end of authority', 'Missing end `]` to match `[` in host',
     'Illegal IPv6 address, invalid character', 'Illegal IPv6 address, missing part', 'Illegal IPv6 address, too few parts', 'Illegal IPv6 address, too many parts',
     'Illegal IPv6 address, {x}', 'Illegal IPv4 address, invalid character', 'Illegal IPv4 address, {x}', 'Empty IP address', 'Invalid percent escape',
-    "Does not start with 'data:'", 'Invalid MIME type', "Expecting '='", 'Invalid HTTP header field value: {x}', "Invalid character in cookie name, code unit: '{n}'",
+    "Does not start with 'data:'", 'Invalid MIME type', "Expecting '='", 'Invalid HTTP header field value: {x}', "Invalid character in cookie name, code unit: '{value}'",
     'Filter error, bad data', 'Message corrupted', 'Invalid envelope',
   ])
     '$what${what.endsWith('{x}') ? '' : '{at}'}',
@@ -182,7 +183,7 @@ final _sentences = [
     'Duplicate capture group name', 'Invalid capture group name', 'Invalid property name',
   ]) ...[what, '$what {x}'],
   'Invalid double {x}',
-  'Invalid value in input: {n}',
+  'Invalid value in input: {value}',
   'Illegal RegExp pattern ({args)}',
   'Expected method call Map, got {x}',
   'Expected envelope List, got {x}',
@@ -207,7 +208,7 @@ final _sentences = [
       'Socket has been closed', 'Socket is closed', 'Socket is closed for reading', 'Socket is closed for writing', 'Reading from a closed socket', 'Writing to a closed socket',
       'Failed to create server socket', 'No route to host', 'Network is unreachable', 'Network is down', 'Host is down', 'Operation not permitted', 'Permission denied',
       'Connection closed before full header was received', 'Connection closed while receiving data', 'Connection closed before full body was received',
-      'Connection closed before response was received', 'Invalid response line', 'Invalid response status code with {n}', 'Invalid header field name, with {n}',
+      'Connection closed before response was received', 'Invalid response line', 'Invalid response status code with {value}', 'Invalid header field name, with {value}',
       'Invalid response, invalid HTTP version', 'Content size below specified contentLength.  {n} bytes written but expected {n}.',
       'Content size exceeds specified contentLength. {n} bytes written while expected {n}. [{args)}', 'Data on closed connection', 'Data on failed connection',
       'Request has been aborted', 'Socket closed before request was sent', 'Failed to parse header value', 'Invalid proxy configuration {x}', 'Invalid HTTP date {x}',
@@ -395,8 +396,10 @@ String? _ofKind(String kind, String value, String whole, bool areNamesReplaced) 
       return '$_replaced)';
     case 'type' || 'name' when areNamesReplaced:
       return _lasting.contains(value) ? value : _name;
+    case 'value':
+      return _rules['n']?.hasMatch(value) ?? false ? '<n>' : null;
     case 'n':
-      // One with many digits may be somebody's.
+      // One with many digits may be somebody's all the same.
       return !fits ? null : _short.hasMatch(value) ? value : '<n>';
     case 'io':
       if (!fits) return null;

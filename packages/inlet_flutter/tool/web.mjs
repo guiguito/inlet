@@ -292,6 +292,15 @@ function trials(browser, origin, kind) {
       }
     }),
 
+    'the same words in two places are two reports, captured without a trace or thrown as an expression': () => isolated(async (context) => {
+      arrived.length = 0;
+      await (await open(context, { do: 'places' })).next();
+      const reports = arrived.filter(({ url }) => url.includes('/reports')).flatMap(({ body }) => JSON.parse(body).reports ?? [JSON.parse(body)]);
+      assert.deepEqual(reports.map(({ exception }) => exception.type).sort(), ['FormatException', 'FormatException', 'StateError', 'StateError']);
+      const tops = reports.map(({ exception: { frames: [{ function: name, line, col }] } }) => `${name}:${line}:${col}`);
+      assert.equal(new Set(tops).size, 4, tops.join(' '));
+    }),
+
     'without app, the page still tells of a timer’s error': () => isolated(async (context) => {
       arrived.length = 0;
       const { next, console } = await open(context, { do: 'crash', app: 'no' });

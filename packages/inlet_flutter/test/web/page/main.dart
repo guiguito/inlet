@@ -20,6 +20,7 @@ void main() {
   if (asked['do'] == 'quick') return unawaited(quick(asked['url'] ?? ''));
   if (asked['do'] == 'feedback') return unawaited(feedback(asked['url'] ?? '', later: asked['later'] == 'yes', tell: tell));
   if (asked['do'] == 'support') return support(asked['url'] ?? '', writes: asked['writes'] == 'yes', tell: tell);
+  if (asked['do'] == 'places') return unawaited(places(asked['url'] ?? '', tell: tell));
   if (asked['do'] == 'crash') return unawaited(crashes(asked['url'] ?? '', hasApp: asked['app'] == 'yes', tell: tell));
   final messages = <String>[];
   Inlet.restartForTest(null, probes: (core) => [ProbeModule(core)], probeOptions: {'probe': const ProbeOptions(databaseId: 'prb_one')});

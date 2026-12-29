@@ -238,6 +238,9 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   static const _mostHeard = 30;
   static const _mostByHand = 200;
 
+  /// What tells two errors apart: above the first may stand a function that throws for all, as in a debug build of a browser.
+  static const _framesOfAPlace = 3;
+
   /// A phone that shows nothing by then runs in the background: what was captured leaves without a session (FL-021).
   static const _waitForSession = Duration(seconds: 5);
 
@@ -257,12 +260,15 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   /// Not judged yet: without a version or a session, or of an earlier run that is not known.
   final _raw = <String>[];
 
-  /// What waits to leave, the oldest first.
-  final _queue = <String>[];
+  /// What waits to leave, the oldest first, each with its fingerprint.
+  final _queue = <String, String?>{};
 
   /// Of the web, in a request that outlives the page.
   final _leaving = <String>{};
   int _count = 0;
+
+  /// Of reports that went to make room, whose mark is still to be taken back.
+  final _unreported = <String>[];
   Completer<void>? _sending;
   bool _isToldAgain = false;
   bool _isAboutToSend = false;
@@ -276,7 +282,7 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   bool _isAsking = false;
 
   final _lately = <int, _Heard>{};
-  final _objects = Expando<(_Heard, String)>('inlet');
+  final _objects = Expando<(_Heard, String, bool)>('inlet');
   Duration _windowSince = Duration.zero;
   int _heardInWindow = 0;
   int _byHandInWindow = 0;
@@ -290,7 +296,11 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
 
   // --- What an application calls ---
 
+  // Never inlined: what is dropped of its trace is counted with it.
   @override
+  @pragma('vm:never-inline')
+  @pragma('dart2js:never-inline')
+  @pragma('wasm:never-inline')
   String captureException(
     Object error, {
     StackTrace? stackTrace,
@@ -301,8 +311,10 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     List<String>? fingerprint,
   }) {
     if (!_mayCapture('captureException')) return '';
+    final given = stackTrace ?? (error is Error ? error.stackTrace : null);
+    final caller = given == null ? traceHere() : null;
     return core.safely('', () => _capture(
-      error, stackTrace ?? (error is Error ? error.stackTrace : null),
+      error, given, caller: caller,
       kind: kind, handled: handled, isByHand: true, tags: tags, context: context, fingerprint: fingerprint,
     ));
   }
@@ -440,8 +452,13 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     }
     _hasLooked = true;
     for (final key in core.store.keys('${Store.report}-')) {
-      if (!key.endsWith('-$ending') || _raw.contains(key) || _queue.contains(key) || !core.runs.mayTake(key)) continue;
-      (_isRaw(core.store.read(key)) ? _raw : _queue).add(key);
+      if (!key.endsWith('-$ending') || _raw.contains(key) || _queue.containsKey(key) || !core.runs.mayTake(key)) continue;
+      final kept = core.store.read(key);
+      if (_isRaw(kept)) {
+        _raw.add(key);
+      } else {
+        _queue[key] = switch (kept?['envelope']) { final Map<String, Object?> envelope => fingerprintOf(envelope), _ => null };
+      }
     }
     if (_isToDrop) return _dropAll();
     _judgeWhatWaited();
@@ -458,7 +475,10 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   void shown(Duration away) => _begin();
 
   @override
-  void leave() => _judgeWhatWaited();
+  void leave() {
+    _judgeWhatWaited();
+    _forgetEvicted();
+  }
 
   @override
   void stop() => _handlers?.giveBack();
@@ -479,6 +499,7 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   /// AN-225: also from what another window or another build has waiting.
   @override
   void forgetInstallation() {
+    _lastDead?.identity.remove('installationId');
     for (final key in core.store.keys('${Store.report}-')) {
       if (core.store.read(key) case final kept? when kept['envelope'] is Map<String, Object?>) {
         final envelope = {...kept['envelope']! as Map<String, Object?>};
@@ -489,11 +510,16 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
 
   @override
   void evicted(String key) {
-    if (_queue.remove(key) || _raw.remove(key)) _drop(_idOf(key), DropReason.queueFull);
+    if (!_queue.containsKey(key) && !_raw.contains(key)) return;
+    if (_queue.remove(key) case final fingerprint?) _unreported.add(fingerprint);
+    _raw.remove(key);
+    // Not within the write that made room for itself.
+    core.after(Duration.zero, _forgetEvicted);
+    _drop(_idOf(key), DropReason.queueFull);
   }
 
   void _dropAll() {
-    final all = [..._raw, ..._queue];
+    final all = [..._raw, ..._queue.keys];
     _raw.clear();
     _queue.clear();
     for (final key in all) {
@@ -523,7 +549,7 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     if (!frames.any((frame) => frame['inApp'] == true)) return;
     final words = error.message.replaceFirst(RegExp(r'^(?:Uncaught )?(?:Error)?(?:: )?'), '');
     final said = words == '[object WebAssembly.Exception]' ? '' : words;
-    final heard = _isNew(Object.hash(said, '${frames.first}'), isByHand: false);
+    final heard = _isNew(Object.hash(said, '${frames.take(_framesOfAPlace).toList()}'), isByHand: false);
     if (!heard.isNew) return;
     _take(heard.id, {
       ..._base('exception', heard.id, isByHand: false),
@@ -534,6 +560,7 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   String _capture(
     Object error,
     StackTrace? given, {
+    StackTrace? caller,
     required String kind,
     required bool handled,
     required bool isByHand,
@@ -541,19 +568,22 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     Map<String, Object?>? context,
     List<String>? fingerprint,
   }) {
-    final trace = given == null ? '${StackTrace.current}' : '$given';
-    // Of one that has no trace, the place is not known, and any other of the same object is taken for the same.
-    final place = given == null ? '' : '${readTrace(trace, _home, most: 1).frames.firstOrNull}';
+    final trace = '${given ?? caller}';
+    final skip = given == null ? _home.ownFrames : 0;
+    final place = '${readTrace(trace, _home, most: _framesOfAPlace, skip: skip).frames}';
+    // Where it was caught is not where it was thrown: a handler that hears of it has another trace.
+    bool isSame((_Heard, String, bool) before) => before.$2 == place || before.$3 != (given != null);
     // Texts and numbers are nobody's: the same one may be another.
     final holder = error is String || error is num || error is bool || error is Record ? null : error;
     final before = holder == null ? null : _objects[holder];
-    if (before != null && core.clock.ticks() - before.$1.at < _aWhile && (before.$2 == place || place.isEmpty || before.$2.isEmpty)) return before.$1.id;
-    final told = tellOf(error, areNamesReplaced: areNamesReplaced);
+    if (before != null && core.clock.ticks() - before.$1.at < _aWhile && isSame(before)) return before.$1.id;
+    // What an error says of itself is the application's code, and may capture or throw.
+    final told = _asking('toString', () => tellOf(error, areNamesReplaced: areNamesReplaced))?.given ?? (type: 'Error', words: '');
     final heard = _isNew(Object.hash(kind, told.type, told.words, place, Object.hashAll(fingerprint ?? const [])), isByHand: isByHand);
     final now = _Heard(heard.id, core.clock.ticks());
-    if (holder != null) _objects[holder] = (now, place);
+    if (holder != null) _objects[holder] = (now, place, given != null);
     if (!heard.isNew) return heard.id;
-    final (:frames, :coded) = readTrace(trace, _home);
+    final (:frames, :coded) = readTrace(trace, _home, skip: skip);
     _take(heard.id, {
       ..._base(kind, heard.id, isByHand: isByHand, tags: tags, fingerprint: fingerprint, context: context, coded: coded),
       'exception': {'type': told.type, 'message': _redact(told.words), 'handled': handled, 'frames': frames},
@@ -728,8 +758,9 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     // What another build in the same folder watched is for its own database, and waits for that build.
     final watchedFor = run?.watchedFor ?? '';
     final isForAnother = _hex.hasMatch(watchedFor) && watchedFor != ending;
-    if (!isForAnother && !_isAdmitted(envelope)) return _drop(id, DropReason.dedupe);
-    _keep(id, envelope, isForAnother ? watchedFor : ending);
+    final fingerprint = fingerprintOf(envelope);
+    if (!isForAnother && !_isAdmitted(fingerprint)) return _drop(id, DropReason.dedupe);
+    _keep(id, envelope, fingerprint, isForAnother ? watchedFor : ending);
   }
 
   Map<String, Object?>? _release() {
@@ -779,11 +810,11 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     );
   }
 
-  bool _isAdmitted(Map<String, Object?> envelope) {
+  bool _isAdmitted(String fingerprint) {
+    _forgetEvicted();
     final limits = options?.dedupe;
     if (limits == null) return true;
     final (:seen, :recent) = _lastReported(limits);
-    final fingerprint = fingerprintOf(envelope);
     if (seen.containsKey(fingerprint) || recent.length >= limits.perHour) return false;
     final now = core.clock.now();
     core.store.write(_dedupeKey, {'byFingerprint': {...seen, fingerprint: now}, 'recent': [...recent, now]});
@@ -791,14 +822,20 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   }
 
   /// One that never reached the server was not reported: the next of its kind may be.
-  void _forgetReported(Map<String, Object?> envelope) {
+  void _forgetReported(String? fingerprint) {
     final limits = options?.dedupe;
-    if (limits == null) return;
+    if (limits == null || fingerprint == null) return;
     final (:seen, :recent) = _lastReported(limits);
-    final at = seen.remove(fingerprintOf(envelope));
+    final at = seen.remove(fingerprint);
     if (at == null) return;
     recent.remove(at);
     core.store.write(_dedupeKey, {'byFingerprint': seen, 'recent': recent});
+  }
+
+  void _forgetEvicted() {
+    final all = [..._unreported];
+    _unreported.clear();
+    all.forEach(_forgetReported);
   }
 
   // --- What waits, and leaves (CR-097, CR-098) ---
@@ -809,16 +846,16 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
 
   static String _idOf(String key) => normalizeUuid(key.split('-').elementAtOrNull(2)?.split('_').last) ?? '';
 
-  void _keep(String id, Map<String, Object?> envelope, String ending) {
+  void _keep(String id, Map<String, Object?> envelope, String fingerprint, String ending) {
     final key = _keyOf(id, ending);
     core.store.write(key, {'envelope': envelope});
     if (ending != this.ending) return;
-    _queue.add(key);
+    _queue[key] = fingerprint;
     while (_queue.length > (options?.queueSize ?? 1).clamp(1, 200)) {
-      final oldest = _queue.first;
-      final kept = _envelopeAt(oldest);
+      final oldest = _queue.keys.first;
+      final reported = _queue[oldest];
       _letGo(oldest);
-      if (kept != null) _forgetReported(kept);
+      _forgetReported(reported);
       _drop(_idOf(oldest), DropReason.queueFull);
     }
     if (core.isHidden) return _begin();
@@ -899,7 +936,7 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
   Map<String, Map<String, Object?>> _batch(int mostBytes) {
     final batch = <String, Map<String, Object?>>{};
     var bytes = 0;
-    for (final key in _queue.toList()) {
+    for (final key in _queue.keys.toList()) {
       if (_leaving.contains(key)) continue;
       // Of this run before it slept, and another run's since.
       if (!core.runs.mayTake(key)) {
@@ -956,11 +993,12 @@ final class CrashModule extends InletModule<CrashOptions> implements InletCrash 
     for (final MapEntry(key: index, value: result) in results.entries) {
       final key = keys[index];
       // Told of by another answer, or dropped by the application since.
-      if (!_queue.contains(key)) continue;
+      if (!_queue.containsKey(key)) continue;
+      final fingerprint = _queue[key];
       _letGo(key);
       final envelope = batch[key] ?? const {};
       if (result['ok'] != true) {
-        _forgetReported(envelope);
+        _forgetReported(fingerprint);
         _drop(_idOf(key), DropReason.refused, result['error']);
       } else if (!_sent.isClosed) {
         _sent.add(SentReport._(

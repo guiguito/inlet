@@ -269,7 +269,7 @@ On the web a frame has the compiled file with its line and column, or the number
 
 ### How often
 
-The same crash is reported once in 24 hours by one device, and five of any kind in an hour, also across starts. `dedupe: DedupeOptions(perHour: 20)` says otherwise, and `dedupe: null` sends each. An error that repeats is told apart by its type, message and first frame, and costs next to nothing; past 30 different ones in a minute, the others are not looked at.
+The same crash is reported once in 24 hours by one device, and five of any kind in an hour, also across starts. `dedupe: DedupeOptions(perHour: 20)` says otherwise, and `dedupe: null` sends each, but for one that repeats within a minute: it is told by its type, message and first three frames, and costs next to nothing. Messages that you capture with `captureMessage` have no place, and under the default redaction no words either, so that **all of them are the same crash, sent once a day**: give each kind a `fingerprint`, or choose another redaction. Past 30 different errors in a minute, the others are not looked at.
 
 <!-- dart: statements -->
 ```dart
@@ -298,7 +298,7 @@ A report is dropped as `disabled`, `sampled`, `bounds` (too large, or not what a
 | `timeout` | 20 s | Of one request |
 | `tags` | none | Of every report, 20 at most |
 | `identity` | `true` | `false` leaves out the session and the installation. The user stays |
-| `appPackages` | the one that holds `main` | The packages whose frames are yours. Name those of your team here. In a debug build, `Inlet.debugMessages` says which it took |
+| `appPackages` | the one that holds `main` | The packages whose frames are yours. Name those of your team here. Name your own too where `init` is called back by another tool, as in its `appRunner`: `main` may not be in that call's trace, and the package that calls `init` is then taken. In a debug build, `Inlet.debugMessages` says which it took |
 | `installHandlers` | `true` | Whether errors that nobody caught are captured |
 | `uncleanExit` | `true`, but `false` in a debug build | Whether a run that ended without leaving is reported |
 

@@ -35,3 +35,40 @@ Future<void> crashes(String url, {required bool hasApp, required void Function(M
   await Future<void>.delayed(const Duration(seconds: 2));
   tell({'dropped': dropped, 'messages': messages});
 }
+
+@pragma('dart2js:never-inline')
+@pragma('wasm:never-inline')
+void _importCart() => Inlet.crash.captureException(const FormatException('No cart'));
+
+@pragma('dart2js:never-inline')
+@pragma('wasm:never-inline')
+String _exportCart() => Inlet.crash.captureException(const FormatException('No cart')).trim();
+
+@pragma('dart2js:never-inline')
+@pragma('wasm:never-inline')
+int _pay(int? price) => price ?? (throw StateError('No price'));
+
+// Not all that `_pay` is: of two functions with the same code, WebAssembly's compiler keeps one.
+@pragma('dart2js:never-inline')
+@pragma('wasm:never-inline')
+int _refund(int? price) => -(price ?? (throw StateError('No price')));
+
+/// The same words in two places, twice: captured without a trace, and thrown as an expression where nobody catches.
+Future<void> places(String url, {required void Function(Map<String, Object?>) tell}) async {
+  final price = int.tryParse(url);
+  Inlet.init(
+    baseUrl: url,
+    publishableKey: 'ipk_x',
+    release: const InletRelease('1.0.0'),
+    crash: const CrashOptions(databaseId: 'cdb_one'),
+    app: () {
+      runApp(const SizedBox());
+      _importCart();
+      _exportCart();
+      Timer(const Duration(milliseconds: 100), () => _pay(price));
+      Timer(const Duration(milliseconds: 200), () => _refund(price));
+    },
+  );
+  await Future<void>.delayed(const Duration(seconds: 2));
+  tell({'ready': true});
+}

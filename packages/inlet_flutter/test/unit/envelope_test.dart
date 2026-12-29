@@ -36,6 +36,12 @@ void main() {
     final (:envelope, :problem) = fitEnvelope(_whole({'os': 5, 'user': 'alice', 'tags': ['a'], 'platform': 'flutter', 'sessionId': 'alice', 'unknown': 1, 'fingerprint': 'x'}));
     expect(problem, isNull);
     expect(envelope.keys, ['eventId', 'timestamp', 'kind', 'sdk', 'release', 'exception']);
+    for (final time in ['2026-02-31T10:00:00Z', '2025-02-29T10:00:00Z', '2026-04-31T10:00:00Z', '2026-12-29T10:00Z']) {
+      expect(fitEnvelope(_whole({'timestamp': time})).problem, contains('timestamp'), reason: time);
+    }
+    for (final time in ['2024-02-29T10:00:00Z', '2026-12-31T10:00:00.123456+01:00']) {
+      expect(fitEnvelope(_whole({'timestamp': time})).problem, isNull, reason: time);
+    }
     for (final (wrong, why) in [
       ({'eventId': 'x'}, 'eventId'), ({'timestamp': 'yesterday'}, 'timestamp'), ({'kind': 'Not A Kind'}, 'kind'), ({'release': {'build': '1'}}, 'version'),
       ({'exception': null}, 'exception'), ({'os': {'version': '1'}}, 'os'), ({'kind': 'native', 'native': {'fault': 'x'}}, 'native'), ({'kind': 'unclean-exit'}, 'exit'),

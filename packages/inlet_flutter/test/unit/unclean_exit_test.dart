@@ -146,6 +146,24 @@ void main() {
     expect(next.core.identity.pendingFlags().map((flag) => flag.sessionId), [session]);
   });
 
+  test('after a no, a report about the run before has not its installation', () async {
+    final first = CrashCase(platform: 'android')..start();
+    Harness.show();
+    await first.pass();
+    first.core.identity.setAnalyticsOn(true);
+    final installation = first.core.identity.installationFor(isConfig: false);
+    await first.clock.pass(const Duration(minutes: 1));
+    final next = first.again()..start();
+    await next.pass();
+    expect(next.reports.single['installationId'], installation);
+    next.core.identity.setAnalyticsOn(true);
+    next.core.identity.forget();
+    Inlet.crash.captureReport({'kind': 'native', 'native': {'process': 'main', 'fault': 'SIGSEGV', 'module': 'libapp.so'}}, previousRun: true);
+    await next.pass();
+    expect(next.reports.last['kind'], 'native');
+    expect(next.reports.last['installationId'], isNull);
+  });
+
   test('about a run that is not known it has no identity, and flags nothing', () async {
     final device = CrashCase()..start(userId: 'bob');
     await device.pass();

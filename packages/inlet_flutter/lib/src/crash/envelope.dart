@@ -46,7 +46,11 @@ const _blocks = {
 const _frame = {'function': 128, 'file': 128, 'line': -1, 'col': -1};
 
 final _kind = RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$');
-final _time = RegExp(r'^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$');
+/// As the server reads one: a day that there is, and with its seconds.
+final _time = RegExp(
+  r'^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|1\d|2[0-8])))'
+  r'T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$',
+);
 
 /// A copy with the fields the server knows, each of its kind and cut to its length (CR-096), and why the server would refuse it, or
 /// null. What an application or its hook gives and a file holds may be anything.

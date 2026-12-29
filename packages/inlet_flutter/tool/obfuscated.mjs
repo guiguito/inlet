@@ -186,26 +186,30 @@ async function report(version) {
     }
     const envelopes = found.map((one) => one.envelope ?? one);
     // The one of 200 frames is that of 300 again.
-    assert.equal(envelopes.length, 2, JSON.stringify(envelopes));
+    assert.equal(envelopes.length, 3, JSON.stringify(envelopes));
     const all = JSON.stringify(envelopes);
     assert.doesNotMatch(all, /quill|zoe/i);
     assert.doesNotMatch(all, /\bpid\b|\btid\b/);
     assert.ok(!all.includes(` ${pid},`));
     // What memory gives: a library of Android stands above 0x70_0000_0000.
     assert.doesNotMatch(all, /abs 0000007/);
-    const [timer, deep] = ['StateError', 'FormatException'].map((type) => envelopes.find((one) => one.exception.type === type));
+    const timer = envelopes.find((one) => one.exception.type === 'StateError');
+    const deep = envelopes.find((one) => one.context.cart);
+    // Captured without a trace: the first frame is who called.
+    const byHand = envelopes.find((one) => one !== timer && one !== deep);
     assert.equal(timer.exception.message, '<redacted>');
     assert.equal(deep.exception.message, 'Invalid radix-10 number (at character 1)');
     assert.equal(deep.context.cart.length, 12000);
     assert.equal(deep.exception.frames.length, 30);
     const decode = decoder(version);
-    for (const [envelope, name] of [[timer, 'Till.payFor'], [deep, 'Till.deeper']]) {
+    for (const [envelope, name] of [[timer, 'Till.payFor'], [deep, 'Till.deeper'], [byHand, 'Till.refund']]) {
       assert.ok(envelope.exception.frames.every((frame) => frame.inApp && /^\+0x[0-9a-f]+$/.test(frame.function)), JSON.stringify(envelope.exception.frames));
       const { buildId, architecture, trace } = envelope.context.flutter;
       assert.match(buildId, /^[0-9a-f]{32}$/);
       assert.equal(architecture, 'arm64');
       const named = decode(trace, symbols);
-      const line = readFileSync(path.join(cwd, 'lib/shapes/report.dart'), 'utf8').split('\n').findIndex((one) => one.includes(name === 'Till.payFor' ? 'void payFor(' : 'int deeper(')) + 1;
+      const line = readFileSync(path.join(cwd, 'lib/shapes/report.dart'), 'utf8').split('\n').findIndex((one) => one.includes(` ${name.slice(5)}(`)) + 1;
+      if (envelope === byHand) assert.match(named.split('\n').find((one) => /^#0/.test(one.trim())) ?? '', /Till\.refund/, named);
       assert.match(named, new RegExp(`${name.replace('.', '\\.')} \\(.*report\\.dart:${line}`), named);
     }
     console.log(`  ok    ${version}: ${envelopes.length} reports, and Dart's decoder names Till.payFor and Till.deeper with their lines. An error of 200 frames costs ${cost.first.toFixed(2)} ms, and ${cost.repeated.toFixed(3)} ms each time after`);

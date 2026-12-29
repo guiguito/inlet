@@ -16,6 +16,9 @@ class Till {
   void payFor(String name) => throw StateError('No customer $name');
 
   @pragma('vm:never-inline')
+  void refund() => Inlet.crash.captureException(const FormatException('No price'));
+
+  @pragma('vm:never-inline')
   int deeper(int left) => left == 0 ? int.parse(hide(person)) : deeper(left - 1) + hide(1);
 }
 
@@ -35,6 +38,7 @@ void main() {
     crash: const CrashOptions(databaseId: String.fromEnvironment('CRASH')),
     app: () => runApp(const SizedBox()),
   );
+  Timer(const Duration(milliseconds: 500), () => Till().refund());
   Timer(const Duration(seconds: 1), () => Till().payFor(person));
   Timer(const Duration(seconds: 2), () {
     try {

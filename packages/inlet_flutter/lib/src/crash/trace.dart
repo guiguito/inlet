@@ -22,22 +22,38 @@ typedef Frame = Map<String, Object?>;
 /// The frames, the innermost first; and of a coded trace what Dart's decoder needs, `buildId`, `architecture` and `trace`.
 typedef Trace = ({List<Frame> frames, Map<String, Object?>? coded});
 
+/// Never inlined, so that it stands in a trace on every platform.
+@pragma('vm:never-inline')
+@pragma('dart2js:never-inline')
+@pragma('wasm:never-inline')
+StackTrace traceHere() => StackTrace.current;
+
 /// What of a trace is the application's.
 final class Home {
-  /// [initTrace] is that of the call of `init`. FL-050: the outermost package in it holds `main`, also where a package of the team's
-  /// calls `init` for it. On the web, FL-053, the script is the one of that call.
+  /// [initTrace] is that of the call of `init`. FL-050: the package of its `main`, also where one of the team's calls `init` for it.
+  /// Without a `main`, as in what another tool calls back, it is the innermost. On the web, FL-053, the script is the one of that call.
   Home.of(String initTrace, {List<String>? appPackages}) {
+    String? innermost;
     for (final line in _lines(initTrace)) {
-      final package = _package.firstMatch(line)?[1];
-      if (package != null && package != sdkName && package != 'flutter') this.package = package;
+      final name = _package.firstMatch(line)?[1];
+      if (name != null && name != sdkName && name != 'flutter') {
+        innermost ??= name;
+        if (_main.hasMatch(line)) package = name;
+      }
       final web = _webFrame(line);
       if (script.isEmpty && web != null) script = web.file.replaceFirst(_scriptEnd, '');
     }
+    package ??= innermost;
     packages = appPackages?.toSet() ?? {?package};
-    if (script.isNotEmpty) _thrower = _whereThrown();
+    // Two calls of one function: what both traces begin with is not of who called.
+    // Nothing, where WebAssembly's compiler wrote [traceHere] into its callers all the same.
+    final start = _commonStart('${traceHere()}', '${traceHere()}');
+    if (start != null) ownFrames = start.length + 1;
+    if (script.isNotEmpty) _learnThrowers();
   }
 
   static final _package = RegExp(r'(?:^|\(| )package:([\w.]+)/');
+  static final _main = RegExp(r'^#\d+ +main(?:\.<[^(]*)? \(|\d  main$');
   static final _scriptEnd = RegExp(r'\.(?:js|mjs|wasm)$');
 
   /// The one that holds `main`, or null in a coded trace.
@@ -47,33 +63,76 @@ final class Home {
   /// Of the web, without its ending: what its parts and its WebAssembly begin with.
   String script = '';
 
-  /// Compiled to JavaScript, every error is made by one function of the compiler's, which would stand at the top of each.
-  String _thrower = '';
+  /// How many frames of [traceHere] stand before who called the function that asks for it.
+  int ownFrames = 0;
+
+  /// Compiled to JavaScript, every error is made by a function of the compiler's, one for a `throw` that is a statement and one for an
+  /// expression. It would stand at the top of each.
+  final _throwers = <String>{};
 
   bool holdsScript(String file) => script.isNotEmpty && file.startsWith(script);
 
-  static String _whereThrown() {
-    try {
-      throw StateError('');
-    } on StateError catch (_, stack) {
-      for (final line in _lines('$stack')) {
-        if (_webFrame(line) case (:final file, :final line, :final col, function: _) when line != null) return '$file:$line:$col';
+  void _learnThrowers() {
+    final isAsked = script.isNotEmpty;
+    final traces = <String>[];
+    void hear(void Function() work) {
+      try {
+        work();
+      } on StateError catch (_, stack) {
+        traces.add('$stack');
       }
-      return '';
     }
+
+    // Two of each kind, each in a place of its own.
+    hear(() {
+      throw StateError('');
+    });
+    hear(() {
+      throw StateError('');
+    });
+    int? none(int? value) => isAsked ? null : value;
+    hear(() => none(1) ?? (throw StateError('')));
+    hear(() => none(2) ?? (throw StateError('')));
+    if (traces.length < 4) return;
+    _throwers
+      ..addAll(_commonStart(traces[0], traces[1]) ?? const [])
+      ..addAll(_commonStart(traces[2], traces[3]) ?? const []);
   }
 }
 
-/// [most] frames of a trace. What is no frame is left out, such as the marks of an asynchronous gap.
-Trace readTrace(String text, Home home, {int most = _mostFrames}) {
-  if (text.contains(_coded)) return _readCoded(text, most);
+/// The places that two traces begin with alike; null when they do not part.
+List<String>? _commonStart(String one, String other) {
+  List<String> placesOf(String trace) => [for (final line in _lines(trace)) ?_placeOf(line)];
+  final (ours, theirs) = (placesOf(one), placesOf(other));
+  for (var at = 0; at < ours.length && at < theirs.length; at += 1) {
+    if (ours[at] != theirs[at]) return ours.sublist(0, at);
+  }
+  return null;
+}
+
+/// Null for a line that is no frame.
+String? _placeOf(String line) {
+  if (_codedLine.firstMatch(line) case final row?) return row[1];
+  // Without the receiver, by which some browsers call one function differently.
+  if (_webFrame(line) case (:final function, :final file, :final line, :final col)) return '$file:${line ?? function}:$col';
+  return _vmLine.hasMatch(line) || _debugWebLine.hasMatch(line) ? line : null;
+}
+
+/// [most] frames of a trace, after the first [skip]. What is no frame is left out, such as the marks of an asynchronous gap.
+Trace readTrace(String text, Home home, {int most = _mostFrames, int skip = 0}) {
+  if (text.contains(_coded)) return _readCoded(text, most, skip);
   final frames = <Frame>[];
+  var left = skip;
   for (final line in _lines(text)) {
     final frame = _plainFrame(line, home) ?? _ofBrowser(line, home);
     if (frame == null) continue;
+    if (left > 0) {
+      left -= 1;
+      continue;
+    }
     // Where a capture was asked for is not where it went wrong.
     if (frames.isEmpty && frame['file'] == external && line.contains('package:$sdkName/')) continue;
-    if (frames.isEmpty && frame['line'] != null && home._thrower == '${frame['file']}:${frame['line']}:${frame['col']}') continue;
+    if (frames.isEmpty && home._throwers.contains(_placeOf(line))) continue;
     frames.add(frame);
     if (frames.length == most) break;
   }
@@ -160,11 +219,11 @@ final _buildId = RegExp(r"^build_id: '([0-9a-fA-F]{8,64})'$");
 final _codedLine = RegExp(r'^\s*#\d{2,5} abs [0-9a-f]{1,16} virt ([0-9a-f]{1,16}) (_kDart\w{1,40})\+0x([0-9a-f]{1,16})$');
 
 /// FL-051, FL-052: relative to the start of the application's own library. Neither a process, a thread nor an address of the memory.
-Trace _readCoded(String text, int most) {
+Trace _readCoded(String text, int most, int skip) {
   final frames = <Frame>[];
   final rows = <String>[];
   var system = '', architecture = '', buildId = '', isolate = '0', vm = '0';
-  var bytes = 0, number = 0;
+  var bytes = 0, number = 0, left = skip;
   for (final line in _lines(text)) {
     final row = _codedLine.firstMatch(line);
     if (row == null) {
@@ -177,6 +236,10 @@ Trace _readCoded(String text, int most) {
       }
       continue;
     }
+    if (left > 0) {
+      left -= 1;
+      continue;
+    }
     final virtual = (row[1] ?? '').padLeft(16, '0');
     final (section, offset) = (row[2] ?? '', row[3] ?? '');
     final start = (BigInt.parse(virtual, radix: 16) - BigInt.parse(offset, radix: 16)).toRadixString(16);
@@ -186,7 +249,7 @@ Trace _readCoded(String text, int most) {
     if (!isApp && vm == '0') vm = start;
     if (isApp && frames.length < most) frames.add({'function': '+0x$offset', 'inApp': true});
     // The place alone is asked for, at every error that repeats.
-    if (most == 1 && frames.isNotEmpty) break;
+    if (most < _mostFrames && frames.length == most) break;
     final whole = '    #${'${number++}'.padLeft(2, '0')} abs $virtual virt $virtual $section+0x$offset';
     bytes += whole.length + 2;
     // With the lines that are written before them.
