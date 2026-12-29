@@ -29,11 +29,11 @@ Future<Map<String, Object?>> team(String method, String path, [Map<String, Objec
 }
 
 /// A run of an application on the real platform, with a folder of its own.
-void start(Directory folder, {AnalyticsOptions? analytics, ConfigOptions? config, String version = '1.0.0'}) {
+void start(Directory folder, {CrashOptions? crash, AnalyticsOptions? analytics, ConfigOptions? config, String version = '1.0.0'}) {
   Inlet.restartForTest(OnDisk(folder.path));
   Inlet.init(
     baseUrl: env('URL'), publishableKey: env('PUBLISHABLE'), release: InletRelease(version),
-    analytics: analytics, config: config, runInTests: true, app: () {},
+    crash: crash, analytics: analytics, config: config, runInTests: true, app: () {},
   );
 }
 

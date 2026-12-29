@@ -20,6 +20,26 @@ import 'platform.dart';
 
 InletPlatform platformHere() => IoPlatform();
 
+/// What `dart:io` calls an error, for a build whose names were replaced (FL-043); null when it is none of its own.
+String? ioErrorName(Object error) => switch (error) {
+  PathNotFoundException() => 'PathNotFoundException',
+  PathAccessException() => 'PathAccessException',
+  PathExistsException() => 'PathExistsException',
+  FileSystemException() => 'FileSystemException',
+  SocketException() => 'SocketException',
+  HandshakeException() => 'HandshakeException',
+  CertificateException() => 'CertificateException',
+  TlsException() => 'TlsException',
+  WebSocketException() => 'WebSocketException',
+  RedirectException() => 'RedirectException',
+  HttpException() => 'HttpException',
+  ProcessException() => 'ProcessException',
+  StdinException() => 'StdinException',
+  SignalException() => 'SignalException',
+  OSError() => 'OSError',
+  _ => null,
+};
+
 final class IoPlatform implements InletPlatform {
   HttpClient? _client;
   HttpOverrides? _madeUnder;

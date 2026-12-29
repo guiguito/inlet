@@ -18,6 +18,9 @@ import 'platform.dart';
 
 InletPlatform platformHere() => WebPlatform();
 
+/// A page has no error of `dart:io`.
+String? ioErrorName(Object error) => null;
+
 final class WebPlatform implements InletPlatform {
   WebPlatform({bool isDebug = kDebugMode}) {
     // Two applications may be on one page, and no release is restarted so.

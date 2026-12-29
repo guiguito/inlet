@@ -4,6 +4,7 @@ Crash reports, UX analytics, remote config, feedback and customer support for Fl
 
 - [Install](#install)
 - [Identity](#identity)
+- [Crash reports](#crash-reports)
 - [UX analytics](#ux-analytics)
 - [Remote config](#remote-config)
 - [Delivery](#delivery)
@@ -132,6 +133,123 @@ if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: 
   try? folder.setResourceValues(values)
 }
 ```
+
+## Crash reports
+
+Reports what goes wrong to a crash database, which groups it into one row for each distinct bug, so that an error at every frame is one line and one message to your team.
+
+```dart
+crash: const CrashOptions(databaseId: 'cdb_…'),
+```
+
+**By default, your own error messages arrive as `<redacted>`.** That is no fault: see [Redaction](#redaction). And **in a build with `--split-debug-info` or `--obfuscate`, each release makes its own groups**: see [Builds without names](#builds-without-names).
+
+### What is captured
+
+- Every error that nobody caught: what Flutter gives to `FlutterError.onError` and `PlatformDispatcher.onError`, and on the web what [`app`](#on-the-web) lets it hear. One that Flutter met while it built, laid out or painted a widget is of the kind `render-error`, any other `exception`. The application goes on after either, so neither ends its session as crashed.
+- **A run that ended without leaving,** as `unclean-exit`, at a later start: Dart sees no native crash, and this is how you know that there was one, though not why. It is on in profile and release builds, off in debug builds, where you end the application by killing it, and never on the web. A phone's application counts from the moment it is in front of a person, and not while it is hidden.
+- What you capture yourself.
+
+Whoever had these handlers before still hears of every error: another tool sets its own before `Inlet.init`. An application that assigns `FlutterError.onError` after `init` takes the place of the SDK's, unless it calls the one it found. What Flutter calls silent, such as a picture that did not load, is not reported.
+
+These ends are not crashes, and are counted as `unclean-exit` all the same: a battery that ran out, a task manager, a system that needed the memory of an application in front, a profile run that you stopped, an application that calls `exit` without `await Inlet.close()`, and one that asks a question for over a minute before it ends and does not await `close`. `uncleanExit: false` turns it off.
+
+### By hand
+
+```dart
+try {
+  await importCart(file);
+} on FormatException catch (error, stackTrace) {
+  Inlet.crash.captureException(error, stackTrace: stackTrace, tags: {'step': 'import'});
+}
+Inlet.crash.captureMessage('Sync took longer than a minute', context: {'items': 40});
+Inlet.crash.setTags({'renderer': 'impeller'});
+```
+
+Give the `stackTrace` of the `catch`: an `Error` has its own, an `Exception` has none. `captureException` and `captureMessage` give the report's ID, or an empty text when the module is off. `handled: false` says that the session ended with the error. A `context` is what JSON has words for, 16 KiB at most, and is sent as it is. `fingerprint` replaces what Inlet groups by, and `'{{ default }}'` in it stands for that.
+
+`captureReport` takes a whole envelope, for what the SDK cannot see:
+
+```dart
+Inlet.crash.captureReport(
+  {'kind': 'native', 'native': {'process': 'main', 'fault': 'SIGSEGV', 'module': 'libshop.so'}},
+  previousRun: true,
+);
+```
+
+With `previousRun` it is of the run before this one, and carries that run's session, or none.
+
+### What is sent
+
+The kind of error, its message after the redaction, and the frames; the version, build and channel of your application; the system with its version and architecture, and the version of Flutter; the [user, session and installation](#identity), the tags and the context you set. Nothing else is added by itself: no printed line, widget, route, environment variable, address of a request, or path of a person's device or of the machine that built it. A frame of your own package has its file, as `package:shop/cart.dart`; one of any other keeps its function alone.
+
+### Redaction
+
+An error's message is where a person's words leak: `FormatException: Unexpected character … {"password": …`. The default knows the sentences of Dart, Flutter and browsers, keeps their constant words, and leaves out whatever they quote and all further lines: `Unexpected character (at character 14)`, `Failed host lookup: '<str>' (errno 8)`. Every other message is `<redacted>`, and so are those that you write yourself. Groups are named by the type and the place, not by the message.
+
+| Policy | What it sends |
+| --- | --- |
+| `defaultRedaction` | The above |
+| `redactPatterns` | Your messages, with paths, addresses, URLs and long keys as markers. It removes the shapes it knows, and cannot promise more: a person's name or the title of a document matches none |
+| `redactExcept([RegExp(r'^Sync failed')])` | The messages that one of your patterns finds, whole; the others are `<redacted>` |
+| `keepMessages` | Every message as it is, for an application whose messages carry nothing personal |
+
+```dart
+crash: const CrashOptions(databaseId: 'cdb_…', redaction: redactPatterns),
+```
+
+A function of your own that takes and gives a `String` does as well. A message comes without the name of its type before it.
+
+### Builds without names
+
+`--split-debug-info` takes the names out of a trace, and `--obfuscate`, and the web's compilers, those of classes too. Then:
+
+- A frame is an offset in that build, `+0x14a38b`. Reports of one place in one build are one group. **The same place in the next build makes another.** A build without `--split-debug-info` does not have this.
+- The classes of Dart and Flutter keep their names; one of yours is `Error` or `Exception`. In a message, the name of a class or a member is `<name>`.
+- The report's context has, under `flutter`, the build and the `trace` as Dart's decoder reads it. Copy the trace into a file, and give it the symbols that you kept from that build:
+
+```
+dart pub global activate native_stack_traces
+dart pub global run native_stack_traces:decode translate -d symbols/app.android-arm64.symbols -i trace.txt
+```
+
+`flutter symbolize` holds an older decoder from Flutter 3.47 on, which does not read the traces of those versions. The trace has the first frames that fit in 6 KiB, fewer when your `context` needs the room. Its addresses are counted from the start of your application, so that it tells nothing of the device's memory.
+
+On the web a frame has the compiled file with its line and column, or the number of a WebAssembly function.
+
+### How often
+
+The same crash is reported once in 24 hours by one device, and five of any kind in an hour, also across starts. `dedupe: DedupeOptions(perHour: 20)` says otherwise, and `dedupe: null` sends each. An error that repeats is told apart by its type, message and first frame, and costs next to nothing; past 30 different ones in a minute, the others are not looked at.
+
+```dart
+Inlet.crash.sent.listen((report) => debugPrint('${report.id} is in group ${report.groupId}, new: ${report.isNewGroup}'));
+Inlet.crash.dropped.listen((report) => debugPrint('${report.id}: ${report.reason.code}'));
+```
+
+A report is dropped as `disabled`, `sampled`, `bounds` (too large, or not what a report is), `dedupe`, `beforeSend`, `queue-full` or `refused` (by the server).
+
+### Turning it off
+
+`CrashOptions(enabled: false)` starts without capturing. `Inlet.crash.setEnabled(true)` begins, and `setEnabled(false)` stops: nothing is captured or sent, and what waits stays. `setEnabled(false, dropQueue: true)` deletes that as well.
+
+### Options
+
+| Option | Default | |
+| --- | --- | --- |
+| `databaseId` | | Required. Begins with `cdb_` |
+| `enabled` | `true` | Whether it captures from the start |
+| `channel` | none | The channel of the release, as `beta` |
+| `sampleRate` | `1` | The part of the reports that is sent, by chance |
+| `beforeSend` | none | Takes every report as a map, and gives it back, changed or not, or null to drop it. One that throws drops it |
+| `redaction` | `defaultRedaction` | See above |
+| `dedupe` | `DedupeOptions()` | See above |
+| `queueSize` | `200` | How many reports wait at most, up to 200 |
+| `timeout` | 20 s | Of one request |
+| `tags` | none | Of every report, 20 at most |
+| `identity` | `true` | `false` leaves out the session and the installation. The user stays |
+| `appPackages` | the one that holds `main` | The packages whose frames are yours. Name those of your team here. In a debug build, `Inlet.debugMessages` says which it took |
+| `installHandlers` | `true` | Whether errors that nobody caught are captured |
+| `uncleanExit` | `true`, but `false` in a debug build | Whether a run that ended without leaving is reported |
 
 ## UX analytics
 

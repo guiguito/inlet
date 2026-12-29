@@ -5,7 +5,8 @@ export 'src/analytics/analytics.dart' show AnalyticsDrop, AnalyticsDropReason, A
 export 'src/config/config.dart'
     show ConfigActivation, ConfigDetails, ConfigError, ConfigErrorReason, ConfigOptions, ConfigSource, ConfigUpdate, InletConfig;
 export 'src/core/public.dart' show InletMessage, InletRelease;
-export 'src/crash/crash.dart' show CrashOptions, InletCrash;
+export 'src/crash/crash.dart' show CrashOptions, DedupeOptions, DropReason, DroppedReport, InletCrash, SentReport;
+export 'src/crash/redaction.dart' show RedactionPolicy, defaultRedaction, keepMessages, redactExcept, redactPatterns;
 export 'src/feedback/feedback.dart' show FeedbackOptions, InletFeedback;
 export 'src/inlet.dart' show Inlet;
 export 'src/support/support.dart' show InletSupport, SupportOptions;

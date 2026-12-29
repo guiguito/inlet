@@ -7,7 +7,7 @@ library;
 
 import 'dart:typed_data';
 
-export 'platform_io.dart' if (dart.library.js_interop) 'platform_web.dart' show platformHere;
+export 'platform_io.dart' if (dart.library.js_interop) 'platform_web.dart' show ioErrorName, platformHere;
 
 /// Flutter's three ways to build.
 enum BuildMode { debug, profile, release }
