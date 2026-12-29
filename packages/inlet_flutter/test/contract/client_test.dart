@@ -95,5 +95,7 @@ final class _OnDisk implements InletPlatform {
   @override
   void Function()? listenToVisibility({required void Function() hidden, required void Function() shown, required void Function() left}) => null;
   @override
+  PageChannel? openChannel(String name, void Function(String text) hear) => null;
+  @override
   Future<bool> mayUseNetwork() => _real.mayUseNetwork();
 }

@@ -27,4 +27,28 @@ export 'src/feedback/feedback.dart'
         SubmitResult,
         SubmitStatus;
 export 'src/inlet.dart' show Inlet;
-export 'src/support/support.dart' show InletSupport, SupportOptions;
+export 'src/support/reply_span.dart' show replySpan;
+export 'src/support/support.dart'
+    show
+        ClientAttachment,
+        ClientConversation,
+        ClientRating,
+        ClientState,
+        Conversation,
+        ConversationSnapshot,
+        Entry,
+        EntryStatus,
+        InletSupport,
+        PendingEntry,
+        RatingAnswer,
+        SentEntry,
+        SupportBeforeSend,
+        SupportError,
+        SupportErrorReason,
+        SupportFile,
+        SupportImage,
+        SupportImageState,
+        SupportOptions,
+        SupportResult,
+        SupportSnapshot,
+        SupportStatus;

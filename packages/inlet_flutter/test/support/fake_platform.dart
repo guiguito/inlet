@@ -250,6 +250,17 @@ final class FakePlatform implements InletPlatform {
     return () => this.hidden = this.shown = gone = null;
   }
 
+  /// What this tab told the others, and what hears them.
+  final toldTabs = <String>[];
+  void Function(String)? hearTab;
+
+  @override
+  PageChannel? openChannel(String name, void Function(String text) hear) {
+    if (os.platform != 'web') return null;
+    hearTab = hear;
+    return (tell: toldTabs.add, close: () => hearTab = null);
+  }
+
   @override
   Future<bool> mayUseNetwork() async => mayUse;
 }

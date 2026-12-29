@@ -88,6 +88,9 @@ abstract base class InletModule<O extends ModuleOptions> {
 
   void sessionStarted(InletSession session, SessionTrigger trigger) {}
 
+  /// Whether [userChanged] is told also before it starts and once it is closed, since what it keeps on the device is a person's.
+  bool get hearsOfEveryUser => false;
+
   /// `core.identity.userId` is another; or still null, as somebody signs out where nobody was signed in (SU-165).
   void userChanged() {}
 

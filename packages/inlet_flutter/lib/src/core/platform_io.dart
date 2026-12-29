@@ -106,6 +106,9 @@ final class IoPlatform implements InletPlatform {
   void Function()? listenToVisibility({required void Function() hidden, required void Function() shown, required void Function() left}) => null;
 
   @override
+  PageChannel? openChannel(String name, void Function(String text) hear) => null;
+
+  @override
   Future<bool> mayUseNetwork() async {
     if (!Platform.isAndroid && !Platform.isMacOS) return true;
     try {

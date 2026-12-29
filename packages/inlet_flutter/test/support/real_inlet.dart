@@ -29,12 +29,12 @@ Future<Map<String, Object?>> team(String method, String path, [Map<String, Objec
 }
 
 /// A run of an application on the real platform, with a folder of its own.
-OnDisk start(Directory folder, {CrashOptions? crash, AnalyticsOptions? analytics, ConfigOptions? config, FeedbackOptions? feedback, String version = '1.0.0'}) {
+OnDisk start(Directory folder, {CrashOptions? crash, AnalyticsOptions? analytics, ConfigOptions? config, FeedbackOptions? feedback, SupportOptions? support, String? userId, String version = '1.0.0'}) {
   final platform = OnDisk(folder.path);
   Inlet.restartForTest(platform);
   Inlet.init(
     baseUrl: env('URL'), publishableKey: env('PUBLISHABLE'), release: InletRelease(version),
-    crash: crash, analytics: analytics, config: config, feedback: feedback, runInTests: true, app: () {},
+    crash: crash, analytics: analytics, config: config, feedback: feedback, support: support, userId: userId, runInTests: true, app: () {},
   );
   return platform;
 }
@@ -73,6 +73,8 @@ final class OnDisk implements InletPlatform {
   void Function() listenToPage(void Function(PageError) hear) => () {};
   @override
   void Function()? listenToVisibility({required void Function() hidden, required void Function() shown, required void Function() left}) => null;
+  @override
+  PageChannel? openChannel(String name, void Function(String text) hear) => null;
   @override
   Future<bool> mayUseNetwork() => _real.mayUseNetwork();
 }

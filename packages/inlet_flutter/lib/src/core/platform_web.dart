@@ -171,6 +171,32 @@ final class WebPlatform implements InletPlatform {
   }
 
   @override
+  PageChannel? openChannel(String name, void Function(String text) hear) {
+    try {
+      final channel = web.BroadcastChannel(name);
+      final end = _listen(channel, 'message', (event) {
+        final told = event.isA<web.MessageEvent>() ? (event as web.MessageEvent).data : null;
+        if (told.isA<JSString>()) hear((told! as JSString).toDart);
+      });
+      return (
+        tell: (text) {
+          try {
+            channel.postMessage(text.toJS);
+          } on Object {
+            // Closed meanwhile.
+          }
+        },
+        close: () {
+          end();
+          channel.close();
+        },
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
   Future<bool> mayUseNetwork() async => true;
 }
 

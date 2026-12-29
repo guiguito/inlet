@@ -36,9 +36,9 @@ final class App {
   /// A process begins, or a hot restart.
   void begin() => Inlet.restartForTest(platform, clock: clock, memory: memory);
 
-  void init({AnalyticsOptions? analytics, ConfigOptions? config, FeedbackOptions? feedback, String? userId, InletRelease? release = const InletRelease('1.0.0'), Future<InletRelease> Function()? readRelease, void Function()? app}) => Inlet.init(
+  void init({AnalyticsOptions? analytics, ConfigOptions? config, FeedbackOptions? feedback, SupportOptions? support, String? userId, InletRelease? release = const InletRelease('1.0.0'), Future<InletRelease> Function()? readRelease, void Function()? app}) => Inlet.init(
     baseUrl: 'https://inlet.example', publishableKey: 'ipk_x', release: release, readRelease: readRelease, userId: userId,
-    analytics: analytics, config: config, feedback: feedback, app: app ?? () {},
+    analytics: analytics, config: config, feedback: feedback, support: support, app: app ?? () {},
   );
 
   static Map<String, Object?> bodyOf(HttpAsk ask) => jsonDecode(utf8.decode(ask.body.expand((part) => part).toList())) as Map<String, Object?>;

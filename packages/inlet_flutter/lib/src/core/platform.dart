@@ -85,6 +85,9 @@ final class PageError {
   final String stack;
 }
 
+/// Of [InletPlatform.openChannel].
+typedef PageChannel = ({void Function(String text) tell, void Function() close});
+
 /// The device did not store or remove something.
 final class StoreRefusal implements Exception {
   const StoreRefusal({required this.isFull});
@@ -149,6 +152,10 @@ abstract interface class InletPlatform {
 
   /// The web tells by its page what Flutter's binding tells elsewhere, where this gives null. `left` comes as the page closes.
   void Function()? listenToVisibility({required void Function() hidden, required void Function() shown, required void Function() left});
+
+  /// The web: what the tabs of an origin tell one another under [name], in memory alone. [hear] gets what the others told. Null where
+  /// there is none.
+  PageChannel? openChannel(String name, void Function(String text) hear);
 
   /// FL-003: whether the application may open connections at all, tried with one to the device itself.
   Future<bool> mayUseNetwork();

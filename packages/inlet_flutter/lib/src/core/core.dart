@@ -474,7 +474,7 @@ final class InletCore implements IdentityEars {
       _each(_started, (module) => module.sessionStarted(session, trigger));
 
   @override
-  void userChanged() => _each(_started, (module) => module.userChanged());
+  void userChanged() => _each(modules.where((module) => module.isStarted || module.hearsOfEveryUser), (module) => module.userChanged());
 
   @override
   void crashFlagged(CrashFlag flag) => _each(_started, (module) => module.crashFlagged(flag));
