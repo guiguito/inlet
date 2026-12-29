@@ -3,9 +3,9 @@ extends RefCounted
 ## by the engine's logger, from any thread.
 
 static var _lock := Mutex.new()
-# How deep each is, and whether a script failed there.
+# How deep each is, and at which depths a script failed, one bit for each: a hook may call what calls another.
 static var _depths: Dictionary[int, int] = {}
-static var _broken: Dictionary[int, bool] = {}
+static var _broken: Dictionary[int, int] = {}
 static var _is_listening := false
 
 
@@ -39,10 +39,14 @@ static func begin() -> void:
 static func end() -> bool:
 	var thread := OS.get_thread_caller_id()
 	_lock.lock()
-	var is_broken := _broken.erase(thread)
-	_depths[thread] = _depths.get(thread, 1) - 1
-	if _depths[thread] <= 0:
+	var depth: int = _depths.get(thread, 0)
+	var broken: int = _broken.get(thread, 0)
+	var is_broken := broken & 1 << depth != 0
+	_broken[thread] = broken & ~(1 << depth)
+	_depths[thread] = depth - 1
+	if depth <= 1:
 		_depths.erase(thread)
+		_broken.erase(thread)
 	_lock.unlock()
 	return is_broken
 
@@ -53,6 +57,7 @@ static func hears(is_of_a_script: bool) -> bool:
 	_lock.lock()
 	var is_quiet := _depths.has(thread)
 	if is_quiet and is_of_a_script:
-		_broken[thread] = true
+		var broken: int = _broken.get(thread, 0)
+		_broken[thread] = broken | 1 << _depths[thread]
 	_lock.unlock()
 	return is_quiet

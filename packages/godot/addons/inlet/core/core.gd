@@ -33,6 +33,7 @@ var page: Page
 var _node: Node
 var _told: Dictionary[String, bool] = {}
 var _told_lock := Mutex.new()
+var _fitting: Dictionary[Callable, bool] = {}
 
 
 func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> void:
@@ -139,6 +140,9 @@ func ask(hook: Callable, with: Variant) -> Variant:
 func answer_of(hook: Callable, with: Variant) -> Dictionary:
 	if not hook.is_valid():
 		return {}
+	if not _fits(hook, typeof(with)):
+		warn("before_send and redaction take one argument, a Dictionary and a String, and give an answer. %s does not, and lets nothing leave." % hook.get_method())
+		return {}
 	Quiet.listen()
 	Quiet.begin()
 	# `call` with a function that takes no argument would end this function too, before the line after.
@@ -146,10 +150,28 @@ func answer_of(hook: Callable, with: Variant) -> Dictionary:
 	var is_broken := Quiet.end()
 	if given is Object:
 		warn("before_send and redaction may not wait, and give no object. What they were asked for does not leave.")
-	# One that takes no argument is not called, and the engine says nothing of it.
-	if given == null and hook.get_argument_count() == 0:
+	# One that takes another number is not called, and the engine says nothing of it. Of a lambda no more is known.
+	if given == null and hook.is_custom() and hook.get_argument_count() != 1:
 		return {}
 	return {} if is_broken or given is Object else {"given": given}
+
+
+## Whether a method takes one argument of a kind and gives something, as far as Godot tells. Looked for once: a scene has hundreds.
+func _fits(hook: Callable, kind: int) -> bool:
+	if hook.is_custom():
+		return true
+	if not _fitting.has(hook):
+		_fitting[hook] = true
+		for method: Dictionary in hook.get_object().get_method_list():
+			if method["name"] == hook.get_method():
+				var arguments: Array = method["args"]
+				var defaults: Array = method["default_args"]
+				var gives: Dictionary = method["return"]
+				var usage: int = gives["usage"]
+				_fitting[hook] = not arguments.is_empty() and arguments.size() - defaults.size() <= 1 and arguments[0]["type"] in [TYPE_NIL, kind] \
+					and (gives["type"] != TYPE_NIL or usage & PROPERTY_USAGE_NIL_IS_VARIANT != 0)
+				break
+	return _fitting[hook]
 
 
 func _is_new(message: String) -> bool:

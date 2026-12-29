@@ -38,6 +38,10 @@ func open(ending: String, keeps: bool) -> void:
 ## game may have written it, or forgotten it.
 func of(owner: String) -> String:
 	var held := _own if not _own.is_empty() else _stored(_key)
+	if owner != "" and _own.is_empty() and held.get("owner") == "":
+		# Written by another window where nobody is, since this person signed in here: theirs, or theirs would take its place.
+		follow(owner)
+		held = _stored(_key)
 	return held["secret"] if held.get("owner") == owner else ""
 
 

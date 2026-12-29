@@ -456,6 +456,8 @@ func test_what_the_device_would_not_remove_is_not_there_and_goes_as_soon_as_it_c
 	var after_it: Array[Dictionary] = [{"n": 2}]
 	store.append("rows", after_it)
 	check_equal(store.rows("rows"), after_it)
+	store.append("rows", after_it)
+	check_equal(store.rows("rows").size(), 2, "those that wait stay")
 	store.write("secret", {"b": 2})
 	check_equal(store.read("secret"), {"b": 2})
 	check(not (_bytes("secret.a.json") + _bytes("secret.b.json")).get_string_from_utf8().contains('"a"'), "in neither file")
@@ -463,4 +465,4 @@ func test_what_the_device_would_not_remove_is_not_there_and_goes_as_soon_as_it_c
 	store.holds = false
 	store.write("other", {})
 	check_equal(StoreFiles.new(FOLDER).read("secret"), {})
-	check_equal(StoreFiles.new(FOLDER).rows("rows"), after_it)
+	check_equal(StoreFiles.new(FOLDER).rows("rows").size(), 2)

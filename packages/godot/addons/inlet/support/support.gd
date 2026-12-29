@@ -127,6 +127,8 @@ var _is_sending := false
 var _rest_number := 0
 var _not_before := 0.0
 var _sending: Pacer
+## What the server asked for, which nothing shortens.
+var _sending_pause: Pacer
 var _pauses: Dictionary[String, Pacer] = {}
 var _missing_until := 0.0
 var _jobs: Array[Pictures.Apart] = []
@@ -248,7 +250,7 @@ func open_conversation(text: String, options: Dictionary = {}) -> InletConversat
 			if options[option] != null:
 				said[str(option)] = str(options[option])
 		elif str(option) != "images":
-			_core.warn("open_conversation has no option %s." % option)
+			_core.warn("open_conversation has no option %s." % str(option))
 	var images: Variant = options.get("images")
 	if images is Array:
 		var list: Array = images
@@ -303,8 +305,7 @@ func refresh() -> void:
 ## Merged into those of who is there now, null removing one. They go when the person leaves.
 func set_attributes(given: Dictionary) -> void:
 	if _may(&"set_attributes"):
-		for name: Variant in given:
-			_own_attributes[str(name)] = given[name]
+		_own_attributes.merge(given, true)
 
 
 ## SU-165: deletes the secret of this device and every message that waits on it, whichever person, database or window of the game they
@@ -335,13 +336,14 @@ func _start() -> void:
 	_is_away = false
 	_is_sending = false
 	_missing_until = 0.0
+	_sending_pause = Pacer.new(_core.clock)
 	if _options["before_send"] != null:
 		before_send = _hook("before_send")
 	if _options["get_user_token"] != null:
 		get_user_token = _hook("get_user_token")
 	var given := Json.dictionary_of(_options, "attributes")
 	if not given.is_empty():
-		attributes = given.duplicate(true)
+		attributes = given.duplicate()
 	var ending := _ending()
 	_outbox.open(ending)
 	_secret.open(ending, Json.yes_of(_options, "keep_secret") or not OS.has_feature("web"))
@@ -412,7 +414,7 @@ func _forget() -> void:
 func _send_all() -> void:
 	await _until_the_first_frame()
 	_send_now()
-	while _is_started and not _is_leaving and (_is_sending or (_has_work() and _sending.is_open())):
+	while _is_started and not _is_leaving and (_is_sending or (_has_work() and _sending.is_open() and _sending_pause.is_open())):
 		await _core.wait(0.05)
 
 
@@ -605,7 +607,8 @@ func _call_for_token() -> Variant:
 		return null
 	Quiet.begin()
 	var given: Variant = get_user_token.callv([])
-	if Quiet.end():
+	# One that takes an argument is not called, and gives the empty value of its kind.
+	if Quiet.end() or (given is bool and get_user_token.get_argument_count() != 0):
 		return null
 	if given is Object:
 		# A coroutine of GDScript. What comes of it is taken by its kind.
@@ -636,7 +639,8 @@ func _authorize(turn: int) -> Answer:
 		if turn != _turn:
 			return Answer.left()
 		if not _core.health.is_known():
-			return Answer.no("network", "Inlet did not say what it serves.", LATER)
+			var left := _core.health.wait_left()
+			return Answer.no("network", "Inlet did not say what it serves.", left if left > 0.0 else LATER)
 		var is_told := _core.clock.ticks() < _missing_until
 		if not is_told:
 			_missing_until = _core.clock.ticks() + Core.Health.AGAIN
@@ -844,7 +848,7 @@ func _write(by: InletConversation, said: Dictionary, is_opening: bool) -> void:
 		if _core.identity.current_user_id() != "":
 			said["user_id"] = _core.identity.current_user_id()
 	item.said = said
-	item.own_attributes = _own_attributes.duplicate(true)
+	item.own_attributes = _own_attributes.duplicate()
 	for one: Composed in _composing.duplicate():
 		if one.by == by:
 			_composing.erase(one)
@@ -910,7 +914,7 @@ func _pass_what_waited() -> void:
 ## Through `before_send`, once, and to the device. What it leaves in memory is of who is there now.
 func _pass(item: Outbox.Item) -> void:
 	var message := item.said
-	var own := _fit_attributes(item.own_attributes)
+	var own := _fit_attributes(attributes.merged(item.own_attributes, true))
 	var held := _held_or_null(item.conversation)
 	if Json.write(own) != (held.attributes if held != null else "{}"):
 		message["attributes"] = own
@@ -931,6 +935,7 @@ func _pass(item: Outbox.Item) -> void:
 			_outbox.items.erase(item)
 			return
 		given = answer.get("given")
+	_outbox.take_over(item.conversation)
 	var wrong := _take_body(item, given)
 	if wrong == "":
 		item.said = {}
@@ -964,6 +969,12 @@ func _take_body(item: Outbox.Item, given: Variant) -> String:
 		if _address.search(str(body["email"])) == null:
 			body.erase("email")
 			_core.say("The address was left out: it cannot be one.")
+	# GD-013: bounded again.
+	for field: String in ["subject", "name"]:
+		if body.has(field):
+			body[field] = Text.truncate(str(body[field]), 200 if field == "subject" else 100)
+	if body.has("attributes"):
+		body["attributes"] = _fit_attributes(Json.dictionary_of(body, "attributes"))
 	# As JSON reads it: what is queued is what is sent each time, whatever the project does with its objects.
 	var read: Variant = Json.read(Json.write(body))
 	if not read is Dictionary:
@@ -973,15 +984,14 @@ func _take_body(item: Outbox.Item, given: Variant) -> String:
 
 
 ## Section 9.1, bounded as Remote Config bounds them: one that the server refuses would take the message with it.
-func _fit_attributes(own: Dictionary) -> Dictionary:
+func _fit_attributes(all: Dictionary) -> Dictionary:
 	var fitted := {}
-	var all := attributes.merged(own, true)
 	for name: Variant in all:
 		var value: Variant = str(all[name]) if all[name] is StringName else all[name]
 		if value == null:
 			continue
-		if InletConfig._attribute_key.search(str(name)) == null or not InletConfig._is_attribute(value) or fitted.size() >= InletConfig.MOST_ATTRIBUTES:
-			_core.say("An attribute was left out: a key is a letter, then up to 39 letters, digits or underscores; a value a boolean, a number or up to 256 characters; and there are at most 20.", str(name).left(40))
+		if not (name is String or name is StringName) or InletConfig._attribute_key.search(str(name)) == null or not InletConfig._is_attribute(value) or fitted.size() >= InletConfig.MOST_ATTRIBUTES:
+			_core.say("An attribute was left out: a key is a letter, then up to 39 letters, digits or underscores; a value a boolean, a number or up to 256 characters; and there are at most 20.")
 		else:
 			fitted[str(name)] = value
 	return fitted
@@ -992,6 +1002,7 @@ func _send_now() -> void:
 	if not _is_started:
 		return
 	_is_stopped = false
+	_core.health.hurry()
 	if _token != null and _token.is_refused:
 		_token = null
 	_sending.answered()
@@ -1017,8 +1028,9 @@ func _go_on() -> void:
 		if soonest < INF:
 			_rest(soonest)
 		return
-	if not _sending.is_open() or now < _not_before:
-		_rest(maxf(_sending.seconds_left(), _not_before - now))
+	var wait := maxf(maxf(_sending.seconds_left(), _sending_pause.seconds_left()), _not_before - now)
+	if wait > 0.0:
+		_rest(wait)
 		return
 	_is_sending = true
 	var client := _client
@@ -1041,7 +1053,7 @@ func _go_on() -> void:
 			if answer.reason == "rate-limited":
 				_pause(READS if read != "" else _route_of(item), answer.wait)
 			elif answer.wait > 0.0:
-				_sending.paused(answer.wait)
+				_sending_pause.paused(answer.wait)
 			elif answer.wait != 0.0:
 				_sending.failed()
 			_set_status_by(answer)
@@ -1068,8 +1080,8 @@ func _pause(route: String, seconds: float) -> void:
 ## One attempt at a message. `is_ok` when it was answered, whatever the answer; else it is to be tried again.
 func _deliver(turn: int, item: Outbox.Item) -> Answer:
 	if not _outbox.claim(item):
-		# Another window sent it, or was told to forget.
-		_outbox.items.erase(item)
+		# Another window has it, or was told to forget. What that one left all the same is looked for in a moment.
+		_core.after(LOOK_EVERY, _runs_looked_at)
 		_changed()
 		return Answer.new()
 	for picture: Outbox.Picture in item.pictures:
@@ -1342,23 +1354,39 @@ func _remove_image(by: InletConversation, id: String) -> void:
 func _load_image(by: InletConversation, id: String) -> Dictionary:
 	var turn := _turn
 	var held := _held_or_null(by._at) if _is_here(by) else null
-	var is_there := held != null and held.entries.any(func(entry: Dictionary) -> bool:
-		var all: Array = entry["attachments"]
-		return all.any(func(one: Dictionary) -> bool: return one["id"] == id))
+	var file := {}
+	for entry: Dictionary in held.entries if held != null else []:
+		for one: Dictionary in entry["attachments"]:
+			if one["id"] == id:
+				file = one
 	var answer := Answer.left()
-	if is_there:
+	if not file.is_empty():
 		answer = await _call(turn, HTTPClient.METHOD_GET, "/attachments/" + id.uri_encode(), {}, PackedByteArray(), true)
 	if answer.is_ok and not answer.body is PackedByteArray:
 		answer = _malformed()
 	if turn != _turn or not answer.is_ok:
 		return {"ok": false, "reason": answer.reason if turn == _turn else "not-found"}
 	var bytes: PackedByteArray = answer.body
-	if Pictures.sniff(bytes) == "":
+	# What the server made a picture of is a WebP. Any other is a file, whatever its bytes begin with.
+	if file["width"] == 0 or Pictures.sniff(bytes) != "image/webp" or not _is_of_a_size(bytes):
 		return {"ok": true, "value": bytes}
 	var image: Image = await _decoded(bytes)
 	if turn != _turn:
 		return {"ok": false, "reason": "not-found"}
 	return {"ok": true, "value": bytes if image == null else ImageTexture.create_from_image(image)}
+
+
+## Whether a WebP says that it has no more pixels than the platform takes: a few bytes may ask for a gigabyte.
+static func _is_of_a_size(bytes: PackedByteArray) -> bool:
+	if bytes.size() < 30:
+		return false
+	match bytes.slice(12, 16).get_string_from_ascii():
+		"VP8X":
+			return ((bytes.decode_u32(24) & 0xFFFFFF) + 1) * ((bytes.decode_u32(26) >> 8) + 1) <= Pictures.MOST_PIXELS
+		"VP8L":
+			var both := bytes.decode_u32(21)
+			return ((both & 0x3FFF) + 1) * ((both >> 14 & 0x3FFF) + 1) <= Pictures.MOST_PIXELS
+	return (bytes.decode_u16(26) & 0x3FFF) * (bytes.decode_u16(28) & 0x3FFF) <= Pictures.MOST_PIXELS
 
 
 ## On a thread where there are threads: a large picture takes many frames' time. Null when it is none after all.
@@ -1380,14 +1408,7 @@ static func _decode(bytes: PackedByteArray) -> Image:
 	var image := Image.new()
 	# What the engine says of a broken one is no error of the game.
 	Quiet.begin()
-	var result := ERR_INVALID_DATA
-	match Pictures.sniff(bytes):
-		"image/webp":
-			result = image.load_webp_from_buffer(bytes)
-		"image/jpeg":
-			result = image.load_jpg_from_buffer(bytes)
-		"image/png":
-			result = image.load_png_from_buffer(bytes)
+	var result := image.load_webp_from_buffer(bytes)
 	Quiet.end()
 	return image if result == OK and not image.is_empty() else null
 
@@ -1733,6 +1754,7 @@ func _move(from: String, to: String) -> void:
 			_opened[key] = to
 	if not _is_opened(from):
 		_opened[from] = to
+		_outbox.follow(from, to)
 	for item: Outbox.Item in _outbox.items:
 		if item.conversation == from:
 			item.conversation = to

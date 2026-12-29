@@ -95,13 +95,13 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 	if is_off:
 		return _nothing("network")
 	var answer := {"status": 200, "reason": "", "retry_after": 0.0, "body": null, "headers": PackedStringArray()}
-	if path == HEALTH:
-		return answer.merged({"body": {"status": "ok", "capabilities": capabilities}}, true)
 	for at: int in next.size():
 		if path.contains(str(next[at]["route"])):
 			var said: Dictionary = next[at]
 			next.remove_at(at)
 			return answer.merged(said, true)
+	if path == HEALTH:
+		return answer.merged({"body": {"status": "ok", "capabilities": capabilities}}, true)
 	var given := _route(one)
 	if given.has("code"):
 		answer.merge({"status": given["status"], "retry_after": given.get("retry_after", 0.0), "body": {"error": {"code": given["code"], "message": given["code"]}}}, true)

@@ -722,7 +722,7 @@ func test_an_image_of_the_team_and_a_file_that_is_none() -> void:
 	var one := support.open_conversation("one")
 	await pass_time(1.0)
 	var image := Image.create_empty(5, 4, false, Image.FORMAT_RGB8)
-	server.reply(one._at, "look", "answered", [{"id": "sat_a", "name": "a.webp", "type": "image/webp", "bytes": 9, "width": 5, "height": 4, "file": image.save_webp_to_buffer()}, {"id": "sat_b", "name": "b.exe", "type": null, "bytes": 2, "width": null, "height": null, "file": PackedByteArray([77, 90])}, {"id": "sat_c", "name": "c", "type": "image/png", "bytes": 2, "width": 1, "height": 1, "file": png().slice(0, 20)}])
+	server.reply(one._at, "look", "answered", [{"id": "sat_a", "name": "a.webp", "type": "image/webp", "bytes": 9, "width": 5, "height": 4, "file": image.save_webp_to_buffer(true)}, {"id": "sat_b", "name": "b.exe", "type": null, "bytes": 2, "width": null, "height": null, "file": PackedByteArray([77, 90])}, {"id": "sat_c", "name": "c", "type": "image/png", "bytes": 2, "width": 1, "height": 1, "file": png().slice(0, 20)}])
 	one.changed.connect(_nothing)
 	await pass_time(8.0)
 	var files_of: Array = entry(one, 1)["attachments"]
@@ -733,7 +733,6 @@ func test_an_image_of_the_team_and_a_file_that_is_none() -> void:
 		var texture: ImageTexture = shown["value"]
 		check_equal(texture.get_size(), Vector2(5, 4))
 	check_equal(await done(one.load_image.bind("sat_b")), {"ok": true, "value": PackedByteArray([77, 90])})
-	expected_errors = ["PNG", "png", "Condition"]
 	check_equal(await done(one.load_image.bind("sat_c")), {"ok": true, "value": png().slice(0, 20)})
 	check_equal(await done(one.load_image.bind("sat_none")), {"ok": false, "reason": "not-found"})
 	server.is_off = true
@@ -761,3 +760,122 @@ func test_nothing_is_left_of_the_module_when_the_game_ends() -> void:
 	await frames(3)
 	for ref: WeakRef in refs:
 		check(ref.get_ref() == null, "still there")
+
+
+func test_only_what_the_server_calls_a_picture_is_decoded_and_of_a_bounded_size() -> void:
+	await start()
+	var one := support.open_conversation("one")
+	one.changed.connect(_nothing)
+	await pass_time(1.0)
+	var small := Image.create_empty(5, 4, false, Image.FORMAT_RGB8).save_webp_to_buffer()
+	var wide := Image.create_empty(16000, 2000, false, Image.FORMAT_L8)
+	var files_of: Array[Dictionary] = []
+	for file: Array in [["no_width", small, null], ["zero", small, 0], ["too_many", wide.save_webp_to_buffer(), 5], ["lossy", wide.save_webp_to_buffer(true), 5], ["cut", small.slice(0, 20), 5], ["png", png(), 8], ["right", small, 5]]:
+		files_of.append({"id": file[0], "name": "a", "type": "x", "bytes": 9, "width": file[2], "height": file[2], "file": file[1]})
+	server.reply(one._at, "look", "answered", files_of)
+	await pass_time(8.0)
+	for file: Dictionary in files_of:
+		var given: Dictionary = await done(one.load_image.bind(file["id"]))
+		check_equal(given["value"] is ImageTexture, file["id"] == "right", str(file["id"]))
+
+
+func test_a_start_without_a_network_holds_nothing_once_something_happens() -> void:
+	server.is_off = true
+	await start()
+	support.open_conversation("one")
+	await pass_time(1800.0)
+	server.is_off = false
+	support.open_conversation("two")
+	await pass_time(3.0)
+	check_equal(server.texts(), ["one", "two"])
+	# But never against the server's own wait.
+	kill()
+	server.next = [{"route": "/v1/health", "status": 503, "retry_after": 120.0, "body": null}]
+	await start()
+	var before_it := server.paths.size()
+	for _again: int in 10:
+		support.open_conversation("three")
+		support._back(1.0)
+		await pass_time(5.0)
+	check_equal(server.paths.size() - before_it, 1)
+	await pass_time(100.0)
+	check_equal(server.texts().count("three"), 10)
+
+
+func test_a_503_that_says_for_how_long_is_respected_when_the_player_writes() -> void:
+	await start()
+	var one := support.open_conversation("one")
+	await pass_time(2.0)
+	server.next = [{"route": "/messages", "status": 503, "retry_after": 120.0, "body": null}]
+	one.send("two")
+	await pass_time(2.0)
+	var asked := server.posts().size()
+	one.send("three")
+	support._back(1.0)
+	await pass_time(100.0)
+	check_equal(server.posts().size(), asked)
+	await pass_time(40.0)
+	check_equal(server.texts(), ["one", "two", "three"])
+
+
+func test_the_order_after_a_clock_was_set_back() -> void:
+	server.is_off = true
+	clock.ms += 86_400_000
+	await start()
+	var written: Array[String] = []
+	for number: int in 12:
+		written.append(str(number))
+		support.open_conversation(written[-1])
+	kill()
+	clock.ms -= 86_400_000
+	await start()
+	check_equal(support._outbox.items.map(func(item: Outbox.Item) -> String: return item.body["text"]), written)
+	kill()
+	await start()
+	check_equal(support._outbox.items.map(func(item: Outbox.Item) -> String: return item.body["text"]), written, "and at the next start")
+
+
+## For a method, whose signature Godot tells.
+func _takes_two(_a: Dictionary, _b: Dictionary) -> Variant:
+	return null
+
+
+func _takes_a_text(_a: String) -> Variant:
+	return null
+
+
+func _gives_nothing(_a: Dictionary) -> void:
+	pass
+
+
+func _drops(_a: Dictionary, _b: int = 1) -> Variant:
+	return null
+
+
+func test_a_before_send_of_another_shape_fails_the_message_and_one_that_fits_may_drop_it() -> void:
+	await start()
+	for hook: Callable in [_takes_two, _takes_a_text, _gives_nothing, func(_a: Variant, _b: Variant) -> Variant: return null, _takes_two.bind(1, 2), func() -> void: pass]:
+		support.before_send = hook
+		check_equal(statuses(support.open_conversation("words")), ["failed"], str(hook))
+	for hook: Callable in [_drops, _takes_two.bind({}), func(_a: Variant) -> Variant: return null]:
+		support.before_send = hook
+		check_equal(statuses(support.open_conversation("words")), [], str(hook))
+
+
+func test_what_a_project_gives_is_bounded_whatever_it_is() -> void:
+	await start()
+	var loop := {}
+	loop["loop"] = loop
+	support.attributes = {"loop": loop, "plan": "pro"}
+	support.set_attributes({"own": loop, [1]: 1, Vector2.ONE: 2, 5: 3})
+	support.open_conversation("one", {Vector2.ONE: 1, [1, 2]: 2, 5: 3, null: 4})
+	support.before_send = func(m: Dictionary) -> Variant: return m.merged({"attributes": {"bad key": 1, "long": "x".repeat(300), "good": 1, "loop": loop}, "subject": "s".repeat(900), "name": "n".repeat(900)}, true)
+	support.open_conversation("two")
+	support.before_send = func(m: Dictionary) -> Variant: return m.merged({"attributes": 5}, true)
+	support.open_conversation("three")
+	await pass_time(3.0)
+	check_equal(server.texts(), ["one", "two", "three"])
+	check_equal(body(0)["attributes"], {"plan": "pro"})
+	check_equal(body(1)["attributes"], {"good": 1})
+	check_equal([str(body(1)["subject"]).length(), str(body(1)["name"]).length()], [200, 100])
+	loop.clear()

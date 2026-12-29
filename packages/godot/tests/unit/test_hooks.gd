@@ -49,6 +49,18 @@ func test_a_null_that_was_meant_is_told_from_a_hook_that_broke() -> void:
 	check_equal(core.answer_of(func() -> Variant: return 1, 1), {}, "it takes no argument")
 
 
+func test_a_hook_within_a_hook_hides_no_failure_and_takes_none() -> void:
+	check_equal(core.answer_of(func(value: int) -> int:
+		Quiet.hears(true)
+		core.ask(func(inner: int) -> int: return inner, 1)
+		return value, 1), {}, "the outer one broke before")
+	check_equal(core.answer_of(func(value: int) -> int:
+		check_equal(core.answer_of(func(inner: int) -> int:
+			Quiet.hears(true)
+			return inner, 1), {}, "the inner one broke")
+		return value, 1), {"given": 1}, "the outer one did not")
+
+
 func test_a_quiet_thread_is_not_another() -> void:
 	Quiet.begin()
 	Quiet.begin()

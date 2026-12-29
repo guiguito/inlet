@@ -290,6 +290,7 @@ func _away(_may_send: bool) -> void:
 
 func _back(seconds: float) -> void:
 	_is_away = false
+	_core.health.hurry()
 	if _is_mobile and seconds >= RELAUNCH_AFTER:
 		# GD-063: a launch again.
 		_reset_launch()

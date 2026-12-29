@@ -106,14 +106,18 @@ func load(owner: String) -> bool:
 			_core.store.remove(key)
 			continue
 		known[item.message_id] = key
-		# Written by a clock that was ahead: its week counts from now.
-		if item.at > now or item.owner != owner:
-			item.at = mini(item.at, now)
+		if item.owner != owner:
 			item.owner = owner
 			_write(item)
 		items.append(item)
 		has_found = true
 	items.sort_custom(func(a: Item, b: Item) -> bool: return a.at < b.at or (a.at == b.at and a.key < b.key))
+	# Written by a clock that was ahead: their week counts from now, in the order they had.
+	for index: int in range(items.size() - 1, -1, -1):
+		if items[index].at > now:
+			items[index].at = now
+			save(items[index])
+		now = mini(now, items[index].at) - 1
 	return has_found
 
 
@@ -145,12 +149,29 @@ func settle(item: Item) -> void:
 		_core.store.remove(item.key)
 
 
-## Before it is sent: whether it still waits, and is this run's alone. Of two that found what a third left, one sends it.
+## Before it is sent: whether it still waits, and is this run's alone. What it is not is out of memory.
 func claim(item: Item) -> bool:
+	take_over(item.conversation)
 	if not _core.store.has(item.key):
-		return false
-	if Store.run_of(item.key) == _core.runs.id():
-		return true
+		items.erase(item)
+	return items.has(item)
+
+
+## What another run left of a conversation is this run's from now on, all of it, or none: of two that found it, one opens it. The first
+## message decides, since both begin with it.
+func take_over(conversation: String) -> void:
+	var left := items.filter(func(item: Item) -> bool:
+		return item.conversation == conversation and item.reason == "" and not item.is_raw() and Store.run_of(item.key) != _core.runs.id())
+	var is_ours := left.all(func(item: Item) -> bool: return _core.store.has(item.key))
+	for item: Item in left:
+		if is_ours and not _take(item):
+			is_ours = item != left[0]
+			items.erase(item)
+		if not is_ours:
+			items.erase(item)
+
+
+func _take(item: Item) -> bool:
 	var before := item.key
 	item.key = _new_key(before.get_slice("-", 3))
 	# The new one first: were the game killed between the two, there are two, and the server takes one.
@@ -162,6 +183,15 @@ func claim(item: Item) -> bool:
 		# The device does not let go of it.
 		_core.store.remove(before)
 	return true
+
+
+## What waits on the device for a conversation of our own is for what it became, also what is not in memory, as of somebody who left.
+func follow(from: String, to: String) -> void:
+	for key: String in _core.store.keys(KIND + "-"):
+		var kept := _core.store.read(key) if _core.runs.is_free(key) else {}
+		if kept.get("conversation") is String and kept["conversation"] == from:
+			kept["conversation"] = to
+			_core.store.write(key, kept)
 
 
 ## Whoever signs in first takes over what nobody had written (SU-163), in every run and database, so that nobody after them does.

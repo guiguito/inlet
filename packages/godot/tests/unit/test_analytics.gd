@@ -653,3 +653,22 @@ func test_closed_while_segments_are_read_the_next_init_reads_the_rest() -> void:
 	check(not analytics._queue.is_loading(), "they are not read")
 	online()
 	check_equal(_count(await flush(), "e"), 250)
+
+
+func test_who_comes_back_does_not_wait_for_what_failed_while_there_was_no_network() -> void:
+	server.is_off = true
+	game()
+	check(analytics.init({"database_id": DATABASE}), "init")
+	check(inlet.config.init({"database_id": CONFIG}), "init")
+	await enter()
+	await until(func() -> bool: return not inlet._core.health._pacer.is_open(), 3.0)
+	inlet._core.health._pacer.paused(1000.0)
+	server.is_off = false
+	inlet.config._back(5.0)
+	check(await until(func() -> bool: return not server.fetches().is_empty(), 3.0), "config")
+	inlet._core.health._is_known = false
+	inlet._core.health._capabilities = []
+	inlet._core.health._pacer.paused(1000.0)
+	analytics._back(5.0)
+	analytics._tick()
+	check(await until(func() -> bool: return not server.events().is_empty(), 3.0), "analytics")

@@ -128,7 +128,7 @@ func append(key: String, added: Array[Dictionary]) -> bool:
 		if line != "":
 			lines.append(line)
 	var text := "\n".join(lines) + "\n"
-	if _going.has(key):
+	if _going.has(key) and not _waiting.has(key):
 		remove(key)
 	# Behind rows that wait already, or they would change places.
 	if not is_held and not _waiting.has(key) and not _going.has(key) and _make_room(key, _measure(text)) and _add(key, text):

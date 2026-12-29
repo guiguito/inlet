@@ -13,6 +13,8 @@ signal _was_answered()
 var _clock: Clock
 var _requests: Requests
 var _pacer: Pacer
+## What the server itself asked for, which nothing shortens.
+var _pause: Pacer
 var _capabilities: PackedStringArray = []
 var _is_known := false
 var _is_asking := false
@@ -24,6 +26,7 @@ func _init(clock: Clock, requests: Requests) -> void:
 	_clock = clock
 	_requests = requests
 	_pacer = Pacer.new(clock)
+	_pause = Pacer.new(clock)
 
 
 ## Whether it serves a capability. No also while it cannot be asked: a module keeps what waits and calls this again at its next
@@ -40,6 +43,18 @@ func lists(capability: String) -> bool:
 	return knows(capability)
 
 
+## Something happened, as a player who writes or comes back: what is not known yet is asked for at the next turn, however often it
+## could not be.
+func hurry() -> void:
+	if not _is_known:
+		_pacer.answered()
+
+
+## Seconds that the server asked to wait before it is asked again, or 0.
+func wait_left() -> float:
+	return _pause.seconds_left()
+
+
 ## The same without asking, for a page that closes (AN-241).
 func knows(capability: String) -> bool:
 	return _capabilities.has(capability)
@@ -51,7 +66,7 @@ func is_known() -> bool:
 
 
 func _is_due() -> bool:
-	return _is_asking or (_pacer.is_open() and (not _is_known or _clock.ticks() - _asked_at >= AGAIN))
+	return _is_asking or (_pacer.is_open() and _pause.is_open() and (not _is_known or _clock.ticks() - _asked_at >= AGAIN))
 
 
 func _ask() -> void:
@@ -71,5 +86,8 @@ func _ask() -> void:
 		_pacer.answered()
 	else:
 		_pacer.failed()
+		var retry_after: float = answer["retry_after"]
+		if retry_after > 0.0:
+			_pause.paused(retry_after)
 	_is_asking = false
 	_was_answered.emit()

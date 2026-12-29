@@ -254,6 +254,7 @@ func _away(may_send: bool) -> void:
 
 
 func _back(_seconds: float) -> void:
+	_core.health.hurry()
 	# AN-229: coming back is activity.
 	if _is_on:
 		_core.identity.session_id(true)

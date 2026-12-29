@@ -138,7 +138,7 @@ func test_nothing_is_sent_as_nobody_while_a_token_is_due() -> void:
 		await node.tree_exited
 		return server.token("ana")
 	var hooks: Array[Variant] = [broken, broken_late, never, gone.get_text, "no function", func() -> Variant: return null, func() -> String: return "", func() -> Variant: return 5, func() -> Variant: return {"token": "x"},
-		func() -> Variant: return true, func(_an: int, _argument: int) -> Variant: return false, func() -> Variant: return Node, func() -> String: return "iut_x", func() -> String: return "iut_%s.x" % "a".repeat(5000)]
+		func() -> Variant: return true, func(_an: int, _argument: int) -> Variant: return false, func(_an: int) -> bool: return true, func() -> Variant: return Node, func() -> String: return "iut_x", func() -> String: return "iut_%s.x" % "a".repeat(5000)]
 	gone.free()
 	for hook: Variant in hooks:
 		await start({"get_user_token": hook, "timeout": 5.0})
@@ -440,6 +440,77 @@ func test_of_two_that_find_what_a_third_left_one_sends_it() -> void:
 	check_equal(server.to(POST, "/conversations").size(), 1)
 	check_equal(kept("message"), [])
 	check_equal(here._outbox.items.size() + support._outbox.items.size(), 0)
+	kill(first)
+
+
+func test_two_that_find_a_conversation_a_third_left_send_it_as_one() -> void:
+	for number: int in 12:
+		files.clear()
+		server = FakeSupport.new(clock)
+		server.is_off = true
+		await start()
+		var one := support.open_conversation("1")
+		one.send("2")
+		one.send("3")
+		await pass_time(1.0)
+		kill()
+		server.is_off = number % 2 == 0
+		await start()
+		var first := core
+		var here := support
+		await start()
+		if number % 3 == 0 and not listed().is_empty():
+			support.conversation(str(listed()[0]["id"])).send("4")
+		server.is_off = false
+		await pass_time(60.0)
+		check_equal([server.conversations.size(), server.devices.size()], [1, 1], "one conversation, of one device")
+		check_equal(server.texts(), ["1", "2", "3", "4"].slice(0, server.texts().size()))
+		check(server.texts().size() >= 3, "all of it")
+		check_equal(kept("message"), [])
+		check_equal(here._outbox.items.size() + support._outbox.items.size(), 0)
+		kill(first)
+		kill()
+
+
+func test_what_waits_follows_the_conversation_that_was_opened_while_its_person_was_away() -> void:
+	for is_closed: bool in [false, true]:
+		files.clear()
+		server = FakeSupport.new(clock)
+		await start(with_tokens())
+		core.identity.set_user_id("ana")
+		await pass_time(0.5)
+		server.travel = func() -> void: await core.wait(1.0)
+		var one := support.open_conversation("1")
+		one.send("2")
+		await pass_time(2.5)
+		if is_closed:
+			support.close()
+			await pass_time(5.0)
+			check(support.init({"database_id": DATABASE}.merged(with_tokens())), "init")
+			support._first_frame()
+		else:
+			core.identity.set_user_id("bob")
+			await pass_time(5.0)
+			core.identity.set_user_id("ana")
+		await pass_time(30.0)
+		check_equal(server.conversations.size(), 1, "one conversation")
+		check_equal(server.texts(), ["1", "2"])
+		kill()
+
+
+func test_a_secret_of_nobody_is_of_who_asks_and_not_written_over() -> void:
+	await start()
+	core.identity.set_user_id("ana")
+	var first := core
+	var here := support
+	await start()
+	support.open_conversation("of nobody")
+	await pass_time(3.0)
+	here.open_conversation("of ana")
+	await pass_time(5.0)
+	check_equal(server.devices.size(), 1, "no second device")
+	check_equal(kept(Secret.KEY).size(), 1)
+	check(not support._can_ask(), "hers now")
 	kill(first)
 
 
