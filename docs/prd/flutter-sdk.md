@@ -441,6 +441,7 @@ What the research changed in this PRD:
 | Redirects | Followed | Refused, outside a browser | Refused everywhere | FL-031 |
 | What a reply may contain | Markdown, for the application | And a safe conversion | And a safe conversion | FL-088 |
 | The browser of a page | The runtime of everything | Not known | The runtime of events and conversations; a crash report says `flutter` | 9.3 |
+| Several tabs and one configuration | A tab takes another's answer at once, and one asks for both | A launch takes another tab's answer | At its next refresh, or as it is shown; two opened at the same instant both ask, and on a first visit may count as two installations | FL-070 |
 | Under a test | As any run | As any run | Silent | FL-010 |
 | Dependencies | None | None | Three, of the Dart and Flutter teams | FL-001 |
 | Shared rules | Bundled from the server's code | Written again, held by examples | Written again, held by the same examples | FL-100 |
