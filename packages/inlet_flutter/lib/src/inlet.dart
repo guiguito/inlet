@@ -46,10 +46,8 @@ abstract final class Inlet {
       isMuted: isMuted,
       current: () => _current,
       tell: _messages.add,
-      makeModules: (core) => [
-        CrashModule(core), AnalyticsModule(core), ConfigModule(core), FeedbackModule(core), SupportModule(core), ...?_probes?.call(core),
-      ],
     );
+    _probes?.call(core).forEach(core.add);
     core.onForgotten = () {
       for (final one in [..._closing, ?_current]) {
         if (one != core) one.forgetToo();
@@ -57,8 +55,6 @@ abstract final class Inlet {
     };
     return core;
   }
-
-  static T _module<T>() => _core.modules.whereType<T>().first;
 
   /// Starts the modules that are given options, and runs [app].
   ///
@@ -100,17 +96,23 @@ abstract final class Inlet {
       if (!isMuted && !before.isMuted) core.identity.goOnFrom(before.identity);
       if (!before.isClosing) unawaited(_end(before));
     }
-    final given = <String, ModuleOptions>{
-      'crash': ?crash, 'analytics': ?analytics, 'config': ?config, 'feedback': ?feedback, 'support': ?support,
-    };
     final address = _addressOf(baseUrl);
     final wrong = isMuted ? null : _wrong(address, publishableKey, release, readRelease);
     if (wrong != null) _refuse(core, 'nothing starts: $wrong');
     if (userId != null) core.identity.setUserId(userId);
     final starts = <(AnyModule, ModuleOptions)>[];
-    for (final module in core.modules) {
-      final options = given[module.name] ?? _probeOptions[module.name];
-      if (options == null || wrong != null) continue;
+    // Each named for itself, so that the compiler leaves out the modules that an application gives no options for (9.5).
+    final given = <(AnyModule, ModuleOptions)>[
+      if (crash != null) (core.moduleOf<CrashModule>(CrashModule.new), crash),
+      if (analytics != null) (core.moduleOf<AnalyticsModule>(AnalyticsModule.new), analytics),
+      if (config != null) (core.moduleOf<ConfigModule>(ConfigModule.new), config),
+      if (feedback != null) (core.moduleOf<FeedbackModule>(FeedbackModule.new), feedback),
+      if (support != null) (core.moduleOf<SupportModule>(SupportModule.new), support),
+      for (final module in core.modules)
+        if (_probeOptions[module.name] case final options?) (module, options),
+    ];
+    for (final (module, options) in given) {
+      if (wrong != null) continue;
       if (!isMuted && !_isDatabase(options.databaseId, module.prefix)) {
         _refuse(core, '${module.name} does not start: databaseId is not the ID of its database, which begins with ${module.prefix}.');
         continue;
@@ -140,6 +142,8 @@ abstract final class Inlet {
     final isOne = uri != null && (uri.isScheme('https') || uri.isScheme('http')) && uri.host.isNotEmpty && uri.userInfo.isEmpty &&
         !uri.hasQuery && !uri.hasFragment;
     if (!isOne) return null;
+    // The SDK adds it itself.
+    if (uri.pathSegments.where((part) => part.isNotEmpty).lastOrNull == 'v1') return null;
     final text = uri.toString();
     var end = text.length;
     while (text.codeUnitAt(end - 1) == 0x2F) {
@@ -154,7 +158,7 @@ abstract final class Inlet {
       return 'a secret key (isk_…) must never be in an application. Give a publishable client key (ipk_…), and revoke this one if a build left with it.';
     }
     if (!RegExp(r'^ipk_[\x21-\x7E]+$').hasMatch(key)) return 'publishableKey is not a publishable client key, which begins with ipk_.';
-    if (address == null) return 'baseUrl is not an address like https://inlet.example.com.';
+    if (address == null) return 'baseUrl is not an address like https://inlet.example.com, without /v1.';
     if (release == null && readRelease == null) return 'it needs the version of the application, as release or readRelease.';
     if (release != null && release.version.trim().isEmpty) return 'the version in release is empty.';
     return null;
@@ -163,19 +167,19 @@ abstract final class Inlet {
   static bool _isDatabase(String id, String prefix) => id.startsWith(prefix) && RegExp(r'^[a-z]+_[A-Za-z0-9_-]{1,64}$').hasMatch(id);
 
   /// What goes wrong in the application.
-  static InletCrash get crash => _module();
+  static InletCrash get crash => _core.moduleOf<CrashModule>(CrashModule.new);
 
   /// How the application is used.
-  static InletAnalytics get analytics => _module();
+  static InletAnalytics get analytics => _core.moduleOf<AnalyticsModule>(AnalyticsModule.new);
 
   /// Values that the team changes without a release.
-  static InletConfig get config => _module();
+  static InletConfig get config => _core.moduleOf<ConfigModule>(ConfigModule.new);
 
   /// What people answer to a form of the team.
-  static InletFeedback get feedback => _module();
+  static InletFeedback get feedback => _core.moduleOf<FeedbackModule>(FeedbackModule.new);
 
   /// What people write to the team, and its answers.
-  static InletSupport get support => _module();
+  static InletSupport get support => _core.moduleOf<SupportModule>(SupportModule.new);
 
   /// Who is signed in, for every module; null for nobody. An ID of yours, and no address or name.
   static void setUserId(String? id) {

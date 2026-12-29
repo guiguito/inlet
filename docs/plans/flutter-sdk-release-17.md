@@ -340,7 +340,7 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 - `XOptions extends ModuleOptions`, public, `const`, with typed fields. `init` gives it to the module as it is. Export what else is public from `lib/inlet_flutter.dart`, by name.
 - `abstract final class InletX`, public: the calls and their documentation comments, nothing else. `Inlet.x` has this type, so that no hook of the core is in the documentation or in reach of an application.
 - `final class XModule extends InletModule<XOptions> implements InletX`, in the same file, since `InletX` is `final`. Parts of a module may be other files of its folder.
-- `inlet.dart` makes the five for each run and needs no change. A module lives from one `init` to its `close`; the next `init` makes a new one, so nothing of a module is ever reset. One before the first `init` is the one that `init` starts: who listens to a stream before `init` is heard. After `close` they listen again.
+- `inlet.dart` makes a module for each options that `init` was given, by its constructor under an `if`, so that the compiler leaves out the others (9.5): name no module anywhere else where it would always run. One that is asked for without options, as `Inlet.support`, is made then and answers as one that did not start. A module lives from one `init` to its `close`; the next `init` makes a new one, so nothing of a module is ever reset. Who listens to a stream before `init` is heard, and listens again after `close`.
 
 **What it is told** (`core/module.dart` has a comment on each). All on the main isolate; what one throws is said through `debugMessages` and holds nobody back.
 
@@ -354,7 +354,7 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 | `leave()` | The run may end: write. It may go on all the same |
 | `analyticsSwitched()` | `core.identity.isAnalyticsOn` is another: by your own `setAnalyticsOn`, so compare, or because another window was told to forget. Off, the analytics module turns itself off, drops its queue and writes nothing |
 | `sessionStarted(session, trigger)`, `userChanged()`, `crashFlagged(flag)`, `evicted(key)` | As their names say. `userChanged` also comes when nobody signs out: compare |
-| `forgetInstallation()` | Take the installation ID out of memory and of every key of the kind, whichever run and database. Also to a module that never started (`options` null), before the store is open and again once it is |
+| `forgetInstallation()` | Take the installation ID out of memory. The core takes it out of every report, submission and message on the device (`_carriers` in `core.dart`: a new kind that carries one goes there), and ends the requests on their way that carry one |
 | `sendAll()` | Send what waits, end when all has left or cannot. Used by `flush`, which `InletModule` writes, and by `close`, when `isStarted` is false already: look at `core.isOver` after each `await`, and nowhere at `isStarted`. It may be called while another is under way: hold it to one |
 | `stop()`, `closed()` | `close` was called: give the handlers back within the call, since `init` may follow in the same turn. And at the end: close streams and notifiers |
 | `refused()` | The version never came: drop what waited of this run as `disabled`, from the store too |
@@ -388,6 +388,12 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 **Task 6.** The folder is its user's alone (0700) before anything is in it, on macOS and Linux; the secret is a value under `support-participant-<ending>`, which is written past every bound.
 
 **From Task 4.** `test/support/app.dart` is one process with the real modules (`App`, on a `FakeDevice`), and `test/support/real_inlet.dart` what a contract test needs (`env`, `team` with the secret key, `start`, `OnDisk`, `testFolder`). `FakePlatform.leaveBudget` refuses what does not fit a closing page. In `tool/web.mjs`, `listed = true` makes the server list analytics and config and answer them. Analytics alone writes segments of the kind `events`, under `events-<run>-q<N>-<ending>` and `events-<run>-held-<ending>`, and its `forgetInstallation` removes those of every database. A module that records something before the folder is known holds it in memory too: what is held is not acted on until `opened`, where the stored no is read. The review added: the hook `returning(away)`, before a session that is over begins anew; `Health.untilNext`, for who arms a timer; `Store.writeText`, for JSON made once; and `Store.open` writes no held rows over a stored no.
+
+### From the final round, core
+
+- **Turns.** A start gives each module's `opened`, then each `looked`, a turn of the event loop of its own; hidden, or under a test, it does not wait. A look shares one listing of the folder (`store.beginLook`). Read what waits as it is sent, not in `looked`; take what costs a few milliseconds in parts, by `core.after(Duration.zero, …)`. `settle()` waits for such turns: in `testWidgets`, call `init` within `tester.runAsync`.
+- **No answer.** The client gives a 4xx without Inlet's `{"error": {"code"}}` as status 0, `network`, but for 413 and 429: a module need not look.
+- **`identity.agree()`** wherever somebody says yes to an installation: a window that followed another's forget makes none before.
 
 ### From Task 3, crash
 

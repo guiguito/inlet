@@ -47,7 +47,7 @@ final class App {
     if (!isOnline) return HttpAnswer.none(HttpFailure.network);
     final path = ask.url.path;
     if (path == '/v1/health') return jsonAnswer(200, {'capabilities': ['analytics', 'config']});
-    if (path.endsWith('/batch')) {
+    if (path.contains('/analytics-databases/')) {
       final batch = bodyOf(ask);
       return onBatch?.call(batch) ?? jsonAnswer(200, {'accepted': (batch['events']! as List<Object?>).length, 'duplicates': 0, 'rejected': <Object?>[], 'warnings': <Object?>[]});
     }
@@ -62,7 +62,7 @@ final class App {
   /// Every event that reached the server, once per request.
   List<Map<String, Object?>> get sent => [
     for (final ask in platform.asked)
-      if (ask.url.path.endsWith('/batch'))
+      if (ask.url.path.contains('/analytics-databases/'))
         for (final event in bodyOf(ask)['events']! as List<Object?>) event! as Map<String, Object?>,
   ];
 

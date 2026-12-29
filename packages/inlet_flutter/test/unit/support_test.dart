@@ -996,6 +996,17 @@ void main() {
     }
   });
 
+  test('a conversation says its ID, that of the server once it is opened', () async {
+    final (app, _) = await started();
+    final one = Inlet.support.openConversation(text: 'Hello');
+    final before = one.id;
+    expect(before, isNotEmpty);
+    await app.clock.pass(second);
+    expect(one.id, list.conversations.single.id);
+    expect(Inlet.support.conversation(before).id, one.id);
+    expect('$one', isNot(contains('Hello')));
+  });
+
   testWidgets('markRead and send in initState and in a build throw nothing, and a rebuilt widget keeps its conversation', (tester) async {
     final (app, server) = await tester.runAsync(started) ?? (throw StateError(''));
     Inlet.support.openConversation(text: 'Hello');

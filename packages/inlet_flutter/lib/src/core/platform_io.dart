@@ -402,21 +402,29 @@ final class FileBackend implements StoreBackend {
     }
   }
 
-  static String _nameOf(File file) => file.uri.pathSegments.last;
+  @override
+  Set<String> keys() => {
+    for (final file in _files()) ?_keyOf(file.path),
+  };
+
+  String? _keyOf(String path) {
+    final begin = _folder.length + 1;
+    for (final end in const [_value, _rows]) {
+      if (path.endsWith(end) && path.length > begin + end.length) return path.substring(begin, path.length - end.length);
+    }
+    return null;
+  }
 
   @override
   Map<String, int> sizes() {
     final found = <String, int>{};
     for (final file in _files()) {
-      final name = _nameOf(file);
-      for (final end in const [_value, _rows]) {
-        if (!name.endsWith(end)) continue;
-        try {
-          final key = name.substring(0, name.length - end.length);
-          found[key] = (found[key] ?? 0) + file.lengthSync();
-        } on FileSystemException {
-          // Another run removed it.
-        }
+      final key = _keyOf(file.path);
+      if (key == null) continue;
+      try {
+        found[key] = (found[key] ?? 0) + file.lengthSync();
+      } on FileSystemException {
+        // Another run removed it.
       }
     }
     return found;

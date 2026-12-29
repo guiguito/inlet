@@ -66,7 +66,6 @@ void main() {
     Harness.show();
     final app = App();
     final server = SupportServer(app);
-    app.support(const SupportOptions(databaseId: 'sup_one'));
     Future<int> readsIn(Duration time) async {
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -76,7 +75,10 @@ void main() {
       return server.reads - before;
     }
     const minute = Duration(minutes: 1);
-    await tester.runAsync(settle);
+    await tester.runAsync(() {
+      app.support(const SupportOptions(databaseId: 'sup_one'));
+      return settle();
+    });
     Inlet.support.openConversation(text: 'Hello');
     await tester.runAsync(() => app.clock.pass(const Duration(seconds: 1)));
     final id = Inlet.support.snapshot.value.conversations.single.id;
@@ -111,8 +113,8 @@ void main() {
     Harness.show();
     final app = App();
     final server = SupportServer(app);
-    app.support(const SupportOptions(databaseId: 'sup_one'));
     await tester.runAsync(() async {
+      app.support(const SupportOptions(databaseId: 'sup_one'));
       await settle();
       Inlet.support
         ..openConversation(text: 'one')

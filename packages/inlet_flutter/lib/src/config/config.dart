@@ -414,6 +414,7 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
         if (_isOpened) core.identity.dropInstallation();
         _contextChanged();
       } else if (_isOpened) {
+        core.identity.agree();
         _installation();
         unawaited(_fetchAfter());
       }
@@ -569,7 +570,7 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     final changed = _changed(_active, next);
     _active = next;
     // RC-129: also with none, as a launch on the defaults is in no experiment.
-    core.modules.whereType<AnalyticsModule>().first.recordExperiments(next?.experiments ?? const {});
+    core.modules.whereType<AnalyticsModule>().firstOrNull?.recordExperiments(next?.experiments ?? const {});
     if (changed.isNotEmpty) {
       _notifier?.value = _all();
       if (!_updates.isClosed) _updates.add(ConfigUpdate(activated: List.unmodifiable(changed)));

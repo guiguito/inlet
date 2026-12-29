@@ -280,6 +280,11 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
 
   // --- Sending
   Future<void>? _draining;
+
+  /// How many of an earlier run are taken in one turn, and whether some are still to be.
+  static const _atOnce = 4;
+  bool _isLoading = false;
+  bool _hasFound = false;
   bool _isWoken = false;
   late Pacer _sending = Pacer(core.clock);
   late Pacer _sendingPause = Pacer(core.clock);
@@ -372,6 +377,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     _living.add(this);
     _secret.open(ending, isKept: given.keepSecret || core.platform.os.platform != 'web');
     _person = _Person(ownerOf(core.identity.userId));
+    _early.insertAll(0, core.usersBefore.map(ownerOf));
     // Nobody yet is not a sign-out: the application may say who it is in a moment.
     if (_person.owner.isNotEmpty) _early.add(_person.owner);
     _tellTheClosing(_person.owner);
@@ -411,7 +417,14 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   @override
   void looked() {
     // One of another conversation may have been claimed meanwhile.
-    if (!_outbox.load(_person.owner, ending)) return;
+    final (:isFound, :isMore) = _outbox.load(_person.owner, ending, most: _atOnce);
+    _hasFound = _hasFound || isFound;
+    _isLoading = isMore;
+    // Each is written under this run: twenty of them are not for one frame (9.5). None leaves before the last was found, or one that is
+    // written now would go before them.
+    if (isMore) return core.after(Duration.zero, looked);
+    if (!_hasFound) return;
+    _hasFound = false;
     _passWhatIsRaw();
     _changed();
     _kick();
@@ -430,6 +443,9 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   @override
   Future<void> sendAll() async {
     if (!_isActive) return;
+    while (_isLoading && !core.isOver) {
+      await core.wait(Duration.zero);
+    }
     _sendNow();
     for (var going = _draining; going != null; going = _draining) {
       await going;
@@ -484,17 +500,19 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     }
     _reset();
     if (!isStarted || !_isOpened) return;
-    if (_outbox.load(owner, ending)) _passWhatIsRaw();
+    if (_outbox.load(owner, ending).isFound) _passWhatIsRaw();
     _changed();
     _sendNow();
     _look();
   }
 
+  void _tellTheClosing(String? owner) => tellTheClosing(owner, by: this);
+
   /// One that closes sends nothing more once somebody else than [owner] is there, or, with null, what waits was forgotten: what it had
   /// is on the device.
-  void _tellTheClosing(String? owner) {
+  static void tellTheClosing(String? owner, {SupportModule? by}) {
     for (final other in _living.toList()) {
-      if (other == this || other.isStarted || other._person.owner == owner) continue;
+      if (other == by || other.isStarted || other._person.owner == owner) continue;
       other._person = _Person(_closedOwner);
       other._reset();
     }
@@ -704,8 +722,8 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     }
   }
 
-  /// Inlet refuses with a code of its own. A refusal without one is of something in front of it, says nothing of the message, and is no
-  /// answer. But a 413: the same image would be too large each time, and hold back all that waits behind it.
+  /// A refusal of something in front of Inlet comes here as no answer at all (`Client`). But a 413: the same image would be
+  /// too large each time, and hold back all that waits behind it.
   Future<_Said> _exchange(String method, String path, Body? body, _Said proof, {required bool isLarge}) async {
     final database = Uri.encodeComponent(options?.databaseId ?? '');
     final answer = await core.client.send(
@@ -732,7 +750,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
     if (status == 429) {
       return _Said.no(SupportErrorReason.rateLimited, status: status, code: code, wait: asked > Duration.zero ? asked : const Duration(minutes: 1));
     }
-    if (status < 400 || status >= 500 || (code.isEmpty && status != 413)) {
+    if (status < 400 || status >= 500) {
       return _Said.no(SupportErrorReason.network, status: status, code: code, wait: status == 503 && asked > Duration.zero ? asked : _later);
     }
     final reason = code == 'support_blocked' ? SupportErrorReason.blocked : status == 404 ? SupportErrorReason.notFound : SupportErrorReason.refused;
@@ -988,7 +1006,7 @@ final class SupportModule extends InletModule<SupportOptions> implements InletSu
   }
 
   void _kick() {
-    if (!_isActive) return;
+    if (!_isActive || _isLoading) return;
     _isWoken = true;
     _draining ??= core.safelyLater(null, _drain).whenComplete(() {
       _draining = null;

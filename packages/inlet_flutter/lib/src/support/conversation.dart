@@ -3,6 +3,10 @@ part of 'support.dart';
 /// One conversation, for the screen that shows it. It holds nothing of it: the module does, and drops it when the person changes.
 /// Listening to [snapshot] is what makes it asked for.
 abstract final class Conversation {
+  /// The ID it has now, for a route or `Inlet.support.conversation`: one of its own until the server has it, and the server's then. Both
+  /// lead to it for as long as the application runs.
+  String get id;
+
   /// All there is to draw, told as it changes. While something listens, the server is asked for news.
   ValueListenable<ConversationSnapshot> get snapshot;
 
@@ -54,6 +58,9 @@ final class _Conversation implements Conversation {
   late final LateNotifier<ConversationSnapshot> _notifier;
 
   bool _may(String call) => _module.may('conversation.$call');
+
+  @override
+  String get id => at;
 
   @override
   ValueListenable<ConversationSnapshot> get snapshot => _notifier;

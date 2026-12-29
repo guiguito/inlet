@@ -183,21 +183,21 @@ void main() {
   });
 
   testWidgets('a screen that is left during submit throws nothing, and the submission leaves', (tester) async {
-    final (_, server) = await started();
+    final (_, server) = await tester.runAsync(started) ?? (throw StateError(''));
     final gate = Completer<void>();
     server.answers['/submit'] = (ask) async {
       await gate.future;
       server.answers.clear();
       return server.serve(ask);
     };
-    final one = await session();
+    final one = await tester.runAsync(session) ?? (throw StateError(''));
     await tester.pumpWidget(ValueListenableBuilder(valueListenable: one.snapshot, builder: (_, _, _) => const SizedBox()));
     final sending = one.submit();
     await tester.pumpWidget(const SizedBox());
     one.dispose();
     gate.complete();
     await tester.pump();
-    expect((await sending).status, SubmitStatus.accepted);
+    expect((await tester.runAsync(() => sending))?.status, SubmitStatus.accepted);
     expect(server.stored, hasLength(1));
     expect(tester.takeException(), isNull);
     one.setAnswer('door', null);
@@ -321,8 +321,9 @@ void main() {
       server.answers['/form'] = (_) => jsonAnswer(200, body);
       expect((await Inlet.feedback.refreshForm()).error!.code, 'network_unavailable', reason: '$body');
     }
+    // Of something in front of the server, and asked again.
     server.answers['/form'] = (_) => jsonAnswer(404, 'x');
-    expect((await Inlet.feedback.refreshForm()).error!.code, 'http_404');
+    expect((await Inlet.feedback.refreshForm()).error!.code, 'network_unavailable');
     server.answers.clear();
     final one = (await Inlet.feedback.refreshForm()).value;
     expect(one, isNotNull);

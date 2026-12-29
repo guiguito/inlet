@@ -441,17 +441,10 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
   @override
   Future<void> sendAll() => _drain();
 
-  /// AN-225: also from what another window or an earlier run has waiting.
   @override
   void forgetInstallation() {
     for (final entry in _queue) {
       entry.identity.remove('installationId');
-    }
-    for (final key in core.store.keys('$_submission-')) {
-      final kept = core.store.read(key);
-      if (kept?['identity'] case final Map<String, Object?> identity when identity.remove('installationId') != null) {
-        core.store.write(key, {...?kept, 'identity': identity});
-      }
     }
   }
 

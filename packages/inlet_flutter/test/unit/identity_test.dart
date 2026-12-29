@@ -200,6 +200,50 @@ void main() {
     expect(identity.pendingFlags().map((flag) => flag.at), [for (var i = 10; i < 60; i += 1) i]);
   });
 
+  test('a window that follows another’s forget makes no installation until somebody agrees in it', () {
+    final one = make()..identity.setAnalyticsOn(true);
+    final two = make()..identity.setAnalyticsOn(true);
+    two.store.write(Store.optOut, {'optedOut': true});
+    two.identity.forget();
+    one.identity.followTheDevice();
+    expect(one.identity.isAnalyticsOn, isFalse);
+    expect(one.identity.installationFor(isConfig: true), isNull);
+    expect(device.has(Store.installation), isFalse);
+    // One that somebody made since is the device's.
+    final made = two.identity.installationFor(isConfig: true);
+    expect(one.identity.installationFor(isConfig: true), made);
+    two.identity.dropInstallation();
+    expect(one.identity.installationFor(isConfig: true), isNull);
+    one.identity.agree();
+    expect(one.identity.installationFor(isConfig: true), isNotNull);
+  });
+
+  test('so does one where config alone had a yes, also after close and init', () {
+    final one = make();
+    final two = make();
+    final id = one.identity.installationFor(isConfig: true);
+    expect(two.identity.installationFor(isConfig: true), id);
+    two.identity.dropInstallation();
+    expect(one.identity.installationFor(isConfig: true), isNull);
+    final next = make()..identity.goOnFrom(one.identity);
+    expect(next.identity.installationFor(isConfig: true), isNull);
+    expect(device.has(Store.installation), isFalse);
+    expect((next.identity..setAnalyticsOn(true)).installationFor(isConfig: false), isNotNull);
+    // Its own no and yes are as before.
+    two.identity.agree();
+    expect(two.identity.installationFor(isConfig: true), isNotNull);
+  });
+
+  test('an installation that cannot be read for a moment is no no', () {
+    final one = make();
+    final id = one.identity.installationFor(isConfig: true);
+    final kept = device.values[Store.installation]!;
+    device.values[Store.installation] = '';
+    expect(one.identity.installationFor(isConfig: true), id);
+    device.values[Store.installation] = kept;
+    expect(one.identity.installationFor(isConfig: true), id);
+  });
+
   test('another window that agreed again gives its ID, and what waits here loses the old one', () {
     final one = make()..identity.setAnalyticsOn(true);
     one.identity.begin();

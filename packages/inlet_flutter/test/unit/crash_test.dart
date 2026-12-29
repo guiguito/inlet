@@ -454,7 +454,7 @@ void main() {
       Inlet.crash.captureException(StateError('two'), stackTrace: at('two'), context: {'at': DateTime(2026)});
       await device.pass();
       expect(device.reports.map((one) => one.containsKey('context')), [false, false]);
-      expect(device.said.where((one) => one.contains('no JSON')), hasLength(1));
+      expect(device.said.where((one) => one.contains('no JSON')), [contains('"me"'), contains('"at"')]);
     });
 
     test('captureReport takes a whole envelope, redacts its message and fills in the rest', () async {

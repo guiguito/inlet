@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding, WidgetsFlutterBinding;
 
+import '../support/leftovers.dart';
 import 'client.dart';
 import 'clock.dart';
 import 'health.dart';
@@ -25,7 +26,6 @@ final class InletCore implements IdentityEars {
     this.clock,
     Memory memory, {
     required void Function(InletMessage) tell,
-    required List<AnyModule> Function(InletCore core) makeModules,
     required InletCore? Function() current,
     this.isMuted = false,
   }) : _tell = tell, _current = current {
@@ -33,8 +33,7 @@ final class InletCore implements IdentityEars {
     identity = Identity(clock, store, this, sharesSession: platform.os.platform == 'web');
     runs = Runs(clock, store, identity, isPhone: isPhone, process: platform.process, isDebug: platform.mode == BuildMode.debug);
     client = Client(platform, sayPlainly: sayPlainly);
-    health = Health(clock, client, say: say);
-    modules = makeModules(this);
+    health = Health(clock, client, say: warn);
   }
 
   static const flushTimeout = Duration(seconds: 5);
@@ -59,8 +58,21 @@ final class InletCore implements IdentityEars {
   late final Client client;
   late final Health health;
 
-  /// In the order they start.
-  late final List<AnyModule> modules;
+  static const _order = ['crash', 'analytics', 'config', 'feedback', 'support'];
+
+  /// Those that `init` was given options for, or that somebody asked for, in the order they start. One that is not here is not in the
+  /// application at all: what it left on the device is dealt with by its keys ([_forgetHere], [userChanged]).
+  final modules = <AnyModule>[];
+
+  T add<T extends AnyModule>(T module) {
+    int place(AnyModule one) => _order.contains(one.name) ? _order.indexOf(one.name) : _order.length;
+    final at = modules.indexWhere((one) => place(one) > place(module));
+    modules.insert(at < 0 ? modules.length : at, module);
+    return module;
+  }
+
+  /// The one that is here, else a new one.
+  T moduleOf<T extends AnyModule>(T Function(InletCore core) make) => modules.whereType<T>().firstOrNull ?? add<T>(make(this));
 
   /// Null until it is known: always there from `opened` on.
   InletRelease? release;
@@ -71,6 +83,9 @@ final class InletCore implements IdentityEars {
 
   bool _hasBegun = false;
   bool _isReady = false;
+  bool _areOpened = false;
+  bool _isLooking = false;
+  bool _isToLookAgain = false;
   bool _isInFront = false;
   bool _wasShown = false;
   bool _isHidden = false;
@@ -258,7 +273,7 @@ final class InletCore implements IdentityEars {
     if (isMuted) {
       // As a run whose store and version are there, and whose device takes nothing.
       this.release = release ?? const InletRelease('0');
-      _isReady = true;
+      _isReady = _areOpened = true;
       _isOpened.complete();
       _each(_begun, (module) => module.opened());
       _wasShown = true;
@@ -273,6 +288,9 @@ final class InletCore implements IdentityEars {
   void runApp(FutureOr<void> Function()? app) {
     _zone = Zone.current;
     if (app == null) {
+      if (hearUncaught != null && !isMuted && !_hasBinding && platform.os.platform == 'web') {
+        warn('init was not given app. On the web, errors in timers and futures then arrive without their type or message.');
+      }
       lookForBinding(orMake: true);
       return;
     }
@@ -324,6 +342,11 @@ final class InletCore implements IdentityEars {
     final folder = platform.mode == BuildMode.debug ? 'inlet-debug' : 'inlet';
     store.open(await within(_openTimeout, () => platform.openStore(folder)));
     identity.storeOpened(isOver: _isOver);
+    if (!_hasSupport) {
+      for (final user in usersBefore) {
+        safely(null, () => followWithoutSupport(this, user));
+      }
+    }
     if (_isOver) return;
     runs.touch();
     if (asked != null) release = await asked;
@@ -340,17 +363,34 @@ final class InletCore implements IdentityEars {
     runs.release.addAll({'version': known.version, 'build': ?known.build});
     runs.touch();
     _isReady = true;
-    _each(_begun, (module) => module.opened());
+    await _turn();
+    if (_isOver) return;
+    store.weigh();
+    // Each in a turn of its own: together they would hold a frame (9.5).
+    for (final module in _begun.toList()) {
+      await _turn();
+      if (_isOver) return;
+      safely(null, module.opened);
+    }
+    _areOpened = true;
+    if (!isClosing) {
+      await _turn();
+      _comeInFront();
+      await _turn();
+      await _lookAtRuns(runs.look);
+    }
+    // What an earlier run left is known: `flush` sends it too.
     _isOpened.complete();
     if (isClosing) return;
-    _comeInFront();
-    _lookAtRuns(runs.look);
     if (!isPhone) {
-      after(Runs.lookAtTheOldAfter, () => _lookAtRuns(runs.lookAtTheOld));
-      after(Runs.lookAgainAfter, () => _lookAtRuns(runs.lookAgain));
+      after(Runs.lookAtTheOldAfter, () => unawaited(_lookAtRuns(runs.lookAtTheOld)));
+      after(Runs.lookAgainAfter, () => unawaited(_lookAtRuns(runs.lookAgain)));
     }
     _touchEachMinute();
   }
+
+  /// Lets the application draw between two pieces of work. Hidden it draws nothing, and may have little time left.
+  Future<void> _turn() => _isHidden || isMuted ? Future.value() : Future<void>.delayed(Duration.zero);
 
   Future<InletRelease?> _versionOf(Future<InletRelease> Function() read) async {
     final answer = await within(_openTimeout, () async => await askLater('readRelease', read));
@@ -361,7 +401,7 @@ final class InletCore implements IdentityEars {
   }
 
   void _comeInFront() {
-    if (_isInFront || !_isReady || isClosing || (isPhone && !_wasShown)) return;
+    if (_isInFront || !_areOpened || isClosing || (isPhone && !_wasShown)) return;
     _isInFront = true;
     runs.wasInFront = true;
     identity.begin();
@@ -369,14 +409,32 @@ final class InletCore implements IdentityEars {
     _each(_started, (module) => module.inFront());
   }
 
-  void _lookAtRuns(void Function() look) {
-    look();
-    lookAtWhatIsFree();
+  Future<void> _lookAtRuns(void Function() look) async {
+    if (isClosing) return;
+    safely(null, look);
+    await _turn();
+    await _look();
   }
 
   /// Also when a core that was closed in this run has ended.
-  void lookAtWhatIsFree() {
-    if (_isReady && !isClosing) _each(_started, (module) => module.looked());
+  void lookAtWhatIsFree() => unawaited(_look());
+
+  /// Each module in a turn of its own, on one listing of the folder.
+  Future<void> _look() async {
+    if (!_areOpened || isClosing) return;
+    _isToLookAgain = true;
+    if (_isLooking) return;
+    _isLooking = true;
+    while (_isToLookAgain && !isClosing) {
+      _isToLookAgain = false;
+      safely(null, store.beginLook);
+      for (final module in _started.toList()) {
+        if (module.isStarted) safely(null, module.looked);
+        await _turn();
+      }
+      store.endLook();
+    }
+    _isLooking = false;
   }
 
   void _touchEachMinute() => after(Runs.touchEvery, () {
@@ -476,7 +534,22 @@ final class InletCore implements IdentityEars {
       _each(_started, (module) => module.sessionStarted(session, trigger));
 
   @override
-  void userChanged() => _each(modules.where((module) => module.isStarted || module.hearsOfEveryUser), (module) => module.userChanged());
+  void userChanged() {
+    _each(modules.where((module) => module.isStarted || module.hearsOfEveryUser), (module) => module.userChanged());
+    // What customer support keeps on the device is a person's, also in a run without it (SU-165).
+    if (isMuted || _hasSupport) return;
+    if (store.isOpen) {
+      safely(null, () => followWithoutSupport(this, identity.userId));
+    } else {
+      usersBefore.add(identity.userId);
+    }
+  }
+
+  /// Who came, and left as null, while customer support was not here and nothing could be read: for it as it starts, or for the core
+  /// once the store is open.
+  final usersBefore = <String?>[];
+
+  bool get _hasSupport => modules.any((module) => module.name == 'support');
 
   @override
   void crashFlagged(CrashFlag flag) => _each(_started, (module) => module.crashFlagged(flag));
@@ -502,9 +575,20 @@ final class InletCore implements IdentityEars {
     _forgetHere();
   }
 
+  /// Where each kind of value has the installation. Events go whole, by the analytics module, without which nobody forgets.
+  static const _carriers = {Store.report: 'envelope', 'submission': 'identity', 'message': 'body'};
+
   void _forgetHere() {
+    client.endWhatCarriesAnInstallation();
     runs.forget();
     _each(modules, (module) => module.forgetInstallation());
+    // Of every run and database, whether or not their module is here.
+    for (final MapEntry(key: kind, value: field) in _carriers.entries) {
+      for (final key in store.keys('$kind-')) {
+        final kept = store.read(key);
+        if (kept?[field] case final Map<String, Object?> carrier when carrier.remove('installationId') != null) store.write(key, {...?kept});
+      }
+    }
   }
 
   // --- The end ---

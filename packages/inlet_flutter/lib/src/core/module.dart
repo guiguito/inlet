@@ -82,8 +82,8 @@ abstract base class InletModule<O extends ModuleOptions> {
   /// The run may end now: write what waits. Nothing can be awaited. It may go on all the same.
   void leave() {}
 
-  /// AN-225: take the installation ID out of what waits here, in memory and in every key of this kind, whichever run or database
-  /// it is of. It is told to every module, also to one that never started, whose [options] are null. It may come twice.
+  /// AN-225: take the installation ID out of what waits here in memory. The core takes it out of every report, submission and message
+  /// on the device. It is told to every module there is, also to one that never started, whose [options] are null. It may come twice.
   void forgetInstallation() {}
 
   void sessionStarted(InletSession session, SessionTrigger trigger) {}

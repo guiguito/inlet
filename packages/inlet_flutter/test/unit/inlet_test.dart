@@ -29,6 +29,8 @@ void main() {
         ('ipk_x', '1.0.0', 'cdb_one', 'https://inlet.example'),
         ('ipk_x', '1.0.0', 'prb_one', 'inlet.example'),
         ('ipk_x', '1.0.0', 'prb_one', 'https://a.example?x=1'),
+        ('ipk_x', '1.0.0', 'prb_one', 'https://a.example/v1'),
+        ('ipk_x', '1.0.0', 'prb_one', 'https://a.example/inlet/v1/'),
       ]) {
         final debug = Harness(mode: BuildMode.debug)..useDatabase(database);
         expect(

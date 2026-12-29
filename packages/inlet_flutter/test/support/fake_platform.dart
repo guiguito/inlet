@@ -20,6 +20,10 @@ final class FakeDevice implements StoreBackend {
   /// How often the rows of a key were read.
   int rowReads = 0;
 
+  /// How often the whole of it was listed, and what was read.
+  int listings = 0;
+  final reads = <String>[];
+
   /// Everything that is written, one after the other.
   final log = <String>[];
 
@@ -34,7 +38,10 @@ final class FakeDevice implements StoreBackend {
   int measure(String text) => utf8.encode(text).length;
 
   @override
-  String? read(String key) => values[key];
+  String? read(String key) {
+    reads.add(key);
+    return values[key];
+  }
 
   @override
   void write(String key, String text) {
@@ -78,7 +85,15 @@ final class FakeDevice implements StoreBackend {
   }
 
   @override
+  List<String> keys() {
+    looks += 1;
+    listings += 1;
+    return {...values.keys, ...lines.keys}.toList();
+  }
+
+  @override
   Map<String, int> sizes() {
+    listings += 1;
     looks += 1;
     return {
     for (final MapEntry(:key, :value) in values.entries) key: measure(value),
@@ -125,9 +140,10 @@ final class FakeClock extends InletClock {
       if (due.isEmpty) break;
       _goTo(due.first.at);
       due.first.run();
-      await settle();
+      await settle(3);
     }
     _goTo(end);
+    await settle();
     timers.removeWhere((timer) => !timer.isActive);
   }
 
@@ -161,10 +177,10 @@ final class FakeTimer implements Timer {
   }
 }
 
-/// Lets everything that waits for no time end.
-Future<void> settle() async {
-  for (var i = 0; i < 40; i += 1) {
-    await Future<void>.microtask(() {});
+/// Lets everything that waits for no time end: a start takes one turn of the event loop for each piece (9.5).
+Future<void> settle([int turns = 20]) async {
+  for (var i = 0; i < turns; i += 1) {
+    await Future<void>.delayed(Duration.zero);
   }
 }
 

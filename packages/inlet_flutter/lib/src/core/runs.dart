@@ -170,7 +170,8 @@ final class Runs {
   /// one's to take.
   bool mayTake(String key) {
     final run = Store.runOf(key);
-    return run == _id || (!_store.has(Store.markOf(run)) && _claim(run));
+    // Claimed, it is this one's for good: a run that comes back finds the claim, and goes on as another.
+    return run == _id || _claimed.contains(run) || (!_store.has(Store.markOf(run)) && _claim(run));
   }
 
   static String _claimOf(String run) => 'claim-$run';

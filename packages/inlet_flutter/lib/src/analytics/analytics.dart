@@ -125,7 +125,7 @@ final class AnalyticsDrop {
   final String? field;
 
   @override
-  String toString() => 'AnalyticsDrop(${reason.code}${code == null ? '' : ', $code'})';
+  String toString() => 'AnalyticsDrop(${[reason.code, ?name, ?code, ?field].join(', ')})';
 }
 
 /// How the application is used. See `Inlet.analytics`.
@@ -180,6 +180,10 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   final _held = <({Map<String, Object?> raw, String? attribution, Map<String, String>? experiments})>[];
   final _whenOpened = <void Function()>[];
   final _onTheWay = <String>{};
+
+  /// The names of events that were wrong, and said to be.
+  final _told = <String>{};
+  static const _mostTold = 100;
 
   bool _isOpened = false;
   bool _isOn = false;
@@ -654,7 +658,13 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     final event = result.event;
     if (event != null) return event;
     final name = _name(raw);
-    core.say('The event "$name" was dropped: ${result.code} ${result.field ?? ''}');
+    final words = 'The event "${name == null ? '' : _cut(name, 64)}" was dropped: ${[result.code, ?result.field].join(' ')}.';
+    // Once for each name, whatever is wrong with it.
+    if (_told.length < _mostTold && _told.add('$name')) {
+      core.warn(words);
+    } else {
+      core.say(words);
+    }
     _drop(
       result.code == 'missing_identity' ? AnalyticsDropReason.missingIdentity : AnalyticsDropReason.bounds,
       id: _text(raw['eventId']), name: name, code: result.code, field: result.field,

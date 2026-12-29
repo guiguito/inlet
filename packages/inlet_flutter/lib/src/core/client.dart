@@ -51,8 +51,8 @@ final class Client {
 
   /// It has answered, or why it does not was said.
   bool _isExplained = false;
-  bool _isRedirectAsked = false;
-  Future<void>? _askingRedirect;
+  bool _isHealthAsked = false;
+  Future<void>? _askingHealth;
   bool _isPermissionAsked = false;
   int _failures = 0;
   final _open = <HttpAsk>{};
@@ -69,6 +69,15 @@ final class Client {
     _isOpen = false;
     for (final ask in _open.toList()) {
       ask.cancel?.call();
+    }
+  }
+
+  /// AN-225: ends what is on its way with an installation in it, such as a body that a connection has not taken yet. What it held waits
+  /// here without it, and goes again: the server knows its ID, should it have come after all.
+  void endWhatCarriesAnInstallation() {
+    for (final ask in _open.toList()) {
+      final isJson = ask.headers['Content-Type'] == Body.jsonType;
+      if (isJson && ask.body.any((part) => utf8.decode(part, allowMalformed: true).contains('"installationId"'))) ask.cancel?.call();
     }
   }
 
@@ -111,11 +120,17 @@ final class Client {
   Future<Answer> _read(HttpAnswer answer, String path) async {
     switch (answer.failure) {
       case null:
-        _isExplained = true;
         final type = (answer.headers['content-type'] ?? '').toLowerCase();
         final isJson = type.contains('json');
         final seconds = int.tryParse(answer.headers['retry-after'] ?? '') ?? 0;
         final body = !isJson ? null : answer.bytes.length > _much ? await compute(readJsonBytes, answer.bytes) : readJsonBytes(answer.bytes);
+        if (path == health) _hearHealth(answer.status, body);
+        if (_isAnothers(answer.status, body)) {
+          await _askWhetherItIsInlet();
+          _neverAnswered();
+          return _nothing('network');
+        }
+        _isExplained = true;
         _sayWhatWasRefused(answer.status, body, path);
         return Answer(
           answer.status,
@@ -131,7 +146,7 @@ final class Client {
       case HttpFailure.redirect:
         _redirected();
       case HttpFailure.unclear:
-        await _askWhetherRedirected();
+        await _askWhetherItIsInlet();
         _neverAnswered();
       case HttpFailure.network:
         await _askForPermission();
@@ -139,6 +154,16 @@ final class Client {
     }
     return _nothing('network');
   }
+
+  /// Inlet refuses with a code of its own. A 4xx without one is of something in front of it — a proxy while it starts, a network that
+  /// asks to sign in — and no answer: whoever took it for one would drop what waits. But a `413`, since the same would be too large each
+  /// time, and a `429`, which only asks to wait.
+  static bool _isAnothers(int status, Object? body) =>
+      status >= 400 && status < 500 && status != 413 && status != 429 &&
+      switch (body) {
+        {'error': {'code': String()}} => false,
+        _ => true,
+      };
 
   /// FL-016: a key or a database, without which nothing ever arrives. What else is refused is the module's to tell.
   void _sayWhatWasRefused(int status, Object? body, String path) {
@@ -163,17 +188,27 @@ final class Client {
     if (!_isExplained && _failures >= 3) _sayPlainly('$_baseUrl has not answered yet. Is it the address of your Inlet?');
   }
 
-  /// FL-031: a browser tells a redirect for a request without headers of its own.
-  Future<void> _askWhetherRedirected() async {
-    if (_isRedirectAsked || _isExplained) return;
-    await (_askingRedirect ??= _askHealth().whenComplete(() => _askingRedirect = null));
+  /// FL-007: an address that answers, and is not Inlet's. One that starts, or asks to wait, says nothing of what it is.
+  void _hearHealth(int status, Object? body) {
+    if (_isExplained || status == 429 || status >= 500) return;
+    _isExplained = true;
+    if (body case {'capabilities': List<Object?>()} when status == 200) return;
+    _sayPlainly('$_baseUrl answered $status, but not as an Inlet does. Give the address without /v1 or a path.');
+  }
+
+  /// `/v1/health` tells what a refusal that is none of Inlet's, or a browser that says nothing, does not. FL-031: a browser tells a
+  /// redirect for a request without headers of its own.
+  Future<void> _askWhetherItIsInlet() async {
+    if (_isHealthAsked || _isExplained) return;
+    await (_askingHealth ??= _askHealth().whenComplete(() => _askingHealth = null));
   }
 
   Future<void> _askHealth() async {
     final answer = await _platform.send(HttpAsk('GET', Uri.parse('$_baseUrl$health')));
     // Without a network it says nothing: the next failure asks again.
-    _isRedirectAsked = answer.failure == null || answer.failure == HttpFailure.redirect;
+    _isHealthAsked = answer.failure == null || answer.failure == HttpFailure.redirect;
     if (answer.failure == HttpFailure.redirect) _redirected();
+    if (answer.failure == null) _hearHealth(answer.status, readJsonBytes(answer.bytes));
   }
 
   /// FL-003.
@@ -192,11 +227,13 @@ final class Client {
 final class Body {
   Body._(this.type, this.parts);
 
+  static const jsonType = 'application/json';
+
   /// Of a value that JSON has words for: check it with `writeJson` before, where an application gave it.
   factory Body.json(Object? value) => Body.text(writeJson(value) ?? 'null');
 
   /// Of JSON that is written already.
-  factory Body.text(String json) => Body._('application/json', [utf8.encode(json)]);
+  factory Body.text(String json) => Body._(jsonType, [utf8.encode(json)]);
 
   /// A form of fields and one file.
   factory Body.form(Map<String, String> fields, {required String name, required String filename, required String mediaType, required Uint8List bytes}) {

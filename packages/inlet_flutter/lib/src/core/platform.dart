@@ -113,6 +113,9 @@ abstract interface class StoreBackend {
   bool remove(String key);
   bool has(String key);
 
+  /// Every key. Cheaper than [sizes], which looks at each.
+  Iterable<String> keys();
+
   /// Every key, with what it takes.
   Map<String, int> sizes();
 

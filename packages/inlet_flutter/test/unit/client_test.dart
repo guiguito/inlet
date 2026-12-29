@@ -98,6 +98,70 @@ void main() {
     expect(said.join(), isNot(contains('ipk_x')));
   });
 
+  test('a refusal that is not Inlet’s is no answer: a proxy, or a server that starts', () async {
+    for (final (status, body) in [(404, '404 page not found'), (403, '<html>'), (407, ''), (400, '{"message":"no"}'), (401, '{"error":"no"}'), (404, '{"error":{"message":"no"}}')]) {
+      for (final type in ['text/plain', 'application/json']) {
+        platform.answer = (_) => HttpAnswer(status, headers: {'content-type': type}, bytes: utf8.encode(body));
+        final answer = await client.send('POST', '/x');
+        expect((answer.status, answer.reason), (0, 'network'), reason: '$status $body');
+      }
+    }
+    expect(said.toSet().single, 'https://inlet.example/base answered 404, but not as an Inlet does. Give the address without /v1 or a path.');
+    for (final status in [413, 429, 500, 503]) {
+      platform.answer = (_) => HttpAnswer(status, headers: const {'retry-after': '7'});
+      final answer = await client.send('POST', '/x');
+      expect((answer.status, answer.retryAfter.inSeconds), (status, 7));
+    }
+    platform.answer = (_) => jsonAnswer(404, {'error': {'code': 'form_not_published'}});
+    expect((await client.send('POST', '/x')).status, 404);
+  });
+
+  test('an address that answers something else than an Inlet is named, and one that starts, or is Inlet’s, is not', () async {
+    for (final (answer, isNamed) in [
+      (HttpAnswer(200, headers: const {'content-type': 'text/html'}, bytes: utf8.encode('<html>')), true),
+      (jsonAnswer(200, {'status': 'ok'}), true),
+      (jsonAnswer(404, {'error': {'code': 'not_found'}}), true),
+      (HttpAnswer(502), false),
+      (HttpAnswer(429), false),
+      (jsonAnswer(200, {'capabilities': ['config']}), false),
+    ]) {
+      said.clear();
+      client = Client(platform, sayPlainly: said.add)..open('https://inlet.example', 'ipk_x');
+      platform.answer = (_) => answer;
+      await client.send('GET', Client.health);
+      await client.send('GET', Client.health);
+      expect(said.toSet(), isNamed ? {'https://inlet.example answered ${answer.status}, but not as an Inlet does. Give the address without /v1 or a path.'} : isEmpty);
+    }
+  });
+
+  test('an Inlet behind a proxy that refuses one request is not taken for another server', () async {
+    platform.answer = (ask) => ask.url.path.endsWith('/health') ? jsonAnswer(200, {'capabilities': <String>[]}) : HttpAnswer(403);
+    for (var i = 0; i < 4; i += 1) {
+      expect((await client.send('POST', '/x')).reason, 'network');
+    }
+    expect(said, isEmpty);
+    expect(platform.asked.where((ask) => ask.url.path.endsWith('/health')), hasLength(1));
+  });
+
+  test('what carries an installation ends at a forget, and nothing else does', () async {
+    final answers = <String, Completer<HttpAnswer>>{};
+    platform.answer = (ask) {
+      final answer = answers[ask.url.path] = Completer();
+      ask.cancel = () => answer.complete(HttpAnswer.none(HttpFailure.network));
+      return answer.future;
+    };
+    final with_ = client.send('POST', '/with', body: Body.json({'reports': [{'installationId': 'x'}]}));
+    final without = client.send('POST', '/without', body: Body.json({'text': 'installation'}));
+    final picture = client.send('POST', '/picture', body: Body.form({}, name: 'f', filename: 'f', mediaType: 'image/png', bytes: utf8.encode('"installationId"')));
+    client.endWhatCarriesAnInstallation();
+    expect((await with_).reason, 'network');
+    for (final path in ['/base/without', '/base/picture']) {
+      expect(answers[path]!.isCompleted, isFalse);
+      answers[path]!.complete(jsonAnswer(200, {}));
+    }
+    expect([(await without).status, (await picture).status], [200, 200]);
+  });
+
   test('a form of fields and a file', () {
     final body = Body.form({'a"\r\n': '1'}, name: 'file', filename: 'é".png', mediaType: 'image/png', bytes: Uint8List.fromList([1, 2, 3]));
     final text = utf8.decode(body.parts.first);

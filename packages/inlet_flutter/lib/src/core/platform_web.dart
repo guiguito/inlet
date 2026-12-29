@@ -273,7 +273,8 @@ final class PageBackend implements StoreBackend {
   @override
   bool remove(String key) {
     var isOurs = false;
-    for (final name in [key, ..._entries(key)]) {
+    // It has a value or rows, never both, and to look for rows lists the whole storage.
+    for (final name in read(key) != null ? [key] : _entries(key)) {
       if (read(name) == null) continue;
       isOurs = true;
       _orNull(() => _storage.removeItem('$_prefix$name'));
@@ -284,6 +285,9 @@ final class PageBackend implements StoreBackend {
 
   @override
   bool has(String key) => read(key) != null || _entries(key).isNotEmpty;
+
+  @override
+  Set<String> keys() => {for (final name in _names()) name.split('#').first};
 
   @override
   Map<String, int> sizes() {

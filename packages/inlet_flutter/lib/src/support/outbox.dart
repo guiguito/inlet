@@ -119,14 +119,19 @@ final class Outbox {
     return last > now ? last : now;
   }
 
-  /// What an earlier run left, or this one for somebody who is back. What nobody had written is of who is here now. Whether anything
-  /// was found.
-  bool load(String owner, String ending) {
+  /// What an earlier run left, or this one for somebody who is back, [most] at a time. What nobody had written is of who is here now.
+  /// Whether anything was found, and whether there may be more.
+  ({bool isFound, bool isMore}) load(String owner, String ending, {int most = 1 << 30}) {
     final known = {for (final item in items) item.messageId: item.key};
     final now = _core.clock.now();
     final found = <Item>[];
+    var isMore = false;
     for (final key in _keys) {
       if (known.containsValue(key)) continue;
+      if (found.length >= most) {
+        isMore = true;
+        break;
+      }
       final item = Item.of(key, _core.store.read(key));
       final isOver = item == null || now - item.at > _oldest.inMilliseconds;
       final isMine = item != null && key.endsWith('-$ending') && (item.owner.isEmpty || item.owner == owner);
@@ -144,7 +149,7 @@ final class Outbox {
       if (isAnothers) save(item);
       found.add(item);
     }
-    if (found.isEmpty) return false;
+    if (found.isEmpty) return (isFound: false, isMore: false);
     items = [...items, ...found]..sort((a, b) => a.at != b.at ? a.at.compareTo(b.at) : a.key.compareTo(b.key));
     // Written by a clock that was ahead: their week counts from now, in the order they had.
     var latest = now;
@@ -155,7 +160,7 @@ final class Outbox {
       }
       latest = item.at - 1;
     }
-    return true;
+    return (isFound: true, isMore: isMore);
   }
 
   /// All of one conversation is under one run, so that whoever finds it finds it all. Were the process killed between the two, there are
@@ -232,16 +237,10 @@ final class Outbox {
     }
   }
 
-  /// AN-225.
+  /// AN-225. Those on the device are the core's to change.
   void forgetInstallation() {
     for (final item in items) {
       item.body.remove('installationId');
-    }
-    for (final key in _keys) {
-      final kept = _core.store.read(key);
-      if (kept?['body'] case final Map<String, Object?> body when body.remove('installationId') != null) {
-        _core.store.write(key, {...?kept, 'body': body});
-      }
     }
   }
 }

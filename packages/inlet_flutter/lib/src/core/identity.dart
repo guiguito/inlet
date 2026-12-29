@@ -110,6 +110,12 @@ final class Identity {
   String? _installation;
   bool _isAnalyticsOn = false;
   bool _wasForgottenEarly = false;
+
+  /// What the config module was given in this window. Gone from the device since, it was withdrawn in another one.
+  String? _givenToConfig;
+
+  /// Another window withdrew the installation: this one makes none until somebody agrees in it.
+  bool _isWithdrawn = false;
   List<CrashFlag> _deferred = [];
 
   /// After `close`, `init` goes on with the session and the user of the run (FL-008).
@@ -121,6 +127,8 @@ final class Identity {
     _hadSession = before._hadSession;
     sessionTimeout = before.sessionTimeout;
     _wasForgottenEarly = before._wasForgottenEarly;
+    _isWithdrawn = before._isWithdrawn;
+    _givenToConfig = before._givenToConfig;
   }
 
   // --- The session (FL-021, FL-022) ---
@@ -253,13 +261,28 @@ final class Identity {
       : _isAnalyticsOn
       ? _installation
       : isConfig
-      ? _storedOrMade()
+      ? _forConfig()
       : null;
+
+  String? _forConfig() {
+    final stored = _stored();
+    // One that cannot be read for a moment is no no.
+    if (stored == null && _givenToConfig != null && _store.has(Store.installation)) return _givenToConfig;
+    if (stored == null && _givenToConfig != null) _isWithdrawn = true;
+    return _givenToConfig = stored ?? (_isWithdrawn ? null : _storedOrMade());
+  }
+
+  /// Somebody said yes in this window, to analytics or to the config module's own installation.
+  void agree() {
+    _isWithdrawn = false;
+    _givenToConfig = null;
+  }
 
   bool get isAnalyticsOn => _isAnalyticsOn;
 
   /// By the analytics module at each change. The first yes makes an installation, or takes the one the config module made.
   void setAnalyticsOn(bool isOn) {
+    if (isOn) agree();
     if (isOn == _isAnalyticsOn) return;
     _isAnalyticsOn = isOn;
     _installation = isOn && _store.isOpen ? _storedOrMade() : null;
@@ -304,7 +327,9 @@ final class Identity {
 
   /// RC-119, for the config module that may no longer send it. While analytics is on it stays, until [forget].
   void dropInstallation() {
-    if (!_isAnalyticsOn) _store.remove(Store.installation);
+    if (_isAnalyticsOn) return;
+    _givenToConfig = null;
+    _store.remove(Store.installation);
   }
 
   /// AN-225, by the analytics module: the installation, the session, what is kept with them, and, through the modules, the ID in
@@ -315,6 +340,7 @@ final class Identity {
       _store.remove(key);
     }
     _deferred = [];
+    _givenToConfig = null;
     _current = null;
     _hadSession = false;
     // What runs before this one left is not known yet.
@@ -326,6 +352,7 @@ final class Identity {
   /// Another core of this run forgets: what this one holds in memory goes, and it tells nobody.
   void forgetToo() {
     _isAnalyticsOn = false;
+    _givenToConfig = null;
     _installation = null;
     _deferred = [];
   }
@@ -343,6 +370,7 @@ final class Identity {
       _ears.identityChanged();
       _ears.forgotten();
     } else if (_store.has(Store.optOut)) {
+      _isWithdrawn = true;
       forget();
     } else {
       _installation = _storedOrMade();

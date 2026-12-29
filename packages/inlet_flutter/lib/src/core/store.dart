@@ -40,6 +40,10 @@ final class Store {
   bool _isWritingWhatWaits = false;
   bool _mayRetry = false;
   Map<String, int> _sizes = {};
+  bool _isWeighed = false;
+
+  /// The keys on the device, while a look goes on: see [beginLook].
+  Set<String>? _listed;
 
   /// The run that writes, whose own events may go to make room.
   String run = '';
@@ -63,8 +67,6 @@ final class Store {
       _refused();
       return;
     }
-    device.sweep(all: false);
-    _sizes = device.sizes();
     // Of two first launches at one moment, the one that was written stays for both.
     if (readObject(device.read(installation)) != null && !_memory.gone.contains(installation)) _memory.values.remove(installation);
     // AN-225: what was tracked before a stored no could be read is not written. A yes of this run has removed the no by now.
@@ -74,8 +76,23 @@ final class Store {
     _writeWhatWaits();
   }
 
-  Map<String, Object?>? read(String key) =>
-      readObject(_memory.values[key] ?? (_memory.gone.contains(key) ? null : _device?.read(key)));
+  /// What all of it takes, so that room is made from now on. Apart from [open], since it looks at each file (9.5).
+  void weigh() {
+    _device?.sweep(all: false);
+    _sizes = _device?.sizes() ?? {};
+    _isWeighed = true;
+  }
+
+  /// Until [endLook], [keys] lists the folder once for all who ask. What another run writes meanwhile is found at the next look; what it
+  /// takes, `mayTake` and a read tell.
+  void beginLook() => _listed = {...?_device?.keys()};
+
+  void endLook() => _listed = null;
+
+  Map<String, Object?>? read(String key) => readObject(readText(key));
+
+  /// As it is written: JSON, if nobody else wrote it.
+  String? readText(String key) => _memory.values[key] ?? (_memory.gone.contains(key) ? null : _device?.read(key));
 
   /// Whether it is on the device. If not, it is kept in memory, read as any other, and tried again after the next write that
   /// succeeds: nothing is to be done.
@@ -101,6 +118,7 @@ final class Store {
       try {
         if (!device.create(key, text)) return false;
         _sizes[key] = device.measure(text);
+        _listed?.add(key);
         return true;
       } on StoreRefusal {
         // As any other write.
@@ -143,7 +161,7 @@ final class Store {
 
   /// In their order, in which what a run wrote later comes later. It lists the folder: not for what comes at each event.
   List<String> keys(String prefix) => {
-    for (final key in _device?.sizes().keys ?? const <String>[])
+    for (final key in _listed ?? _device?.keys() ?? const <String>[])
       if (key.startsWith(prefix) && !_memory.gone.contains(key)) key,
     for (final key in _memory.values.keys.followedBy(_memory.rows.keys))
       if (key.startsWith(prefix)) key,
@@ -194,6 +212,7 @@ final class Store {
       final isOurs = device.remove(key);
       _memory.gone.remove(key);
       _sizes.remove(key);
+      _listed?.remove(key);
       return isOurs;
     } on StoreRefusal {
       _memory.gone.add(key);
@@ -232,6 +251,7 @@ final class Store {
       try {
         save();
         _sizes[key] = size;
+        _listed?.add(key);
         return true;
       } on StoreRefusal catch (refusal) {
         _mayRetry = refusal.isFull && orRetry;
@@ -246,6 +266,7 @@ final class Store {
 
   /// Nothing goes when that would not be enough, so that a value too large to keep costs nothing else.
   bool _makeRoom(String key, StoreBackend device, int size) {
+    if (!_isWeighed) return true;
     int over() => size - (_sizes[key] ?? 0) + _sizes.values.fold<int>(0, (sum, one) => sum + one) - device.most;
     if (over() <= 0) return true;
     // Others have written and removed since.
@@ -265,7 +286,7 @@ final class Store {
 
   /// Events first, then crash reports, the oldest before the others, and never what another run that lives is writing.
   List<String> _evictable(String key) {
-    final all = {...?_device?.sizes().keys}..removeAll(_memory.gone);
+    final all = {...?_device?.keys()}..removeAll(_memory.gone);
     bool lives(String other) => all.contains(markOf(other)) || _memory.values.containsKey(markOf(other));
     final sorted = all.toList()..sort();
     return [

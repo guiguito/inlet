@@ -21,7 +21,9 @@ void main() {
     if (folder.existsSync()) folder.deleteSync(recursive: true);
   });
   FileBackend files() => FileBackend('${folder.path}/inlet');
-  Store store([StoreBackend? device, Memory? memory]) => Store(memory ?? Memory(), say: said.add, evicted: evicted.add)..open(device);
+  Store store([StoreBackend? device, Memory? memory]) => Store(memory ?? Memory(), say: said.add, evicted: evicted.add)
+    ..open(device)
+    ..weigh();
 
   test('a value and rows are there for the next run', () {
     final one = store(files());
@@ -275,6 +277,8 @@ final class _Full implements StoreBackend {
   bool remove(String key) => _device.remove(key);
   @override
   bool has(String key) => _device.has(key);
+  @override
+  Iterable<String> keys() => _device.keys();
   @override
   Map<String, int> sizes() => _device.sizes();
   @override
