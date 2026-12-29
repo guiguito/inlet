@@ -14,11 +14,15 @@ const Store := preload("store.gd")
 const StoreBrowser := preload("store_browser.gd")
 const StoreFiles := preload("store_files.gd")
 
+const MOST_TOLD := 100
+## Of a frame. A file takes up to half of it here, and the last may go past it.
+const TIDY_USEC := 1000.0
+
 signal debug_message(message: String, detail: Variant)
 ## A module's `init` succeeded.
 signal started(module: RefCounted)
 
-## `{base_url, publishable_key, version, build, id, auto_start, send_from_editor, debug}`.
+## `{base_url, publishable_key, version, build, id, auto_start, debug}`.
 var common: Dictionary
 var clock: Clock
 var store: Store
@@ -37,6 +41,8 @@ var _node: Node
 var _told: Dictionary[String, bool] = {}
 var _told_lock := Mutex.new()
 var _fitting: Dictionary[Callable, bool] = {}
+var _turns: Array[Callable] = []
+var _is_tidying := false
 
 
 func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> void:
@@ -47,6 +53,8 @@ func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> vo
 	store.said.connect(say)
 	identity = Identity.new(clock, store)
 	runs = Runs.new(clock, store, identity)
+	store.is_behind.connect(_tidy)
+	store.go_on_forgetting()
 
 
 static func _store_here() -> Store:
@@ -76,11 +84,6 @@ func connect_to(options: Dictionary) -> String:
 	if OS.has_feature("web"):
 		page = Page.new(requests)
 	return ""
-
-
-## GD-009: whether this is a developer's run, whose errors and events are not sent.
-func is_muted() -> bool:
-	return is_editor_run() and common["send_from_editor"] != true
 
 
 static func is_editor_run() -> bool:
@@ -132,6 +135,29 @@ func is_on_main(call: String) -> bool:
 	return false
 
 
+## Whether a hook that the project set can no longer be called, and the console says so, once: a filter that was lost lets nothing
+## through (GD-013), and nobody would know why. `so` is what comes of it. Not for one that was never set.
+func is_gone(hook: Callable, name: String, so: String = "Nothing leaves") -> bool:
+	if hook.is_null() or hook.is_valid():
+		return false
+	if hook.get_object() != null:
+		warn("%s names no method of its object. %s until you set it again." % [name, so])
+	else:
+		warn("%s belongs to a node that was freed. %s until you set it again. Put it in an autoload." % [name, so])
+	return true
+
+
+## Names the options of a call that do not exist, which it leaves out, once. From any thread.
+func know(call: StringName, options: Dictionary, known: PackedStringArray) -> void:
+	var others: PackedStringArray = []
+	for option: Variant in options:
+		var name := str(option)
+		if not known.has(name):
+			others.append(name.left(40))
+	if not others.is_empty():
+		warn("%s has no option %s. It has %s." % [call, ", ".join(others.slice(0, 3)), ", ".join(known)])
+
+
 ## What a hook of the project gives (GD-013), or null when it broke: its object is gone, or a script failed in it, which only an
 ## editor run and a debug export can tell. An error within is never one of the game, or it would call the hook again. An object is
 ## no answer of a hook, and one that waits gives such, which the engine would let no function here pass on.
@@ -179,8 +205,10 @@ func _fits(hook: Callable, kind: int) -> bool:
 
 func _is_new(message: String) -> bool:
 	_told_lock.lock()
-	var is_new := not _told.has(message)
-	_told[message] = true
+	# A game may name something else each time.
+	var is_new := not _told.has(message) and _told.size() < MOST_TOLD
+	if is_new:
+		_told[message] = true
 	_told_lock.unlock()
 	return is_new
 
@@ -199,7 +227,49 @@ func after(seconds: float, what: Callable) -> void:
 	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(what)
 
 
-## Calls a method at every frame, paused or not. For the crash module alone, whose errors come from any thread and at any moment.
+## Calls these one in each frame, in the order they came: what several modules do at the same moment is not felt (9.5).
+func in_turn(what: Callable) -> void:
+	_turns.append(what)
+	if _turns.size() == 1:
+		each_frame(_take_a_turn)
+
+
+func _take_a_turn() -> void:
+	var what: Callable = _turns.pop_front()
+	if _turns.is_empty():
+		each_frame_no_more(_take_a_turn)
+	if what.is_valid():
+		what.call()
+
+
+## The autoload leaves: nobody has a turn any more, and whatever holds this lives on without a frame.
+func no_more_turns() -> void:
+	_turns.clear()
+	_is_tidying = false
+	for what: Callable in [_take_a_turn, _tidy_some]:
+		if _node.get_tree().process_frame.is_connected(what):
+			each_frame_no_more(what)
+
+
+## What the store has to do for some frames has those in which nobody has a turn.
+func _tidy() -> void:
+	if _is_tidying:
+		return
+	_is_tidying = true
+	if _node.is_inside_tree():
+		each_frame(_tidy_some)
+	else:
+		_node.tree_entered.connect(each_frame.bind(_tidy_some), CONNECT_ONE_SHOT)
+
+
+func _tidy_some() -> void:
+	if _turns.is_empty() and not store.go_on(TIDY_USEC):
+		_is_tidying = false
+		each_frame_no_more(_tidy_some)
+
+
+## Calls a method at every frame, paused or not, until `each_frame_no_more`. Only while there is something to do, but for the
+## crash module, whose errors come from any thread and at any moment.
 func each_frame(what: Callable) -> void:
 	_node.get_tree().process_frame.connect(what)
 

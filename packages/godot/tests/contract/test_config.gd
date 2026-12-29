@@ -38,7 +38,7 @@ func clean() -> void:
 
 func _game() -> Inlet:
 	var game := Inlet.new()
-	game.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0", "send_from_editor": true})
+	game.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0"})
 	tree.root.add_child(game)
 	return game
 
@@ -105,4 +105,35 @@ func test_a_published_version_a_split_and_an_unpublication_reach_the_client() ->
 	await _ask(HTTPClient.METHOD_POST, "/v1/config-databases/%s/unpublish" % database, {"confirm": made["name"]})
 	await config.refresh()
 	check_equal([config.get_int("boss_health", 300), config.get_experiments()], [300, {}])
+	check_equal(failures_heard, [] as Array[Array])
+
+
+func test_a_live_parameter_changes_in_a_running_game_and_the_others_wait() -> void:
+	await _publish(_template(240))
+	_start()
+	check_equal(await config.ready(10.0), true)
+	check_equal(config.get_bool("shop_open"), true)
+	var template := _template(100)
+	var shop: Dictionary = template["parameters"][2]
+	shop["default"] = false
+	await _publish(template)
+	check_equal(await config.refresh(), true)
+	check_equal([config.get_bool("shop_open", true), config.get_int("boss_health")], [false, 240])
+	check_equal(config.activate(), PackedStringArray(["boss_health"]))
+	check_equal(failures_heard, [] as Array[Array])
+
+
+func test_a_change_of_user_brings_their_values_at_once() -> void:
+	var template := _template(240)
+	template["conditions"] = [{"id": "cnd_alice1", "name": "Alice", "kind": "match", "rules": [{"attribute": "userId", "operator": "in", "value": ["alice"]}]}]
+	var health: Dictionary = template["parameters"][0]
+	health["conditional"] = [{"condition": "cnd_alice1", "value": 7}]
+	await _publish(template)
+	_start()
+	check_equal(await config.ready(10.0), true)
+	check_equal(config.get_int("boss_health"), 240)
+	inlet.set_user_id("alice")
+	check(await until(func() -> bool: return config.get_int("boss_health") == 7, 10.0), "not theirs")
+	inlet.set_user_id(null)
+	check(await until(func() -> bool: return config.get_int("boss_health") == 240, 10.0), "still theirs")
 	check_equal(failures_heard, [] as Array[Array])

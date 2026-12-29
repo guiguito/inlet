@@ -609,6 +609,7 @@ func _ask_for_token(turn: int, asking: Asked) -> void:
 
 ## What the project's function gives, or null when it broke, as far as can be told.
 func _call_for_token() -> Variant:
+	_core.is_gone(get_user_token, "support get_user_token", "Messages wait")
 	if not get_user_token.is_valid():
 		return null
 	Quiet.begin()
@@ -929,6 +930,7 @@ func _pass(item: Outbox.Item) -> void:
 		message["installation_id"] = installation
 	var forgets := _forgets
 	var given: Variant = message
+	_core.is_gone(before_send, "support before_send")
 	if not before_send.is_null():
 		# A copy: what broke half-way changed nothing of what is shown.
 		var answer := _core.answer_of(before_send, message.duplicate(true))
@@ -1819,13 +1821,19 @@ static func entry_of(value: Variant) -> Dictionary:
 				"width": maxi(Json.whole_of(file, "width"), 0), "height": maxi(Json.whole_of(file, "height"), 0),
 			})
 	var entry := {
-		"id": given["id"], "position": given["position"], "kind": Json.text_of(given, "kind"), "at": Json.text_of(given, "at"), "text": Json.text_of(given, "text"),
-		"markdown": Json.text_of(given, "markdown"), "author": Json.text_of(given, "author"), "message_id": Json.text_of(given, "messageId"),
-		"attachments": attachments, "status": "sent",
+		"id": given["id"], "position": given["position"], "kind": _known_of(given, "kind"), "at": _known_of(given, "at"), "text": Json.text_of(given, "text"),
+		"markdown": _known_of(given, "markdown"), "author": _known_of(given, "author"), "message_id": _known_of(given, "messageId"),
+		"attachments": attachments, "images": [], "status": "sent", "reason": null,
 	}
 	# Once: a snapshot holds it as it is, however many there are.
 	InletConfig._freeze(entry)
 	return entry
+
+
+# Null where there is nothing: every entry has the same keys.
+static func _known_of(from: Dictionary, key: String) -> Variant:
+	var words := Json.text_of(from, key)
+	return null if words == "" else words
 
 
 # --- What is shown ---
@@ -1897,9 +1905,11 @@ func _entries(key: String, held: Held) -> Array[Dictionary]:
 		var pictures: Array[Dictionary] = []
 		for picture: Outbox.Picture in item.pictures:
 			pictures.append({"name": picture.name, "state": _state_of(picture)})
-		var entry := {"message_id": item.message_id, "text": str((item.said if item.is_raw() else item.body).get("text", "")), "status": "sending" if failure == "" else "failed", "images": pictures}
-		if failure != "":
-			entry["reason"] = failure
+		var entry := {
+			"id": null, "position": null, "kind": null, "at": _core.clock.iso(item.at), "text": str((item.said if item.is_raw() else item.body).get("text", "")),
+			"markdown": null, "author": null, "message_id": item.message_id, "attachments": [], "images": pictures,
+			"status": "sending" if failure == "" else "failed", "reason": null if failure == "" else failure,
+		}
 		shown.insert(at, entry)
 		at += 1
 		put += 1

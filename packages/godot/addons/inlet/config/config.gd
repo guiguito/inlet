@@ -73,6 +73,9 @@ var _is_installation_on := true
 var _failures := 0
 var _pacer: Pacer
 var _timer := 0
+## By `clock.ticks`: when the next refresh is due, and when the timer that runs fires; INF for neither.
+var _due_at := INF
+var _armed_at := INF
 ## What is held is not on the device yet.
 var _is_unwritten := false
 var _is_write_due := false
@@ -233,6 +236,7 @@ func _may_read(call: StringName) -> bool:
 
 func _start() -> void:
 	_generation += 1
+	_stop_the_timer()
 	_active = {}
 	_staged = {}
 	_server_interval = 0
@@ -271,7 +275,7 @@ func _first_frame() -> void:
 	# A game that says who is signed in from the `_ready` of an autoload says it before the first fetch: values kept for
 	# somebody else do not apply, unless one was read already (RC-114, RC-117).
 	var user := _core.identity.current_user_id()
-	var is_theirs := not _active.is_empty() and Json.text_of(_active, "user_id") == user
+	var is_theirs := not _active.is_empty() and Json.text_of(_active, "owner") == _owner_of(user)
 	if user != "" and not _active.is_empty() and not is_theirs and not _was_read:
 		_launch_on_what_is_kept(false)
 	_has_fetched = true
@@ -285,7 +289,7 @@ func _away(_may_send: bool) -> void:
 	# GD-063: a computer's game is in the foreground, with the focus or without, while its window is not minimised.
 	if _is_mobile:
 		_is_away = true
-		_timer += 1
+		_due_at = INF
 
 
 func _back(seconds: float) -> void:
@@ -312,13 +316,13 @@ func _back(seconds: float) -> void:
 func _leave() -> void:
 	_write()
 	_generation += 1
-	_timer += 1
+	_stop_the_timer()
 
 
 func _close() -> void:
 	_write()
 	_generation += 1
-	_timer += 1
+	_stop_the_timer()
 	_attributes = {}
 	_core.identity.user_changed.disconnect(_on_user)
 	_settle(false)
@@ -357,7 +361,12 @@ func _launch_on_what_is_kept(any_user: bool) -> void:
 func _is_bound(answer: Dictionary, any_user: bool) -> bool:
 	var app := Json.dictionary_of(answer, "app")
 	return Json.text_of(app, "version") == _core.common["version"] and Json.text_of(app, "build") == _core.common["build"] \
-		and (any_user or Json.text_of(answer, "user_id") == _core.identity.current_user_id())
+		and (any_user or Json.text_of(answer, "owner") == _owner_of(_core.identity.current_user_id()))
+
+
+## Whose an answer is, as it is kept: never the ID itself (GD-024).
+static func _owner_of(user_id: String) -> String:
+	return "" if user_id == "" else Text.sha256_hex("inlet-config:user " + user_id)
 
 
 ## What the device holds, by its shape: anybody may have written it.
@@ -560,7 +569,7 @@ func _read_defaults() -> Dictionary:
 func _interval() -> float:
 	var minutes: int = _options["refresh_interval_minutes"]
 	var floor_s := clampi(minutes, INTERVAL_FLOOR, INTERVAL_MOST) * 60.0
-	var server_s := float(_server_interval) if _server_interval > 0 else INTERVAL_DEFAULT * 60.0
+	var server_s := minf(_server_interval, INTERVAL_MOST * 60.0) if _server_interval > 0 else INTERVAL_DEFAULT * 60.0
 	return maxf(floor_s, server_s)
 
 
@@ -569,15 +578,36 @@ func _jittered() -> float:
 	return _interval() * _dice.randf_range(1.0 - JITTER, 1.0 + JITTER)
 
 
+## One timer, moved: one that fires before the next is due is armed again for the rest, and a new one is armed only when
+## the next is due earlier than the jitter of RC-116 explains: a retry, or the end of a pause.
 func _schedule(seconds: float) -> void:
-	_timer += 1
 	_next_in = minf(seconds, _interval() * (1.0 + JITTER))
-	if _is_started and not _is_stopped and not _is_away:
-		_core.after(_next_in, _due.bind(_timer))
+	_due_at = _core.clock.ticks() + _next_in if _is_started and not _is_stopped and not _is_away else INF
+	if _armed_at - _due_at > _interval() * 2.0 * JITTER:
+		_arm(_next_in)
+
+
+## What was armed is let go.
+func _stop_the_timer() -> void:
+	_timer += 1
+	_due_at = INF
+	_armed_at = INF
+
+
+func _arm(seconds: float) -> void:
+	_timer += 1
+	_armed_at = _core.clock.ticks() + seconds
+	_core.after(seconds, _due.bind(_timer))
 
 
 func _due(timer: int) -> void:
 	if timer != _timer or not _is_started:
+		return
+	_armed_at = INF
+	if _due_at == INF:
+		return
+	if _due_at - _core.clock.ticks() > 0.05:
+		_arm(_due_at - _core.clock.ticks())
 		return
 	if _is_minimised.call() == true:
 		_schedule(60.0)
@@ -665,7 +695,7 @@ func _fetch_once(generation: int) -> bool:
 		var held := _staged if not _staged.is_empty() else _active
 		if not held.is_empty():
 			var ours := held.duplicate()
-			ours["user_id"] = user
+			ours["owner"] = _owner_of(user)
 			if _staged.is_empty():
 				_active = ours
 			else:
@@ -718,7 +748,7 @@ func _exchange(generation: int, user: String) -> Dictionary:
 		return {}
 	if status in [401, 403, 404]:
 		_is_stopped = true
-		_timer += 1
+		_due_at = INF
 		_fail("not-found" if status == 404 else "refused", {"status": status, "code": Json.text_of(Json.dictionary_of(body, "error"), "code")})
 		_core.say("The server refused the config fetch: the values kept stay, and nothing is fetched until the next launch.")
 		return {}
@@ -739,7 +769,7 @@ func _exchange(generation: int, user: String) -> Dictionary:
 		return {"interval": interval, "answer": {
 			"version": body.get("version") if body.get("version") is int else null, "values": body["values"],
 			"experiments": Json.dictionary_of(body, "experiments"), "live": Json.list_of(body, "live"), "etag": body["etag"],
-			"fetched_at": _core.clock.now(), "app": app, "user_id": user,
+			"fetched_at": _core.clock.now(), "app": app, "owner": _owner_of(user),
 		}}
 	_retry()
 	_fail("refused" if status >= 300 and status < 500 else "network", {"status": status})

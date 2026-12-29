@@ -542,7 +542,7 @@ func test_a_server_that_answers_nonsense_is_not_hammered_and_breaks_nothing() ->
 		for name: String in ["kind", "at", "text", "markdown", "author", "messageId", "attachments"]:
 			entry[name] = value
 		check_equal(typeof(InletSupport.conversation_of(conversation)["subject"]), TYPE_STRING)
-		check_equal(typeof(InletSupport.entry_of(entry)["markdown"]), TYPE_STRING)
+		check(typeof(InletSupport.entry_of(entry)["markdown"]) in [TYPE_STRING, TYPE_NIL], "markdown")
 	server.asked.clear()
 	server.is_off = true
 	await pass_time(3600.0)
@@ -890,3 +890,52 @@ func test_a_module_that_is_closed_leaves_no_picture_at_work() -> void:
 	support.close()
 	await frames(2)
 	check(support._jobs.is_empty(), "let go")
+
+
+func test_every_entry_of_a_conversation_has_the_same_keys() -> void:
+	const KEYS := ["at", "attachments", "author", "id", "images", "kind", "markdown", "message_id", "position", "reason", "status", "text"]
+	server.is_off = true
+	await start()
+	var one := support.open_conversation("one")
+	one.send("two")
+	var found: Array = []
+	for entry: Dictionary in one.get_snapshot()["entries"]:
+		found.append(entry)
+	server.is_off = false
+	await pass_time(10.0)
+	server.next = [{"route": "/messages", "status": 400, "body": {"error": {"code": "validation_failed"}}}]
+	one.send("refused")
+	await pass_time(3.0)
+	var later: Array = one.get_snapshot()["entries"]
+	found.append_array(later)
+	var statuses_seen := {}
+	for entry: Dictionary in found:
+		var keys := entry.keys()
+		keys.sort()
+		check_equal(keys, KEYS, str(entry))
+		statuses_seen[entry["status"]] = true
+	check_equal(statuses_seen.size(), 3, str(statuses_seen))
+	var waiting: Dictionary = found[0]
+	check_equal([waiting["id"], waiting["position"], waiting["kind"], waiting["markdown"], waiting["author"], waiting["reason"], waiting["attachments"]], [null, null, null, null, null, null, []])
+	var sent: Dictionary = one.get_snapshot()["entries"][0]
+	check_equal([sent["markdown"], sent["author"], sent["images"], sent["reason"]], [null, null, [], null])
+
+
+func test_freed_hooks_are_said_once() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	var scene := Label.new()
+	await start()
+	support.before_send = scene.set_text
+	support.get_user_token = scene.get_name
+	scene.free()
+	core.identity.set_user_id("u1")
+	support.open_conversation("one")
+	support.open_conversation("two")
+	support.refresh()
+	await pass_time(3.0)
+	support.refresh()
+	await pass_time(3.0)
+	OS.remove_logger(console)
+	for text: String in ["support before_send belongs", "support get_user_token belongs"]:
+		check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains(text)).size(), 1, "%s: %s" % [text, console.warnings])

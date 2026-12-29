@@ -30,7 +30,7 @@ func test_another_database_gets_nothing_of_the_one_before() -> void:
 func test_a_flush_before_the_first_frame_waits_for_the_hooks() -> void:
 	inlet = Inlet.new()
 	crash = inlet.crash
-	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "send_from_editor": true})
+	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x"})
 	inlet._core.requests = server
 	crash.init({"database_id": "cdb_123456789012"})
 	crash.capture_message("early")
@@ -230,7 +230,7 @@ func test_what_is_thrown_away_is_said() -> void:
 	inlet = Inlet.new()
 	crash = inlet.crash
 	crash.dropped.connect(func(id: String, reason: String, _detail: Variant) -> void: drops.append([id, reason]))
-	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "send_from_editor": true})
+	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x"})
 	inlet._core.requests = server
 	crash.init({"database_id": "cdb_123456789012", "dedupe": false})
 	var early := crash.capture_message("before the first frame")

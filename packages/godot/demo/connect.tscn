@@ -61,13 +61,6 @@ custom_minimum_size = Vector2(0, 44)
 placeholder_text = "Support database, sup_…"
 size_flags_horizontal = 3
 
-[node name="FromEditor" type="CheckBox" parent="."]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(0, 44)
-text = "Also send from the editor"
-button_pressed = true
-
 [node name="Go" type="Button" parent="."]
 unique_name_in_owner = true
 layout_mode = 2

@@ -1,5 +1,5 @@
 /**
- * A web build that uses the five modules, in Chromium, Firefox and WebKit, from another origin than Inlet's (section 12, "Delivery" and "Conformance"):
+ * A web build that uses the five modules, and one of the demo, in Chromium, Firefox and WebKit, from another origin than Inlet's (section 12, "Delivery" and "Conformance"):
  *   INLET_TEST_SLOT=4 node tools/with-server.mjs --built -- node tools/web-game.mjs [--browser=firefox]
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -32,10 +32,15 @@ async function events(installation) {
 const ids = Object.fromEntries(['crash', 'analytics', 'config', 'feedback', 'support'].map((one) => [`${one}/database_id`, env(one.toUpperCase())]));
 await exportWeb(folder, 'res://tests/exported/phone.tscn', { base_url: env('URL'), publishable_key: env('PUBLISHABLE'), ...ids });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.png': 'image/png' };
+// The demo as it is, its settings given as a project would, consent first.
+const demo = path.join(folder, 'demo');
+await exportWeb(demo, undefined, { base_url: env('URL'), publishable_key: env('PUBLISHABLE'), ...ids, 'analytics/enabled': false, 'config/installation_id': false });
 const server = createServer((request, response) => {
-  const name = path.basename(new URL(request.url, 'http://x').pathname) || 'index.html';
+  const { pathname } = new URL(request.url, 'http://x');
+  const last = path.basename(pathname);
+  const name = last === '' || last === 'demo' ? 'index.html' : last;
   try {
-    response.writeHead(200, { 'content-type': TYPES[path.extname(name)] ?? 'application/octet-stream' }).end(readFileSync(path.join(folder, name)));
+    response.writeHead(200, { 'content-type': TYPES[path.extname(name)] ?? 'application/octet-stream' }).end(readFileSync(path.join(pathname.startsWith('/demo/') ? demo : folder, name)));
   } catch {
     response.writeHead(404).end();
   }
@@ -95,12 +100,76 @@ async function trial() {
   check('where nothing can be stored, events arrive and say so', kept.length > 50 && bodies.length >= kept.length && bodies.every(({ ephemeral }) => ephemeral === true), [kept.length, bodies.length, bodies[0]]);
 }
 
+/** The demo, pressed through by its nav and the keyboard alone, as a player would: consent, the form, support. */
+async function trialOfTheDemo(shots) {
+  const context = await browser.newContext({ viewport: { width: 720, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+  page.on('console', (message) => /^(SCRIPT |USER |SHADER )?ERROR/.test(message.text()) && errors.push(message.text()));
+  const count = async (route, list) => (await api(route))[list].length;
+  const feedback = `/feedback-databases/${env('FEEDBACK')}/submissions`;
+  const support = `/support-databases/${env('SUPPORT')}/conversations?view=all`;
+  const [submitted, talks] = [await count(feedback, 'submissions'), await count(support, 'conversations')];
+  const events = [];
+  page.on('request', (request) => request.url().includes('/analytics-databases/') && request.method() === 'POST' && events.push(...(JSON.parse(request.postData() ?? '{}').events ?? [])));
+  const press = async (key, times = 1) => {
+    for (let at = 0; at < times; at += 1) await page.keyboard.press(key, { delay: 60 }).then(() => sleep(0.15));
+  };
+  // The nav is where it is at every start: its buttons, in game pixels, which are the page's.
+  const tab = async (x, y = 38) => (await page.mouse.click(x, y, { delay: 80 }), sleep(1));
+  const shot = (name) => shots && page.screenshot({ path: path.join(shots, `demo-${name}.png`) });
+
+  await page.goto(`http://localhost:${server.address().port}/demo/`);
+  await sleep(8);
+  await shot('1-start');
+
+  // Consent: seven controls after its tab is the Yes button.
+  await tab(164);
+  await sleep(2);
+  check('nothing is counted before the yes', events.length === 0, events);
+  await press('Tab', 7);
+  await press('Enter');
+  await sleep(14);
+  await shot('2-consent');
+  check('after the yes, the session is sent', events.some(({ name }) => name === 'app_started'), events.map(({ name }) => name));
+
+  // The form: Open is six controls after its tab. The focus it loses goes to the first choice.
+  await tab(264);
+  await press('Tab', 6);
+  await press('Enter');
+  await sleep(3);
+  await press('Enter');
+  await press('Tab', 7);
+  await press('Enter');
+  await sleep(1);
+  await page.keyboard.type('Written in a browser.', { delay: 20 });
+  await press('Tab', 4);
+  await shot('3-form');
+  await press('Enter');
+  await sleep(6);
+  await shot('4-sent');
+  check('the form is sent', (await count(feedback, 'submissions')) === submitted + 1, await count(feedback, 'submissions'));
+
+  // Support: the message field is five controls after its tab.
+  await tab(364);
+  await press('Tab', 5);
+  await page.keyboard.type('Written in the demo, in a browser.', { delay: 20 });
+  await press('Enter');
+  await sleep(8);
+  await shot('5-support');
+  check('the message is in the inbox', (await count(support, 'conversations')) === talks + 1, await count(support, 'conversations'));
+  check('the page says no error', errors.length === 0, errors);
+  await context.close();
+}
+
 const asked = process.argv.find((one) => one.startsWith('--browser='))?.slice(10).split(',') ?? ['chromium', 'firefox', 'webkit'];
 try {
   for (const name of asked) {
     console.log(name);
     browser = await playwright[name].launch(name === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {});
     await trial();
+    await trialOfTheDemo(process.argv.find((one) => one.startsWith('--shots='))?.slice(8));
     await browser.close();
   }
 } finally {

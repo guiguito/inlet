@@ -1,6 +1,8 @@
 extends "res://addons/inlet/core/requests.gd"
 ## A server that serves analytics and config, or what `next` holds for a route, and keeps what it was asked.
 
+const Allowed := preload("res://tests/allowed.gd")
+
 var capabilities := ["crash", "analytics", "config"]
 var asked: Array[Dictionary] = []
 ## `{status, retry_after, body}`, used once each, for requests whose path holds `route`.
@@ -16,7 +18,8 @@ func _init() -> void:
 	super(null, "https://inlet.example.com", "ipk_x")
 
 
-func send(_method: HTTPClient.Method, path: String, _headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+	Allowed.hold(method, path, headers, body)
 	var tree: SceneTree = Engine.get_main_loop()
 	var given: Variant = Json.read(body.get_string_from_utf8())
 	if slow > 0.0:

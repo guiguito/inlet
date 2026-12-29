@@ -405,8 +405,8 @@ func test_an_answer_that_waits_for_another_user_is_never_activated() -> void:
 	_write_record(func(record: Dictionary) -> void:
 		var active: Dictionary = record["active"]
 		var staged := active.duplicate(true)
-		active["user_id"] = "u1"
-		staged.merge({"user_id": "u2", "etag": "theirs", "values": {"boss_health": 666}}, true)
+		active["owner"] = InletConfig._owner_of("u1")
+		staged.merge({"owner": InletConfig._owner_of("u2"), "etag": "theirs", "values": {"boss_health": 666}}, true)
 		record["staged"] = staged)
 	server.is_off = true
 	await run({"user_id": "u1"})
@@ -454,7 +454,7 @@ func test_stored_values_of_a_wrong_type_raise_nothing() -> void:
 	_write_record(func(record: Dictionary) -> void:
 		record["v"] = 1
 		var active: Dictionary = record["active"]
-		active["user_id"] = 5
+		active["owner"] = 5
 		active["app"] = "no")
 	await run({}, false)
 	inlet.set_user_id("u1")
@@ -490,10 +490,12 @@ func test_on_a_computer_it_goes_on_while_the_window_is_not_minimised() -> void:
 	check_equal(config._timer, armed, "the refresh was stopped at the loss of the focus")
 	server.asked.clear()
 	config._is_minimised = func() -> bool: return true
+	config._due_at = 0.0
 	config._due(config._timer)
 	await frames(5)
 	check_equal(server.asked.size(), 0, "asked while minimised")
 	config._is_minimised = func() -> bool: return false
+	config._due_at = 0.0
 	config._due(config._timer)
 	check(await until(func() -> bool: return not server.fetches().is_empty(), 1.0), "no fetch")
 
@@ -513,3 +515,52 @@ func test_reads_go_on_answering_after_close() -> void:
 	check_equal([config.get_int("boss_health"), config.get_value("boss_health"), config.get_experiments()], [240, 240, {"door": "a"}])
 	check_equal(config.get_all()["boss_health"], 240)
 	check_equal(config.get_details("boss_health")["source"], "remote")
+
+
+func test_no_user_id_is_kept_on_the_device() -> void:
+	server.config = answer({"boss_health": 240})
+	await run({"user_id": "alice-42@example.com"})
+	await config.ready()
+	await frames(3)
+	check(not on_disk("alice-42"), "the ID is in the clear")
+	inlet.set_user_id(null)
+	await until(func() -> bool: return server.fetches().size() == 2, 3.0)
+	await frames(3)
+	check(not on_disk("alice-42"), "still there after a sign-out")
+	# And the answer is still theirs alone.
+	inlet.set_user_id("alice-42@example.com")
+	await config.refresh(true)
+	await frames(3)
+	inlet.free()
+	server.is_off = true
+	await run({"user_id": "alice-42@example.com"})
+	check_equal(config.get_int("boss_health"), 240)
+	inlet.free()
+	await run({"user_id": "somebody"})
+	check_equal(config.get_int("boss_health"), 300)
+
+
+func test_an_interval_from_a_server_has_an_upper_limit_and_refresh_leaves_one_timer() -> void:
+	server.config = answer({"boss_health": 240}, {"refreshIntervalSeconds": 1_000_000_000})
+	await run()
+	await config.ready()
+	check_equal(config._interval(), 1440.0 * 60.0)
+	var timer := config._timer
+	for _i: int in 5:
+		await config.refresh()
+	check_equal(config._timer, timer, "a timer for each refresh")
+
+
+## GD-100: what each read gives for a remote value and a default of each type, as `inlet-sdk` answers.
+func test_the_examples_of_the_types_of_config_values() -> void:
+	await run({}, false)
+	for example: Dictionary in examples("config"):
+		var given: Dictionary = Json.read(Json.write(example["in"]))
+		config._defaults_given = Json.dictionary_of(given, "defaults")
+		config._active = {"version": 1, "values": Json.dictionary_of(given, "values"), "fetched_at": 0}
+		var expected: Dictionary = Json.read(Json.write(example["out"]))
+		var got := {
+			"value": config.get_value("key"), "source": config.get_details("key")["source"], "bool": config.get_bool("key"),
+			"number": config.get_number("key"), "string": config.get_string("key"), "json": config.get_json("key"),
+		}
+		check_equal(Json.read(Json.write(got)), expected, str(example["name"]))

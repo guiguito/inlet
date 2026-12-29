@@ -72,6 +72,9 @@ func set_answer(question_id: String, answer: Variant) -> void:
 	if answer != null and not answer is Dictionary:
 		_module._core.warn("set_answer takes {option_id}, {option_ids}, {value} or null: what was given is left out.")
 		return
+	if _question(question_id).is_empty():
+		_module._core.warn("set_answer: the form has no question %s; the answer is left out." % question_id)
+		return
 	if answer == null:
 		_answers.erase(question_id)
 	else:
@@ -443,6 +446,7 @@ func _finalize(identity: Dictionary) -> Dictionary:
 	var payload := {"form_version": _form["form_version"], "answers": _answers.duplicate(true)}
 	if not _context.is_empty():
 		payload["client_context"] = _context.duplicate(true)
+	_module._core.is_gone(_module.before_send, "feedback before_send")
 	if not _module.before_send.is_null():
 		var given := _module._core.answer_of(_module.before_send, payload)
 		if given == {"given": null}:

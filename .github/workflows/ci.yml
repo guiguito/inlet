@@ -182,6 +182,26 @@ jobs:
 
       - run: node packages/godot/tools/with-server.mjs -- node packages/godot/tools/test.mjs contract
 
+  # The budgets of a frame, three times over, since a machine of CI is slow and shared. It warns and stops nothing.
+  godot-speed:
+    name: Godot SDK, time of a frame
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache Godot
+        uses: actions/cache@v4
+        with:
+          path: .dev/godot
+          key: godot-4.8-${{ runner.os }}-${{ runner.arch }}
+
+      - run: node packages/godot/tools/test.mjs speed --godot=4.8 || echo "::warning title=Godot SDK::A frame takes longer than three times its budget. See the lines of this step."
+
   flutter:
     name: Flutter SDK on Flutter ${{ matrix.flutter }}
     runs-on: ubuntu-latest

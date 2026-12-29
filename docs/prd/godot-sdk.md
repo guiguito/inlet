@@ -1,7 +1,7 @@
 # Inlet — Godot SDK PRD
 
 ## Document Status
-**Status:** Specified, not built. Release 16 (section 15).
+**Status:** Built, not published. Release 16 (section 15). What only a device can show is still to be tried (`docs/godot-release-checklist.md`).
 **Product:** Inlet — `inlet-godot`, the client SDK for games and applications made with Godot
 **Language:** English
 **Foundations:** Keys, the SDK's packaging and transport (FD-010 to FD-014), the cross-origin routes (FD-015), the shared SDK identity (FD-016), the proof of who a person is (FD-036), deployment and brand are on the Foundations PRD and are not repeated here.
@@ -86,14 +86,14 @@ Nothing changes on the server. No route, field, role, key or notification is add
 ## 6. Functional Requirements
 ### 6.1 Addon and Start
 - **GD-001:** The SDK shall be an addon in one folder, `addons/inlet`, written in GDScript alone: no GDExtension, no native library, no C#, no dependency and no build step. It shall run on Godot 4.5 and every later 4.x release, in both the standard and the .NET editions, and in builds for Windows, macOS, Linux, Android, iOS and the web made with official templates, the web without threads included. The .NET edition has no web export of its own.
-- **GD-002:** Enabling the plugin shall add the autoload `Inlet` before the others the project has, or say how to move it there where the editor does not let it, and the settings of section 9.1 with their defaults and descriptions. Disabling it shall remove the autoload and keep the settings. It shall change nothing else by itself. It shall ask once whether to turn on `debug/settings/gdscript/always_track_call_stacks`, with what it brings and costs, because without it the errors of a release export cannot be told apart (GD-043).
+- **GD-002:** Enabling the plugin shall add the autoload `Inlet` before the others the project has, or say how to move it there where the editor does not let it, and the settings of section 9.1 with their defaults and descriptions. A plugin that was enabled by hand, in the project's file, adds the autoload when the editor opens. Disabling it shall remove the autoload and keep the settings. It shall change nothing else by itself. It shall ask once whether to turn on `debug/settings/gdscript/always_track_call_stacks`, with what it brings and costs, because without it the errors of a release export cannot be told apart (GD-043).
 - **GD-003:** The SDK shall be configured once, with a base URL, a publishable key and the application's version, optional build and optional ID, and each module shall name the database it targets (Foundations FD-011). This can be done in the Project Settings, read with their feature-tag overrides, or in code with `Inlet.setup(options)`, whose values win over the settings. The version is `application/config/version` unless another is given.
 - **GD-004:** With `inlet/auto_start`, on by default, a module whose database ID is set shall start when the autoload is created, before any other autoload or scene, so that the crash module sees what goes wrong while they load. Without it, or for a module without an ID in the settings, `init(options)` of the module starts it. What a module does before the first frame shall wait in memory and be written with that frame, so that hooks (GD-013) a project sets in the `_ready` of its own autoloads apply to all of it. A game whose engine dies while it loads is known by its unclean end alone.
 - **GD-005:** A secret key, an empty version, a missing base URL and a database ID with the wrong prefix shall each keep the module from starting, with one error in the console that says what is wrong. `init` then returns `false`. GDScript has no exceptions: what `inlet-sdk` throws at `init`, this SDK refuses. A call to a module that has not started shall do nothing, return what a disabled module returns, and warn once.
 - **GD-006:** The SDK shall hold one client per module. A second `init` of a started module shall warn and return `true`, keeping the first one's options. `close()` stops a module, after which `init` may start it again.
 - **GD-007:** A C# project shall be able to use every call through the autoload, with Godot's own types for every argument and result, and no parameter that only GDScript can build. The README shall show it. An exception of C# is captured when the engine logs it (GD-041).
 - **GD-008:** `capture_error`, `capture_message` and `track` may be called from any thread. Every other call belongs on the main thread, and made elsewhere shall be refused with a warning rather than misbehave.
-- **GD-009:** In an editor run, the crash and analytics modules shall start and send nothing, because a developer starts a game a hundred times a day and stops it by killing it: what they would send is said through `debug_message`, and dropped with the reason `disabled`. The config, feedback and support modules work. `inlet/send_from_editor` changes it. An editor run keeps its files apart from those of an exported build (section 9.4). A debug export reports, wherever it was started from, and the README advises a database of its own for it.
+- **GD-009:** A game run from the editor shall report as any other, so that a version under test can be tested whole, as with `inlet-sdk`. One thing is never reported there, the unclean end (GD-046): a developer stops a game by killing it, and each time would be a crash. The README shall show how a team keeps its own runs apart from players': a project of its own in Inlet, since there is no label of environment, whose key and database IDs are given to the settings with the feature `debug`, which editor runs and debug exports have. An editor run keeps its files apart from those of an exported build (section 9.4).
 
 ### 6.2 Conventions
 - **GD-010:** Everything that exists in `inlet-sdk` shall have the same name here, in GDScript's spelling: `setUserId` is `set_user_id`, `onDrop` is the signal `dropped`. Section 9.2 lists the names that change for another reason. Reasons, statuses and codes are the same strings, and defaults the same values, unless this page says otherwise.
@@ -107,7 +107,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-021:** A session shall begin at every process start. On the web, a load of the game is a process start, and two tabs of one game are two sessions: a game is loaded and played, where a site is left and returned to with every link.
 - **GD-022:** Playing is activity. Besides the activity of FD-016, the session shall be extended by the player's input to the game's window, whether or not a node has dealt with it, noticed at most once a minute, or twice in the session's timeout where that is shorter, so that two hours in one level are one session. The movement of an axis counts beyond half of its course, so that a worn stick keeps no session alive. An error that the crash module captures by itself is no activity, or a game left on its menu with a script that fails would never end its session. Only the time is kept, in memory: which key, button or place was pressed is not read.
 - **GD-023:** The SDK shall never read `OS.get_unique_id`, the model of the device, the names of its processor and graphics card, its accounts, its network addresses or an advertising identifier. Every ID is random, from the engine's cryptographic generator.
-- **GD-024:** Without an enabled analytics module, no identity shall be written to the device, apart from the installation ID of the config module, which `config/installation_id` off prevents (Remote Config RC-119), and what a queued report, submission or message carries. While analytics is disabled, its opt-out choice is the only thing it writes. `set_enabled(false, true)` forgets, as AN-225 says, for every module; the config module makes a new installation ID at its next fetch unless it is told not to, as in `inlet-sdk`.
+- **GD-024:** Without an enabled analytics module, no identity shall be written to the device, apart from the installation ID of the config module, which `config/installation_id` off prevents (Remote Config RC-119), and what a queued report, submission or message carries. What tells whose the stored config answers are is a hash of the user ID, never the ID. While analytics is disabled, its opt-out choice is the only thing it writes. `set_enabled(false, true)` forgets, as AN-225 says, for every module; the config module makes a new installation ID at its next fetch unless it is told not to, as in `inlet-sdk`.
 - **GD-025:** Where the device refuses to store, as a browser may in a page inside another site's frame, the SDK shall keep everything in memory, say so through `debug_message`, and mark its events `ephemeral`. A private window that stores until it is closed cannot be told from another, and counts as a new installation.
 
 ### 6.4 Transport and Storage
@@ -116,7 +116,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-032:** What waits shall be kept on the device, in the places of section 9.4. A crash report is written, once the hooks have run, before anything else is done with it; events at most a second after they are tracked, added at the end of a file and never by writing all of them again; and everything when the system pauses the game, when its window loses the focus, and when it leaves. A file whose content is replaced shall exist twice, the older being written over, and the newer whole one is read, so that a game killed at that moment keeps the one before. One that cannot be read is ignored, and written over by the next: never an error, and never the reason that a game does not start.
 - **GD-033:** When the game loses the focus, or the system moves it to the background, the SDK shall write what waits and begin to send it, and shall not hold the game while it does: on a phone, requests go on for as long as the system lets the process live, and what did not leave waits for the next time. The overlay of a store takes the focus too; each such loss sends at most once in ten seconds.
 - **GD-034:** On the web, the SDK shall keep what it stores in the page's `localStorage`, through the engine's bridge to the browser, and not under `user://`, which Godot writes only while its loop runs and which a second tab of the game overwrites whole. Since a hidden page stops the loop, it shall learn from the page that it is hidden or closed, and send up to 60 KiB of events and crash reports with requests that outlive the page (UX Analytics AN-232); the rest waits for the next start. Where the export's template leaves out the bridge, everything is in memory, and `debug_message` says so.
-- **GD-035:** Leaving the game shall not wait for the network. `await Inlet.flush(seconds)` is for a game that chooses to wait, before it calls `quit`.
+- **GD-035:** Leaving the game shall not wait for the network. `await Inlet.flush(seconds)` is for a game that chooses to wait, before it calls `quit`; called before the first frame, it waits for that too.
 - **GD-036:** The analytics, config and support modules shall read `/v1/health` before their first other request, once for all, and where the deployment does not list the capability, keep what waits, say so through `debug_message`, and ask again as their counterparts do, after ten minutes (AN-241, RC-121, SU-168). Crash and feedback do not wait for it, as in `inlet-sdk`: a game that is about to die has no time for a question.
 
 ### 6.5 Crash
@@ -129,7 +129,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **GD-045:** An error repeated at every frame shall cost the game nothing it can feel. The logger's own call, which comes from any thread, only copies the error into a list of at most 64, and drops one of the same type, text and first frame of the game as one seen in the last minute. Everything else happens at the next frame, for at most five errors and one millisecond. The limits of the client (CR-099) apply after. The SDK never logs from there, and an error that its own code or its requests cause is not captured.
 
 **The end of a run**
-- **GD-046:** In an exported build other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default, unlike in Electron, because nothing else in Godot sees the engine die. `inlet/crash/unclean_exit` turns it off. Each run keeps a file of its own, touched every minute and removed when the run leaves, and one is taken for dead when it was not touched between two looks, the first as the game starts and the second three minutes later, or seventy seconds later for one that is over an hour old: two games open on one machine are no crash, and one started again at once is still reported. The time alone never decides, since a machine may have slept or its clock been moved. What a run saw is kept on the device, so that a game which dies soon after each start is reported all the same: a mark that two earlier runs saw unchanged, the first of them over three minutes ago, is taken for dead at the first look. The watch is lifted while the system keeps a mobile game in the background, where ending it is ordinary, and starts again when it returns; what such a run left to send, the next start takes at once. It is off in an export with the feature `dedicated_server`, which is stopped from outside. The report goes to the database of the build that ended, not of the one that found it. What the file holds of the identity follows CR-119.
+- **GD-046:** In an exported build other than for the web, the module shall report a run that ended without leaving, as kind `unclean-exit` with how long it had lasted (CR-116). It is **on** by default, unlike in Electron, because nothing else in Godot sees the engine die. `inlet/crash/unclean_exit` turns it off. Each run keeps a file of its own, touched every minute and removed when the run leaves, and one is taken for dead when it was not touched between two looks, the first as the game starts and the second three minutes later, or seventy seconds later for one that is over an hour old: two games open on one machine are no crash, and one started again at once is still reported. The time alone never decides, since a machine may have slept or its clock been moved; an open game whose machine slept for over an hour may still be taken for dead by one started in the minute after it wakes. What a run saw is kept on the device, so that a game which dies soon after each start is reported all the same: a mark that two earlier runs saw unchanged, the first of them over three minutes ago, is taken for dead at the first look. The watch is lifted while the system keeps a mobile game in the background, where ending it is ordinary, and starts again when it returns; what such a run left to send, the next start takes at once. It is off in an export with the feature `dedicated_server`, which is stopped from outside. The report goes to the database of the build that ended, not of the one that found it. What the file holds of the identity follows CR-119.
 - **GD-047:** `app_started` shall say `crashReporting` true only when the crash module is enabled and GD-046 watches the run. A web build, which has no such watch, therefore reads "not measured" rather than wrongly crash-free.
 - **GD-048:** An envelope shall carry the platform `other`, the runtime `godot` with its version, the operating system with its version and architecture (section 9.3), and the release. Nothing below is ever added by itself: the engine's log, printed lines, the values of variables, node names and paths, the scene, the command line, environment variables and paths outside `res://`.
 
@@ -185,7 +185,7 @@ The SDK names itself `inlet-godot` in the field where `inlet-sdk` names itself.
 
 ## 8. User Interface
 ### 8.1 Inlet
-- **Integrate**, of feedback, crash, analytics, config and support databases, wherever it shows a snippet today, gains Godot: the settings to fill in, then the lines of code, analytics off until the player agrees. For config it offers the defaults as the JSON file GD-061 reads, which History exports today.
+- **Integrate**, of feedback, crash, analytics, config and support databases, wherever it shows a snippet today, gains Godot: the settings to fill in, then the lines of code, analytics off until the player agrees. For config it offers the defaults as the JSON file GD-061 reads, `inlet-<database>-active-defaults.json`, which History exports today.
 - A crash report, an event and a profile show the runtime `godot` and its version where they show one today. The crash page's list of platforms is unchanged.
 
 ### 8.2 The Godot Editor
@@ -201,7 +201,6 @@ Under `inlet/`. Each may be overridden for a feature tag. `setup` and `init` tak
 | `base_url`, `publishable_key` | empty | Required |
 | `app/version`, `app/build`, `app/id` | the project's version, empty, empty | A version is required |
 | `auto_start` | on | GD-004 |
-| `send_from_editor` | off | GD-009 |
 | `debug` | off | Prints `debug_message` |
 | `crash/database_id`, `crash/enabled` | empty, on | |
 | `crash/channel` | empty | |
@@ -272,7 +271,8 @@ On the slowest device of the checklist (GD-102), in a release export:
 | The logger's call for a repeated error | 0.02 ms |
 | Any one frame of the SDK's work, a flush of 50 events included | 2 ms |
 | Start, with 1 MB waiting | 30 ms |
-| The addon in an export | 300 KB |
+| The look for dead runs three minutes later, and a sign-in, with many messages waiting | 8 ms, once |
+| The addon in an export | 350 KB |
 
 Making a picture ready to send (GD-071) is outside them, since the web has no other thread for it: the README gives its time for a picture of 1080 lines, and advises to do it while a menu is open.
 
@@ -296,7 +296,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 ## 10. Key Business Rules
 - What `inlet-sdk` promises about consent, content and delivery, `inlet-godot` promises.
 - The game never waits for Inlet, and never fails because of it.
-- An editor run is not a player.
+- An editor run reports as any other, but for its end.
 - An error the game survives is not a crash. A run that ends without leaving is.
 - What a released engine does not report is said, not hidden.
 - Nothing that tells one device from another is read; every ID is random and can be forgotten.
@@ -316,7 +316,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 **Start**
 - In an empty project, with the addon enabled and five settings filled in — the address, the key, two databases and the project's version — a debug export that calls a function on nothing appears as a group in Inlet, titled with the type and the function, and its analytics database counts one session. No code was written.
 - A release export of the same project, with call stacks kept, that asks for a node which is not there appears as a group named by the game's function; so does one that calls `push_error`, in a group of its own for each function that calls it. Without call stacks, the console says once what is missing.
-- The same project run from the editor sends no crash report and no event, and a config value arrives.
+- The same project run from the editor sends its crash report, its session and its events, to the project of the settings for `debug` where they are filled in. Stopped from the editor and run again, it reports no unclean end.
 - With an `isk_` key, no module starts, no request is made, and the console says once that a secret key must never be in a game.
 - With `inlet/crash/database_id.debug` set, a debug export reports to that database and a release export to the other. What a debug export could not send waits for a build with its own database, and a release export that shares its folder never sends it.
 - An error in the `_ready` of the project's first autoload is reported.
@@ -381,7 +381,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 - *No interface, as in `inlet-sdk`.* Sentry ships a form. A game's interface is its own more than any other application's. The demo's scenes are for copying.
 - *An error is not a crash.* The game goes on. Counting them would make crash-free sessions a measure of logged errors, and one that depends on the kind of export.
 - *Unclean ends are reported by default,* which Electron's adapter leaves off, because there the operating system's notices do that work and here nothing does.
-- *Nothing from the editor.* Developers' runs are most of a young game's runs, and end by being killed.
+- *No unclean end from the editor.* Developers end their runs by killing them. All else is reported, by the owner's decision of December 29, 2026: a version under test is tested whole, and a development environment has a project of its own.
 - *`localStorage` on the web, not `user://`.* Godot copies `user://` whole into the browser's storage while its loop runs, so that a tab erases what another wrote and a page that closes loses the last of it.
 - *A form needs the network when it opens,* as in `inlet-sdk`. Keeping whole answers for later would be a change of both SDKs (design notes).
 - *Playing extends a session,* since a game is used for hours without an event that anybody would think of tracking.
@@ -396,7 +396,7 @@ Making a picture ready to send (GD-071) is outside them, since the web has no ot
 - The engine's request node holds the main thread at its time limit and when the game quits, also when it uses a thread (measured: 2.5 seconds).
 - On Windows, a rename over an existing file deletes it first, hence the two files of GD-032.
 
-**To try on real engines before building** — what neither the documentation nor the source settles
+**To try on real engines before building** — what neither the documentation nor the source settles. Tried on December 29, 2026, with the answers in `docs/plans/godot-sdk-release-16-engine.md`; still open are the exceptions of C#, what call stacks cost on a phone, and iOS
 
 | Question | If the answer is no |
 | --- | --- |
@@ -442,14 +442,14 @@ What the research changed in this PRD:
 - Sentry captures through the engine's logger, which confirms the way. It limits errors per frame and per place, which GD-045 follows, and captures every engine error, where GD-041 takes those the game caused. Its pages do not say that a release export raises no script error.
 - Sentry attaches the log file and turns printed lines into breadcrumbs by default. Inlet's rule is the opposite, and GD-048 says it.
 - Its settings live in the Project Settings and it starts before the first scene. So does this one, without a native library, at the cost of what goes wrong before the first autoload.
-- Whether Sentry runs in the editor by default is said differently on two of its pages. GD-009 is one sentence for that reason.
+- Whether Sentry runs in the editor by default is said differently on two of its pages.
 - None of the four offers a conversation with the team, and none of the pages read says how long what could not be sent is kept.
 - The asset store of Godot, successor to its library and in beta, asks for `addons/<name>`, a licence in the package, a picture, and that content made with AI be disclosed. GD-104 leaves that declaration to the owner.
 
 ## Appendix B — What Differs From `inlet-sdk`, and Why
 | Subject | `inlet-sdk` | `inlet-godot` | Requirement |
 | --- | --- | --- | --- |
-| Runs started by a developer | Reported as any other | Crash and analytics send nothing | GD-009 |
+| Runs started by a developer | Reported as any other | The same, but for the unclean end | GD-009 |
 | Wrong configuration | Throws at `init` | Refuses, says so, does nothing | GD-005 |
 | An uncaught error | Captured in every build; a crash of its session in Node, Electron and browsers | A script error is captured in debug exports alone, and no error is a crash | GD-041, GD-042 |
 | The end of a run | Off, Electron only | On, everywhere but the web and dedicated servers | GD-046 |
@@ -471,3 +471,9 @@ What the research changed in this PRD:
 | The browser's name and version | Sent | Not known, and not sent | 9.3 |
 | Queues | One for an application's crashes, and one for its events | One for each database | 9.4 |
 | An image that cannot be loaded | `loadImage` rejects | It gives a reason | 9.6 |
+| Hooks and properties after `close` | A new client starts without them | They stay; attributes do not | 9.1 |
+| `flush` in the first frame | Waits for its store | Waits for the frame, within its time | 9.6 |
+| Several tabs of a page | One asks for all, of config and of support | Each asks for itself, but for config at a launch | GD-063, GD-080 |
+| `submit` while a picture is on its way | Sent without it | Waits for it, and fails with its reason | GD-073 |
+| A submission pushed out of a full queue | Its session stays as it was | Its session has failed, with `network_unavailable` | GD-070 |
+| Options that do not exist | Told by TypeScript | Told once in the console | GD-013 |

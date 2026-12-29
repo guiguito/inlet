@@ -239,6 +239,8 @@ func test_what_waits_survives_the_run_and_a_file_that_was_changed_goes() -> void
 
 func test_answers_of_the_server() -> void:
 	await start(ONCE)
+	# A loaded machine would read one report in a frame's share, and send it alone.
+	crash._usec_to_read = INF
 	# Two at once, of which one is refused.
 	server.next = [{"status": 207, "body": {"results": [{"ok": false, "index": 0, "error": {"code": "invalid_envelope"}}, {"ok": true, "index": 1, "reportId": "crp_2"}]}}]
 	var first := crash.capture_message("a")
@@ -313,19 +315,25 @@ func test_a_sample_and_a_flush() -> void:
 	check(server.bodies.size() < 20, "one by one")
 
 
-func test_an_editor_run_says_what_it_would_send_and_sends_nothing() -> void:
+## In a `_ready`, before the first frame: an error, then the player is known. It happened to who was there, nobody.
+func test_an_error_of_before_the_first_frame_is_of_who_was_there_then() -> void:
 	expected_errors = ["shut"]
-	await start({}, false)
-	var said: Array[Variant] = []
-	inlet.debug_message.connect(func(_message: String, detail: Variant) -> void:
-		if detail is Dictionary:
-			said.append(detail))
+	prepare()
 	push_error("shut")
-	await reports(0, 0.1)
-	check_equal(drops.size(), 1)
-	check_equal(drops[0][1], "disabled")
-	check_equal(said.size(), 1)
-	check_equal(inlet._core.store.keys("").size(), 1, "but for the mark of the run")
+	crash.capture_message("by hand")
+	inlet.set_user_id("alice")
+	tree.root.add_child(inlet)
+	for report: Dictionary in await reports(2):
+		check(not report.has("user"), "it was given to who signed in afterwards: %s" % report.get("user"))
+
+
+## GD-009: the tests run in an editor run.
+func test_an_editor_run_reports_as_any_other() -> void:
+	expected_errors = ["shut"]
+	await start()
+	push_error("shut")
+	check_equal(exception((await reports())[0])["type"], "PushedError")
+	check_equal(drops, [])
 
 
 func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id() -> void:
@@ -347,6 +355,7 @@ func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id
 	var before_it: String = text.call()
 	check_equal(before_it.count(installation) > 2, true)
 	identity.forget()
+	store.finish()
 	var after_it: String = text.call()
 	check_equal(after_it.count(installation), 0)
 	crash._pacer.answered()
@@ -459,3 +468,37 @@ func test_a_page_that_is_hidden_sends_what_waits_within_its_event() -> void:
 	page.answered.call(201)
 	check_equal(inlet._core.store.keys("report-").size(), 0)
 	inlet._core.page = null
+
+
+func test_a_report_the_server_refused_leaves_no_mark_of_it() -> void:
+	await start({"dedupe": {"per_hour": 100}})
+	# Words that differ, since numbers do not count in a fingerprint.
+	for case: Array in [[401, "front"], [403, "back"], [404, "side"], [400, "trap"]]:
+		var status: int = case[0]
+		var door: String = case[1]
+		server.next = [{"status": status, "body": {"error": {"code": "no"}}}]
+		crash.capture_error(door, "shut")
+		await until(func() -> bool: return not drops.is_empty() and drops[-1][1] == "refused")
+		await frames(10)
+		drops.clear()
+		# The key was set right: the same error leaves.
+		var before := server.bodies.size()
+		crash.capture_error(door, "shut")
+		check(await until(func() -> bool: return server.bodies.size() > before, 3.0), "%d: %s" % [status, drops])
+		await frames(10)
+
+
+func test_freed_hooks_and_options_that_are_not_there_are_said_once() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	await start()
+	var scene := Label.new()
+	crash.redaction = scene.set_text
+	crash.before_send = scene.set_text
+	scene.free()
+	crash.capture_error("Door", "shut", {"level": 3})
+	crash.capture_message("hi", {"param": 1})
+	await frames(5)
+	OS.remove_logger(console)
+	for text: String in ["crash before_send belongs", "crash redaction belongs", "crash.capture_error has no option level", "crash.capture_message has no option param"]:
+		check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains(text)).size(), 1, "%s: %s" % [text, console.warnings])

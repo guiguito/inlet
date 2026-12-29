@@ -9726,3 +9726,27 @@ would close the addresses that readers hold.
 **An erasure writes the key and the web address again where they were made of a name with the address**, `offer-for-erased`, in the links that were frozen and the webhooks too. An address already shared answers 404: a redirect would have to keep the old one, which names the person. A batch in doubt that holds such a link is not repeated, as `requestHash` finds it is not the same. Compiled contents and the addresses of links are kept in memory, so both are emptied once it has committed. *Rejected*: telling other servers on the same database, for which nothing exists here; they follow at their restart.
 
 **Whoever is recorded as having left is not asked to confirm any more**: a question that has not left is canceled in `subscriptionChanged`, whoever records it. Taking somebody off a list (EM-031) is a correction and leaves it.
+
+## 40. Release 16: the Godot SDK
+
+What the [requirements](prd/godot-sdk.md) decide is not repeated: their section 14 says why there is no native code, why an error is no crash, and why the editor reports all but its end. What the engine answered is in [a page of its own](plans/godot-sdk-release-16-engine.md).
+
+**The shared rules are written twice, and held by examples.** `packages/sdk/test/godot-examples.ts` makes eight files with the code that the server and `inlet-sdk` use: texts, fingerprints, patterns, events, answers, config values, replies, snippets. The addon's tests read them, and a test of the SDK fails when they are not those of the code. A bound that changes in `@inlet/shared` therefore breaks the build until the addon follows. *Rejected*: generating GDScript from TypeScript, which would be a compiler to keep for eight files; and trusting a review to see it.
+
+**Requests do not use Godot's request node outside the web.** With its thread it holds the game until the server answers, at its time limit and when the game quits: 2.5 seconds with a server that hangs. The addon runs `HTTPClient` on a thread of its own. In a browser the node is what there is, and a redirect cannot be refused there.
+
+**Each stored value is two files that take turns.** On Windows, Godot's rename deletes the target first, so a crash between the two loses both. The one with the later number that can be read whole wins. What must not come back, an ID or a secret, is written to both.
+
+**Every run has files of its own, and takes those of another only once it is dead.** One queue for all would need a lock that Godot does not have. Whether a run is dead is judged by two looks at a mark, and never by the clock alone, which a player can move and a sleeping machine leaves behind.
+
+**What waits passes the game's hooks when it is written, and not when it is sent.** A filter that removes a name must have done so before the name is on the disk. The addon starts before any script of the game, so all it takes in during the first frame waits in memory for the hooks.
+
+**The user of a report is the one at the moment of the error.** What is queued in a frame is taken in before the user changes, or a report made as somebody signs out would carry the next one's name.
+
+**A sentence of the engine is kept only when it is known.** The list of shapes is read out of the engine's source. What Godot adds later arrives as `<redacted>` until somebody adds it: the other way round, a player's words would leave until somebody noticed.
+
+**`null` from `get_user_token` is a failure, and `false` is nobody.** A function that breaks gives `null` in GDScript, without a word. Taken for a sign-out, it would send the messages of somebody signed in as those of a stranger.
+
+**The interface shows Godot beside `inlet-sdk`,** from one file of snippets that the addon's own tests run, so that what a developer copies from Inlet is known to work.
+
+**Tested on four versions of Godot, without a display, at each push**; and before a release, by hand, exported: on macOS, in three browsers and on an Android emulator, each with a game that is killed. What only a device shows is on [a list](godot-release-checklist.md).

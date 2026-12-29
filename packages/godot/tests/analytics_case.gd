@@ -38,11 +38,11 @@ func clean() -> void:
 
 
 ## The autoload of a run that is set up, and not in the tree: no module has started.
-func game(from_editor: bool = true) -> Inlet:
+func game() -> Inlet:
 	inlet = Inlet.new()
 	analytics = inlet.analytics
 	games.append(inlet)
-	check(inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0", "send_from_editor": from_editor}), "setup")
+	check(inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0"}), "setup")
 	inlet._core.requests = server
 	inlet._core.health = Inlet.Core.Health.new(inlet._core.clock, server)
 	analytics.dropped.connect(func(_id: String, reason: String, detail: Variant) -> void: drops.append([reason, detail]))

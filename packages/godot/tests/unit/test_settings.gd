@@ -75,7 +75,8 @@ func test_a_secret_key_an_empty_version_and_a_wrong_prefix_start_nothing_and_say
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	for wrong: Array in [
 		[{"publishable_key": "isk_abc"}, "a secret key"], [{"publishable_key": ""}, "a publishable client key"], [{"base_url": ""}, "the address of your Inlet"],
-		[{"base_url": "ftp://x"}, "not an address"], [{"base_url": "https://x y"}, "not an address"], [{"base_url": "https://x:65536"}, "not an address"], [{"base_url": "https://x:0"}, "not an address"], [{"crash/database_id": "adb_123456789012"}, "begins with cdb_"], [{}, "it needs a version"],
+		[{"base_url": "ftp://x"}, "not an address"], [{"base_url": "https://x y"}, "not an address"], [{"base_url": "https://x:65536"}, "not an address"], [{"base_url": "https://x:0"}, "not an address"],
+		[{"base_url": "https://x.example/v1"}, "without /v1"], [{"base_url": "https://x.example/inlet/v1/"}, "without /v1"], [{"crash/database_id": "adb_123456789012"}, "crash does not start: it needs the ID of its database, which begins with cdb_"], [{}, "it needs a version"],
 	]:
 		var settings: Dictionary = wrong[0]
 		_configure(RIGHT.merged(settings, true))
@@ -84,12 +85,18 @@ func test_a_secret_key_an_empty_version_and_a_wrong_prefix_start_nothing_and_say
 		console.errors.clear()
 		var inlet := _inlet()
 		var probe := _probe(inlet, &"crash")
+		var others: Array[Probe] = [_probe(inlet, &"analytics"), _probe(inlet, &"config"), _probe(inlet, &"feedback"), _probe(inlet, &"support")]
 		inlet._start_those_with_a_database()
 		check_equal(probe.init(), false)
+		# What is wrong with all of them is said once, for all of them.
+		if not settings.has("crash/database_id"):
+			for other: Probe in others:
+				check_equal(other.init({"database_id": Settings.PREFIXES[other._name] + "123456789012"}), false)
+				check_equal(other.told, PackedStringArray())
 		check_equal(probe.told, PackedStringArray())
 		check_equal(console.errors.size(), 1, str(wrong))
 		var said: String = wrong[1]
-		check("".join(console.errors).contains(said) and "".join(console.errors).contains("crash does not start"), "".join(console.errors))
+		check("".join(console.errors).contains(said) and "".join(console.errors).contains("crash does") == settings.has("crash/database_id"), "".join(console.errors))
 		check(not "".join(console.errors).contains("isk_abc"), "it does not repeat the key")
 	ProjectSettings.set_setting("application/config/version", version)
 
@@ -103,14 +110,14 @@ func test_a_module_is_told_what_happens_to_the_game() -> void:
 	check_equal(probe.told, PackedStringArray(["start"]))
 	check(not DirAccess.dir_exists_absolute(FOLDER), "nothing is written before the first frame")
 	tree.root.add_child(inlet)
-	await frames(2)
+	await frames(8)
 	check_equal(probe.told, PackedStringArray(["start", "first frame", "runs"]))
 	check_equal(inlet._core.store.keys("run-").size(), 1)
 	# Started by the game later: the feedback module has no ID in the settings.
 	check(other.init({"database_id": "fdb_123456789012", "timeout": 5}), "started")
 	check_equal(other.options()["timeout"], 5.0)
 	check_equal(other.told, PackedStringArray(["start"]))
-	await frames(2)
+	await frames(3)
 	check_equal(other.told, PackedStringArray(["start", "first frame", "runs"]))
 	probe.told.clear()
 	inlet.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
@@ -134,7 +141,7 @@ func test_an_id_in_the_settings_and_the_rest_in_code_says_nothing_wrong() -> voi
 	inlet._start_those_with_a_database()
 	check(inlet.setup({"base_url": "http://127.0.0.1:9", "publishable_key": "ipk_a"}), "accepted")
 	tree.root.add_child(inlet)
-	await frames(2)
+	await frames(8)
 	check_equal(probe.told, PackedStringArray(["start", "first frame", "runs"]))
 	check_equal(console.errors, PackedStringArray())
 	# Without `setup`, it is said at the first frame.
@@ -160,8 +167,68 @@ func test_a_game_that_quits_before_its_first_frame_loses_nothing() -> void:
 	tree.root.add_child(inlet)
 	inlet._core.store.write("report-x", {"n": 1})
 	inlet.free()
-	check_equal(probe.told, PackedStringArray(["start", "first frame", "runs", "leave"]))
+	check_equal(probe.told, PackedStringArray(["start", "first frame", "leave"]))
 	check_equal(Core.StoreFiles.new(FOLDER).keys(""), PackedStringArray(["report-x"]))
+
+
+func test_a_setup_that_is_refused_is_said_once() -> void:
+	_configure({"crash/database_id": "cdb_123456789012"})
+	var inlet := _inlet()
+	_probe(inlet, &"crash")
+	check_equal(inlet.setup({"base_url": "https://x.example", "publishable_key": "isk_abc"}), false)
+	tree.root.add_child(inlet)
+	await frames(2)
+	check_equal(console.errors.size(), 1, str(console.errors))
+
+
+func test_a_flush_before_the_first_frame_waits_for_it() -> void:
+	_configure(RIGHT)
+	var inlet := _inlet()
+	var probe := _probe(inlet, &"crash")
+	inlet._start_those_with_a_database()
+	tree.root.add_child(inlet)
+	# As in the `_ready` of the first scene.
+	var began := Time.get_ticks_msec()
+	await inlet.flush(3.0)
+	check_equal(probe.told, PackedStringArray(["start", "first frame", "runs", "send all", "sent"]))
+	check(Time.get_ticks_msec() - began < 2000, "it waited for its whole time")
+	# And no longer than it was told to, also when it is never in the tree.
+	var other := _inlet()
+	began = Time.get_ticks_msec()
+	var ask := func() -> void: await other.flush(0.05)
+	ask.call()
+	tree.root.add_child(other)
+	other.get_tree().process_frame.disconnect(other._first_frame)
+	await other.flush(0.1)
+	check(Time.get_ticks_msec() - began < 1000, "it ended")
+
+
+## Five modules look at the folder at the same moments: one a frame, and the folder once.
+func test_the_modules_look_one_in_each_frame() -> void:
+	_configure(RIGHT)
+	var inlet := _inlet()
+	inlet._modules.clear()
+	var probes: Array[Probe] = []
+	for name: StringName in Settings.PREFIXES:
+		probes.append(_probe(inlet, name))
+		check(probes[-1].init({"database_id": Settings.PREFIXES[name] + "123456789012"}), "started")
+	tree.root.add_child(inlet)
+	var told := func() -> int:
+		return probes.filter(func(probe: Probe) -> bool: return probe.told.has("runs")).size()
+	await frames(1)
+	var most := 0
+	for _i: int in 8:
+		var before_it: int = told.call()
+		await frames(1)
+		var now: int = told.call()
+		most = maxi(most, now - before_it)
+	check_equal([told.call(), most], [5, 1])
+	check(not inlet._core.store.is_shared, "what the folder holds is looked at again")
+	for probe: Probe in probes:
+		probe.told.clear()
+	inlet._look_again(false)
+	check_equal(told.call(), 0)
+	check(await until(func() -> bool: return told.call() == 5), "the second look")
 
 
 func test_init_again_keeps_the_first_options_and_after_close_takes_others() -> void:

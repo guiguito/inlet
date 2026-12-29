@@ -5,6 +5,7 @@ extends "res://addons/inlet/core/module.gd"
 ## A finalization is kept on the device before it is sent, and until the server answers it. The intent makes sending it again
 ## safe: the same answers give the first result, and others are refused, so whatever happens it is stored once.
 
+const EventRules := preload("../analytics/event_rules.gd")
 const Pacer := preload("../core/pacer.gd")
 const Pictures := preload("pictures.gd")
 
@@ -276,7 +277,9 @@ func _create_intent(version: int) -> Dictionary:
 	var made: Dictionary = result["value"]
 	if Json.text_of(made, "intentId") == "" or Json.text_of(made, "token") == "":
 		return _failure("network_unavailable", "The answer is not an intent.")
-	var expires := Time.get_unix_time_from_datetime_string(Json.text_of(made, "expiresAt").left(19))
+	# The engine prints an error for a text that is no time: checked first. Without one, the intent lasts what it usually does.
+	var ends := Json.text_of(made, "expiresAt")
+	var expires := Time.get_unix_time_from_datetime_string(ends.left(19)) if EventRules.Check.is_rfc3339(ends) and ends.substr(17, 2) < "60" else 0
 	return {"ok": true, "value": {"intent_id": made["intentId"], "token": made["token"], "expires_at": int(expires) * 1000}}
 
 

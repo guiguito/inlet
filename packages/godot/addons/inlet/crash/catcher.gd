@@ -119,6 +119,15 @@ func add(by_hand: Dictionary) -> bool:
 	return has_room
 
 
+## Says of what waits who was signed in, unless it was said already.
+func stamp(user: String) -> void:
+	_lock.lock()
+	for one: Dictionary in _list:
+		if not one.has("user"):
+			one["user"] = user
+	_lock.unlock()
+
+
 ## The oldest. Nothing when there is none.
 func take() -> Dictionary:
 	_lock.lock()

@@ -73,7 +73,8 @@ static func _dashed(hex: String) -> String:
 ## AN-016: what a project passes where nobody is signed in.
 static func is_placeholder_user_id(value: String) -> bool:
 	var text := value.lstrip(SPACES).rstrip(SPACES).to_lower()
-	return text in ["", "null", "undefined", "none", "nil", "anonymous", "guest", "unknown", "0", "-1"] or normalize_uuid(text) == "00000000-0000-0000-0000-000000000000"
+	# JavaScript lowers U+0130 to an "i" and a dot above it, Godot to an "i" alone: such a text is none of these.
+	return not value.contains("\u0130") and text in ["", "null", "undefined", "none", "nil", "anonymous", "guest", "unknown", "0", "-1"] or normalize_uuid(text) == "00000000-0000-0000-0000-000000000000"
 
 
 static func sha256_hex(text: String) -> String:

@@ -127,6 +127,17 @@ func test_the_settings_are_those_of_the_code() -> void:
 	_same(tables, "setup options", Settings.of(Settings.COMMON).keys())
 
 
+## GD-009: a game run from the editor reports as any other, and a team keeps its runs apart from players' with `.debug` settings.
+func test_the_readme_keeps_development_apart() -> void:
+	var readme := "\n".join(_readme())
+	for setting: String in ["inlet/publishable_key.debug"] + Array(MODULES).map(func(module: String) -> String: return "inlet/%s/database_id.debug" % module):
+		check(readme.contains(setting), "the README does not show %s" % setting)
+	for gone: String in ["send_from_editor", "sends no report", "sends nothing from the editor", "editor run sends", "send nothing |", "enabling it by editing"]:
+		check(not readme.contains(gone), "the README still says: %s" % gone)
+	for one: Dictionary in examples("snippets"):
+		check(not str(one["in"]).contains("editor"), "a snippet still speaks of editor runs: %s" % one["name"])
+
+
 func test_the_options_are_those_of_the_code() -> void:
 	var tables := _tables()
 	var game: Autoload = Autoload.new()
@@ -198,6 +209,31 @@ func test_the_reasons_and_errors_are_those_of_the_code() -> void:
 	check(FileAccess.get_file_as_string("res://addons/inlet/support/support.gd").contains("return \"images-lost\""), "images-lost")
 
 
+## What pasting a block, or a snippet, must not do: say yes for the player, or set a hook from a node that may be freed.
+func test_blocks_wait_for_the_player_and_set_hooks_from_an_autoload() -> void:
+	var all: Array[String] = []
+	for one: Array in _blocks():
+		all.append(str(one[1]))
+	for one: Dictionary in examples("snippets"):
+		all.append(str(one["in"]))
+	var hook := RegEx.create_from_string("\\.(?:before_send|get_user_token|redaction) = [a-z_]+\\b(?!\\.)")
+	for block: String in all:
+		if block.contains("analytics.set_enabled(true)"):
+			check(block.contains("func on_consent()") and block.contains("set_installation_id_enabled(true)") and not block.contains("func _ready"), "consent is the player's, for analytics and config:\n" + block)
+		if hook.search(block) != null:
+			check(block.contains("autoload"), "a hook is set in an autoload:\n" + block)
+
+
+## The keys a project reads of an entry are those of the table that says them.
+func test_the_table_of_entries_has_every_key() -> void:
+	var table: PackedStringArray = _tables().get("Conversation entries", PackedStringArray())
+	var entry := InletSupport.entry_of({"id": "ent_1", "position": 1})
+	for key: Variant in entry:
+		check(table.has(str(key)), "the table of entries lacks %s" % key)
+	for key: String in ["reason", "images"]:
+		check(table.has(key), "the table of entries lacks %s" % key)
+
+
 ## Also the snippets of the Integrate places of Inlet's interface (GD-093), as `npm run godot:examples` wrote them from apps/web.
 ## One test for both, since the autoload begins once in a process.
 func test_every_gdscript_block_and_snippet_parses_and_runs() -> void:
@@ -215,12 +251,65 @@ func test_every_gdscript_block_and_snippet_parses_and_runs() -> void:
 	for one: Dictionary in examples("snippets"):
 		var code: String = one["in"]
 		var named: Array[RegExMatch] = setting.search_all(code)
-		check(named.size() >= 3, "%s says its settings" % one["name"])
+		check(named.size() >= 3 or code.begins_with("# An autoload"), "%s says its settings" % one["name"])
 		for found: RegExMatch in named:
 			check(Settings.ALL.has(found.get_string(1)), "%s names the setting %s" % [one["name"], found.get_string(1)])
 		await _run(code, str(one["name"]))
 		await frames(2)
+	await _identity_off(router)
 	await _stop()
+
+
+## What the README says leaves with `identity` off, for each module that has it, in the request itself.
+func _identity_off(router: Router) -> void:
+	for module: String in ["crash", "feedback", "support"]:
+		var made: RefCounted = Inlet.get(module)
+		made.call("close")
+		var options := {"database_id": DATABASES[module], "identity": false}
+		if module == "crash":
+			options["dedupe"] = false
+		var is_started: bool = made.call("init", options)
+		check(is_started, module)
+	Inlet.crash.before_send = Callable()
+	Inlet.support.get_user_token = Callable()
+	Inlet.support.before_send = Callable()
+	Inlet.feedback.before_send = Callable()
+	Inlet.set_user_id("player-42")
+	router.server.asked.clear()
+	router.feedback.asked.clear()
+	router.support.asked.clear()
+	Inlet.crash.capture_message("identity off")
+	var made: Dictionary = await Inlet.feedback.create_session()
+	var session: InletFeedbackSession = made["value"]
+	session.set_answer("el_door", {"option_id": "op_a"})
+	await session.submit()
+	Inlet.support.open_conversation("identity off")
+	await Inlet.flush(5.0)
+	var report := {}
+	for one: Dictionary in router.server.asked:
+		if str(one["path"]).contains("/crash-databases/"):
+			var body: Dictionary = one["body"]
+			var reports: Array = body.get("reports", [body])
+			for sent: Dictionary in reports:
+				var exception: Dictionary = sent.get("exception", {})
+				if sent.get("kind") == "message" and str(exception.get("message")).contains("<redacted>") and sent.get("user") != null:
+					report = sent
+	var user: Dictionary = report.get("user", {})
+	check_equal(user, {"id": "player-42"}, "crash sends the user ID with identity off")
+	check(not report.has("sessionId") and not report.has("installationId"), "crash sends no other ID: %s" % report)
+	var bodies: Array = []
+	for one: Dictionary in router.feedback.asked:
+		if str(one["path"]).ends_with("/submit"):
+			bodies.append(one["body"])
+	for one: Dictionary in router.support.asked:
+		# Not those the blocks above wrote, which may still be leaving.
+		var said: Dictionary = one["body"] if one["body"] is Dictionary else {}
+		if said.get("text") == "identity off":
+			bodies.append(one["body"])
+	check(bodies.size() == 2, "a submission and a message left: %d" % bodies.size())
+	for body: Dictionary in bodies:
+		for key: String in ["userId", "sessionId", "installationId"]:
+			check(not body.has(key), "%s left with identity off: %s" % [key, body])
 
 
 func _run(block: String, where: String) -> void:
@@ -254,7 +343,7 @@ func _run(block: String, where: String) -> void:
 
 
 func _start(router: Router) -> void:
-	check(Inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0", "send_from_editor": true}), "setup")
+	check(Inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0"}), "setup")
 	Inlet._core.requests = router
 	Inlet._core.health = Autoload.Core.Health.new(Inlet._core.clock, router)
 	for module: String in MODULES:

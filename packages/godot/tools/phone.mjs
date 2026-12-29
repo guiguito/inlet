@@ -128,8 +128,9 @@ try {
   await sleep(8);
   start();
   await until('done');
-  // Three minutes, after which the run before is known to be dead and what it left is taken.
-  await sleep(200);
+  // Three minutes, after which the run before is known to be dead and what it left is taken; then its batches leave, an interval
+  // apart. A minute more than that, so that one that came twice is seen too.
+  await sleep(260);
   const after = (await events(done.installation)).filter(({ name }) => name === 'level_done').length;
   check('what was tracked without a network arrives once, by the run after', after - before === 2, { before, after });
 } finally {

@@ -13,7 +13,6 @@ const ALL: Dictionary[String, Array] = {
 	"base_url": ["", "The address of your Inlet, like https://inlet.example.com. The final one: a redirect is not followed."],
 	"publishable_key": ["", "A publishable client key, which begins with ipk_. Never a secret key: whatever is here is in every build."],
 	"auto_start": [true, "Start every module that has a database ID before the first scene. Off: each waits for its init()."],
-	"send_from_editor": [false, "Send crash reports and events of a game run from the editor, too."],
 	"debug": [false, "Print what the SDK does, as the signal debug_message says it."],
 	"app/version": ["", "The version of the application. Empty: that of the project, application/config/version."],
 	"app/build": ["", "The build, when one version has several."],
@@ -23,7 +22,7 @@ const ALL: Dictionary[String, Array] = {
 	"crash/channel": ["", "The channel of the release, like beta or steam."],
 	"crash/engine_errors": [false, "Capture the errors of the engine that no script of the game caused, too."],
 	"crash/unclean_exit": [true, "Report a run that ended without leaving: an engine that died, a game that was killed."],
-	"crash/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"crash/identity": [true, "Attach the session, and the installation while analytics is on. The user ID you set is sent either way."],
 	"analytics/database_id": ["", "The analytics database, which begins with adb_. Empty: the module does not start."],
 	"analytics/enabled": [true, "How analytics starts when the player has chosen nothing. Off, where a player must agree first."],
 	"analytics/session_timeout_minutes": [30, "Minutes without playing after which a session is over.", PROPERTY_HINT_RANGE, "1,240"],
@@ -32,9 +31,9 @@ const ALL: Dictionary[String, Array] = {
 	"config/installation_id": [true, "Keep a random ID on the device, so that a share of the players stays the same. Off, where a player must agree first."],
 	"config/activation": ["launch", "Whether a new answer waits for the next launch, or is used at once.", PROPERTY_HINT_ENUM, "launch,immediate"],
 	"feedback/database_id": ["", "The feedback database, which begins with fdb_. Empty: the module does not start."],
-	"feedback/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"feedback/identity": [true, "Attach the session, the user ID, and the installation while analytics is on. Off: none of them."],
 	"support/database_id": ["", "The support database, which begins with sup_. Empty: the module does not start."],
-	"support/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"support/identity": [true, "Attach the session, the user ID, and the installation while analytics is on. Off: none, but a user token still says who."],
 	"support/keep_secret": [true, "On the web, keep the proof of who wrote in the page's storage, which every game of the same address can read."],
 }
 
@@ -96,6 +95,8 @@ static func wrong(common: Dictionary) -> String:
 	var address := _address.search(base_url)
 	if address == null or address.get_string(1).to_int() > 65535 or address.get_string(1).trim_prefix("0") == "" and address.get_string(1) != "":
 		return "the base URL is not an address like https://inlet.example.com."
+	if base_url.rstrip("/").ends_with("/v1"):
+		return "the base URL is the address of your Inlet without /v1, like https://inlet.example.com."
 	if Json.text_of(common, "version").strip_edges() == "":
 		return "it needs a version: application/config/version in the Project Settings, or version in setup()."
 	return ""

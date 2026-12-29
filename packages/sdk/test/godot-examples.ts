@@ -3,8 +3,9 @@ import { ANALYTICS_LIMITS, PLACEHOLDER_USER_IDS, isPlaceholderUserId, validateEv
 import { validateAnswers, type AnswersInput, type FormDefinition } from '@inlet/shared/feedback-core';
 import { parseReply, type ReplyInline } from '@inlet/shared/support-markdown';
 import { normalizeUuid, sanitizeText, sha256Hex, truncateText } from '@inlet/shared/text';
+import { ConfigReader, type StoredAnswer } from '../src/config/client.js';
 import { redactPatterns } from '../src/crash/redaction.js';
-import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippet } from '../../../apps/web/src/lib/godot-snippets.js';
+import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippets } from '../../../apps/web/src/lib/godot-snippets.js';
 
 /**
  * What both SDKs must answer alike (Godot SDK GD-100): cases, and what the TypeScript code makes of each. The files in
@@ -20,7 +21,7 @@ const EMOJI = '😀';
 const text = (): Example[] => [
   ...each({ short: ['abc', 5], exact: ['abcde', 5], long: ['abcdef', 5], 'a pair at the cut': [`abcd${EMOJI}`, 5], 'a pair that fits': [`abc${EMOJI}`, 5], 'pairs count two': [EMOJI.repeat(4), 6], accents: ['éèêëē', 3], none: ['', 3] }, ([value, max]) => truncateText(value as string, max as number)).map((one) => ({ ...one, name: `truncate: ${one.name}` })),
   ...each({ dashed: UUID, bare: UUID.replaceAll('-', ''), lower: UUID.toLowerCase(), short: UUID.slice(1), wrong: UUID.replace('A', 'G'), empty: '', spaced: ` ${UUID}` }, (value) => normalizeUuid(value) ?? '').map((one) => ({ ...one, name: `uuid: ${one.name}` })),
-  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0', '\ufeffnull', '\u0085none', 'none\u0085', 'un\u212anown', 'N\u0131L'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
+  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0', 'n\u0130l', 'guest\u0130', '\ufeffnull', '\u0085none', 'none\u0085', 'un\u212anown', 'N\u0131L'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
   // A whole number is written without decimals, whatever it was read from (Flutter SDK FL-100).
   ...['3.0', '3', '-0.0', '0.1', '5.5', '-2.50', '1048576.0', '123456789.0'].map((number) => ({ name: `number: ${number}`, in: number, out: JSON.stringify(JSON.parse(number)) })),
   ...each({ empty: '', ascii: 'abc', long: 'a'.repeat(200), wide: `é${EMOJI}中` }, (value) => sha256Hex(new TextEncoder().encode(value))).map((one) => ({ ...one, name: `sha256: ${one.name}` })),
@@ -169,8 +170,23 @@ const snippets = (): Example[] => {
   const at = (databaseId: string) => ({ baseUrl: 'https://inlet.example.com', publishableKey: 'ipk_x', databaseId });
   return [
     godotCrashSnippet(at('cdb_123456789012')), godotAnalyticsSnippet(at('adb_123456789012')), godotConfigSnippet(at('cfg_123456789012')),
-    godotFeedbackSnippet(at('fdb_123456789012')), godotSupportSnippet({ ...at('sup_123456789012'), signIn: false }), godotSupportSnippet({ ...at('sup_123456789012'), signIn: true }),
+    godotFeedbackSnippet(at('fdb_123456789012')), ...godotSupportSnippets({ ...at('sup_123456789012'), signIn: true }),
   ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null }));
 };
 
-export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), halves: halves(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
+/** RC-112, GD-062: what each read gives for a remote value and an in-app default of each type. A null default or remote is none. */
+const CONFIG_VALUES: unknown[] = [undefined, true, false, 0, 5, 5.5, -3, '', 'a', '5', 'true', [], [1], {}, { a: 1 }];
+const config = (): Example[] => CONFIG_VALUES.flatMap((standing) => [null, ...CONFIG_VALUES].map((remote) => {
+  const defaults = standing === undefined ? {} : { key: standing as never };
+  const values = remote === undefined ? {} : { key: remote as never };
+  const answer: StoredAnswer = { version: 1, values, experiments: {}, live: [], etag: 'e', fetchedAt: 0, app: { version: '1' }, userId: null };
+  const reader = () => new ConfigReader(defaults, answer);
+  const { value, source } = reader().getDetails('key' as never) as { value: unknown; source: string };
+  return {
+    name: `default ${JSON.stringify(standing) ?? 'none'}, remote ${JSON.stringify(remote) ?? 'none'}`,
+    in: { defaults, values },
+    out: { value: value ?? null, source, bool: reader().getBoolean('key', false), number: reader().getNumber('key', 0), string: reader().getString('key', ''), json: reader().getJson('key', null) },
+  };
+}));
+
+export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), halves: halves(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), config: config(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });

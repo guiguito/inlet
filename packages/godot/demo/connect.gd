@@ -8,7 +8,6 @@ var _is_connected := false
 
 @onready var base_url: LineEdit = %BaseUrl
 @onready var key: LineEdit = %Key
-@onready var from_editor: CheckBox = %FromEditor
 @onready var go: Button = %Go
 @onready var state: Label = %State
 
@@ -21,7 +20,6 @@ func _ready() -> void:
 	key.text = str(kept.get_value("inlet", "publishable_key", ProjectSettings.get_setting("inlet/publishable_key", "")))
 	for module: String in MODULES:
 		_field(module).text = str(kept.get_value("inlet", module, ProjectSettings.get_setting("inlet/%s/database_id" % module, "")))
-	from_editor.button_pressed = kept.get_value("inlet", "send_from_editor", true) == true
 	if is_kept and base_url.text != "":
 		connect_to_inlet()
 
@@ -40,7 +38,7 @@ func connect_to_inlet() -> void:
 	ProjectSettings.set_setting("inlet/config/installation_id", false)
 	if not Inlet.setup({
 		"base_url": base_url.text.strip_edges(), "publishable_key": key.text.strip_edges(),
-		"send_from_editor": from_editor.button_pressed, "auto_start": false,
+		"auto_start": false,
 	}):
 		state.text = "Refused. The Output panel says why."
 		return
@@ -58,11 +56,6 @@ func connect_to_inlet() -> void:
 	if not refused.is_empty():
 		state.text += " Refused: %s. The Output panel says why." % ", ".join(refused)
 	_keep()
-	# The player's earlier answer, which the consent screen keeps.
-	var kept := ConfigFile.new()
-	if kept.load(KEPT) == OK and kept.get_value("player", "consent", false) == true:
-		Inlet.analytics.set_enabled(true)
-		Inlet.config.set_installation_id_enabled(true)
 
 
 func _keep() -> void:
@@ -70,7 +63,6 @@ func _keep() -> void:
 	kept.load(KEPT)
 	kept.set_value("inlet", "base_url", base_url.text.strip_edges())
 	kept.set_value("inlet", "publishable_key", key.text.strip_edges())
-	kept.set_value("inlet", "send_from_editor", from_editor.button_pressed)
 	for module: String in MODULES:
 		kept.set_value("inlet", module, _field(module).text.strip_edges())
 	kept.save(KEPT)

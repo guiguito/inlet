@@ -12,6 +12,8 @@ const Identity := preload("../core/identity.gd")
 const Pacer := preload("../core/pacer.gd")
 
 const STANDARD := "standard"
+## What `track` takes in its options (AN-222).
+const OPTIONS: PackedStringArray = ["category", "params", "timestamp", "attribution", "experiments"]
 const LONGEST_EXPERIMENT := 40
 const MOST_BATCH := 100
 ## Of a batch body: what the server takes (AN-010), less what goes around the events.
@@ -99,6 +101,7 @@ func track(name: String, options: Dictionary = {}) -> void:
 	if not _is_started:
 		_core.warn.call_deferred("analytics.track was called, and does nothing: analytics has not started.")
 		return
+	_core.know(&"analytics.track", options, OPTIONS)
 	var at := _core.clock.now()
 	if OS.get_thread_caller_id() == OS.get_main_thread_id():
 		_track(name, options, at)
@@ -235,7 +238,7 @@ func _first_frame() -> void:
 		if _stamp(one):
 			_accept(one)
 	_write()
-	if _is_on and not _core.is_muted():
+	if _is_on:
 		# AN-241: asked at enable, so that a page that closes before its first batch knows whether it may send.
 		_core.health.lists("analytics")
 	_tick()
@@ -272,7 +275,11 @@ func _page_hidden() -> void:
 		return
 	var pending: Array[Dictionary] = _queue.items.filter(func(one: Dictionary) -> bool: return not _leaving_with_page.has(one))
 	while not pending.is_empty():
-		var batch := _batch(pending, _core.page.MOST_ON_THE_WAY - 1024, 1 << 30)
+		# What the reports, or an earlier hiding, have on their way counts against the same 60 KiB.
+		var room := _core.page.MOST_ON_THE_WAY - _core.page._on_the_way - 1024
+		if room <= 0:
+			return
+		var batch := _batch(pending, room, 1 << 30)
 		_resolve(batch)
 		var generation := _generation
 		var came := func(status: int) -> void:
@@ -324,7 +331,10 @@ func _reset_sending() -> void:
 
 
 func _send_all() -> void:
-	if not _is_started or not _may_write:
+	# Before the first frame the hooks are not there (GD-004).
+	while _is_started and not _may_write:
+		await _core.wait(0.0)
+	if not _is_started:
 		return
 	_write()
 	_queue.look_for_others()
@@ -630,6 +640,7 @@ func _accept(one: Dictionary) -> void:
 	var generation := _generation
 	var made: Dictionary = one["event"]
 	var event := _checked(made)
+	_core.is_gone(before_send, "analytics before_send")
 	if not event.is_empty() and not before_send.is_null():
 		var id: String = event["eventId"]
 		var given: Variant = _core.ask(before_send, Json.snake(event, OPAQUE))
@@ -643,10 +654,6 @@ func _accept(one: Dictionary) -> void:
 			event = {}
 	if generation != _generation:
 		return
-	if not event.is_empty() and _core.is_muted():
-		_core.say("An event, not sent from the editor.", event)
-		_drop(str(event["eventId"]), "disabled", {"name": event["name"]})
-		event = {}
 	if not event.is_empty():
 		one["event"] = event
 		_dropped_all(_queue.add(one), "queue-full")
@@ -797,7 +804,7 @@ func _on_evicted(key: String) -> void:
 
 
 func _may_send() -> bool:
-	return (_is_started and _is_on or _is_closing) and _may_write and not _is_leaving and not _core.is_muted() and _pacer.is_open()
+	return (_is_started and _is_on or _is_closing) and _may_write and not _is_leaving and _pacer.is_open()
 
 
 func _interval() -> float:
@@ -808,7 +815,7 @@ func _interval() -> float:
 
 
 func _arm_sending() -> void:
-	if not _is_waiting and _is_started and _is_on and not _is_leaving and not _core.is_muted() and not _queue.items.is_empty():
+	if not _is_waiting and _is_started and _is_on and not _is_leaving and not _queue.items.is_empty():
 		_is_waiting = true
 		_core.after(_interval(), _waited.bind(_generation))
 

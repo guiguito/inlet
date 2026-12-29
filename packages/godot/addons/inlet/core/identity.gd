@@ -161,6 +161,7 @@ func follow_the_device() -> void:
 	if stored == _installation:
 		return
 	if stored != "":
+		_store.forget_installation(false)
 		_installation = stored
 		_session = ""
 		_was_started = false
@@ -190,6 +191,8 @@ func drop_installation_id() -> void:
 ## AN-225, by the analytics module once it is off: the installation, the session, what is kept with them, and, through
 ## `forgotten`, the ID in what the other modules have waiting. What is left on the device is the opt-out.
 func forget() -> void:
+	# First, so that it holds from here on, whenever the game ends.
+	_store.forget_installation(true)
 	set_analytics_on(false)
 	for key: String in [INSTALLATION, STATE, FLAGS]:
 		_store.remove(key)

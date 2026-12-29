@@ -394,6 +394,7 @@ func test_forgetting_leaves_the_installation_in_no_submission() -> void:
 	await (await answered()).submit()
 	check(on_disk(installation), "queued with it")
 	inlet._core.identity.forget()
+	inlet._core.store.finish()
 	for name: String in DirAccess.get_files_at(FOLDER):
 		check(not (name.begins_with("submission") and FileAccess.get_file_as_string(FOLDER + name).contains(installation)), name)
 	online()
@@ -753,3 +754,34 @@ class Scene:
 	func press(ended: Array[bool]) -> void:
 		await session.submit()
 		ended.append(true)
+
+
+func test_an_expiry_that_is_no_time_is_read_without_an_error() -> void:
+	await start()
+	for text: String in ["", "soon", "2026-13-45T99:99:99.000Z", "2026-02-30T10:00:00Z"]:
+		server.intent_expires_at = text
+		var one := await answered()
+		var result: Dictionary = await one.submit()
+		check_equal(result["status"], "accepted", text)
+
+
+func test_an_answer_to_a_question_that_is_not_there_is_said_at_once() -> void:
+	await start()
+	var one := await session()
+	one.set_answer("el_nothing", {"value": "x"})
+	var answers: Dictionary = one.get_snapshot()["answers"]
+	check(not answers.has("el_nothing"), "kept")
+
+
+func test_a_freed_before_send_is_said() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	await start()
+	var scene := Label.new()
+	feedback.before_send = scene.set_text
+	scene.free()
+	var one := await answered()
+	var result: Dictionary = await one.submit()
+	OS.remove_logger(console)
+	check_equal(result["status"], "failed")
+	check(Array(console.warnings).any(func(text: String) -> bool: return text.contains("feedback before_send belongs")), str(console.warnings))

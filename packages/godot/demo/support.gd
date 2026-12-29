@@ -3,9 +3,12 @@ extends VBoxContainer
 ## `changed`, the SDK asks the server for news.
 
 var conversation: InletConversation
+## Taken, shown to the player, and sent with their words by Send.
+var _picture: Image
 var _ids: PackedStringArray = []
 # `take_screenshot` hides this screen for a moment: it was not left.
 var _is_shooting := false
+var _had_focus := false
 
 @onready var state: Label = %State
 @onready var conversations: HFlowContainer = %Conversations
@@ -13,6 +16,7 @@ var _is_shooting := false
 @onready var rating: HFlowContainer = %Rating
 @onready var message: LineEdit = %Message
 @onready var attached: Label = %Attached
+@onready var preview: TextureRect = %Preview
 
 
 func _ready() -> void:
@@ -23,6 +27,17 @@ func _ready() -> void:
 	(%NotHelped as Button).pressed.connect(rate.bind("no"))
 	message.text_submitted.connect(func(_text: String) -> void: write())
 	visibility_changed.connect(_listen)
+
+
+## A button that hid itself, or a list that was drawn again, took the focus with it: it goes to the first control of this screen.
+func _process(_delta: float) -> void:
+	var at := get_viewport().gui_get_focus_owner()
+	if at != null:
+		_had_focus = is_ancestor_of(at)
+	elif _had_focus and is_visible_in_tree():
+		var first := find_next_valid_focus()
+		if first != null:
+			first.grab_focus()
 
 
 func _listen() -> void:
@@ -61,7 +76,7 @@ func open(id: String) -> void:
 	conversation = Inlet.support.conversation(id) if id != "" else null
 	_clear(entries)
 	rating.hide()
-	attached.text = ""
+	_keep_picture(null)
 	if conversation != null:
 		conversation.changed.connect(_on_changed)
 		_on_changed(conversation.get_snapshot())
@@ -72,12 +87,15 @@ func write() -> void:
 	if text == "":
 		return
 	if conversation == null:
-		conversation = Inlet.support.open_conversation(text)
+		conversation = Inlet.support.open_conversation(text, {"images": [_picture]} if _picture != null else {})
 		conversation.changed.connect(_on_changed)
 		_on_changed(conversation.get_snapshot())
 	else:
+		if _picture != null:
+			conversation.add_image(_picture)
 		conversation.send(text)
 	message.clear()
+	_keep_picture(null)
 
 
 func attach() -> void:
@@ -90,13 +108,15 @@ func attach() -> void:
 	if image == null:
 		attached.text = "Nothing is drawn here to take a picture of."
 		return
-	if conversation == null:
-		conversation = Inlet.support.open_conversation(message.text if message.text != "" else "A picture", {"images": [image]})
-		conversation.changed.connect(_on_changed)
-		_on_changed(conversation.get_snapshot())
-		message.clear()
-	else:
-		conversation.add_image(image)
+	_keep_picture(image)
+
+
+## The player sees it before it leaves; null takes it away.
+func _keep_picture(image: Image) -> void:
+	_picture = image
+	preview.texture = ImageTexture.create_from_image(image) if image != null else null
+	preview.visible = image != null
+	attached.text = "This picture leaves with your words, when you press Send." if image != null else ""
 
 
 func rate(answer: String) -> void:
@@ -110,8 +130,6 @@ func _on_changed(snapshot: Dictionary) -> void:
 	var list: Array = snapshot["entries"]
 	for entry: Dictionary in list:
 		_show_entry(entry)
-	var images: Array = snapshot["images"]
-	attached.text = "" if images.is_empty() else "%d picture(s) will leave with your next message." % images.size()
 	rating.visible = snapshot["can_rate"]
 	conversation.mark_read()
 
@@ -123,12 +141,13 @@ func _show_entry(entry: Dictionary) -> void:
 	var who := Label.new()
 	who.modulate.a = 0.7
 	who.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	who.text = str(entry.get("author", "")) if entry.get("kind") == "reply" else "You"
+	var is_reply: bool = entry.get("kind") == "reply"
+	who.text = (str(entry["author"]) if entry.get("author") != null else "The team") if is_reply else "You"
 	var status := str(entry["status"])
 	if status != "sent":
-		who.text += " · " + status + (": " + str(entry["reason"]) if entry.has("reason") else "")
+		who.text += " · " + status + (": " + str(entry["reason"]) if entry.get("reason") != null else "")
 	box.add_child(who)
-	if entry.get("kind") == "reply":
+	if is_reply:
 		var words := RichTextLabel.new()
 		words.bbcode_enabled = true
 		words.fit_content = true
@@ -141,7 +160,8 @@ func _show_entry(entry: Dictionary) -> void:
 		words.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		words.text = str(entry["text"])
 		box.add_child(words)
-	var attachments: Array = entry.get("attachments", [])
+	# Every key may be there and null: a message that waits has no attachments yet.
+	var attachments: Array = entry["attachments"] if entry.get("attachments") != null else []
 	for file: Dictionary in attachments:
 		_button("See %s" % (file["name"] if file["name"] != "" else "the picture"), box).pressed.connect(_load.bind(str(file["id"]), box))
 	if status == "failed":

@@ -2,6 +2,8 @@ extends "res://addons/inlet/core/requests.gd"
 ## The four routes of a feedback database, with the retry contract of section 9.2: a finalized intent answers its first result to
 ## the same payload and refuses another.
 
+const Allowed := preload("res://tests/allowed.gd")
+
 
 const FORM := {"feedbackDatabaseId": "fdb_123456789012", "formVersionId": "fv_1", "formVersion": 1, "publishedAt": "2026-12-01T00:00:00.000Z", "pages": [
 	{"id": "pg_1", "elements": [
@@ -28,6 +30,8 @@ var intent_lasts := 1800.0
 ## The submissions, by intent.
 var stored: Dictionary[String, Dictionary] = {}
 var intents := 0
+## In place of the time an intent ends, as a text.
+var intent_expires_at: Variant = null
 var uploads: Array[Dictionary] = []
 
 
@@ -36,6 +40,7 @@ func _init() -> void:
 
 
 func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+	Allowed.hold(method, path, headers, body)
 	var tree: SceneTree = Engine.get_main_loop()
 	var text := body.get_string_from_ascii()
 	asked.append({"method": method, "path": path, "headers": headers, "text": text, "body": Json.read(body.get_string_from_utf8()) if headers.get("Content-Type", "") == "" else null})
@@ -56,7 +61,7 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 	elif path.ends_with("/submission-intents"):
 		intents += 1
 		answer["status"] = 201
-		answer["body"] = {"intentId": "int_%d" % intents, "token": "tok_%d" % intents, "formVersion": 1, "expiresAt": Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system() + intent_lasts)) + ".000Z"}
+		answer["body"] = {"intentId": "int_%d" % intents, "token": "tok_%d" % intents, "formVersion": 1, "expiresAt": intent_expires_at if intent_expires_at != null else Time.get_datetime_string_from_unix_time(int(Time.get_unix_time_from_system() + intent_lasts)) + ".000Z"}
 	elif path.ends_with("/attachments"):
 		uploads.append({"intent": path.get_slice("/", 5), "length": body.size(), "headers": headers})
 		answer["status"] = 201

@@ -33,6 +33,8 @@
 {"name":"placeholder: \"00\"","in":"00","out":false},
 {"name":"placeholder: \"nobody\"","in":"nobody","out":false},
 {"name":"placeholder: \" none \"","in":" none ","out":true},
+{"name":"placeholder: \"nİl\"","in":"nİl","out":false},
+{"name":"placeholder: \"guestİ\"","in":"guestİ","out":false},
 {"name":"placeholder: \"﻿null\"","in":"﻿null","out":true},
 {"name":"placeholder: \"none\"","in":"none","out":false},
 {"name":"placeholder: \"none\"","in":"none","out":false},

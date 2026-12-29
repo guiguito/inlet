@@ -26,6 +26,19 @@ func _ready() -> void:
 	first.grab_focus()
 
 
+## What no control with focus is near, such as a long text, is reached by PageUp and PageDown, or the pad's shoulders.
+func _input(event: InputEvent) -> void:
+	var by := 0
+	var pad := event as InputEventJoypadButton
+	if event.is_action_pressed(&"ui_page_down", true) or (pad != null and pad.pressed and pad.button_index == JOY_BUTTON_RIGHT_SHOULDER):
+		by = 1
+	elif event.is_action_pressed(&"ui_page_up", true) or (pad != null and pad.pressed and pad.button_index == JOY_BUTTON_LEFT_SHOULDER):
+		by = -1
+	if by != 0:
+		scroll.scroll_vertical += by * int(scroll.size.y * 0.8)
+		get_viewport().set_input_as_handled()
+
+
 func show_screen(wanted: String) -> void:
 	for name_: String in SCREENS:
 		var screen: Control = get_node("%" + name_)

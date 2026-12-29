@@ -181,6 +181,8 @@ func test_forgetting_leaves_the_id_in_no_file_and_no_queue() -> void:
 	var id := analytics.get_installation_id()
 	check(on_disk(id), "nothing to forget")
 	analytics.set_enabled(false, true)
+	# It takes some frames.
+	inlet._core.store.finish()
 	check(not on_disk(id), "the ID is still in a file")
 	check_equal(analytics._queue.items.size() + analytics._held.size(), 0)
 	check_equal(inlet._core.identity.installation_id_for(&"crash"), "")
@@ -204,6 +206,7 @@ func test_another_window_that_forgot_is_followed() -> void:
 	other.write(Identity.OPT_OUT, {"opted_out": true})
 	inlet._touch_once()
 	check_equal(analytics.get_installation_id(), "")
+	inlet._core.store.finish()
 	check_equal(StoreFiles.new(FOLDER).keys("events-"), PackedStringArray())
 	check_equal(StoreFiles.new(FOLDER).keys(Identity.STATE), PackedStringArray())
 
@@ -338,14 +341,24 @@ func test_a_full_batch_leaves_at_once() -> void:
 	check(await until(func() -> bool: return server.events().size() >= 10, 2.0), "nothing left")
 
 
-func test_it_sends_nothing_from_the_editor_unless_asked() -> void:
-	game(false)
+## GD-009: the tests run in an editor run.
+func test_an_editor_run_sends_as_any_other() -> void:
+	game()
 	analytics.init({"database_id": DATABASE})
 	await enter()
 	analytics.track("a")
-	check_equal(await flush(), [] as Array[Dictionary])
-	check_equal(server.asked, [] as Array[Dictionary])
-	check_equal(drops.map(func(drop: Array) -> String: return drop[0]), ["disabled", "disabled", "disabled"])
+	check_equal(names(await flush()), PackedStringArray(["app_installed", "app_started", "a"]))
+	check_equal(drops, [] as Array[Array])
+
+
+## GD-035: the hooks come with the first frame, and what was tracked before it leaves all the same.
+func test_a_flush_before_the_first_frame_waits_for_it() -> void:
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.track("a")
+	tree.root.add_child(inlet)
+	await analytics.flush(5.0)
+	check(names(server.events()).has("a"), "it returned before anything left: %s" % [names(server.events())])
 
 
 func test_a_session_that_crashed_is_said_once() -> void:
@@ -642,7 +655,7 @@ func test_closed_while_segments_are_read_the_next_init_reads_the_rest() -> void:
 	kill()
 	await start()
 	inlet._core.runs.look_again()
-	check(analytics._queue.is_loading(), "nothing to read")
+	check(await until(analytics._queue.is_loading), "nothing to read")
 	analytics.close()
 	await frames(5)
 	analytics.init({"database_id": DATABASE})
@@ -689,3 +702,17 @@ func test_what_the_game_tracks_as_a_phone_puts_it_away_is_written_and_sent_witho
 	inlet.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	analytics.track("back_again")
 	check(await until(func() -> bool: return analytics._queue.items.is_empty()), "all of it leaves")
+
+
+func test_a_freed_hook_and_an_option_that_is_not_there_are_said_once() -> void:
+	var console := preload("res://tests/console.gd").new()
+	OS.add_logger(console)
+	await start()
+	var scene := Label.new()
+	analytics.before_send = scene.set_text
+	scene.free()
+	analytics.track("a", {"level": 3})
+	analytics.track("b", {"level": 4})
+	OS.remove_logger(console)
+	check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains("analytics before_send belongs")).size(), 1, str(console.warnings))
+	check_equal(Array(console.warnings).filter(func(one: String) -> bool: return one.contains("analytics.track has no option level")).size(), 1, str(console.warnings))

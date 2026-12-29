@@ -11,6 +11,7 @@ run/main_scene="res://demo/main.tscn"
 [autoload]
 
 Inlet="*res://addons/inlet/inlet.gd"
+DemoHooks="*res://demo/hooks.gd"
 
 [debug]
 

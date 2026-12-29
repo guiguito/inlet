@@ -67,10 +67,17 @@ func _claim(key: String) -> bool:
 
 func _list() -> Dictionary[String, int]:
 	var found: Dictionary[String, int] = {}
-	for name: String in _names():
+	for name: String in _entries_of_the_game():
 		var key := name.get_slice("#", 0)
 		found[key] = found.get(key, 0) + _item(_prefix + name).length()
 	return found
+
+
+func _names() -> PackedStringArray:
+	var found: Dictionary[String, bool] = {}
+	for name: String in _entries_of_the_game():
+		found[name.get_slice("#", 0)] = true
+	return PackedStringArray(found.keys())
 
 
 func _exists(key: String) -> bool:
@@ -84,7 +91,7 @@ func _exists_whole(key: String) -> bool:
 ## The entries of the rows of a key, in their order.
 func _entries(key: String) -> PackedStringArray:
 	var found: PackedStringArray = []
-	for name: String in _names():
+	for name: String in _entries_of_the_game():
 		if name.begins_with(key + "#"):
 			found.append(name)
 	found.sort()
@@ -92,7 +99,7 @@ func _entries(key: String) -> PackedStringArray:
 
 
 ## Every entry of this game, without its prefix.
-func _names() -> PackedStringArray:
+func _entries_of_the_game() -> PackedStringArray:
 	var found: PackedStringArray = []
 	if _storage == null:
 		return found

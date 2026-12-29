@@ -39,9 +39,12 @@ func init(options: Dictionary = {}) -> bool:
 			_core.warn("the option %s of %s is not of the kind it should be, and is left out." % [name, _name])
 		else:
 			given[name] = fitted
+	# Of the whole addon, and therefore said once, whichever modules there are.
 	var wrong := Settings.wrong(_core.common) if _core.requests == null else ""
-	if wrong == "":
-		wrong = Settings.wrong_database(_name, given["database_id"])
+	if wrong != "":
+		_core.refuse("nothing starts: %s" % wrong)
+		return false
+	wrong = Settings.wrong_database(_name, given["database_id"])
 	if wrong == "" and _core.requests == null:
 		wrong = _core.connect_to({})
 	if wrong != "":
@@ -122,9 +125,9 @@ func _leave() -> void:
 	pass
 
 
-## AN-225: take the installation ID out of what waits here, with `for_good` where it is written again. Also of what
-## earlier runs left, for every database of this kind (`keys(kind + "-")`). It may come before `_start`, or without it, when
-## `_options` is empty.
+## AN-225: take the installation ID out of what this module holds in memory. What is on the device, of every run and every
+## database, the store forgets by itself, and nothing that is read has the ID from now on. It may come before `_start`, or
+## without it, when `_options` is empty.
 func _forget() -> void:
 	pass
 
