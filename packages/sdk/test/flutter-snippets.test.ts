@@ -31,7 +31,7 @@ it('asks for a token only where people sign in', () => {
   expect(flutterSupportSnippet({ ...at('sup_1'), signIn: false }).code).not.toContain('getUserToken');
   const signed = flutterSupportSnippet({ ...at('sup_1'), signIn: true }).code;
   expect(signed).toContain('getUserToken: getUserToken');
-  expect(signed).toContain('Inlet.setUserId(null)');
+  expect(signed).toContain('Inlet.reset()');
 });
 
 it('writes the defaults as a Dart map that says the same', () => {
