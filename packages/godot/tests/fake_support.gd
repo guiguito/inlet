@@ -3,6 +3,7 @@ extends "res://addons/inlet/core/requests.gd"
 ## 7.1, with what a client can meet there: a first message repeated without a proof, claims, an ended secret, merges, closed
 ## conversations, blocks, limits, and fields that are refused.
 
+const Allowed := preload("res://tests/allowed.gd")
 const Clock := preload("res://addons/inlet/core/clock.gd")
 const OPENING: PackedStringArray = ["messageId", "text", "subject", "email", "name", "context", "attributes", "userId", "sessionId", "installationId", "attachmentIds"]
 const ONLY_AN_OPENING: PackedStringArray = ["subject", "email", "name"]
@@ -85,6 +86,7 @@ func merge(from: String, into: String) -> void:
 
 
 func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+	Allowed.hold(method, path, headers, body)
 	paths.append(path)
 	var is_form := str(headers.get("Content-Type", "")).begins_with("multipart")
 	var one := {"method": method, "path": path.get_slice("/client", 1), "headers": headers, "body": body.get_string_from_ascii() if is_form else Json.read(body.get_string_from_utf8())}

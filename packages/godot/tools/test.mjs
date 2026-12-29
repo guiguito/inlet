@@ -48,4 +48,5 @@ async function run(version) {
 
 const results = await Promise.all((which === 'all' ? VERSIONS : [which]).map(run));
 for (const { version, code, out } of results) console.log(`Godot ${version}\n${out.replace(/^Godot Engine.*\n\n?/m, '').trimEnd()}\n${code === 0 ? 'passed' : `FAILED (${code})`}\n`);
-process.exit(results.some(({ code }) => code !== 0) ? 1 : 0);
+// Not `process.exit`, which leaves out what a pipe has not taken yet: the end, where the failures are.
+process.exitCode = results.some(({ code }) => code !== 0) ? 1 : 0;

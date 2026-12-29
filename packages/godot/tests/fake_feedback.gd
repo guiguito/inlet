@@ -2,6 +2,8 @@ extends "res://addons/inlet/core/requests.gd"
 ## The four routes of a feedback database, with the retry contract of section 9.2: a finalized intent answers its first result to
 ## the same payload and refuses another.
 
+const Allowed := preload("res://tests/allowed.gd")
+
 
 const FORM := {"feedbackDatabaseId": "fdb_123456789012", "formVersionId": "fv_1", "formVersion": 1, "publishedAt": "2026-12-01T00:00:00.000Z", "pages": [
 	{"id": "pg_1", "elements": [
@@ -38,6 +40,7 @@ func _init() -> void:
 
 
 func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+	Allowed.hold(method, path, headers, body)
 	var tree: SceneTree = Engine.get_main_loop()
 	var text := body.get_string_from_ascii()
 	asked.append({"method": method, "path": path, "headers": headers, "text": text, "body": Json.read(body.get_string_from_utf8()) if headers.get("Content-Type", "") == "" else null})

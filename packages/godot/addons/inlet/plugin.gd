@@ -24,6 +24,15 @@ func _enter_tree() -> void:
 		ProjectSettings.set_as_basic(path, true)
 		ProjectSettings.add_property_info({"name": path, "type": typeof(about[0]), "hint": about[2] if about.size() > 2 else PROPERTY_HINT_NONE, "hint_string": about[3] if about.size() > 2 else ""})
 	add_inspector_plugin(_descriptions)
+	_add_a_missing_autoload.call_deferred()
+
+
+## For a plugin enabled by a line in project.godot, of which the editor tells nobody. Silent when the name is taken: whoever
+## enables it in the editor is told.
+func _add_a_missing_autoload() -> void:
+	if is_inside_tree() and not ProjectSettings.has_setting(AUTOLOAD) and _who_has_the_name() == "":
+		add_autoload_singleton(NAME, SCRIPT_PATH)
+		_put_first()
 
 
 func _exit_tree() -> void:
@@ -46,8 +55,9 @@ func _disable_plugin() -> void:
 		remove_autoload_singleton(NAME)
 
 
+## The editor may have written it as a `uid://` (4.6 and 4.7 do).
 static func _is_ours() -> bool:
-	return str(ProjectSettings.get_setting(AUTOLOAD, "")).trim_prefix("*") == SCRIPT_PATH
+	return ResourceUID.ensure_path(str(ProjectSettings.get_setting(AUTOLOAD, "")).trim_prefix("*")) == SCRIPT_PATH
 
 
 static func _who_has_the_name() -> String:

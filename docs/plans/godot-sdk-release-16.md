@@ -392,12 +392,12 @@ Lines that a later task needs, added by each task as it ends.
 | `_defaults() -> Dictionary` | Options that have no setting, with their defaults (`null`: of any kind). The settings of the module are there without it, by the names of 9.1 without their folder. A new setting is one line of `ALL` in `core/settings.gd` |
 | `_start()` | `init` succeeded, and `_options` has every option, checked for its kind. The module may run before any script of the game: no hook is there yet, so keep what comes, and write and send nothing |
 | `_first_frame()` | The next frame: the hooks are there. Pass what waited through them, then write it |
-| `_runs_looked_at()` | After `_first_frame`, then 70 seconds and three minutes later: what another run left may be free now |
+| `_runs_looked_at()` | In a frame after `_first_frame`, then 70 seconds and three minutes later: what another run left may be free now. One module a frame, in the order of `_modules` |
 | `_away(may_send)` | Focus lost, or put away by a phone: write all; if `may_send`, begin to send. Do not await |
 | `_back(seconds)` | The game is back |
 | `_page_hidden()` | The web alone, in the page's event: write, then `_core.page.send_and_leave`, all within the call |
 | `_leave()` | The game ends: write. Nothing can be awaited |
-| `_forget()` | Take the installation ID out of what waits: in memory, and in every key of the module's kind, whichever run or database it is of. It is called on every module, also before `_start` and on one that never starts, when `_options` is empty |
+| `_forget()` | Take the installation ID out of what the module holds in memory. The store does it for what is on the device, and `keys` gives nothing during this call. It is called on every module, also before `_start` and on one that never starts, when `_options` is empty |
 | `_send_all()` | A coroutine: send what waits, and end when it has left or cannot. The module's `flush(seconds)` is `await _core.within(seconds, _send_all)`; `Inlet.flush` calls it itself |
 | `_close()` | `_is_started` is false already. Look at it after each `await` |
 
@@ -431,7 +431,7 @@ Lines that a later task needs, added by each task as it ends.
 - **Signals** of a module that drops: `dropped(id, reason, detail)`, `id` empty when there is none.
 - **Reports** wait under `report-<run>-<number>_<id>-<ending>`. A capture by hand begins or extends the session; an error captured by itself has the current one, or none (`peek_session_id`): a game that fails on its menu is not played.
 - `Inlet.crash.is_watching()` is for `crashReporting` (GD-047). `runs.watched_for` keeps the end of a build with another crash database for that build.
-- To list the store's keys costs 0.6 ms for twenty files here: keep your own list of what waits, and read the folder in `_runs_looked_at`.
+- To list the store's keys costs about 1 ms for 150 files on a Mac: keep your own list of what waits, and read the folder in `_runs_looked_at`.
 - Tests: `tests/crash_case.gd` is an autoload whose module sends to `tests/fake_requests.gd`. `tests/mistakes.gd` makes the engine say what it says of mistakes; a new version of Godot is tried by `test_redaction.gd`, and its new sentences go to `SHAPES` in redaction.gd and to `godot-shapes.json`.
 
 **Task 8.** `tools/crash-exported.mjs`, under `with-server.mjs`, exports the game of `tests/exported` for macOS with 4.5.2 and 4.8, runs it, kills it, and asks Inlet what came: five minutes, `--quick` one. It is not in CI, for the templates. `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.
@@ -466,3 +466,11 @@ Lines that a later task needs, added by each task as it ends.
 - The demo is `packages/godot/demo` (now the project's main scene), a screen for each module. It keeps what is typed in `user://demo.cfg`. **Task 8**, the web export of the demo: `tools/export-web.mjs <folder>` without a scene exports it.
 - `node packages/godot/tools/pack.mjs` writes `packages/godot/build/inlet-godot-<version>.zip`, and fails when plugin.cfg, `core/context.gd` and CHANGELOG.md disagree on the version.
 - `tests/unit/test_readme.gd` holds the README's blocks and the interface's Godot snippets to the addon, and its tables to the code: a new option, call, signal or reason needs its row. A changed snippet of `apps/web/src/lib/godot-snippets.ts` needs `npm run godot:examples`.
+
+### From the final round
+
+- **A frame with everything waiting** (`tests/speed/test_waiting.gd`: five modules, 150 files, 900 KB). What several modules do at one moment is given out over the frames with `_core.in_turn(callable)`, one a frame. `store.is_shared` is true while they look one after the other, so that the folder is listed once.
+- **Forgetting is the store's.** `store.forget_installation(everything)` writes a mark, `forgetting`, and holds from the call on: whatever is read has no installation ID, and events are not there. The files follow, about 1 ms of them in each frame (`store.go_on`), and the next start goes on from the mark when the game was killed. `store.finish()` does the rest at once: a test that looks at the files calls it.
+- **`for_good`** on a report, a submission or a message writes the new value at once, and replaces the copy of before in a later frame.
+- **Console.** `requests.gd` names a refused key, a database that is not there, and an address from which nothing has ever answered in this run: a module says nothing of these.
+- **Privacy.** `tests/allowed.gd` is the list of what may leave, by route. Every fake server holds each request to it, and `tests/unit/test_privacy.gd` reads all five modules on the wire. A new field or header needs its line there, and in the PRD first.

@@ -1,6 +1,8 @@
 extends "res://addons/inlet/core/requests.gd"
 ## A server that takes every crash report, or says what `next` holds, and keeps what it was asked.
 
+const Allowed := preload("res://tests/allowed.gd")
+
 var bodies: Array[Dictionary] = []
 var paths: PackedStringArray = []
 ## `{status, retry_after, body}`, used once each.
@@ -11,7 +13,8 @@ func _init() -> void:
 	super(null, "https://inlet.example.com", "ipk_x")
 
 
-func send(_method: HTTPClient.Method, path: String, _headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, _seconds: float) -> Dictionary:
+	Allowed.hold(method, path, headers, body)
 	var tree: SceneTree = Engine.get_main_loop()
 	await tree.process_frame
 	# Not in the frame that sends, whose time some tests look at.

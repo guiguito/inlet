@@ -385,6 +385,9 @@ func test_what_another_window_forgot_is_not_sent_nor_shown_here() -> void:
 	server.is_off = true
 	mine.send("two")
 	await pass_time(1.0)
+	# A try that has left already would arrive.
+	while here._is_sending:
+		await pass_time(0.01)
 	support.forget()
 	server.is_off = false
 	await pass_time(30.0)

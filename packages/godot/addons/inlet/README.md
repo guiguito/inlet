@@ -22,8 +22,9 @@ editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your ex
 
 1. **Add the addon.** Unzip it so that you have `res://addons/inlet/`. Turn it on in
    **Project > Project Settings > Plugins**. It asks one question about call stacks: answer
-   **Keep call stacks**. Use that window for the plugin: enabling it by editing `project.godot`
-   adds no autoload. If Godot says `Identifier "Inlet" not declared`, the plugin is off.
+   **Keep call stacks**. If you enable it by editing `project.godot` instead, open the editor
+   once: that adds the autoload. If Godot says `Identifier "Inlet" not declared`, the plugin is
+   off.
 2. **Make a place for the reports.** In Inlet, create a project, a **crash database** (its ID
    begins with `cdb_`) and a **publishable key** (it begins with `ipk_`).
 3. **Fill three settings** under **Project Settings > Inlet**: `base_url`,
@@ -123,7 +124,7 @@ and the options listed under each module.
 | `await take_screenshot(hidden)` | An `Image` of the game, without the nodes of `hidden`. |
 
 The game never waits for Inlet when it quits. Wait first if you must. Nothing is sent before
-the first frame, so `flush` in the `_ready` of your first scene sends no event.
+the first frame: `Inlet.flush` in the `_ready` of your first scene waits for it.
 
 ```gdscript
 await Inlet.flush(2.0)
@@ -1135,8 +1136,8 @@ with a .NET build of Godot yet: tell us what you find.
 - A call to a module that has not started does nothing, warns once, and returns what a
   disabled module returns. `capture_error`, `capture_message` and `track` may be called from
   any thread. Every other call belongs on the main thread.
-- A wrong address, a redirect, a refused key: the console says it once, and the modules give
-  their reason on their signals.
+- An address that never answers, a redirect, a refused key, a database that is not there: the
+  console says it once, and the modules give their reason on their signals.
 - Nothing the SDK does raises an error in your game.
 
 ## Children
