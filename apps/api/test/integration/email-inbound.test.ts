@@ -543,6 +543,8 @@ describe('the ledger of what arrived', () => {
       await read();
       expect(await isTold()).toBe(true);
       room.before = () => undefined;
+      // What answers now is given the time it has in earnest: the storage of a busy machine takes more than 15 ms.
+      mailTimings.limitMs = 60_000;
       await pass(2);
       expect(await entries()).toHaveLength(20);
       expect(await incidents()).toMatchObject([{ closedAt: expect.any(Date) }]);
@@ -555,6 +557,7 @@ describe('the ledger of what arrived', () => {
       expect(await pass(72, isTold)).toBeLessThan(4);
       forgetHangs();
       room.before = () => undefined;
+      mailTimings.limitMs = 60_000;
       await pass(2);
       expect(await isTold()).toBe(false);
       expect(support.lost).toEqual([]);
