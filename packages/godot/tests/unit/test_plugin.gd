@@ -3,17 +3,30 @@ extends "res://tests/test_case.gd"
 
 const PROJECT := "user://a-project/"
 const THEIRS := 'Theirs="*res://theirs.gd"'
-## A plugin of the project that turns ours off, as the checkbox does.
-const SWITCH := """@tool
+## A plugin of the project, loaded with ours, that turns it off as the checkbox does, or not, and then closes the editor: how many
+## frames that takes is of the machine.
+const CLOSER := """@tool
 extends EditorPlugin
 func _enter_tree() -> void:
+	# Nobody finds the checkbox before the editor has looked at the files.
+	while EditorInterface.get_resource_filesystem().is_scanning():
+		await get_tree().process_frame
 	await get_tree().create_timer(0.5).timeout
-	EditorInterface.set_plugin_enabled("inlet", false)
+	if %s:
+		EditorInterface.set_plugin_enabled("inlet", false)
+	# The editor saves an autoload that went a second and a half later.
+	await get_tree().create_timer(4.0).timeout
+	get_tree().quit()
 """
+## Its own among the versions that run at the same time.
+var _name := "inlet-test-%s" % ProjectSettings.globalize_path("user://").md5_text()
 
 
 func after() -> void:
 	_remove(PROJECT)
+	# What the editor keeps for it, on a Mac and on Linux.
+	for engine: String in ["Godot", "godot"]:
+		_remove(OS.get_data_dir() + "/%s/app_userdata/%s/" % [engine, _name])
 
 
 static func _remove(folder: String) -> void:
@@ -41,15 +54,14 @@ func _open(autoload: String, is_turned_off: bool = false) -> String:
 	_remove(PROJECT)
 	_copy("res://addons/inlet/", PROJECT + "addons/inlet/")
 	FileAccess.open(PROJECT + "theirs.gd", FileAccess.WRITE).store_string("extends Node\n")
-	var more := ""
-	if is_turned_off:
-		more = ', "res://addons/switch/plugin.cfg"'
-		DirAccess.make_dir_recursive_absolute(PROJECT + "addons/switch")
-		FileAccess.open(PROJECT + "addons/switch/switch.gd", FileAccess.WRITE).store_string(SWITCH)
-		FileAccess.open(PROJECT + "addons/switch/plugin.cfg", FileAccess.WRITE).store_string('[plugin]\nname="switch"\ndescription=""\nauthor=""\nversion="1"\nscript="switch.gd"\n')
-	FileAccess.open(PROJECT + "project.godot", FileAccess.WRITE).store_string('config_version=5\n\n[autoload]\n\n%s\n\n[editor_plugins]\n\nenabled=PackedStringArray("res://addons/inlet/plugin.cfg"%s)\n' % [autoload, more])
-	var editor := OS.create_process(OS.get_executable_path(), ["--headless", "--editor", "--path", ProjectSettings.globalize_path(PROJECT), "--quit-after", "400"])
-	check(await until(func() -> bool: return not OS.is_process_running(editor), 50.0), "the editor did not end")
+	DirAccess.make_dir_recursive_absolute(PROJECT + "addons/closer")
+	FileAccess.open(PROJECT + "addons/closer/closer.gd", FileAccess.WRITE).store_string(CLOSER % is_turned_off)
+	FileAccess.open(PROJECT + "addons/closer/plugin.cfg", FileAccess.WRITE).store_string('[plugin]\nname="closer"\ndescription=""\nauthor=""\nversion="1"\nscript="closer.gd"\n')
+	FileAccess.open(PROJECT + "project.godot", FileAccess.WRITE).store_string('config_version=5\n\n[application]\n\nconfig/name="%s"\n\n[autoload]\n\n%s\n\n[editor_plugins]\n\nenabled=PackedStringArray("res://addons/inlet/plugin.cfg", "res://addons/closer/plugin.cfg")\n' % [_name, autoload])
+	var editor := OS.create_process(OS.get_executable_path(), ["--headless", "--editor", "--path", ProjectSettings.globalize_path(PROJECT)])
+	if not await until(func() -> bool: return not OS.is_process_running(editor), 25.0):
+		check(false, "the editor did not end")
+		OS.kill(editor)
 	return FileAccess.get_file_as_string(PROJECT + "project.godot").get_slice("[autoload]", 1).get_slice("[", 0).strip_edges()
 
 
