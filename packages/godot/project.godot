@@ -7,6 +7,10 @@ config/name="Inlet demo"
 config/version="1.0.0"
 config/features=PackedStringArray("4.5")
 
+[autoload]
+
+Inlet="*res://addons/inlet/inlet.gd"
+
 [debug]
 
 gdscript/warnings/exclude_addons=false
@@ -18,6 +22,10 @@ gdscript/warnings/unsafe_cast=2
 gdscript/warnings/unsafe_call_argument=2
 gdscript/warnings/return_value_discarded=0
 gdscript/warnings/inference_on_variant=2
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/inlet/plugin.cfg")
 
 [rendering]
 

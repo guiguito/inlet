@@ -1,0 +1,248 @@
+extends Node
+## The autoload `Inlet`: starts the modules, and tells them what happens to the game.
+
+const Core := preload("core/core.gd")
+const Module := preload("core/module.gd")
+const Runs := preload("core/runs.gd")
+
+## Seconds. A store's overlay takes the focus at each notification (GD-033).
+const SEND_ON_FOCUS_LOSS_EVERY := 10.0
+## GD-022: playing is noticed once a minute, or twice in a session's timeout when that is shorter.
+const NOTICE_PLAY_EVERY := 60.0
+## A worn stick keeps no session alive.
+const HALF_OF_ITS_COURSE := 0.5
+
+## What the SDK does, in detail. Also printed with the setting `inlet/debug`.
+signal debug_message(message: String, detail: Variant)
+
+# The five modules, in the order they start: each task adds its own, `var crash := InletCrash.new(_core, &"crash")`, and its name
+# to `_modules`.
+var _core := Core.new(self)
+var _modules: Array[Module] = []
+
+# Started, and not told of their first frame yet.
+var _new: Array[Module] = []
+var _is_past_first_frame := false
+var _is_running := false
+var _away_since: PackedFloat64Array = []
+var _sent_at := -INF
+
+
+func _init() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_core.store.is_held = true
+	_core.debug_message.connect(debug_message.emit)
+	_core.identity.forgotten.connect(_forget)
+	_core.started.connect(_started_one)
+	_core.runs.looked.connect(_runs_looked_at)
+	# GD-004: here and not in `_ready`, before the scripts of the other autoloads are read.
+	if _core.common["auto_start"] == true:
+		_start_those_with_a_database()
+
+
+## Gives in code what the Project Settings would: `base_url`, `publishable_key`, `version`, `build`, `id`, `send_from_editor`,
+## `debug`. Its values win over the settings. False when they are refused, and the console says why.
+func setup(options: Dictionary) -> bool:
+	if not _core.is_on_main("setup"):
+		return false
+	if _core.requests != null:
+		_core.warn("setup was called again, or after a module started, and changes nothing.")
+		return true
+	var known := {}
+	for option: Variant in options:
+		var name := str(option)
+		var fitted: Variant = Core.Settings.fitted(options[option], _core.common[name]) if _core.common.has(name) else null
+		if fitted != null:
+			known[name] = fitted
+		else:
+			_core.warn("setup has no option %s, or it is of another kind." % name)
+	var wrong := _core.connect_to(known)
+	if wrong != "":
+		_core.refuse("setup is refused: %s" % wrong)
+		return false
+	if _core.common["auto_start"] == true:
+		_start_those_with_a_database()
+	return true
+
+
+## Who is signed in, for every module; an empty text or null for nobody.
+func set_user_id(id: Variant) -> void:
+	if _core.is_on_main("set_user_id"):
+		_core.identity.set_user_id(id)
+
+
+## A sign-out: nobody is signed in, and a new session begins (AN-226).
+func reset() -> void:
+	if _core.is_on_main("reset"):
+		_core.identity.set_user_id(null)
+		_core.identity.rotate(Core.Identity.RESET)
+
+
+## Waits until everything has left, or the time is over. For a game that chooses to, before it quits (GD-035).
+func flush(seconds: float = 5.0) -> void:
+	if not _core.is_on_main("flush") or not is_inside_tree():
+		return
+	await _core.within(seconds, _send_all)
+
+
+func _send_all() -> void:
+	# All at once: one that waits for its `429` does not hold the others.
+	var left: Array[int] = [0]
+	for module: Module in _started():
+		left[0] += 1
+		_send_one(module, left)
+	while left[0] > 0:
+		await _core.wait(0.05)
+
+
+func _send_one(module: Module, left: Array[int]) -> void:
+	await module._send_all()
+	left[0] -= 1
+
+
+func _started() -> Array[Module]:
+	return _modules.filter(func(module: Module) -> bool: return module._is_started)
+
+
+func _start_those_with_a_database() -> void:
+	for module: Module in _modules:
+		if not module._is_started and Core.Settings.of(module._name)["database_id"] != "":
+			module.init()
+
+
+# --- What happens to the game ---
+
+
+func _started_one(module: Module) -> void:
+	_new.append(module)
+	if _is_past_first_frame and not get_tree().process_frame.is_connected(_welcome):
+		get_tree().process_frame.connect(_welcome, CONNECT_ONE_SHOT)
+
+
+func _ready() -> void:
+	get_tree().process_frame.connect(_first_frame, CONNECT_ONE_SHOT)
+
+
+## The `_ready` of every autoload and of the first scene has run: their hooks are there (GD-004).
+func _first_frame() -> void:
+	_is_past_first_frame = true
+	_welcome()
+
+
+## Those that started since the last frame. Nothing is written, nor listened to, for a project that uses no module.
+func _welcome() -> void:
+	if _new.is_empty():
+		return
+	var is_first := not _is_running
+	if is_first:
+		_begin()
+	var welcomed := _new
+	_new = []
+	for module: Module in welcomed:
+		if module._is_started:
+			module._first_frame()
+	if is_first:
+		_core.runs.look()
+	else:
+		for module: Module in welcomed:
+			if module._is_started:
+				module._runs_looked_at()
+
+
+func _begin() -> void:
+	_is_running = true
+	_core.store.is_held = false
+	_core.runs.begin()
+	_core.after(Runs.LOOK_AGAIN_AFTER, _core.runs.look_again)
+	get_window().window_input.connect(_played)
+	if _core.page != null:
+		_core.page.hidden.connect(_page_hidden)
+		_core.page.shown.connect(_come_back)
+		_core.page.every(Runs.TOUCH_EVERY, _core.runs.touch)
+	else:
+		_core.after(Runs.TOUCH_EVERY, _touch)
+
+
+func _touch() -> void:
+	_core.runs.touch()
+	_core.after(Runs.TOUCH_EVERY, _touch)
+
+
+## GD-022: any input, whether or not a node dealt with it. What it was is not kept, and none is looked at until the next is due.
+func _played(event: InputEvent) -> void:
+	if event is InputEventJoypadMotion:
+		var motion: InputEventJoypadMotion = event
+		if absf(motion.axis_value) <= HALF_OF_ITS_COURSE:
+			return
+	_core.identity.session_id(true)
+	get_window().window_input.disconnect(_played)
+	_core.after(minf(NOTICE_PLAY_EVERY, _core.identity.session_timeout / 2.0), _notice_play)
+
+
+func _notice_play() -> void:
+	get_window().window_input.connect(_played)
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			_go_away()
+		NOTIFICATION_APPLICATION_PAUSED:
+			_go_away()
+			_core.runs.rest(true)
+		NOTIFICATION_APPLICATION_RESUMED:
+			_core.runs.rest(false)
+			_come_back()
+		NOTIFICATION_APPLICATION_FOCUS_IN:
+			_come_back()
+
+
+func _go_away() -> void:
+	if not _is_running:
+		return
+	if _away_since.is_empty():
+		_away_since = _core.clock.moment()
+	var may_send := _core.clock.ticks() - _sent_at >= SEND_ON_FOCUS_LOSS_EVERY
+	if may_send:
+		_sent_at = _core.clock.ticks()
+	for module: Module in _started():
+		module._away(may_send)
+
+
+func _come_back() -> void:
+	if not _is_running or _away_since.is_empty():
+		return
+	var seconds := _core.clock.since(_away_since)
+	_away_since = []
+	for module: Module in _started():
+		module._back(seconds)
+
+
+func _page_hidden() -> void:
+	if _away_since.is_empty():
+		_away_since = _core.clock.moment()
+	for module: Module in _started():
+		module._page_hidden()
+
+
+## The game ends: `quit`, a closed window, a restart it asked for. A run that dies does not come here (GD-046).
+func _exit_tree() -> void:
+	if _core.requests == null:
+		return
+	# A game that quits before its first frame: what waited for the hooks is written all the same.
+	_welcome()
+	for module: Module in _started():
+		module._leave()
+	_is_running = false
+	_core.runs.leave()
+	_core.requests.close()
+
+
+func _runs_looked_at() -> void:
+	for module: Module in _started():
+		module._runs_looked_at()
+
+
+func _forget() -> void:
+	for module: Module in _started():
+		module._forget()

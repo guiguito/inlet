@@ -1,0 +1,164 @@
+extends RefCounted
+## What the modules stand on, made once by the autoload and given to each.
+
+const Clock := preload("clock.gd")
+const Context := preload("context.gd")
+const Health := preload("health.gd")
+const Identity := preload("identity.gd")
+const Page := preload("page.gd")
+const Requests := preload("requests.gd")
+const Runs := preload("runs.gd")
+const Settings := preload("settings.gd")
+const Store := preload("store.gd")
+const StoreBrowser := preload("store_browser.gd")
+const StoreFiles := preload("store_files.gd")
+
+signal debug_message(message: String, detail: Variant)
+## A module's `init` succeeded.
+signal started(module: RefCounted)
+
+## `{base_url, publishable_key, version, build, id, auto_start, send_from_editor, debug}`.
+var common: Dictionary
+var clock: Clock
+var store: Store
+var identity: Identity
+var runs: Runs
+## These three are there once `connect_to` was given an address and a key that are right, before any module starts.
+var requests: Requests
+var health: Health
+## On the web alone, null elsewhere.
+var page: Page
+
+var _node: Node
+var _told: Dictionary[String, bool] = {}
+
+
+func _init(node: Node, with_store: Store = null, with_clock: Clock = null) -> void:
+	_node = node
+	common = Settings.of(Settings.COMMON)
+	clock = with_clock if with_clock != null else Clock.new()
+	store = with_store if with_store != null else _store_here()
+	store.said.connect(say)
+	identity = Identity.new(clock, store)
+	runs = Runs.new(clock, store, identity)
+
+
+static func _store_here() -> Store:
+	if OS.has_feature("web"):
+		return StoreBrowser.new(str(ProjectSettings.get_setting("application/config/name", "")))
+	return StoreFiles.new(StoreFiles.folder(OS.has_feature("editor")))
+
+
+## What is wrong, or nothing, and then everything can start.
+func connect_to(options: Dictionary) -> String:
+	var wanted := common.merged(options, true)
+	var wrong := Settings.wrong(wanted)
+	if wrong != "":
+		return wrong
+	common = wanted
+	common["base_url"] = str(common["base_url"]).rstrip("/")
+	if str(common["base_url"]).begins_with("http://") and not is_editor_run():
+		warn("the base URL is not https. What the game sends can be read on its way.")
+	identity.app_version = common["version"]
+	runs.release = {"version": common["version"]}
+	if common["build"] != "":
+		runs.release["build"] = common["build"]
+	requests = Requests.new(_node, str(common["base_url"]), str(common["publishable_key"]))
+	requests.warned.connect(warn)
+	health = Health.new(clock, requests)
+	health.said.connect(say)
+	if OS.has_feature("web"):
+		page = Page.new(requests)
+	return ""
+
+
+## GD-009: whether this is a developer's run, whose errors and events are not sent.
+func is_muted() -> bool:
+	return is_editor_run() and common["send_from_editor"] != true
+
+
+static func is_editor_run() -> bool:
+	return OS.has_feature("editor")
+
+
+## What ends each key of a module, so that nothing of one database leaves for another (9.4).
+func ending(database_id: String) -> String:
+	return Store.ending(str(common["base_url"]), database_id)
+
+
+# --- What the SDK says (GD-014) ---
+
+
+## A detail, for who listens. Never a proof of Customer Support, nor what a player wrote.
+func say(message: String, detail: Variant = null) -> void:
+	if common["debug"] == true:
+		print("Inlet: ", message, "" if detail == null else " " + str(detail))
+	debug_message.emit(message, detail)
+
+
+## What a project should change, in the console, once.
+func warn(message: String) -> void:
+	if _is_new(message):
+		push_warning("Inlet: " + message)
+
+
+## What keeps something from starting, once. Not `push_error`, which would be an error of the game to who captures them.
+func refuse(message: String) -> void:
+	if _is_new(message):
+		printerr("Inlet: ", message)
+
+
+## GD-008: whether a call may go on. Those of the main thread alone are refused elsewhere.
+func is_on_main(call: String) -> bool:
+	if OS.get_thread_caller_id() == OS.get_main_thread_id():
+		return true
+	warn.call_deferred("%s was called from another thread, and does nothing. Use call_deferred." % call)
+	return false
+
+
+func _is_new(message: String) -> bool:
+	if _told.has(message):
+		return false
+	_told[message] = true
+	return true
+
+
+# --- Waiting: neither a paused game nor `Engine.time_scale` holds it ---
+
+
+## Calls a method after some time: for what comes again and again, which makes the next call itself. A coroutine that waits in a
+## loop is left behind when the game ends, and Godot 4.5 says so in the console.
+func after(seconds: float, what: Callable) -> void:
+	_node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout.connect(what)
+
+
+## Coroutine, for a pause within some work.
+func wait(seconds: float) -> void:
+	await _node.get_tree().create_timer(maxf(seconds, 0.001), true, false, true).timeout
+
+
+## Coroutine: what `work`, a coroutine without arguments, gives, or null once the seconds are over. The work goes on then.
+func within(seconds: float, work: Callable) -> Variant:
+	var race := Race.new()
+	race.run(work)
+	if not race.is_over:
+		after(seconds, race.finish.bind(null))
+		await race.ended
+	return race.result
+
+
+class Race:
+	extends RefCounted
+	signal ended()
+	var is_over := false
+	var result: Variant = null
+
+	func run(work: Callable) -> void:
+		var given: Variant = await work.call()
+		finish(given)
+
+	func finish(given: Variant) -> void:
+		if not is_over:
+			is_over = true
+			result = given
+			ended.emit()

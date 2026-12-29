@@ -4,7 +4,7 @@
  */
 import { spawn } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LATEST, VERSIONS, godot } from './godot.mjs';
@@ -13,6 +13,9 @@ const project = fileURLToPath(new URL('..', import.meta.url));
 const asked = process.argv.slice(2);
 const [folder = 'unit', filter = ''] = asked.filter((one) => !one.startsWith('--'));
 const which = asked.find((one) => one.startsWith('--godot='))?.slice(8) ?? process.env.GODOT_VERSION ?? LATEST;
+
+/** Where Godot puts a `user://` that has a name of its own. */
+const userDirs = process.platform === 'darwin' ? path.join(homedir(), 'Library/Application Support') : (process.env.XDG_DATA_HOME ?? path.join(homedir(), '.local/share'));
 
 const UNREAD = /SCRIPT ERROR: (?:Parse|Compile) Error/;
 
@@ -38,6 +41,7 @@ async function run(version) {
     return { version, out: ran.out, code: ran.code || (/^[1-9]\d* tests, 0 failed$/m.test(ran.out) && !UNREAD.test(ran.out) ? 0 : 1) };
   } finally {
     rmSync(copy, { recursive: true, force: true });
+    rmSync(path.join(userDirs, path.basename(copy)), { recursive: true, force: true });
   }
 }
 

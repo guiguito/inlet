@@ -52,7 +52,7 @@ packages/godot/
     plugin.cfg  plugin.gd          the editor's part: autoload, settings, the question about call stacks
     inlet.gd                       the autoload `Inlet`
     README.md  LICENSE  CHANGELOG.md
-    core/      text.gd json.gd clock.gd store.gd store_files.gd store_browser.gd store_memory.gd
+    core/      core.gd module.gd text.gd json.gd clock.gd store.gd store_files.gd store_browser.gd
                requests.gd pacer.gd health.gd runs.gd identity.gd context.gd settings.gd page.gd
     crash/     crash.gd catcher.gd envelope.gd fingerprint.gd redaction.gd
     analytics/ analytics.gd event_rules.gd event_queue.gd
@@ -60,8 +60,8 @@ packages/godot/
     feedback/  feedback.gd feedback_session.gd answer_rules.gd pictures.gd
     support/   support.gd conversation.gd outbox.gd secret.gd markdown.gd
   demo/                            scenes to copy
-  tests/       run.gd  unit/  contract/  speed/  examples/*.json
-  tools/       godot.mjs  test.mjs  with-server.mjs  export-web.mjs  pack.mjs
+  tests/       run.gd  unit/  contract/  speed/  web/  examples/*.json
+  tools/       godot.mjs  test.mjs  with-server.mjs  export-web.mjs  web-core.mjs  pack.mjs
 packages/sdk/test/godot-examples.ts  godot-examples.test.ts   the cases, and the files compared with them
 e2e/godot/                         the web export in browsers
 .github/workflows/ci.yml           a job `godot`, beside the others
@@ -95,7 +95,7 @@ How a test is run, from the root: `node packages/godot/tools/test.mjs unit [filt
 
 **Files:** create `addons/inlet/{plugin.cfg,plugin.gd,inlet.gd,LICENSE}`, `addons/inlet/core/*`, `tests/unit/test_{text,json,store,runs,identity,context,settings,pacer}.gd`, `tests/contract/test_requests.gd`, `tests/speed/test_core.gd`.
 
-**Produces** (the names the other tasks use):
+**Produces** (the names the other tasks use, as built):
 
 ```gdscript
 # inlet.gd
@@ -106,60 +106,86 @@ func reset() -> void
 func flush(seconds: float = 5.0) -> void              # coroutine
 func take_screenshot(hidden: Array[CanvasItem] = []) -> Image  # coroutine; Task 5 writes it
 
+# core/module.gd: what every module extends. See "Seams".
+
+# core/core.gd, `_core` in a module
+common: Dictionary       # base_url, publishable_key, version, build, id, send_from_editor, debug
+clock  store  identity  runs  requests  health        page   # null outside the web
+is_muted() -> bool       # GD-009: crash and analytics send nothing
+ending(database_id: String) -> String
+say(message: String, detail: Variant = null) -> void     # debug_message
+warn(message: String) -> void     refuse(message: String) -> void     # the console, once for each text
+is_on_main(call: String) -> bool
+after(seconds: float, what: Callable) -> void
+wait(seconds: float) -> void                             # coroutine
+within(seconds: float, work: Callable) -> Variant        # coroutine: what `work` gives, or null when the time is over
+
 # core/text.gd, all static
 utf16_length(text: String) -> int        truncate(text: String, most: int) -> String
-sanitize(text: String) -> String         normalize_uuid(value: String) -> String      # "" when none
-uuid_v7(now_ms: int) -> String           is_placeholder_user_id(value: String) -> bool
+utf8(bytes: PackedByteArray) -> String   normalize_uuid(value: String) -> String      # "" when none, both
+uuid_v7(now_ms: int) -> String           uuid_v4() -> String
+is_placeholder_user_id(value: String) -> bool
 sha256_hex(text: String) -> String       bcp47(locale: String) -> String
 
 # core/json.gd, all static
-write(value: Variant) -> String          # whole numbers without decimals
+write(value: Variant) -> String          # whole numbers without decimals; "" when it nests too deep
 read(text: String) -> Variant            # null when it is not JSON; whole numbers as int
-snake(value: Variant, opaque: PackedStringArray) -> Variant
+snake(value: Variant, opaque: PackedStringArray) -> Variant     # `opaque` as spelled in `value`
 camel(value: Variant, opaque: PackedStringArray) -> Variant
+dictionary_of  list_of  text_of  whole_of  yes_of    # (from: Dictionary, key: String): by its type, or {} [] "" -1 false
 
-# core/store.gd: what store_files, store_browser and store_memory do
-read(key: String) -> Dictionary          write(key: String, value: Dictionary) -> bool
-remove(key: String) -> void              append(key: String, row: Dictionary) -> bool
+# core/clock.gd
+now() -> int             # ms since 1970        ticks() -> float         # seconds, monotonic
+iso(ms: int = -1) -> String                     moment() -> PackedFloat64Array      since(moment) -> float
+
+# core/store.gd: what store_files and store_browser do, and by itself a store in memory
+read(key: String) -> Dictionary          write(key: String, value: Dictionary, for_good: bool = false) -> bool
+remove(key: String) -> bool              append(key: String, rows: Array[Dictionary]) -> bool
 rows(key: String) -> Array[Dictionary]   keys(prefix: String) -> PackedStringArray
-is_lasting() -> bool
+has(key: String) -> bool                 take(key: String) -> Dictionary
+is_lasting(key: String = "") -> bool     signal evicted(key: String)
+key_of(kind, run, name, database: String) -> String      run_of(key: String) -> String       # static
 
 # core/requests.gd
 send(method: HTTPClient.Method, path: String, headers: Dictionary, body: PackedByteArray, seconds: float) -> Dictionary
-    # coroutine: { status: int, retry_after: float, body: Variant, reason: String }; status 0 with reason network or timeout
-multipart(fields: Dictionary, file: Dictionary) -> Dictionary    # { headers, body }
+    # coroutine: { status: int, reason: String, retry_after: float, body: Variant, headers }; status 0 with reason network or timeout
+multipart(fields: Dictionary, file: Dictionary) -> Dictionary    # static: { headers, body }; file { name, filename, media_type, bytes }
 
-# core/pacer.gd: one for each module and route
-is_open() -> bool    failed() -> void    paused(seconds: float) -> void    answered() -> void
+# core/pacer.gd: one for each module and route, `Pacer.new(_core.clock)`
+is_open() -> bool    seconds_left() -> float    failed() -> void    paused(seconds: float) -> void    answered() -> void
 
 # core/health.gd
 lists(capability: String) -> bool        # coroutine, asked once, again after ten minutes
+knows(capability: String) -> bool        # the same without asking
 
 # core/runs.gd: one mark for each run, touched every minute, on the web too (GD-046, 9.4)
-id() -> String                           # this run's, in the name of every segment it writes
-leave() -> void                          # the run ends as it should
-rest(is_resting: bool) -> void           # a phone put the game away: ending it is ordinary
+id() -> String                           # this run's, 32 hexadecimal characters, in the name of every key it writes
+is_free(key: String) -> bool             # this run wrote it, or the one that did is gone
+is_watched: bool     release: Dictionary     dead: Array[Dictionary]
 signal found_dead(run: Dictionary)       # once for each: at the start when it was not touched for an hour, else at the second look
 
 # core/identity.gd
-session_id(is_activity: bool) -> String  current_user_id() -> String
+session_id(is_activity: bool) -> String  peek_session_id() -> String    current_user_id() -> String
 installation_id_for(module: StringName) -> String    # the rule of who may attach it, in one place
-rotate(trigger: StringName) -> void      flag_crash(flag: Dictionary) -> void
-signal session_started(trigger: StringName)    signal user_changed(id: String)    signal forgotten()
+set_analytics_on(is_on: bool) -> void    is_analytics_on() -> bool      is_ephemeral() -> bool
+drop_installation_id() -> void           forget() -> void               rotate(trigger: StringName) -> void
+flag_crash(flag: Dictionary, is_of_an_earlier_run: bool = false) -> void
+pending_flags() -> Array[Dictionary]     settle_flag(flag: Dictionary) -> void
+session_timeout: float                   INSTALLATION  OPT_OUT  STATE  FLAGS    # keys of the store
+signal session_started(trigger: StringName)    signal user_changed(id: String)    signal crash_flagged(flag: Dictionary)
 
 # core/context.gd, all static
-platform() -> String    os() -> Dictionary    runtime() -> Dictionary    locale() -> String
+platform() -> String    os() -> Dictionary    runtime() -> Dictionary    locale() -> String    architecture() -> String    sdk() -> Dictionary
 
 # core/page.gd, on the web
-signal hidden()          signal shown()
-send_and_leave(path: String, headers: Dictionary, body: String) -> bool
+send_and_leave(path: String, headers: Dictionary, body: String, answered: Callable = Callable()) -> bool
 ```
 
 - `store_files` writes `<key>.a.json` and `<key>.b.json` in turn, each with a number that grows and a checksum of its text; `read` takes the higher whole one. Rows are one JSON object a line, and a last line that was cut is dropped.
 - A key that belongs to a database ends with the first 16 characters of `sha256_hex(base_url + " " + database_id)`.
 - The autoload does no work in `_process` while nothing waits: a timer wakes it.
 
-- [ ] **Step 1:** Failing unit tests. With the examples of Task 1 for text, and:
+- [x] **Step 1:** Failing unit tests. With the examples of Task 1 for text, and:
 
 ```gdscript
 func test_a_file_cut_at_any_byte_gives_the_one_before() -> void
@@ -178,12 +204,12 @@ func test_a_clock_set_back_an_hour_holds_no_wait() -> void
 func test_no_installation_id_is_attached_to_a_crash_while_analytics_is_off() -> void
 ```
 
-- [ ] **Step 2:** `core/text.gd` and `core/json.gd`, until the examples pass.
-- [ ] **Step 3:** The stores, runs, identity, context, settings, pacer.
-- [ ] **Step 4:** Requests, health and page, with `test_requests.gd` against the server: a time limit, a redirect that is not followed and is named, a `429` with its wait, a body in two parts, the paused tree, `time_scale` 0, no header but those of 9.3 and the PRDs.
-- [ ] **Step 5:** `plugin.gd`: settings with descriptions, the autoload first, the question about call stacks once, the message when a project already has `Inlet`.
-- [ ] **Step 6:** `tests/speed/test_core.gd`: an idle second, a start with 1 MB waiting. The figures are printed, and fail at three times the budget, since the machine that runs them is not the phone of 9.5.
-- [ ] **Step 7:** `contract` joins the CI job. All four versions pass. Commit.
+- [x] **Step 2:** `core/text.gd` and `core/json.gd`, until the examples pass.
+- [x] **Step 3:** The stores, runs, identity, context, settings, pacer.
+- [x] **Step 4:** Requests, health and page, with `test_requests.gd` against the server: a time limit, a redirect that is not followed and is named, a `429` with its wait, a body in two parts, the paused tree, `time_scale` 0, no header but those of 9.3 and the PRDs.
+- [x] **Step 5:** `plugin.gd`: settings with descriptions, the autoload first, the question about call stacks once, the message when a project already has `Inlet`.
+- [x] **Step 6:** `tests/speed/test_core.gd`: an idle second, a start with 1 MB waiting. The figures are printed, and fail at three times the budget, since the machine that runs them is not the phone of 9.5.
+- [x] **Step 7:** `contract` joins the CI job. All four versions pass. Commit.
 
 ---
 
@@ -354,3 +380,43 @@ By the controller, with fresh readers.
 ## Seams
 
 Lines that a later task needs, added by each task as it ends.
+
+### From Task 2, for every module
+
+**How a module is made.** `addons/inlet/<name>/<name>.gd` begins `class_name InletX extends "res://addons/inlet/core/module.gd"`. In `inlet.gd`, add `var crash := InletCrash.new(_core, &"crash")` under `_core`, and put it in `_modules`, in the order crash, analytics, config, feedback, support. Nothing else of `inlet.gd` changes. `init` and `close` are written in `module.gd`, with every refusal of GD-005 and GD-006: do not write them again. Write those of these that concern the module, each called on the main thread:
+
+| Function | When |
+| --- | --- |
+| `_defaults() -> Dictionary` | Options that have no setting, with their defaults (`null`: of any kind). The settings of the module are there without it, by the names of 9.1 without their folder. A new setting is one line of `ALL` in `core/settings.gd` |
+| `_start()` | `init` succeeded, and `_options` has every option, checked for its kind. The module may run before any script of the game: no hook is there yet, so keep what comes, and write and send nothing |
+| `_first_frame()` | The next frame: the hooks are there. Pass what waited through them, then write it |
+| `_runs_looked_at()` | After `_first_frame`, and three minutes later: what another run left may be free now |
+| `_away(may_send)` | Focus lost, or put away by a phone: write all; if `may_send`, begin to send. Do not await |
+| `_back(seconds)` | The game is back |
+| `_page_hidden()` | The web alone, in the page's event: write, then `_core.page.send_and_leave`, all within the call |
+| `_leave()` | The game ends: write. Nothing can be awaited |
+| `_forget()` | Take the installation ID out of what waits |
+| `_send_all()` | A coroutine: send what waits, and end when it has left or cannot. The module's `flush(seconds)` is `await _core.within(seconds, _send_all)`; `Inlet.flush` calls it itself |
+| `_close()` | `_is_started` is false already. Look at it after each `await` |
+
+- Every public call begins with `if not _may(&"name"): return …`, which warns once when the module has not started or the thread is wrong. Not `track`, `capture_error` and `capture_message`, which come from any thread: look at `_is_started`, copy, and go on with `call_deferred`. The store, the identity and the requests are of the main thread alone.
+- Connect methods to the signals of the core, not lambdas: a lambda holds its module, and neither is let go. What comes again and again uses `_core.after`, not a loop around `_core.wait`, which Godot 4.5 reports as a leak at the end of the game.
+- `tests/probe_module.gd` is a module that writes down what it is told, `tests/fake_clock.gd` a clock that a test moves, `tests/console.gd` hears what is printed for the developer. `Store.new()` is a store in memory. A test that makes requests ends with `requests.close()`.
+
+**The store.**
+- What a run writes for itself has the key `Store.key_of(kind, _core.runs.id(), name, _core.ending(database_id))`, the kind without a `-`. Kinds: `Store.EVENTS` and `Store.REPORT`, which are the two that go when 5 MB are full (`evicted` says so, for `dropped`), then `submission` and `message`. To find what to send: `keys(kind + "-")`, of those that end with the module's own `ending`, those that are `_core.runs.is_free(key)`.
+- A shared value, such as the answers of a config database, is `<name>-<ending>`, without a run. The last to write wins.
+- `append` takes all the rows of a moment at once: each call opens the file. Read one segment of a hundred in a frame (1.6 ms here).
+- What cannot be read is as if it was not there, and stays. Remove a free key whose value is empty, or it is found at every start.
+- `write` gives false when the device refused: the value is kept in memory, read like any other, and written when there is room. Nothing is to be done.
+- Whatever had the installation ID or a proof is written again with `for_good`, or the value before it stays in the other of its two files. `remove` leaves neither, and says whether it did.
+- `_core.identity.is_ephemeral()` is known from `_first_frame` on: ask when an event is written, not when it is tracked.
+- Two runs may still send the same, when a tab was asleep and another took it for dead: everything needs an ID the server knows again.
+
+**Requests.** The key, the `User-Agent` and the content type of a JSON body are added by `send`; pass the proofs alone. `body` is what JSON says when the answer is of that type, else its bytes. Look at `status` first. `429`, and `503` with `retry_after` above 0, are `pacer.paused(retry_after)`; status 0 and `5xx` are `failed()`; anything else is `answered()`. `await _core.wait(Pacer.BETWEEN)` between two of a queue.
+
+**Task 3.** Set `_core.runs.is_watched` and `_core.runs.release["channel"]` in `_start`, and call `_core.runs.touch()` in `_first_frame`. A run is a crash only if its `is_watched` is true. Read `_core.runs.dead` in `_first_frame` too, for those found before the module started. Its report takes the `id` of the run as `eventId`, so that two games that find it store one. Its flag is `flag_crash(flag, true)`, and `last_seen_at` and `uptime_ms` are -1 when unknown. The SDK writes to the console with `printerr` and `push_warning`, never `push_error`, but the engine itself prints errors for a request that fails (`TLS handshake error`), from a thread and with frames of the addon.
+
+**Task 4.** `analytics/enabled`, the opt-out (`store.write(Identity.OPT_OUT, …)`) and its precedence are the module's; `identity.set_analytics_on` makes the installation, and `identity.forget()` does all of AN-225 but the queue of events. Set `identity.session_timeout`. Config asks `installation_id_for(&"config")` only while its own option allows it, and calls `drop_installation_id()` when it no longer does.
+
+**Task 8.** `tools/web-core.mjs` tries the store and the page in Chromium, under `with-server.mjs`: `tools/export-web.mjs <folder> <scene>` exports any scene. It is not in CI, since the templates are over 1 GB. In Firefox and WebKit change `chromium` there.

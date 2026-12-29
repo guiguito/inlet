@@ -1,0 +1,132 @@
+extends "res://tests/test_case.gd"
+
+const FakeClock := preload("res://tests/fake_clock.gd")
+const Identity := preload("res://addons/inlet/core/identity.gd")
+const Runs := preload("res://addons/inlet/core/runs.gd")
+const Store := preload("res://addons/inlet/core/store.gd")
+
+var clock := FakeClock.new()
+# One folder, which every run of a test shares.
+var store := Store.new()
+
+
+## A run of the game that has begun and looked.
+func _run(found: Array[Dictionary] = []) -> Runs:
+	var runs := Runs.new(clock, store, Identity.new(clock, store))
+	runs.release = {"version": "1.2"}
+	runs.is_watched = true
+	runs.found_dead.connect(func(run: Dictionary) -> void: found.append(run))
+	runs.begin()
+	runs.look()
+	return runs
+
+
+func test_a_run_that_is_touched_is_never_found_dead_and_one_that_is_not_is_found_once() -> void:
+	var lives := _run()
+	var died := _run()
+	clock.pass_time(90.0)
+	died.touch()
+	var found: Array[Dictionary] = []
+	var next := _run(found)
+	for _minute: int in 3:
+		clock.pass_time(60.0)
+		lives.touch()
+	next.look_again()
+	check_equal(found.size(), 1)
+	check_equal(found[0]["id"], died.id())
+	check_equal(found[0]["uptime_ms"], 90_000)
+	check_equal(found[0]["last_seen_at"], clock.ms - 180_000)
+	check_equal(found[0]["release"], {"version": "1.2"})
+	check_equal(found[0]["is_watched"], true)
+	check_equal(next.dead, found)
+	next.look_again()
+	_run(found).look_again()
+	check_equal(found.filter(func(run: Dictionary) -> bool: return run["id"] == died.id()).size(), 1)
+
+
+func test_a_game_started_again_at_once_finds_the_run_that_died_three_minutes_later() -> void:
+	var died := _run()
+	var found: Array[Dictionary] = []
+	var next := _run(found)
+	check_equal(found.size(), 0)
+	check(not next.is_free("events-%s-1-d" % died.id()), "not free yet")
+	clock.pass_time(180.0)
+	next.look_again()
+	check_equal(found.size(), 1)
+	check(next.is_free("events-%s-1-d" % died.id()), "free")
+	check(next.is_free("events-%s-1-d" % next.id()), "its own")
+
+
+func test_a_run_not_touched_for_an_hour_is_found_at_the_start() -> void:
+	var died := _run()
+	clock.pass_time(3601.0)
+	var found: Array[Dictionary] = []
+	_run(found)
+	check_equal(found.size(), 1)
+	check_equal(found[0]["id"], died.id())
+
+
+func test_a_run_that_leaves_is_not_found_and_what_it_left_is_free() -> void:
+	var left := _run()
+	left.leave()
+	left.touch()
+	var found: Array[Dictionary] = []
+	clock.pass_time(4000.0)
+	var next := _run(found)
+	next.look_again()
+	check_equal(found.size(), 0)
+	check(next.is_free("events-%s-1-d" % left.id()), "free")
+
+
+func test_a_run_that_a_phone_put_away_is_not_found_dead() -> void:
+	var away := _run()
+	away.rest(true)
+	var found: Array[Dictionary] = []
+	clock.pass_time(4000.0)
+	var next := _run(found)
+	check(next.is_free("events-%s-1-d" % away.id()), "free at once")
+	# One that came back and died is.
+	next.rest(true)
+	next.rest(false)
+	clock.pass_time(4000.0)
+	_run(found)
+	check_equal(found.size(), 1)
+
+
+func test_a_clock_set_back_or_forward_makes_no_run_dead() -> void:
+	var lives := _run()
+	var found: Array[Dictionary] = []
+	clock.ms -= 3 * 3600 * 1000
+	var next := _run(found)
+	clock.pass_time(60.0)
+	lives.touch()
+	clock.pass_time(120.0)
+	next.look_again()
+	check_equal(found.size(), 0)
+
+
+func test_the_mark_holds_the_identity_only_while_analytics_is_on() -> void:
+	var identity := Identity.new(clock, store)
+	var runs := Runs.new(clock, store, identity)
+	runs.begin()
+	var key := "run-" + runs.id()
+	identity.session_id(true)
+	check_equal(store.read(key)["identity"], {})
+	identity.app_version = "2.0"
+	identity.set_analytics_on(true)
+	check_equal(Runs.Json.text_of(Runs.Json.dictionary_of(store.read(key), "identity"), "session_id"), identity.session_id(false))
+	identity.rotate(&"reset")
+	check_equal(store.read(key)["identity"], {"session_id": identity.session_id(false), "installation_id": identity.installation_id_for(&"crash"), "app_version": "2.0"})
+	identity.forget()
+	check_equal(store.read(key)["identity"], {})
+
+
+func test_a_mark_that_cannot_be_read_is_still_a_run_that_ended() -> void:
+	store.write("run-0193f2a47c1e7abc8def0123456789ab", {"touches": "x", "identity": {"session_id": "no uuid"}, "release": [], "at": -5})
+	var found: Array[Dictionary] = []
+	var next := _run(found)
+	clock.pass_time(180.0)
+	next.look_again()
+	check_equal(found.size(), 1)
+	check_equal(found[0]["identity"], {})
+	check_equal(found[0]["uptime_ms"], -1)
