@@ -394,9 +394,17 @@ ValueListenableBuilder(
               child: Text(option.emoji ?? option.label),
             ),
         if (element.type == 'text' || element.type == 'email')
-          TextField(onChanged: (value) => session.setAnswer(element.id, {'value': value})),
+          TextFormField(
+            key: ValueKey(element.id), // or the next page shows these words
+            initialValue: switch (now.answers[element.id]) {
+              {'value': final String value} => value,
+              _ => '',
+            },
+            onChanged: (value) => session.setAnswer(element.id, {'value': value}),
+          ),
         if (now.validation[element.id] case final wrong?) Text(wrong.message),
       ],
+      if (now.error case final error?) Text(error.message),
       TextButton(
         onPressed: now.isLastPage ? session.submit : session.next,
         child: Text(now.isLastPage ? 'Send' : 'Next'),
@@ -406,7 +414,7 @@ ValueListenableBuilder(
 )
 ```
 
-A choice of several takes `{'optionIds': [a, b]}`. Call `session.dispose()` when the screen is left: a submission that was asked for still leaves. `session.abandon()` forgets the answers.
+A choice of several takes `{'optionIds': [a, b]}`, and each answer exactly one of `optionId`, `optionIds`, `value` and `attachmentIds`. Call `session.dispose()` when the screen is left: a submission that was asked for still leaves. `session.abandon()` forgets the answers. After `Inlet.close()` an open session stays as it was and takes nothing to the server: make another after the next `init`.
 
 ### Pictures
 
@@ -442,7 +450,21 @@ While a picture uploads, `now.screenshots[questionId]` says its progress, 0 to 1
 
 ### When it does not go
 
-`submit` gives `accepted`, `duplicate` (both a success), `pending`, `invalid` (the snapshot is on the page that is wrong) or `failed`. `pending` means the submission is on the device and leaves when the server answers, also after a restart, once: at most 20 wait, for seven days, and the server keeps its intent for thirty minutes by default. **A person with no network at all cannot begin:** the form and the intent come from the server, and a submission whose intent ran out before it was received fails as `intent_expired`; `submit` again makes a new one, with the pictures.
+`submit` gives `accepted`, `duplicate` (both a success), `pending`, `invalid` (the snapshot is on the page that is wrong) or `failed`. `pending` means the submission is on the device and leaves when the server answers, also after a restart, once: at most 20 wait, for seven days and one more try, and the server keeps its intent for thirty minutes by default. **A person with no network at all cannot begin:** the form and the intent come from the server, and a submission whose intent ran out before it was received fails as `intent_expired`; `submit` again makes a new one, with the pictures.
+
+A `failed` result has an `error` with a `code`: the server's own, such as `form_not_published` or `rate_limited`, or
+
+| Code | |
+| --- | --- |
+| `network_unavailable` | no answer |
+| `intent_expired` | the server never had it in time; `submit` again |
+| `screenshot_lost` | a picture could not be uploaded again as the intent was renewed; the next `submit` sends without it |
+| `file_too_large`, `unsupported_image_format`, `unreadable_image` | a picture that `submit` waited for |
+| `client_context_too_large`, `validation_failed` | `clientContext` is over 16 KiB, nests past 64 levels or is no JSON |
+| `dropped_by_before_send`, `before_send_failed` | `beforeSend` gave `null`, threw, or gave no submission |
+| `session_abandoned`, `session_closed`, `client_closed` | after `abandon`, `dispose` or `close` |
+
+A refusal that names no question of the form is `invalid`, with `validation_failed` as the snapshot's `error`.
 
 A submission carries the session and, when set, the user, and the installation while analytics is on. `identity: false` sends none of them.
 
@@ -450,7 +472,7 @@ A submission carries the session and, when set, the user, and the installation w
 | --- | --- | --- |
 | `databaseId` | required | `fdb_…` |
 | `clientContext` | none | merged into every submission, at most 16 KiB |
-| `beforeSend` | none | changes a submission, or drops it with `null` |
+| `beforeSend` | none | gets `formVersion`, `answers` and `clientContext` as a map; gives it back, changed or not, or `null` to drop it |
 | `identity` | `true` | |
 | `timeout` | 20 s | of one request, uploads excepted |
 

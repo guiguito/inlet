@@ -10,14 +10,12 @@ export 'src/crash/redaction.dart' show RedactionPolicy, defaultRedaction, keepMe
 export 'src/feedback/feedback.dart'
     show
         FeedbackAttachment,
-        FeedbackBeforeSend,
         FeedbackDetail,
         FeedbackElement,
         FeedbackError,
         FeedbackOption,
         FeedbackOptions,
         FeedbackPage,
-        FeedbackPayload,
         FeedbackResult,
         FeedbackSession,
         FeedbackSnapshot,

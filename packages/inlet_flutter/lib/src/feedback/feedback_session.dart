@@ -5,6 +5,7 @@ const _skew = Duration(seconds: 30);
 /// Of one intent where the device's clock is not to be trusted: the server's default.
 const _lifetime = Duration(minutes: 30);
 const _longestContext = 16 * 1024;
+const _deepestContext = 64;
 const _extensions = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp'};
 
 final class _Intent {
@@ -71,6 +72,9 @@ final class FeedbackSession {
   _Intent? _intent;
   Future<FeedbackError?>? _making;
   bool _isSubmitting = false;
+
+  /// The submission is kept on the device, and no picture is needed to deliver it.
+  bool _isQueued = false;
   int _attempt = 0;
 
   /// What an upload that `submit` waits for failed with.
@@ -82,6 +86,10 @@ final class FeedbackSession {
   FeedbackError? _error;
   int _sequence = 0;
 
+  /// How many pictures are held in memory.
+  @visibleForTesting
+  int get retainedForTest => _retained.length;
+
   /// What to show, told as it changes.
   ValueListenable<FeedbackSnapshot> get snapshot => _notifier;
 
@@ -90,6 +98,9 @@ final class FeedbackSession {
   static const _abandonedError = FeedbackError('session_abandoned', 'This session was abandoned.');
 
   bool get _isClosed => !_module.isStarted;
+
+  /// Nothing more of it leaves: abandoned, or the screen left with no submit that waits for it.
+  bool get _isLeft => _isAbandoned || (_isDisposed && !_isSubmitting);
 
   bool get _isSettled => _isAbandoned || _isDisposed || _isSubmitting || _status == FeedbackStatus.submitted || _status == FeedbackStatus.submitting;
 
@@ -109,11 +120,9 @@ final class FeedbackSession {
       if (answer == null) {
         _answers.remove(questionId);
       } else {
-        // A copy of what JSON holds, of the shapes an answer has.
-        final copy = readObject(writeJson({
-          for (final name in const ['optionId', 'optionIds', 'value', 'attachmentIds'])
-            if (answer.containsKey(name)) name: answer[name],
-        }));
+        // A copy of what JSON holds, of the one shape the server takes.
+        final names = [for (final name in const ['optionId', 'optionIds', 'value', 'attachmentIds']) if (answer.containsKey(name)) name];
+        final copy = names.length == 1 ? readObject(writeJson({names.single: answer[names.single]})) : null;
         if (copy == null) {
           _module.core.warn('setAnswer takes {optionId}, {optionIds}, {value} or null: what was given is left out.');
           return;
@@ -180,9 +189,9 @@ final class FeedbackSession {
     if (!_may('dispose')) return;
     _isDisposed = true;
     _notifier.close();
-    if (_isSubmitting || _status == FeedbackStatus.submitting) return;
-    _answers.clear();
-    _retained.clear();
+    // A submit that has not queued yet may still need them.
+    if (_isQueued || !_isSubmitting) _retained.clear();
+    if (!_isSubmitting && !_isQueued) _answers.clear();
   }
 
   // --- Pictures (FR-198, FL-081) ---
@@ -209,8 +218,15 @@ final class FeedbackSession {
         case ui.Image():
           if (!question.acceptedMediaTypes.contains('image/png')) return Future.value(refuse('unsupported_image_format', 'This question takes no PNG.'));
           // Cloned within this call: the owner may dispose it at once.
-          ready = fitPicture(picture, mostBytes: question.maxFileBytes, mostPixels: 25000000)
+          final ui.Image mine;
+          try {
+            mine = picture.clone();
+          } on Object {
+            return Future.value(refuse('unreadable_image', 'This image was disposed, and cannot be read.'));
+          }
+          ready = fitPicture(mine, mostBytes: question.maxFileBytes, mostPixels: 25000000)
               .then((png) => png == null ? null : (bytes: png, mediaType: 'image/png'));
+          mine.dispose();
         case Uint8List():
           final type = sniffMediaType(picture);
           if (!question.acceptedMediaTypes.contains(type)) {
@@ -264,7 +280,9 @@ final class FeedbackSession {
   Future<FeedbackResult<FeedbackAttachment>> _sendPicture(String questionId, _Upload upload, _Picture picture) async {
     var result = const FeedbackResult<FeedbackAttachment>.failed(_closedError);
     for (var attempt = 0; attempt < 2; attempt += 1) {
+      if (_isLeft) return const FeedbackResult.failed(_abandonedError);
       final failed = await _ensureIntent();
+      if (_isLeft) return const FeedbackResult.failed(_abandonedError);
       final intent = _intent;
       if (failed != null || intent == null) return FeedbackResult.failed(failed ?? _closedError);
       result = await _upload(intent, questionId, picture, (fraction) {
@@ -333,6 +351,8 @@ final class FeedbackSession {
       _answers[questionId] = frozen({'attachmentIds': ids})! as Map<String, Object?>;
     }
   }
+
+  int get _lost => _shots.values.fold(0, (sum, shot) => sum + shot.lost);
 
   bool get _isUploading => _shots.values.any((shot) => shot.uploads.isNotEmpty);
 
@@ -456,6 +476,7 @@ final class FeedbackSession {
 
   Future<SubmitResult> _finalize(Map<String, Object?>? identity) async {
     SubmitResult failed(FeedbackError error) => SubmitResult(SubmitStatus.failed, error: error);
+    final lost = _lost;
     while (_isUploading && !_isAbandoned) {
       await (_uploaded ??= Completer<void>()).future;
     }
@@ -466,22 +487,16 @@ final class FeedbackSession {
     final intent = _intent;
     if (intentFailed != null || intent == null) return failed(intentFailed ?? _closedError);
     if (_isAbandoned) return failed(_abandonedError);
-    // A renewal that lost a picture may have left a question unanswered.
+    // The person is not told that all of it left when a renewal lost a picture.
+    if (_lost > lost) return failed(const FeedbackError('screenshot_lost', 'A picture could not be uploaded again. Submit again to send without it.'));
     final details = _check(_form.pages);
     if (details.isNotEmpty) return SubmitResult(SubmitStatus.invalid, details: details);
     var payload = _wire(_form.formVersion, _answers, _context);
     final hook = _module.options?.beforeSend;
     if (payload != null && hook != null) {
-      // A copy of its own to change.
+      // Its own copy, to change as it likes.
       final given = readObject(writeJson(payload));
-      final answered = await _module._unlessClosed(
-        _module.core.askLater('beforeSend', () async => await hook(FeedbackPayload(
-          formVersion: _form.formVersion,
-          answers: switch (given?['answers']) { final Map<String, Object?> answers => answers, _ => {} },
-          clientContext: switch (given?['clientContext']) { final Map<String, Object?> context => context, _ => null },
-        ))),
-        (given: null),
-      );
+      final answered = _module.core.ask('beforeSend', () => hook(given ?? {}));
       // The hook may have closed the module.
       if (_isClosed) return failed(_closedError);
       if (answered == null) return failed(const FeedbackError('before_send_failed', 'beforeSend threw.'));
@@ -490,27 +505,49 @@ final class FeedbackSession {
         _module.core.say('beforeSend dropped a submission.');
         return failed(const FeedbackError('dropped_by_before_send', 'beforeSend dropped this submission.'));
       }
-      final grown = _tooLarge(changed.clientContext ?? const {});
-      if (grown != null) return failed(grown);
-      payload = _wire(changed.formVersion, changed.answers, changed.clientContext);
+      payload = null;
+      if (changed case {'formVersion': final int version, 'answers': final Map<Object?, Object?> answers}) {
+        final context = changed['clientContext'];
+        if (context is Map<String, Object?>?) {
+          final wrong = _tooLarge(context ?? const {});
+          if (wrong != null && writeJson(context) != null) return failed(wrong);
+          if (wrong == null) payload = _wire(version, answers, context);
+        }
+      }
     }
     // Frozen here: what is queued stays what it is, or a retry would differ and be refused.
     if (payload == null) return failed(const FeedbackError('before_send_failed', 'What beforeSend gave is no JSON.'));
     if (_isAbandoned) return failed(_abandonedError);
-    return _module._finalize(intent.id, intent.token, payload, identity, _answeredLater);
+    final sent = _module._finalize(intent.id, intent.token, payload, identity, _answeredLater);
+    _isQueued = true;
+    if (_isDisposed) _retained.clear();
+    return sent;
   }
 
   /// The body of a submission, as a copy of its own; null when it holds what JSON has no word for.
-  static Map<String, Object?>? _wire(int formVersion, Map<String, Object?> answers, Map<String, Object?>? context) =>
+  static Map<String, Object?>? _wire(int formVersion, Map<Object?, Object?> answers, Map<String, Object?>? context) =>
       readObject(writeJson({'formVersion': formVersion, 'answers': answers, if (context != null && context.isNotEmpty) 'clientContext': context}));
 
   /// FR-062A, in bytes of UTF-8.
   static FeedbackError? _tooLarge(Map<String, Object?>? context) {
-    const error = FeedbackError('client_context_too_large', 'clientContext may be at most $_longestContext bytes of JSON.');
-    if (context == null) return error;
+    const no = FeedbackError('validation_failed', 'clientContext holds what JSON has no word for, or nests past $_deepestContext levels.');
+    if (context == null) return no;
     if (context.isEmpty) return null;
     final text = writeJson(context);
-    return text != null && utf8.encode(text).length <= _longestContext ? null : error;
+    if (text == null || _isDeeper(context, _deepestContext)) return no;
+    return utf8.encode(text).length <= _longestContext
+        ? null
+        : const FeedbackError('client_context_too_large', 'clientContext may be at most $_longestContext bytes of JSON.');
+  }
+
+  /// As the server counts: objects and lists inside one another. For what [writeJson] took, which ends.
+  static bool _isDeeper(Object? value, int most) {
+    final inner = switch (value) {
+      Map<Object?, Object?>() => value.values,
+      Iterable<Object?>() => value,
+      _ => null,
+    };
+    return inner != null && (most == 0 || inner.any((one) => _isDeeper(one, most - 1)));
   }
 
   void _answeredLater(SubmitResult outcome) {
@@ -521,6 +558,7 @@ final class FeedbackSession {
   }
 
   void _settle(SubmitResult outcome) {
+    if (outcome.status != SubmitStatus.pending) _isQueued = false;
     switch (outcome.status) {
       case SubmitStatus.accepted || SubmitStatus.duplicate:
         _status = FeedbackStatus.submitted;
@@ -550,9 +588,17 @@ final class FeedbackSession {
         break;
       }
     }
-    _validation = _validationOf(details);
+    _show(details);
     _status = FeedbackStatus.editing;
     _emit();
+  }
+
+  /// What is wrong, by question; a refusal that names no question of the form is said as the error, or nothing would.
+  void _show(List<FeedbackDetail> details) {
+    _validation = _validationOf(details);
+    _error = details.isEmpty || details.any((one) => _pageOf.containsKey(one.questionId))
+        ? null
+        : FeedbackError('validation_failed', 'The submission was refused.', details: List.unmodifiable(details));
   }
 
   SubmitResult _failSubmit(FeedbackError error) {
@@ -584,7 +630,7 @@ final class FeedbackSession {
 
   bool _checkPage() {
     final details = _check([_form.pages[_page]]);
-    _validation = _validationOf(details);
+    _show(details);
     return details.isEmpty;
   }
 

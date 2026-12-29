@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, visibleForTesting;
 
 import '../config/answer.dart' show frozen;
 import '../core/client.dart';
@@ -35,8 +36,9 @@ final class FeedbackOptions extends ModuleOptions {
   /// Added to every submission.
   final Map<String, Object?> clientContext;
 
-  /// Changes a submission before it is kept and sent, or drops it with null.
-  final FeedbackBeforeSend? beforeSend;
+  /// Gets what is about to be kept and sent, as `formVersion`, `answers` and `clientContext`, and gives it back, changed or not,
+  /// or null to drop it (FL-015). What it gives is held to the same bounds.
+  final Map<String, Object?>? Function(Map<String, Object?> payload)? beforeSend;
 
   /// Whether a submission carries the session, the user and, while analytics is on, the installation (FR-204).
   final bool identity;
@@ -310,13 +312,18 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
       if (held.contains(key) || !core.runs.mayTake(key)) continue;
       final kept = core.store.read(key);
       if (kept == null) continue;
-      if (kept case {'intentId': final String intentId, 'token': final String token, 'payload': final Map<String, Object?> payload, 'queuedAt': final int at}
-          when now - at <= _oldest.inMilliseconds) {
-        if (!key.endsWith(mine)) continue;
+      if (kept case {'intentId': final String intentId, 'token': final String token, 'payload': final Map<String, Object?> payload, 'queuedAt': final int at}) {
+        if (!key.endsWith(mine)) {
+          // A week is the longest it is kept, for whatever database it was (FR-202).
+          if (now - at > _oldest.inMilliseconds) {
+            core.say('A submission for another database was not delivered within seven days, and was dropped.');
+            core.store.remove(key);
+          }
+          continue;
+        }
         final identity = kept['identity'];
         _queue.add(_Entry(key, intentId, token, payload, identity is Map<String, Object?> ? {...identity} : {}, at, options?.databaseId ?? '', isOwn: Store.runOf(key) == core.runs.id));
       } else {
-        // A week is the longest it is kept, for whatever database it was (FR-202).
         core.store.remove(key);
       }
     }
@@ -344,9 +351,9 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
 
   Future<void> _sendQueued() async {
     while (_canGo) {
-      _prune();
-      if (!_canGo) break;
       final entry = _queue.first;
+      // A clock that was set back counts from now.
+      entry.queuedAt = min(entry.queuedAt, core.clock.now());
       // Of another run, and gone: a third one sent it.
       if (!entry.isOwn && !core.store.has(entry.key)) {
         _queue.remove(entry);
@@ -378,10 +385,11 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
     final status = answer.status;
     final body = answer.body;
     final accepted = answer.isOk && body is Map<String, Object?> && body['submissionId'] is String ? body : null;
-    if (status == 429 || (status == 503 && answer.retryAfter > Duration.zero)) {
-      _pacer.paused(answer.retryAfter);
-    } else if (status == 0 || status >= 500 || (answer.isOk && accepted == null)) {
-      _pacer.failed();
+    final isPaused = status == 429 || (status == 503 && answer.retryAfter > Duration.zero);
+    if (isPaused || status == 0 || status >= 500 || (answer.isOk && accepted == null)) {
+      isPaused ? _pacer.paused(answer.retryAfter) : _pacer.failed();
+      // FR-202: dropped after a week, and only after a try: a clock that was put right loses nothing.
+      if (core.clock.now() - entry.queuedAt > _oldest.inMilliseconds) _drop(entry, 'A submission could not be delivered within seven days, and was dropped.');
     } else {
       _pacer.answered();
       _remove(entry);
@@ -399,15 +407,6 @@ final class FeedbackModule extends InletModule<FeedbackOptions> implements Inlet
           _settle(entry, SubmitResult(SubmitStatus.failed, error: error));
         }
       }
-    }
-  }
-
-  /// FR-202: after a week nobody waits for the answer. A clock that was set back counts from now.
-  void _prune() {
-    final now = core.clock.now();
-    for (final entry in _queue.toList()) {
-      if (entry.queuedAt > now) entry.queuedAt = now;
-      if (now - entry.queuedAt > _oldest.inMilliseconds && entry != _inFlight) _drop(entry, 'A submission could not be delivered within seven days, and was dropped.');
     }
   }
 

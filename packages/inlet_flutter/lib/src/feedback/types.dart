@@ -1,8 +1,6 @@
 /// The form and what comes of it, in the words of `inlet-sdk` (FR-190 to FR-200).
 library;
 
-import 'dart:async';
-
 /// A published form.
 final class PublishedForm {
   /// A form, as the server gives it.
@@ -145,8 +143,8 @@ final class FeedbackDetail {
 
 /// Why something was not done: [code] is the server's where it answered, else `network_unavailable`, `client_closed`,
 /// `session_closed`, `session_abandoned`, `unknown_question`, `too_many_attachments`, `unsupported_image_format`,
-/// `file_too_large`, `form_version_unknown`, `client_context_too_large`, `submission_already_pending`, `dropped_by_before_send`
-/// or `before_send_failed`.
+/// `file_too_large`, `unreadable_image`, `screenshot_lost`, `validation_failed`, `form_version_unknown`, `client_context_too_large`,
+/// `submission_already_pending`, `dropped_by_before_send` or `before_send_failed`.
 final class FeedbackError {
   /// A [code] and a [message].
   const FeedbackError(this.code, this.message, {this.details = const []});
@@ -185,19 +183,24 @@ final class FeedbackResult<T> {
 /// How a submission ended, or has not yet.
 enum SubmitStatus {
   /// Stored.
-  accepted,
+  accepted('accepted'),
 
   /// It was stored before: a success.
-  duplicate,
+  duplicate('duplicate'),
 
   /// Kept on the device and sent when it can be.
-  pending,
+  pending('pending'),
 
   /// The answers were refused; see the validation of the snapshot.
-  invalid,
+  invalid('invalid'),
 
   /// It will not be sent.
-  failed,
+  failed('failed');
+
+  const SubmitStatus(this.code);
+
+  /// The string of `inlet-sdk`.
+  final String code;
 }
 
 /// What `FeedbackSession.submit` gives.
@@ -230,22 +233,27 @@ final class SubmitResult {
 /// Where a session is.
 enum FeedbackStatus {
   /// Being answered.
-  editing,
+  editing('editing'),
 
   /// A picture is on its way.
-  uploading,
+  uploading('uploading'),
 
   /// Sent, or waiting to be.
-  submitting,
+  submitting('submitting'),
 
   /// Stored.
-  submitted,
+  submitted('submitted'),
 
   /// The last submission or picture did not go.
-  failed,
+  failed('failed'),
 
   /// The server no longer had the intent: submit again.
-  expired,
+  expired('expired');
+
+  const FeedbackStatus(this.code);
+
+  /// The string of `inlet-sdk`.
+  final String code;
 }
 
 /// A picture as the server holds it.
@@ -351,24 +359,3 @@ final class FeedbackSnapshot {
   /// The last failure.
   final FeedbackError? error;
 }
-
-/// What leaves at `submit`, as `beforeSend` sees it.
-final class FeedbackPayload {
-  /// A payload.
-  FeedbackPayload({required this.formVersion, required this.answers, this.clientContext});
-
-  /// The version answered.
-  final int formVersion;
-
-  /// As [FeedbackSnapshot.answers].
-  final Map<String, Object?> answers;
-
-  /// Yours, at most 16 KiB of JSON.
-  final Map<String, Object?>? clientContext;
-
-  @override
-  String toString() => 'FeedbackPayload(version $formVersion)';
-}
-
-/// Changes a submission, or drops it with null (FR-205).
-typedef FeedbackBeforeSend = FutureOr<FeedbackPayload?> Function(FeedbackPayload payload);

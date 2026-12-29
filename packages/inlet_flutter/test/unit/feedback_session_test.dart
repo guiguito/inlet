@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -351,22 +352,174 @@ void main() {
     expect(server.asked.where((each) => each.endsWith('/form')), hasLength(3), reason: 'the refusal was kept');
   });
 
-  test('beforeSend changes, drops or breaks, and a context too large never leaves', () async {
-    FeedbackPayload? Function(FeedbackPayload) hook = (payload) => FeedbackPayload(formVersion: payload.formVersion, answers: payload.answers, clientContext: {...?payload.clientContext, 'more': 1});
+  test('beforeSend changes, drops or breaks, and what it returns is held to the bounds', () async {
+    Map<String, Object?>? Function(Map<String, Object?>) hook = (payload) => {...payload, 'clientContext': {...payload['clientContext']! as Map<String, Object?>, 'more': 1}, 'extra': 'x'};
     final (_, server) = await started(feedback: FeedbackOptions(databaseId: 'fdb_one', clientContext: const {'level': 3}, identity: false, beforeSend: (payload) => hook(payload)));
     expect((await (await session()).submit()).status, SubmitStatus.accepted);
-    expect(server.stored.values.single['clientContext'], {'level': 3, 'more': 1});
+    expect(server.stored.values.single, {'formVersion': 1, 'answers': {'door': {'optionId': 'op_a'}}, 'clientContext': {'level': 3, 'more': 1}});
     hook = (_) => null;
     expect((await (await session()).submit()).error!.code, 'dropped_by_before_send');
     hook = (_) => throw StateError('Alice');
     expect((await (await session()).submit()).error!.code, 'before_send_failed');
-    hook = (payload) => FeedbackPayload(formVersion: 1, answers: {'door': DateTime(2000)});
-    expect((await (await session()).submit()).error!.code, 'before_send_failed');
-    for (final context in [{'x': 'é' * 8200}, {'x': DateTime(2000)}]) {
-      final one = (await Inlet.feedback.createSession(clientContext: context)).value!..setAnswer('door', {'optionId': 'op_a'});
-      expect((await one.submit()).error!.code, 'client_context_too_large');
+    for (final broken in <Map<String, Object?>>[
+      {'formVersion': 1, 'answers': {'door': DateTime(2000)}},
+      {'formVersion': '1', 'answers': <String, Object?>{}},
+      {'formVersion': 1, 'answers': 'none'},
+      {'formVersion': 1, 'answers': <String, Object?>{}, 'clientContext': 'x'},
+    ]) {
+      hook = (_) => broken;
+      expect((await (await session()).submit()).error!.code, 'before_send_failed', reason: '$broken');
     }
+    hook = (payload) => {...payload, 'clientContext': {'x': 'é' * 8200}};
+    expect((await (await session()).submit()).error!.code, 'client_context_too_large');
     expect(server.stored, hasLength(1));
+  });
+
+  test('a context too large, too deep or that is no JSON never leaves, and says which', () async {
+    final (_, server) = await started();
+    Object? nested(int levels) => levels == 1 ? <String, Object?>{} : {'x': nested(levels - 1)};
+    for (final (context, code) in [
+      ({'x': 'é' * 8200}, 'client_context_too_large'),
+      ({'x': DateTime(2000)}, 'validation_failed'),
+      (nested(65)! as Map<String, Object?>, 'validation_failed'),
+    ]) {
+      final one = (await Inlet.feedback.createSession(clientContext: context)).value!..setAnswer('door', {'optionId': 'op_a'});
+      expect((await one.submit()).error!.code, code);
+    }
+    expect(server.stored, isEmpty);
+    final one = (await Inlet.feedback.createSession(clientContext: nested(64)! as Map<String, Object?>)).value!..setAnswer('door', {'optionId': 'op_a'});
+    expect((await one.submit()).status, SubmitStatus.accepted);
+  });
+
+  test('a picture does not leave after abandon, or after a screen is left with no submit under way', () async {
+    for (final leave in [(FeedbackSession one) => one.abandon(), (FeedbackSession one) => one.dispose()]) {
+      for (final isHeld in [false, true]) {
+        final (_, server) = await started();
+        final gate = Completer<void>();
+        server.answers['/submission-intents'] = (ask) async {
+          if (isHeld) await gate.future;
+          server.answers.clear();
+          return server.serve(ask);
+        };
+        final one = await session();
+        final adding = one.addScreenshot('shot', png);
+        leave(one);
+        gate.complete();
+        expect((await adding).error!.code, 'session_abandoned');
+        expect(server.asked.where((each) => each.endsWith('/attachments')), isEmpty);
+      }
+    }
+  });
+
+  test('a refusal that names no question of the form is said', () async {
+    final (_, server) = await started();
+    server.answers['/submit'] = (_) => jsonAnswer(400, {'error': {'code': 'validation_failed', 'message': 'no', 'details': [{'path': 'clientContext', 'code': 'too_deep', 'message': 'deep'}]}});
+    final one = await session();
+    expect((await one.submit()).status, SubmitStatus.invalid);
+    final snapshot = one.snapshot.value;
+    expect([snapshot.status, snapshot.error?.code, snapshot.error?.details.single.code], [FeedbackStatus.editing, 'validation_failed', 'too_deep']);
+    server.answers.clear();
+    expect((await one.submit()).status, SubmitStatus.accepted);
+    expect(one.snapshot.value.error, isNull);
+  });
+
+  test('more than five pictures over two questions is said, at next and at submit', () async {
+    final (_, server) = await started();
+    server.form = {
+      'formVersion': 1,
+      'pages': [{'elements': [for (final id in ['one', 'two']) {'id': id, 'type': 'screenshot', 'label': id, 'maxCount': 5}]}, {'elements': <Object?>[]}],
+    };
+    final one = await session(answered: false);
+    for (var i = 0; i < 6; i += 1) {
+      await one.addScreenshot(i < 3 ? 'one' : 'two', png);
+    }
+    expect(one.next(), isFalse);
+    expect(one.snapshot.value.error?.details.single.code, 'too_many_attachments');
+    expect((await one.submit()).status, SubmitStatus.invalid);
+    expect(one.snapshot.value.error?.code, 'validation_failed');
+  });
+
+  test('setAnswer refuses at once what has not exactly one of the four shapes', () async {
+    await started();
+    final said = <String>[];
+    final listening = Inlet.debugMessages.listen((message) => said.add(message.text));
+    addTearDown(listening.cancel);
+    final one = await session(answered: false);
+    one.setAnswer('words', {'text': 'x'});
+    one.setAnswer('words', {});
+    one.setAnswer('words', {'value': 'x', 'optionId': 'y'});
+    await settle();
+    expect(one.snapshot.value.answers, isEmpty);
+    expect(said.where((text) => text.startsWith('setAnswer')), hasLength(1));
+  });
+
+  test('a renewal inside submit that loses a picture fails the call, and the next sends without it', () async {
+    final (app, server) = await started();
+    final one = await session(retain: false);
+    await one.addScreenshot('shot', png);
+    await app.clock.pass(const Duration(minutes: 31));
+    final result = await one.submit();
+    expect([result.status, result.error?.code], [SubmitStatus.failed, 'screenshot_lost']);
+    expect([one.snapshot.value.status, one.snapshot.value.screenshots['shot']!.lost, server.stored.length], [FeedbackStatus.failed, 1, 0]);
+    expect((await one.submit()).status, SubmitStatus.accepted);
+    expect((server.stored.values.single['answers']! as Map<String, Object?>).keys, ['door']);
+  });
+
+  test('what is dropped as older than seven days is said', () async {
+    final device = FakeDevice();
+    device.values['submission-gone-a-0000000000000000'] = jsonEncode({'intentId': 'i', 'token': 't', 'payload': {'formVersion': 1}, 'queuedAt': 0});
+    final app = App(device: device);
+    FeedbackServer(app);
+    final said = <String>[];
+    final listening = Inlet.debugMessages.listen((message) => said.add(message.text));
+    addTearDown(listening.cancel);
+    app.init(feedback: options);
+    await settle();
+    expect(device.values.keys.where((key) => key.startsWith('submission-')), isEmpty);
+    expect(said.where((text) => text.contains('seven days')), hasLength(1));
+  });
+
+  test('a clock that jumped forward loses nothing that can be delivered, also after a restart', () async {
+    final device = FakeDevice();
+    final (app, server) = await started(device: device);
+    server.answers['/submit'] = (_) => HttpAnswer.none(HttpFailure.network);
+    expect((await (await session()).submit()).status, SubmitStatus.pending);
+    app.kill();
+    final (later, next) = await started(device: device, clock: app.clock..wall += 9 * 24 * 3600 * 1000);
+    await Inlet.flush();
+    await later.clock.pass(const Duration(minutes: 10));
+    expect(next.stored, hasLength(1));
+  });
+
+  test('statuses have the codes of inlet-sdk', () {
+    expect([for (final each in FeedbackStatus.values) each.code], ['editing', 'uploading', 'submitting', 'submitted', 'failed', 'expired']);
+    expect([for (final each in SubmitStatus.values) each.code], ['accepted', 'duplicate', 'pending', 'invalid', 'failed']);
+  });
+
+  test('a disposed image is not one that is too large', () async {
+    await started();
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder);
+    final image = await recorder.endRecording().toImage(2, 2);
+    image.dispose();
+    final one = await session();
+    expect((await one.addScreenshot('shot', image)).error!.code, 'unreadable_image');
+    expect(one.snapshot.value.screenshots['shot']!.uploads, isEmpty);
+  });
+
+  test('a screen that is left keeps no picture once the submission is queued', () async {
+    for (final leaveFirst in [true, false]) {
+      final (_, server) = await started();
+      server.answers['/submit'] = (_) => HttpAnswer.none(HttpFailure.network);
+      final one = await session();
+      await one.addScreenshot('shot', png);
+      expect(one.retainedForTest, 1);
+      final sending = one.submit();
+      if (leaveFirst) one.dispose();
+      await sending;
+      if (!leaveFirst) one.dispose();
+      expect(one.retainedForTest, 0, reason: '$leaveFirst');
+    }
   });
 
   test('a forget takes the installation out of what waits, and no toString or message holds a word', () async {
