@@ -20,10 +20,11 @@ These go out together once Customer Support is on `main`.
 | Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
 | Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
+| Release 16: the Godot SDK, `inlet-godot` 0.1.0, to be tried on real phones first ([list](godot-release-checklist.md)) | [packages/godot](../packages/godot/addons/inlet/README.md), [requirements](prd/godot-sdk.md) |
 
 ## Being built
 
-Release 16: the Godot SDK, `inlet-godot` ([requirements](prd/godot-sdk.md), [plan](plans/godot-sdk-release-16.md)).
+Release 17: the Flutter SDK, `inlet_flutter`, for every client-side feature on Android, iOS, the web and computers.
 
 ## Next
 
