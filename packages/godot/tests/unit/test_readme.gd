@@ -127,6 +127,17 @@ func test_the_settings_are_those_of_the_code() -> void:
 	_same(tables, "setup options", Settings.of(Settings.COMMON).keys())
 
 
+## GD-009: a game run from the editor reports as any other, and a team keeps its runs apart from players' with `.debug` settings.
+func test_the_readme_keeps_development_apart() -> void:
+	var readme := "\n".join(_readme())
+	for setting: String in ["inlet/publishable_key.debug"] + Array(MODULES).map(func(module: String) -> String: return "inlet/%s/database_id.debug" % module):
+		check(readme.contains(setting), "the README does not show %s" % setting)
+	for gone: String in ["send_from_editor", "sends no report", "sends nothing from the editor", "editor run sends"]:
+		check(not readme.contains(gone), "the README still says: %s" % gone)
+	for one: Dictionary in examples("snippets"):
+		check(not str(one["in"]).contains("editor"), "a snippet still speaks of editor runs: %s" % one["name"])
+
+
 func test_the_options_are_those_of_the_code() -> void:
 	var tables := _tables()
 	var game: Autoload = Autoload.new()
@@ -332,7 +343,7 @@ func _run(block: String, where: String) -> void:
 
 
 func _start(router: Router) -> void:
-	check(Inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0", "send_from_editor": true}), "setup")
+	check(Inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "version": "1.0.0"}), "setup")
 	Inlet._core.requests = router
 	Inlet._core.health = Autoload.Core.Health.new(Inlet._core.clock, router)
 	for module: String in MODULES:

@@ -341,14 +341,24 @@ func test_a_full_batch_leaves_at_once() -> void:
 	check(await until(func() -> bool: return server.events().size() >= 10, 2.0), "nothing left")
 
 
-func test_it_sends_nothing_from_the_editor_unless_asked() -> void:
-	game(false)
+## GD-009: the tests run in an editor run.
+func test_an_editor_run_sends_as_any_other() -> void:
+	game()
 	analytics.init({"database_id": DATABASE})
 	await enter()
 	analytics.track("a")
-	check_equal(await flush(), [] as Array[Dictionary])
-	check_equal(server.asked, [] as Array[Dictionary])
-	check_equal(drops.map(func(drop: Array) -> String: return drop[0]), ["disabled", "disabled", "disabled"])
+	check_equal(names(await flush()), PackedStringArray(["app_installed", "app_started", "a"]))
+	check_equal(drops, [] as Array[Array])
+
+
+## GD-035: the hooks come with the first frame, and what was tracked before it leaves all the same.
+func test_a_flush_before_the_first_frame_waits_for_it() -> void:
+	game()
+	analytics.init({"database_id": DATABASE})
+	analytics.track("a")
+	tree.root.add_child(inlet)
+	await analytics.flush(5.0)
+	check(names(server.events()).has("a"), "it returned before anything left: %s" % [names(server.events())])
 
 
 func test_a_session_that_crashed_is_said_once() -> void:

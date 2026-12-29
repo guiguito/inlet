@@ -9,7 +9,7 @@ func _initialize() -> void:
 	var asked := OS.get_cmdline_user_args()
 	var inlet := Inlet.new()
 	inlet.crash._can_watch = true
-	inlet.setup({"base_url": asked[0], "publishable_key": asked[1], "version": "0.9", "send_from_editor": true})
+	inlet.setup({"base_url": asked[0], "publishable_key": asked[1], "version": "0.9"})
 	inlet.crash.init({"database_id": asked[2]})
 	inlet.crash._pacer.paused(1000.0)
 	root.add_child(inlet)

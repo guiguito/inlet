@@ -21,7 +21,7 @@ const EMOJI = '😀';
 const text = (): Example[] => [
   ...each({ short: ['abc', 5], exact: ['abcde', 5], long: ['abcdef', 5], 'a pair at the cut': [`abcd${EMOJI}`, 5], 'a pair that fits': [`abc${EMOJI}`, 5], 'pairs count two': [EMOJI.repeat(4), 6], accents: ['éèêëē', 3], none: ['', 3] }, ([value, max]) => truncateText(value as string, max as number)).map((one) => ({ ...one, name: `truncate: ${one.name}` })),
   ...each({ dashed: UUID, bare: UUID.replaceAll('-', ''), lower: UUID.toLowerCase(), short: UUID.slice(1), wrong: UUID.replace('A', 'G'), empty: '', spaced: ` ${UUID}` }, (value) => normalizeUuid(value) ?? '').map((one) => ({ ...one, name: `uuid: ${one.name}` })),
-  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
+  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0', 'n\u0130l', 'guest\u0130'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
   ...each({ empty: '', ascii: 'abc', long: 'a'.repeat(200), wide: `é${EMOJI}中` }, (value) => sha256Hex(new TextEncoder().encode(value))).map((one) => ({ ...one, name: `sha256: ${one.name}` })),
 ];
 

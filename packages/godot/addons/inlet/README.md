@@ -29,8 +29,7 @@ editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your ex
    begins with `cdb_`) and a **publishable key** (it begins with `ipk_`).
 3. **Fill three settings** under **Project Settings > Inlet**: `base_url`,
    `publishable_key` and `crash/database_id`. Set `application/config/version` too.
-4. **Export a debug build** and run it. A game run from the editor sends no report. To test
-   from the editor, turn on the setting `send_from_editor`.
+4. **Run your game**, from the editor or as an export: both report.
 5. **Break something.** Write `push_error("Hello from my game")` in a script and run that
    line. Open the crash database in Inlet. Your report is there, as a `PushedError` whose
    message is `<redacted>`: messages are hidden by default, see
@@ -57,8 +56,30 @@ Inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_â€
 Inlet.analytics.init({"database_id": "adb_123456789012"})
 ```
 
-A setting can differ for a debug export: add a feature tag to it, such as
-`inlet/crash/database_id.debug`. The value for every feature tag is in every build.
+### Keep your own runs apart from your players'
+
+A game run from the editor reports as any other, so that you can test all of it. Only the
+unclean end is never reported there: you stop a game by killing it.
+
+Give your development its own **project** in Inlet, with its own publishable key and its own
+databases. Then give them to the same settings with the feature `debug`, which editor runs
+**and debug exports** have. In **Project Settings**, select a setting and add an override for
+`debug`; `project.godot` then holds:
+
+```ini
+[inlet]
+
+publishable_key="ipk_players"
+publishable_key.debug="ipk_development"
+crash/database_id="cdb_players"
+crash/database_id.debug="cdb_development"
+```
+
+The same goes for `inlet/analytics/database_id.debug`, `inlet/config/database_id.debug`,
+`inlet/feedback/database_id.debug` and `inlet/support/database_id.debug`. So these are
+`inlet/publishable_key.debug` and, for crash, `inlet/crash/database_id.debug`. A module
+without an override uses your players' database. The value of every override is in every
+build.
 
 `setup` and `init` return `false` when they refuse something, and the console says why. No
 call ever raises an error in your game.
@@ -73,7 +94,6 @@ call ever raises an error in your game.
 | `app/build` | empty | The build, when one version has several. |
 | `app/id` | empty | Such as `com.example.game`. |
 | `auto_start` | on | Start each module that has a database ID before the first scene. |
-| `send_from_editor` | off | Send crash reports and events of editor runs too. |
 | `debug` | off | Print what the SDK does. |
 | `crash/database_id` | empty | The crash database, `cdb_â€¦`. |
 | `crash/enabled` | on | Capture from the start. |
@@ -104,7 +124,6 @@ Project Settings.
 | `base_url` | `base_url` |
 | `publishable_key` | `publishable_key` |
 | `auto_start` | `auto_start` |
-| `send_from_editor` | `send_from_editor` |
 | `debug` | `debug` |
 | `version` | `app/version` |
 | `build` | `app/build` |
@@ -166,7 +185,7 @@ What to do:
 - Shader errors.
 - C# exceptions that nothing caught, where Godot logs them.
 - In debug exports, script errors.
-- Runs that ended without leaving (not on the web, not on a dedicated server).
+- Runs that ended without leaving (not from the editor, on the web or on a dedicated server).
 
 Warnings are never captured. An error does not end the game, so it does not count as a crash
 in your crash-free figure. An unclean end does. A power cut or a task manager also ends a run
@@ -323,7 +342,7 @@ your own tool found. `previous_run` in it means: it is about the run before this
 
 | Reason | Why it was dropped |
 | --- | --- |
-| `disabled` | The module is off, or this is an editor run. |
+| `disabled` | The module is off. |
 | `sampled` | `sample_rate`. |
 | `bounds` | Something is too large or of the wrong kind. |
 | `dedupe` | Sent already, or past the hourly limit. |

@@ -238,7 +238,7 @@ func _first_frame() -> void:
 		if _stamp(one):
 			_accept(one)
 	_write()
-	if _is_on and not _core.is_muted():
+	if _is_on:
 		# AN-241: asked at enable, so that a page that closes before its first batch knows whether it may send.
 		_core.health.lists("analytics")
 	_tick()
@@ -331,7 +331,10 @@ func _reset_sending() -> void:
 
 
 func _send_all() -> void:
-	if not _is_started or not _may_write:
+	# Before the first frame the hooks are not there (GD-004).
+	while _is_started and not _may_write:
+		await _core.wait(0.0)
+	if not _is_started:
 		return
 	_write()
 	_queue.look_for_others()
@@ -651,10 +654,6 @@ func _accept(one: Dictionary) -> void:
 			event = {}
 	if generation != _generation:
 		return
-	if not event.is_empty() and _core.is_muted():
-		_core.say("An event, not sent from the editor.", event)
-		_drop(str(event["eventId"]), "disabled", {"name": event["name"]})
-		event = {}
 	if not event.is_empty():
 		one["event"] = event
 		_dropped_all(_queue.add(one), "queue-full")
@@ -805,7 +804,7 @@ func _on_evicted(key: String) -> void:
 
 
 func _may_send() -> bool:
-	return (_is_started and _is_on or _is_closing) and _may_write and not _is_leaving and not _core.is_muted() and _pacer.is_open()
+	return (_is_started and _is_on or _is_closing) and _may_write and not _is_leaving and _pacer.is_open()
 
 
 func _interval() -> float:
@@ -816,7 +815,7 @@ func _interval() -> float:
 
 
 func _arm_sending() -> void:
-	if not _is_waiting and _is_started and _is_on and not _is_leaving and not _core.is_muted() and not _queue.items.is_empty():
+	if not _is_waiting and _is_started and _is_on and not _is_leaving and not _queue.items.is_empty():
 		_is_waiting = true
 		_core.after(_interval(), _waited.bind(_generation))
 

@@ -17,7 +17,7 @@ func before() -> void:
 	clean()
 	inlet = Inlet.new()
 	analytics = inlet.analytics
-	inlet.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0", "send_from_editor": true})
+	inlet.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0"})
 	analytics.dropped.connect(func(_id: String, reason: String, detail: Variant) -> void: drops.append([reason, detail]))
 	tree.root.add_child(inlet)
 	secret = Inlet.Core.Requests.new(inlet, url, OS.get_environment("INLET_TEST_SECRET"))

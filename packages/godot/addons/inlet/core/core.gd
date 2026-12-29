@@ -22,7 +22,7 @@ signal debug_message(message: String, detail: Variant)
 ## A module's `init` succeeded.
 signal started(module: RefCounted)
 
-## `{base_url, publishable_key, version, build, id, auto_start, send_from_editor, debug}`.
+## `{base_url, publishable_key, version, build, id, auto_start, debug}`.
 var common: Dictionary
 var clock: Clock
 var store: Store
@@ -84,11 +84,6 @@ func connect_to(options: Dictionary) -> String:
 	if OS.has_feature("web"):
 		page = Page.new(requests)
 	return ""
-
-
-## GD-009: whether this is a developer's run, whose errors and events are not sent.
-func is_muted() -> bool:
-	return is_editor_run() and common["send_from_editor"] != true
 
 
 static func is_editor_run() -> bool:

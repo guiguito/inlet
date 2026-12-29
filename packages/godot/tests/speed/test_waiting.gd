@@ -120,9 +120,8 @@ func _start() -> void:
 		ProjectSettings.set_setting("inlet/%s/database_id" % module, IDS[module])
 	ProjectSettings.set_setting("inlet/base_url", ADDRESS)
 	ProjectSettings.set_setting("inlet/publishable_key", "ipk_x")
-	ProjectSettings.set_setting("inlet/send_from_editor", true)
 	inlet = Inlet.new()
-	for name: String in ["base_url", "publishable_key", "send_from_editor"]:
+	for name: String in ["base_url", "publishable_key"]:
 		ProjectSettings.set_setting("inlet/" + name, null)
 	for module: String in IDS:
 		ProjectSettings.set_setting("inlet/%s/database_id" % module, null)

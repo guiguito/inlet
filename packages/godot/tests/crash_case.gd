@@ -32,17 +32,22 @@ func clean() -> void:
 
 
 ## Another run of the game. The one before is left as a killed one would, or ends as it should.
-func start(options: Dictionary = {}, from_editor: bool = true) -> void:
+func start(options: Dictionary = {}) -> void:
+	prepare(options)
+	tree.root.add_child(inlet)
+	await frames(3)
+
+
+## The same, before the first frame.
+func prepare(options: Dictionary = {}) -> void:
 	inlet = Inlet.new()
 	crash = inlet.crash
 	crash._can_watch = true
-	check(inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "send_from_editor": from_editor}), "setup")
+	check(inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x"}), "setup")
 	inlet._core.requests = server
 	crash.dropped.connect(func(id: String, reason: String, _detail: Variant) -> void: drops.append([id, reason]))
 	crash.sent.connect(func(id: String, _report: Dictionary, _envelope: Dictionary) -> void: sent.append(id))
 	check(crash.init({"database_id": "cdb_123456789012"}.merged(options)), "init")
-	tree.root.add_child(inlet)
-	await frames(3)
 
 
 func reports(count: int = 1, seconds: float = 3.0) -> Array[Dictionary]:

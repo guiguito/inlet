@@ -27,7 +27,6 @@ ${code}`,
 export const godotCrashSnippet = (options: Target) =>
   snippet('crash', options, [], `extends Node
 
-# A run from the editor sends nothing unless the setting send_from_editor is on.
 # Errors are captured by themselves. A released game reports no script error (Godot leaves out
 # the code that finds them): where your game can tell something is wrong, say so.
 func save_failed() -> void:
@@ -36,7 +35,6 @@ func save_failed() -> void:
 export const godotAnalyticsSnippet = (options: Target) =>
   snippet('analytics', options, [['analytics/enabled', 'off'], ['config/installation_id', 'off']], `extends Node
 
-# A run from the editor sends nothing unless the setting send_from_editor is on.
 # Nothing is stored or sent until the player agrees. Connect your Yes button to this, and call
 # it at later starts only if your game saved that yes.
 func on_consent() -> void:

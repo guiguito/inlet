@@ -239,6 +239,8 @@ func test_what_waits_survives_the_run_and_a_file_that_was_changed_goes() -> void
 
 func test_answers_of_the_server() -> void:
 	await start(ONCE)
+	# A loaded machine would read one report in a frame's share, and send it alone.
+	crash._usec_to_read = INF
 	# Two at once, of which one is refused.
 	server.next = [{"status": 207, "body": {"results": [{"ok": false, "index": 0, "error": {"code": "invalid_envelope"}}, {"ok": true, "index": 1, "reportId": "crp_2"}]}}]
 	var first := crash.capture_message("a")
@@ -313,19 +315,25 @@ func test_a_sample_and_a_flush() -> void:
 	check(server.bodies.size() < 20, "one by one")
 
 
-func test_an_editor_run_says_what_it_would_send_and_sends_nothing() -> void:
+## In a `_ready`, before the first frame: an error, then the player is known. It happened to who was there, nobody.
+func test_an_error_of_before_the_first_frame_is_of_who_was_there_then() -> void:
 	expected_errors = ["shut"]
-	await start({}, false)
-	var said: Array[Variant] = []
-	inlet.debug_message.connect(func(_message: String, detail: Variant) -> void:
-		if detail is Dictionary:
-			said.append(detail))
+	prepare()
 	push_error("shut")
-	await reports(0, 0.1)
-	check_equal(drops.size(), 1)
-	check_equal(drops[0][1], "disabled")
-	check_equal(said.size(), 1)
-	check_equal(inlet._core.store.keys("").size(), 1, "but for the mark of the run")
+	crash.capture_message("by hand")
+	inlet.set_user_id("alice")
+	tree.root.add_child(inlet)
+	for report: Dictionary in await reports(2):
+		check(not report.has("user"), "it was given to who signed in afterwards: %s" % report.get("user"))
+
+
+## GD-009: the tests run in an editor run.
+func test_an_editor_run_reports_as_any_other() -> void:
+	expected_errors = ["shut"]
+	await start()
+	push_error("shut")
+	check_equal(exception((await reports())[0])["type"], "PushedError")
+	check_equal(drops, [])
 
 
 func test_what_was_queued_before_consent_was_withdrawn_loses_its_installation_id() -> void:

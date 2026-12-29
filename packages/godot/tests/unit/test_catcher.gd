@@ -160,7 +160,7 @@ func test_an_error_before_the_first_frame_waits_for_the_hooks() -> void:
 	expected_errors = ["early"]
 	inlet = Inlet.new()
 	crash = inlet.crash
-	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x", "send_from_editor": true})
+	inlet.setup({"base_url": "https://inlet.example.com", "publishable_key": "ipk_x"})
 	inlet._core.requests = server
 	crash.init({"database_id": "cdb_123456789012"})
 	_complain("early")

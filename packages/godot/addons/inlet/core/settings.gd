@@ -13,7 +13,6 @@ const ALL: Dictionary[String, Array] = {
 	"base_url": ["", "The address of your Inlet, like https://inlet.example.com. The final one: a redirect is not followed."],
 	"publishable_key": ["", "A publishable client key, which begins with ipk_. Never a secret key: whatever is here is in every build."],
 	"auto_start": [true, "Start every module that has a database ID before the first scene. Off: each waits for its init()."],
-	"send_from_editor": [false, "Send crash reports and events of a game run from the editor, too."],
 	"debug": [false, "Print what the SDK does, as the signal debug_message says it."],
 	"app/version": ["", "The version of the application. Empty: that of the project, application/config/version."],
 	"app/build": ["", "The build, when one version has several."],

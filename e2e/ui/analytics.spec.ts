@@ -170,7 +170,7 @@ test('Collect shows the ID, the keys and consent-first snippets, and a test even
   // GD-093: Godot, consent first.
   await page.getByRole('tab', { name: 'Godot', exact: true }).click();
   const godot = page.getByRole('tabpanel', { name: 'Godot', exact: true }).locator('pre');
-  for (const part of [`#   analytics/database_id  ${databaseId}`, `#   publishable_key  ${key}`, '#   analytics/enabled  off', '#   config/installation_id  off', 'send_from_editor', 'Inlet.analytics.set_enabled(true)', 'Inlet.config.set_installation_id_enabled(true)']) await expect(godot).toContainText(part);
+  for (const part of [`#   analytics/database_id  ${databaseId}`, `#   publishable_key  ${key}`, '#   analytics/enabled  off', '#   config/installation_id  off', 'Inlet.analytics.set_enabled(true)', 'Inlet.config.set_installation_id_enabled(true)']) await expect(godot).toContainText(part);
   await expect(page.getByTestId('live-feed-empty')).toBeVisible();
 
   await page.getByRole('button', { name: 'Send a test event' }).click();

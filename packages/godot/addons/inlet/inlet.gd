@@ -59,7 +59,7 @@ func _init() -> void:
 		_start_those_with_a_database()
 
 
-## Gives in code what the Project Settings would: `base_url`, `publishable_key`, `version`, `build`, `id`, `send_from_editor`,
+## Gives in code what the Project Settings would: `base_url`, `publishable_key`, `version`, `build`, `id`,
 ## `debug`. Its values win over the settings. False when they are refused, and the console says why.
 func setup(options: Dictionary) -> bool:
 	if not _core.is_on_main("setup"):

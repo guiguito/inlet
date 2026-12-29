@@ -12,7 +12,7 @@ func before() -> void:
 	inlet = Inlet.new()
 	crash = inlet.crash
 	crash._can_watch = true
-	inlet.setup({"base_url": url, "publishable_key": key, "send_from_editor": true})
+	inlet.setup({"base_url": url, "publishable_key": key})
 	crash.dropped.connect(func(id: String, reason: String, detail: Variant) -> void: drops.append([id, reason, detail]))
 	crash.sent.connect(func(id: String, _report: Dictionary, _envelope: Dictionary) -> void: sent.append(id))
 	tree.root.add_child(inlet)

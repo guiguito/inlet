@@ -38,7 +38,7 @@ func clean() -> void:
 
 func _game() -> Inlet:
 	var game := Inlet.new()
-	game.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0", "send_from_editor": true})
+	game.setup({"base_url": url, "publishable_key": OS.get_environment("INLET_TEST_PUBLISHABLE"), "version": "1.0.0"})
 	tree.root.add_child(game)
 	return game
 

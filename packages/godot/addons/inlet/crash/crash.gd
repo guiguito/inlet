@@ -47,6 +47,8 @@ var _tags := {}
 var _tags_lock := Mutex.new()
 var _pacer: Pacer
 var _is_sending := false
+## Of a frame, to read what is sent next. A variable for the tests, which a loaded machine would otherwise split into two requests.
+var _usec_to_read: float = MOST_USEC
 var _is_resting := false
 # Which client this is, of those that `init` made: what one waited for is not the next one's.
 var _client := 0
@@ -60,6 +62,8 @@ var _is_once := true
 var _per_fingerprint_ms := 0.0
 var _per_hour := 0
 var _dead: Dictionary[String, bool] = {}
+# Who was signed in when what is being taken in was captured, where that may no longer be who is: null otherwise.
+var _user_then: Variant = null
 # The sessions of earlier runs that were said to have ended in a crash: two reports may tell of one run.
 var _flagged: Dictionary[String, bool] = {}
 ## GD-046: a run ends without leaving there as a matter of course. A variable for the tests, which run in the editor.
@@ -306,6 +310,9 @@ func _look() -> void:
 func _take_in_all() -> void:
 	if _may_write:
 		_take_in(Catcher.MOST_BY_HAND + Catcher.MOST, INF)
+	else:
+		# The hooks are not there to take it in (GD-004), and who is signed in may change before they are.
+		_catcher.stamp(_core.identity.current_user_id())
 
 
 func _take_in(most: int, usec: float) -> void:
@@ -313,6 +320,7 @@ func _take_in(most: int, usec: float) -> void:
 	var count := 0
 	while count < most and _catcher.has_some:
 		var one := _catcher.take()
+		_user_then = one.get("user")
 		if one.has("error_type"):
 			_take_in_error(one)
 		elif one.has("drop"):
@@ -323,6 +331,7 @@ func _take_in(most: int, usec: float) -> void:
 		# As long as the next would not pass the time, if it takes what these did.
 		if (Time.get_ticks_usec() - began) * (count + 1) > usec * count:
 			break
+	_user_then = null
 	var lost := _catcher.lost()
 	if lost > 0:
 		_core.say("%d errors came at once, and were not looked at." % lost)
@@ -423,7 +432,7 @@ func _base(kind: String, tags: Dictionary, run: Dictionary, is_by_hand: bool) ->
 		envelope["release"] = run["release"]
 	if run.is_empty() and is_by_hand:
 		_core.identity.session_id(true)
-	var user := _core.identity.current_user_id()
+	var user: String = _core.identity.current_user_id() if _user_then == null else str(_user_then)
 	if user != "" and run.is_empty():
 		envelope["user"] = {"id": user}
 	if _options["identity"] != true:
@@ -459,7 +468,7 @@ func _judge(whole: Dictionary, run: Dictionary) -> void:
 		_drop(id, "disabled")
 		return
 	# AN-150: a crash ends its session whether or not its report is one of those that leave.
-	var ends_a_session: bool = not _core.is_muted() and (_core.identity.is_analytics_on() or (not run.is_empty() and _ids_of(run)["session_id"] != ""))
+	var ends_a_session: bool = _core.identity.is_analytics_on() or (not run.is_empty() and _ids_of(run)["session_id"] != "")
 	var rate: float = _options["sample_rate"]
 	# With numbers of its own: a game that gave the engine a seed counts on the next one.
 	var is_sampled := rate >= 1.0 or RandomNumberGenerator.new().randf() < rate
@@ -497,10 +506,6 @@ func _judge(whole: Dictionary, run: Dictionary) -> void:
 		return
 	if not is_sampled:
 		_drop(id, "sampled")
-		return
-	if _core.is_muted():
-		_core.say("A crash report, not sent from the editor.", envelope)
-		_drop(id, "disabled")
 		return
 	var ready: Dictionary = Json.camel(envelope, Envelope.OPAQUE)
 	var ending := _ending()
@@ -646,7 +651,7 @@ func _waiting() -> PackedStringArray:
 
 
 func _may_send() -> bool:
-	return _is_started and _is_enabled and _may_write and not _is_leaving and not _core.is_muted() and _pacer.is_open()
+	return _is_started and _is_enabled and _may_write and not _is_leaving and _pacer.is_open()
 
 
 func _send_all() -> void:
@@ -668,7 +673,7 @@ func _begin_to_send() -> void:
 		_rest(_pacer.seconds_left())
 	if not _may_send():
 		return
-	var batch := _batch(BYTES_AT_ONCE, MOST_USEC)
+	var batch := _batch(BYTES_AT_ONCE, _usec_to_read)
 	if batch.is_empty():
 		return
 	_is_sending = true
