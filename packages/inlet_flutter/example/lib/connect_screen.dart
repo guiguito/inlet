@@ -66,6 +66,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   @override
   Widget build(BuildContext context) => Screen(
     title: widget.isFirst ? 'Connect' : 'Databases',
+    intro: 'Where this example sends',
     children: [
       const Text('Both are on the Integrate tab of each database. What you type is kept on this device.'),
       for (final field in Settings.fields)

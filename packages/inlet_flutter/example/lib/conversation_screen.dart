@@ -81,7 +81,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
   Widget _entry(Entry entry) {
     final who = entry is SentEntry && entry.isReply ? 'The team' : 'You';
     final words = switch (entry) {
-      SentEntry(:final markdown?) => HiddenRichText(TextSpan(style: DefaultTextStyle.of(context).style, children: [replySpan(markdown, onLink: openLink)]), MediaQuery.textScalerOf(context)),
+      SentEntry(:final markdown?) => Words.rich(replySpan(markdown, onLink: openLink)),
       SentEntry(:final text) => Words(text),
       PendingEntry(:final text) => Words(text),
     };
@@ -113,7 +113,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
         if (isShown) conversation.markRead(); // the team sees that the reply was read
         return Screen(
           title: 'Conversation',
-          heading: Heading('${now.entries.length} messages. ${now.status.code}', node: _heading),
+          heading: Heading('Messages: ${now.entries.length}. ${now.status.code}', node: _heading),
           children: [
             for (final entry in now.entries) ...[
               _entry(entry),

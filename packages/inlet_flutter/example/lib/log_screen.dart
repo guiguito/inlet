@@ -11,6 +11,7 @@ class LogScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Screen(
     title: 'Log',
+      intro: 'What is sent and said, newest first',
     children: [
       OutlinedButton(onPressed: () => log.value = const [], child: const Text('Clear')),
       ValueListenableBuilder(

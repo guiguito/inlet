@@ -179,6 +179,7 @@ class _FormScreenState extends State<FormScreen> {
     if (session == null) {
       return Screen(
         title: 'Feedback',
+        intro: 'A form of your team',
         children: [
           Text(_problem == null ? 'Asking for the form…' : 'No form: $_problem'),
           OutlinedButton(onPressed: _begin, child: const Text('Try again')),

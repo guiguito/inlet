@@ -62,6 +62,7 @@ class _SupportScreenState extends State<SupportScreen> {
     final isShown = ModalRoute.isCurrentOf(context) ?? true;
     return Screen(
       title: 'Support',
+      intro: 'Your conversations',
       children: [
         ValueListenableBuilder(
           valueListenable: isShown ? Inlet.support.snapshot : AlwaysStoppedAnimation(Inlet.support.snapshot.value),

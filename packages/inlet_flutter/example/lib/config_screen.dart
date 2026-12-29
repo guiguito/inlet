@@ -30,6 +30,7 @@ class _ConfigScreenState extends State<ConfigScreen> {
   @override
   Widget build(BuildContext context) => Screen(
     title: 'Config',
+      intro: 'Values the team can change',
     children: [
       // A live parameter changes here as it is published, and the others at the next launch or at "Activate".
       ValueListenableBuilder(

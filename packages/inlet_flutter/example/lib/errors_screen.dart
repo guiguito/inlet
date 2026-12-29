@@ -15,6 +15,7 @@ class ErrorsScreen extends StatelessWidget {
     Widget button(String label, VoidCallback press) => OutlinedButton(onPressed: press, child: Text(label));
     return Screen(
       title: 'Errors',
+      intro: 'Make an error, then look for it',
       children: [
         button('Throw in a button', () => throw StateError('The example threw in a button.')),
         button('Throw in a future', () => unawaited(Future<void>(() => throw StateError('The example threw in a future.')))),
@@ -47,6 +48,7 @@ class _BrokenScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Screen(
     title: 'Broken',
+    intro: 'This screen failed while it was drawn',
     children: [Builder(builder: (_) => throw StateError('The example failed while drawing.'))],
   );
 }

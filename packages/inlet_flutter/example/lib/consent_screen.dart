@@ -31,6 +31,7 @@ class _ConsentScreenState extends State<ConsentScreen> {
     final id = Inlet.analytics.getInstallationId();
     return Screen(
       title: 'Consent',
+      intro: 'Before anything is counted',
       children: [
         const Text('May this application count how it is used, with a random ID kept on this device?'),
         FilledButton(onPressed: () => _answer(true), child: const Text('Yes, count me')),

@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -27,8 +27,8 @@ import '../../test/support/support_server.dart';
 /// The smallest screen, at twice the text size, is where things are cut.
 const _small = Size(360, 640);
 
-/// A 1 by 1 PNG.
-final _png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpiFgAAAABJRU5ErkJggg==');
+/// A real picture: a guideline that looks at the pixels decodes it.
+final _png = File('web/icons/Icon-192.png').readAsBytesSync();
 
 /// Nothing a test chooses is kept in the folder of whoever runs it.
 class _Settings extends Settings {
@@ -177,9 +177,12 @@ Future<void> _press(WidgetTester tester, Finder target, [LogicalKeyboardKey key 
   fail('$target is not reached by Tab');
 }
 
+/// Every text drawn, those of `Words` included, which `find.byType` would pass over.
+final _texts = find.byWidgetPredicate((widget) => widget is RichText, skipOffstage: false);
+
 void _expectWhole(WidgetTester tester, String screen) {
   expect(tester.takeException(), isNull, reason: '$screen overflows');
-  for (final paragraph in tester.renderObjectList<RenderParagraph>(find.byType(RichText, skipOffstage: false))) {
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(_texts)) {
     expect(paragraph.didExceedMaxLines, isFalse, reason: '$screen cuts "${paragraph.text.toPlainText()}"');
   }
 }
@@ -274,6 +277,12 @@ void main() {
     await _press(tester, _button('Add'));
     expect(find.text('Remove picture 1'), findsOneWidget);
     await _walk(tester, 'the conversation');
+    await expectLater(tester, meetsGuideline(textContrastGuideline));
+    expect([for (final text in tester.widgetList<RichText>(_texts)) text.text.toPlainText()], anyElement(contains('lemur')), reason: 'the reply is shown');
+    // The red and yellow of a text that has no style of the application around it.
+    for (final text in tester.widgetList<RichText>(_texts)) {
+      expect(text.text.style?.debugLabel ?? '', isNot(contains('fallback')));
+    }
     look();
     await _press(tester, _button('Remove picture 1'));
     expect(_focused, isNotNull);

@@ -56,6 +56,7 @@ class HomeScreen extends StatelessWidget {
     );
     return Screen(
       title: 'Inlet',
+      intro: 'Every module of inlet_flutter',
       children: [
         to('Consent and events', () => ConsentScreen(settings)),
         to('Feedback form', () => const FormScreen()),

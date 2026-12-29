@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 
 /// One screen: a title bar, and its content in a column that scrolls, no wider than a person reads well.
 class Screen extends StatelessWidget {
-  const Screen({super.key, required this.title, required this.children, this.heading});
+  const Screen({super.key, required this.title, required this.children, this.intro = '', this.heading});
 
   final String title;
   final List<Widget> children;
 
-  /// Has the focus as the screen is opened.
+  /// What the screen is for, in the heading that has the focus as it is opened.
+  final String intro;
+
+  /// Another heading in its place.
   final Widget? heading;
 
   @override
@@ -26,7 +29,7 @@ class Screen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 12,
-              children: [heading ?? Heading(title), ...children],
+              children: [heading ?? Heading(intro), ...children],
             ),
           ),
         ),
@@ -68,8 +71,11 @@ class _HeadingState extends State<Heading> {
     focusNode: widget.node,
     onFocusChange: (focused) {
       setState(() => _isFocused = focused);
-      // Also when a screen sends the focus back here.
-      if (focused) unawaited(Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart));
+      // Also when a screen sends the focus back here. Once it is laid out: the first focus comes before.
+      if (!focused) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart));
+      });
     },
     child: Container(
       padding: const EdgeInsets.all(6),
