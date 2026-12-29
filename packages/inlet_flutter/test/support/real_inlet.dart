@@ -29,12 +29,14 @@ Future<Map<String, Object?>> team(String method, String path, [Map<String, Objec
 }
 
 /// A run of an application on the real platform, with a folder of its own.
-void start(Directory folder, {CrashOptions? crash, AnalyticsOptions? analytics, ConfigOptions? config, String version = '1.0.0'}) {
-  Inlet.restartForTest(OnDisk(folder.path));
+OnDisk start(Directory folder, {CrashOptions? crash, AnalyticsOptions? analytics, ConfigOptions? config, FeedbackOptions? feedback, String version = '1.0.0'}) {
+  final platform = OnDisk(folder.path);
+  Inlet.restartForTest(platform);
   Inlet.init(
     baseUrl: env('URL'), publishableKey: env('PUBLISHABLE'), release: InletRelease(version),
-    crash: crash, analytics: analytics, config: config, runInTests: true, app: () {},
+    crash: crash, analytics: analytics, config: config, feedback: feedback, runInTests: true, app: () {},
   );
+  return platform;
 }
 
 /// The real client, and a folder given here: a test has no `path_provider`.
@@ -43,10 +45,16 @@ final class OnDisk implements InletPlatform {
   final String _folder;
   final _real = IoPlatform();
 
+  /// Whose answer is lost on its way back, the server having heard it.
+  bool Function(HttpAsk ask)? loses;
+
   @override
   Future<StoreBackend?> openStore(String folder) async => FileBackend('$_folder/$folder');
   @override
-  Future<HttpAnswer> send(HttpAsk ask) => _real.send(ask);
+  Future<HttpAnswer> send(HttpAsk ask) async {
+    final answer = await _real.send(ask);
+    return loses?.call(ask) ?? false ? HttpAnswer.none(HttpFailure.network) : answer;
+  }
   @override
   Future<HttpAnswer>? sendAndLeave(HttpAsk ask) => null;
   @override
