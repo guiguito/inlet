@@ -99,17 +99,57 @@ func test_a_screenshot_hides_what_it_was_told_to_and_shows_it_again() -> void:
 	var menu := ColorRect.new()
 	var already := ColorRect.new()
 	already.visible = false
+	var layer := CanvasLayer.new()
+	var world := Node3D.new()
+	var plain := Node.new()
 	var freed := ColorRect.new()
-	for one: CanvasItem in [menu, already, freed]:
+	for one: Node in [menu, already, freed, layer, world, plain]:
 		tree.root.add_child(one)
 	var seen: Array[bool] = []
 	var draw := func() -> Image:
-		seen.append_array([menu.visible, already.visible])
+		seen.append_array([menu.visible, already.visible, layer.visible, world.visible])
 		freed.free()
 		return Image.create_empty(1, 1, false, Image.FORMAT_RGB8)
-	var image: Image = await Inlet.hidden_while([menu, already, freed], tree, draw)
+	var image: Image = await Inlet.hidden_while([menu, already, freed, layer, world, plain], tree, draw)
 	check(image != null, "an image")
-	check_equal(seen, [false, false])
-	check(menu.visible and not already.visible, "as they were")
+	check_equal(seen, [false, false, false, false])
+	check(menu.visible and not already.visible and layer.visible and world.visible, "as they were")
+	layer.free()
+	world.free()
+	plain.free()
 	menu.free()
 	already.free()
+
+
+func test_what_stays_compressed_is_refused_and_every_loop_ends() -> void:
+	for format: Image.Format in [Image.FORMAT_ETC2_R11S, Image.FORMAT_ETC2_RG11S, Image.FORMAT_ETC2_RGB8A1]:
+		check_equal(Pictures.fit(Image.create_empty(8, 8, false, format), ALL, MOST)["ok"], false, str(format))
+	check_equal(Pictures.fit(noise(8, 8), ALL, 0)["ok"], false, "nothing fits in nothing")
+
+
+func test_linear_light_is_given_as_the_screen_shows_it_down_to_the_darkest() -> void:
+	var linear := Image.create_empty(256, 1, false, Image.FORMAT_RGBAH)
+	for at: int in 256:
+		linear.set_pixel(at, 0, Color(at / 255.0, at / 255.0, at / 255.0).srgb_to_linear())
+	for format: Image.Format in [Image.FORMAT_RGBAH, Image.FORMAT_RGBH]:
+		var given: Image = linear.duplicate()
+		given.convert(format)
+		var made := Pictures.to_srgb(given)
+		check_equal(made.get_format(), Image.FORMAT_RGBA8)
+		var wrong := 0
+		for at: int in 256:
+			var pixel := made.get_pixel(at, 0)
+			wrong = maxi(wrong, absi(pixel.r8 - at))
+			check_equal(pixel.a8, 255, "alpha")
+		check(wrong <= 1, "%d off" % wrong)
+		check_equal(given.get_format(), format, "left as it was")
+	var plain := noise(2, 2)
+	check(Pictures.to_srgb(plain) == plain, "what is not linear is left")
+	var dark := Image.create_empty(32, 32, false, Image.FORMAT_RGBH)
+	dark.fill(Color(0.2158, 0.2158, 0.2158))
+	var sent := Pictures.fit(dark, ["image/png"], MOST)
+	check(absf(decoded(sent).get_pixel(3, 3).r - 0.5) < 0.01, "as it looked")
+
+
+func test_a_stopped_picture_is_let_go() -> void:
+	check_equal(Pictures.fit(noise(64, 64), ALL, MOST, [true])["ok"], false)

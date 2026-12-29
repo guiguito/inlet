@@ -152,7 +152,7 @@ static func _list(value: Variant) -> Variant:
 static func to_wire(answers: Dictionary) -> Dictionary:
 	var wire := {}
 	for id: Variant in answers:
-		var given: Dictionary = answers[id]
+		var given := _map(answers[id])
 		var one := {}
 		for name: String in WIRE:
 			if given.has(name):

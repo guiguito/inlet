@@ -4,6 +4,7 @@ extends RefCounted
 ## outcome, and says by `changed` what to show.
 
 const Json := preload("../core/json.gd")
+const Quiet := preload("../core/quiet.gd")
 const Pictures := preload("pictures.gd")
 const Rules := preload("answer_rules.gd")
 const Text := preload("../core/text.gd")
@@ -37,6 +38,9 @@ var _retained := {}
 var _intent := {}
 var _is_making := false
 var _is_submitting := false
+# Which press of `submit` is under way, and what an upload it waited for failed with.
+var _attempt := 0
+var _upload_error := {}
 var _is_abandoned := false
 # Empty when there is none.
 var _result := {}
@@ -63,7 +67,10 @@ func get_snapshot() -> Dictionary:
 
 ## `{option_id}`, `{option_ids}` or `{value}`; null clears it. A screenshot is answered by `add_screenshot`.
 func set_answer(question_id: String, answer: Variant) -> void:
-	if _is_settled():
+	if not _is_on_main("set_answer") or _is_settled():
+		return
+	if answer != null and not answer is Dictionary:
+		_module._core.warn("set_answer takes {option_id}, {option_ids}, {value} or null: what was given is left out.")
 		return
 	if answer == null:
 		_answers.erase(question_id)
@@ -71,6 +78,7 @@ func set_answer(question_id: String, answer: Variant) -> void:
 		# A copy, and of what JSON holds.
 		var text := Json.write(answer)
 		if text == "":
+			_module._core.warn("set_answer: the answer nests without end, and is left out.")
 			return
 		_answers[question_id] = Json.read(text)
 	# A question that is being corrected is no longer marked wrong.
@@ -80,7 +88,7 @@ func set_answer(question_id: String, answer: Variant) -> void:
 
 ## Checks the page, and goes on if it passes.
 func next() -> bool:
-	if _is_settled():
+	if not _is_on_main("next") or _is_settled():
 		return false
 	var is_right := _check_page()
 	if not is_right or _page >= _pages().size() - 1:
@@ -93,7 +101,7 @@ func next() -> bool:
 
 
 func back() -> bool:
-	if _is_settled() or _page == 0:
+	if not _is_on_main("back") or _is_settled() or _page == 0:
 		return false
 	_page -= 1
 	_validation = {}
@@ -102,6 +110,8 @@ func back() -> bool:
 
 
 func validate_page() -> bool:
+	if not _is_on_main("validate_page"):
+		return false
 	var is_right := _check_page()
 	_emit()
 	return is_right
@@ -109,6 +119,8 @@ func validate_page() -> bool:
 
 ## Nothing is sent, and what was answered is gone. A submission that was already asked for still leaves.
 func abandon() -> void:
+	if not _is_on_main("abandon"):
+		return
 	_is_abandoned = true
 	_answers = {}
 	_validation = {}
@@ -130,6 +142,10 @@ func abandon() -> void:
 func add_screenshot(question_id: String, source: Variant) -> Dictionary:
 	# Held until the end, also when the game lets go of the session.
 	var held := self
+	if not _is_on_main("add_screenshot"):
+		return {"ok": false, "error": {"code": "client_closed", "message": "A session is of the main thread alone."}}
+	if _is_closed():
+		return _fail("client_closed", "This module was closed.")
 	if _is_settled():
 		return _fail("session_closed", "This session is no longer accepting changes.")
 	var question := _question(question_id)
@@ -158,6 +174,8 @@ func add_screenshot(question_id: String, source: Variant) -> Dictionary:
 	_emit()
 	var uploaded := await _send_picture(question_id, file, accepted, most, upload)
 	shot.uploads.erase(upload)
+	if not uploaded["ok"] and _is_submitting:
+		_upload_error = uploaded["error"]
 	if _status == "uploading" and not _is_uploading():
 		_status = "editing"
 	if uploaded["ok"] and not _is_abandoned:
@@ -186,14 +204,19 @@ func _file_of(source: Variant, accepted: PackedStringArray, most: int) -> Dictio
 		var image: Image
 		if source is Texture2D:
 			var texture: Texture2D = source
+			# A `ViewportTexture` without its viewport makes the engine print an error: none of the game's (GD-045).
+			Quiet.listen()
+			Quiet.begin()
 			image = texture.get_image()
+			Quiet.end()
 		else:
 			image = source
 		return unreadable if image == null or image.is_empty() else {"image": image}
 	var file := {}
 	var bytes := PackedByteArray()
 	if source is PackedByteArray:
-		bytes = source
+		var given: PackedByteArray = source
+		bytes = given.duplicate()
 	elif source is String:
 		var path: String = source
 		var opened := FileAccess.open(path, FileAccess.READ)
@@ -254,7 +277,7 @@ func _send_picture(question_id: String, file: Dictionary, accepted: PackedString
 ## Drops the reference, and releases the upload on a best-effort basis. Coroutine.
 func remove_screenshot(question_id: String, attachment_id: String) -> void:
 	var held := self
-	if _is_settled() or not _screenshots.has(question_id):
+	if not _is_on_main("remove_screenshot") or _is_settled() or not _screenshots.has(question_id):
 		return
 	var shot := _screenshots[question_id]
 	shot.attachments = shot.attachments.filter(func(one: Dictionary) -> bool: return one["attachment_id"] != attachment_id)
@@ -285,6 +308,9 @@ func _is_uploading() -> bool:
 func _ensure_intent() -> Dictionary:
 	while _is_making:
 		await _made
+	# Also after what `submit` waited for: the next database must get nothing of this session.
+	if _is_closed():
+		return InletFeedback._failure("client_closed", "This module was closed.")
 	if not _intent.is_empty() and not _is_expired():
 		return {"ok": true, "value": _intent}
 	_is_making = true
@@ -329,7 +355,10 @@ func _attach_again() -> Dictionary:
 			var id: String = attachment["attachment_id"]
 			var file: Dictionary = _retained.get(id, {})
 			var result: Dictionary = {"ok": false}
-			if not file.is_empty() and not _is_closed():
+			# Not lost for that: nothing of this session is sent any more.
+			if _is_closed():
+				return {"code": "client_closed", "message": "This module was closed."}
+			if not file.is_empty():
 				result = await _module._upload(_intent, question_id, file)
 			var error := Json.dictionary_of(result, "error")
 			if InletFeedback._is_passing(Json.text_of(error, "code")):
@@ -358,6 +387,8 @@ func _attach_again() -> Dictionary:
 ## settles the snapshot when the server answers; `invalid` with `details`; or `failed` with `error`. Coroutine.
 func submit() -> Dictionary:
 	var held := self
+	if not _is_on_main("submit"):
+		return {"status": "failed", "error": {"code": "client_closed", "message": "A session is of the main thread alone."}}
 	if _is_abandoned:
 		return {"status": "failed", "error": {"code": "session_abandoned", "message": "This session was abandoned."}}
 	# A second press, and none other than the first leaves (FR-203).
@@ -377,20 +408,29 @@ func submit() -> Dictionary:
 	if not oversized.is_empty():
 		return _fail_submit(oversized)
 	_is_submitting = true
+	_attempt += 1
+	var attempt := _attempt
+	_upload_error = {}
+	# Who pressed, before anything is awaited or a handler changes it (FR-204).
+	var identity := _module._identity_now()
 	_status = "submitting"
 	_error = {}
 	_emit()
-	var outcome := await _finalize()
-	_is_submitting = false
-	# Still waiting, unless the answer came and was taken in already.
-	if _status == "submitting" and outcome["status"] != "pending":
-		_settle(outcome)
+	var outcome := await _finalize(identity)
+	# Unless the answer was taken in already, and a handler of it pressed again.
+	if attempt == _attempt and _is_submitting:
+		_is_submitting = false
+		if outcome["status"] != "pending":
+			_settle(outcome)
 	return outcome
 
 
-func _finalize() -> Dictionary:
+func _finalize(identity: Dictionary) -> Dictionary:
 	while _is_uploading():
 		await _uploads_done
+	# The player is not told that all of it left when a picture did not.
+	if not _upload_error.is_empty() and not _is_closed():
+		return {"status": "failed", "error": _upload_error}
 	var intent := await _ensure_intent()
 	if not intent["ok"]:
 		return {"status": "failed", "error": intent["error"]}
@@ -404,23 +444,36 @@ func _finalize() -> Dictionary:
 	if not _context.is_empty():
 		payload["client_context"] = _context.duplicate(true)
 	if not _module.before_send.is_null():
-		var given: Variant = _module._core.ask(_module.before_send, payload) if _module.before_send.is_valid() else false
-		if given == null:
+		var given := _module._core.answer_of(_module.before_send, payload)
+		if given == {"given": null}:
 			_module._core.say("before_send dropped a submission.")
 			return {"status": "failed", "error": {"code": "dropped_by_before_send", "message": "before_send dropped this submission."}}
-		if not _is_payload(given):
-			_module._core.say("before_send broke or gave no submission: nothing was sent.")
-			return {"status": "failed", "error": {"code": "before_send_failed", "message": "before_send gave no submission."}}
-		payload = given
+		if not _is_payload(given.get("given")):
+			return _broken_hook()
+		payload = given["given"]
 		var grown := _too_large(Json.dictionary_of(payload, "client_context"))
 		if not grown.is_empty():
 			return {"status": "failed", "error": grown}
+		# The hook may have closed the module.
+		if _is_closed():
+			return {"status": "failed", "error": {"code": "client_closed", "message": "This module was closed."}}
 	var answers: Dictionary = payload["answers"]
 	var wire := {"formVersion": payload["form_version"], "answers": Rules.to_wire(answers)}
 	if not Json.dictionary_of(payload, "client_context").is_empty():
 		wire["clientContext"] = payload["client_context"]
+	# Frozen here: what is queued stays what it is, whatever the project does with its own dictionaries and nodes, or a
+	# retry would differ, be refused, and the player told that nothing was stored.
+	var frozen: Variant = Json.read(Json.write(wire))
+	if not frozen is Dictionary:
+		return _broken_hook()
+	var sent: Dictionary = frozen
 	var held: Dictionary = intent["value"]
-	return await _module._finalize(held, wire, _answered_later)
+	return await _module._finalize(held, sent, identity, _answered_later)
+
+
+func _broken_hook() -> Dictionary:
+	_module._core.say("before_send broke or gave no submission: nothing was sent.")
+	return {"status": "failed", "error": {"code": "before_send_failed", "message": "before_send gave no submission."}}
 
 
 static func _is_payload(given: Variant) -> bool:
@@ -445,6 +498,8 @@ static func _too_large(context: Dictionary) -> Dictionary:
 
 func _answered_later(outcome: Dictionary) -> void:
 	if _status == "submitting" and outcome["status"] != "pending":
+		# Before what a handler of `changed` hears, which may press again.
+		_is_submitting = false
 		_settle(outcome)
 
 
@@ -498,6 +553,11 @@ func _fail(code: String, message: String, question_id: String = "") -> Dictionar
 
 
 # --- Plumbing ---
+
+
+# GD-008.
+func _is_on_main(call: String) -> bool:
+	return _module._core.is_on_main("feedback session." + call)
 
 
 func _is_closed() -> bool:

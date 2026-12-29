@@ -450,7 +450,7 @@ Lines that a later task needs, added by each task as it ends.
 - **Pictures.** `feedback/pictures.gd`, all static: `sniff(bytes)` gives `image/png`, `image/jpeg`, `image/webp` or nothing; `fit(image, media_types, most_bytes)` gives `{ok, bytes, media_type}` and takes 30 to 320 ms for a 3840 by 2160 game frame, 3 s for noise; `await fit_apart(image, media_types, most_bytes, jobs)` does it on a thread (on the main one on the web without threads), with `jobs: Array[Pictures.Apart]`, which `_leave` goes through calling `finish()`.
 - **Coroutines.** A `RefCounted` whose last reference goes while it awaits is dropped silently, never resumed: a public coroutine of one begins `var held := self`. A waiter is a signal of its own with a flag (`InletFeedback.Waiter`), not a loop around `wait`.
 
-**Task 7.** For the README: `create_session({"form_version", "client_context", "retain_screenshot_bytes", "source", "answer": {question_id: answer}})`; a session says `changed(snapshot)`; `Inlet.take_screenshot(hidden)`; on Godot 4.5 and 4.6 a scene freed while it awaits a coroutine leaves one object the engine counts at exit.
+**Task 7.** For the README: `create_session({"form_version", "client_context", "retain_screenshot_bytes"})`; a session says `changed(snapshot)`; `Inlet.take_screenshot(hidden)` takes any nodes with `visible`, and is awaited before the menu that asked is hidden or freed by the game itself; on Godot 4.5 and 4.6 a scene freed while it awaits a coroutine leaves one object the engine counts at exit.
 
 ### From Task 6
 

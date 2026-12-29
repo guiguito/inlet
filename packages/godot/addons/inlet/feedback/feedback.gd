@@ -48,7 +48,7 @@ func _defaults() -> Dictionary:
 func get_form() -> Dictionary:
 	if not _may(&"get_form"):
 		return _failure("client_closed", "This module has not started, or was closed.")
-	return _form if not _form.is_empty() else await _read_form()
+	return _form if not _form.is_empty() else await _read_form(true)
 
 
 ## Asks again, for a game that outlives a publish. Coroutine.
@@ -56,21 +56,17 @@ func refresh_form() -> Dictionary:
 	if not _may(&"refresh_form"):
 		return _failure("client_closed", "This module has not started, or was closed.")
 	_form = {}
-	return await _read_form()
+	return await _read_form(false)
 
 
 ## One respondent's pass through the form: `{ok, value: InletFeedbackSession}` or `{ok, error}`. Coroutine. `options`:
-## `form_version`, `client_context`, `retain_screenshot_bytes`, `source` (where it was asked from, 200 characters), and
-## `answer`, `{question_id: answer}` to begin with (FR-193, FR-214).
+## `form_version`, `client_context`, `retain_screenshot_bytes` (FR-193).
 func create_session(options: Dictionary = {}) -> Dictionary:
 	if not _may(&"create_session"):
 		return _failure("client_closed", "This module has not started, or was closed.")
 	for option: Variant in options:
-		if not ["form_version", "client_context", "retain_screenshot_bytes", "source", "answer"].has(str(option)):
+		if not ["form_version", "client_context", "retain_screenshot_bytes"].has(str(option)):
 			_core.warn("create_session has no option %s." % option)
-	var source := str(options.get("source", ""))
-	if Text.utf16_length(source) > 200:
-		return _failure("validation_failed", "source may be at most 200 characters.")
 	var generation := _generation
 	var form: Dictionary = await get_form()
 	if not form["ok"]:
@@ -79,21 +75,13 @@ func create_session(options: Dictionary = {}) -> Dictionary:
 		return _failure("client_closed", "This module was closed.")
 	var value: Dictionary = form["value"]
 	# The server serves the active version alone: a session on another would show one and submit another.
-	if options.has("form_version") and options["form_version"] != value["form_version"]:
-		return _failure("form_version_unknown", "Version %s is not the active one, and the active one alone is served. Leave form_version out." % options["form_version"])
-	var context := client_context.duplicate(true)
-	context.merge(Json.dictionary_of(options, "client_context").duplicate(true), true)
-	if source != "":
-		context["source"] = source
-	var session := InletFeedbackSession.new(self, value, context, Json.yes_of(options, "retain_screenshot_bytes") or not options.has("retain_screenshot_bytes"))
-	var first: Variant = options.get("answer")
-	if first != null:
-		var given: Dictionary = first if first is Dictionary else {}
-		var ids := InletFeedbackSession.Rules.questions(value).map(func(question: Dictionary) -> String: return question["id"])
-		if given.size() != 1 or not ids.has(str(given.keys()[0])):
-			return _failure("unknown_question", "answer is {question_id: answer}, for one question of this form.")
-		session.set_answer(str(given.keys()[0]), given.values()[0])
-	return {"ok": true, "value": session}
+	var asked: Variant = options.get("form_version", value["form_version"])
+	if not (asked is int or asked is float) or asked != value["form_version"]:
+		return _failure("form_version_unknown", "Version %s is not the active one, and the active one alone is served. Leave form_version out." % asked)
+	# Not `duplicate(true)`: the engine prints an error for one that holds itself. `submit` writes it as JSON, which ends.
+	var context := client_context.merged(Json.dictionary_of(options, "client_context"), true)
+	var is_retaining := Json.yes_of(options, "retain_screenshot_bytes") or not options.get("retain_screenshot_bytes") is bool
+	return {"ok": true, "value": InletFeedbackSession.new(self, value, context, is_retaining)}
 
 
 ## Waits until what is queued has left, cannot leave, or the time is over.
@@ -116,7 +104,7 @@ func _start() -> void:
 		before_send = func(_any: Variant) -> Variant: return null
 	var context: Dictionary = _options["client_context"]
 	if not context.is_empty():
-		client_context = context.duplicate(true)
+		client_context = context.duplicate()
 
 
 func _first_frame() -> void:
@@ -139,15 +127,22 @@ func _back(_seconds: float) -> void:
 
 func _leave() -> void:
 	_is_leaving = true
+	_finish_the_pictures()
+	_stop()
+
+
+# Between two encodings, so that a large picture holds neither the end of the game nor `close`, and no thread is left.
+func _finish_the_pictures() -> void:
 	for job: Pictures.Apart in _jobs.duplicate():
 		job.finish()
-	_stop()
 
 
 ## What is queued still leaves, while the server answers.
 func _close() -> void:
 	_generation += 1
 	_form = {}
+	_reading = null
+	_finish_the_pictures()
 	_begin_to_send()
 
 
@@ -170,8 +165,9 @@ func _send_all() -> void:
 # --- The form ---
 
 
-func _read_form() -> Dictionary:
-	if _reading != null:
+## `is_joining`: whether a read that is under way will do, or this one asks anew. An older one sets nothing.
+func _read_form(is_joining: bool) -> Dictionary:
+	if is_joining and _reading != null:
 		var shared := _reading
 		await shared.ended
 		return shared.result
@@ -188,9 +184,10 @@ func _read_form() -> Dictionary:
 	if generation != _generation:
 		result = _failure("client_closed", "This module was closed.")
 	# A refusal is kept: an unpublished form stays so for longer than a visit. What did not decide is asked again.
-	elif result["ok"] or not _is_passing(Json.text_of(Json.dictionary_of(result, "error"), "code")):
+	elif _reading == reading and (result["ok"] or not _is_passing(Json.text_of(Json.dictionary_of(result, "error"), "code"))):
 		_form = result
-	_reading = null
+	if _reading == reading:
+		_reading = null
 	reading.result = result
 	reading.ended.emit()
 	return result
@@ -262,7 +259,8 @@ static func _error_of(body: Variant, status: int) -> Dictionary:
 	var message := Json.text_of(error, "message")
 	var found := {"code": code if code != "" else "http_%d" % status, "message": message if message != "" else "The server answered %d." % status}
 	if error.get("details") is Array:
-		found["details"] = Json.snake(error["details"])
+		var details := Json.list_of(error, "details").filter(func(one: Variant) -> bool: return one is Dictionary)
+		found["details"] = Json.snake(details)
 	return found
 
 
@@ -310,7 +308,7 @@ func _release(intent: Dictionary, attachment_id: String) -> void:
 
 ## Queues `payload`, sends, and gives the outcome, or `pending` once nothing more is to be expected for now. `on_answer` hears the
 ## server's answer whenever it comes. Coroutine.
-func _finalize(intent: Dictionary, payload: Dictionary, on_answer: Callable) -> Dictionary:
+func _finalize(intent: Dictionary, payload: Dictionary, identity: Dictionary, on_answer: Callable) -> Dictionary:
 	var entry: Entry = null
 	for one: Entry in _queue:
 		if one.intent_id == intent["intent_id"]:
@@ -319,7 +317,7 @@ func _finalize(intent: Dictionary, payload: Dictionary, on_answer: Callable) -> 
 	if entry != null and Json.write(entry.payload) != Json.write(payload):
 		return {"status": "failed", "error": {"code": "submission_already_pending", "message": "Another version of this submission is waiting to be delivered."}}
 	if entry == null:
-		entry = _new_entry(intent, payload)
+		entry = _new_entry(intent, payload, identity)
 	entry.on_answer = on_answer
 	var waiter := Waiter.new()
 	entry.waiters.append(waiter)
@@ -331,7 +329,18 @@ func _finalize(intent: Dictionary, payload: Dictionary, on_answer: Callable) -> 
 	return waiter.outcome
 
 
-func _new_entry(intent: Dictionary, payload: Dictionary) -> Entry:
+## FR-204: the session and the user of the moment `submit` is called. Nothing with `identity` off.
+func _identity_now() -> Dictionary:
+	if _options["identity"] != true:
+		return {}
+	var identity := {"sessionId": _core.identity.session_id(true)}
+	var user := _core.identity.current_user_id()
+	if user != "":
+		identity["userId"] = user
+	return identity
+
+
+func _new_entry(intent: Dictionary, payload: Dictionary, identity: Dictionary) -> Entry:
 	var entry := Entry.new()
 	entry.intent_id = intent["intent_id"]
 	entry.token = intent["token"]
@@ -339,21 +348,16 @@ func _new_entry(intent: Dictionary, payload: Dictionary) -> Entry:
 	entry.queued_at = _core.clock.now()
 	entry.database_id = _options["database_id"]
 	entry.is_own = true
-	# FR-204: fixed now, and beside what a retry is compared on.
-	if _options["identity"] == true:
-		var session := _core.identity.session_id(true)
-		var user := _core.identity.current_user_id()
-		var installation := _core.identity.installation_id_for(&"feedback")
-		entry.identity = {"sessionId": session}
-		if user != "":
-			entry.identity["userId"] = user
-		if installation != "":
-			entry.identity["installationId"] = installation
+	# Beside what a retry is compared on. The installation is asked for here, for a `forget` since the press.
+	entry.identity = identity
+	var installation := _core.identity.installation_id_for(&"feedback")
+	if not identity.is_empty() and installation != "":
+		identity["installationId"] = installation
 	var name := Text.uuid_v7(entry.queued_at).replace("-", "")
 	entry.key = Store.key_of(SUBMISSION, _core.runs.id(), name, _core.ending(entry.database_id))
 	while _queue.size() >= MOST_WAITING:
 		var oldest := _queue[0] if _queue[0] != _in_flight else _queue[1]
-		_drop(oldest, "At most %d submissions wait for the network: the oldest was dropped." % MOST_WAITING)
+		_drop(oldest, "At most %d submissions wait for the network: the oldest was dropped." % MOST_WAITING, {"status": "pending"})
 	_queue.append(entry)
 	_core.store.write(entry.key, {"intent_id": entry.intent_id, "token": entry.token, "payload": entry.payload, "identity": entry.identity, "queued_at": entry.queued_at})
 	return entry
@@ -385,7 +389,7 @@ func _load() -> void:
 			_queue.append(entry)
 	_queue.sort_custom(func(a: Entry, b: Entry) -> bool: return a.queued_at < b.queued_at)
 	while _queue.size() > MOST_WAITING:
-		_drop(_queue[0], "At most %d submissions wait for the network: the oldest was dropped." % MOST_WAITING)
+		_drop(_queue[0], "At most %d submissions wait for the network: the oldest was dropped." % MOST_WAITING, {"status": "pending"})
 
 
 func _remove(entry: Entry) -> void:
@@ -393,16 +397,18 @@ func _remove(entry: Entry) -> void:
 	_core.store.remove(entry.key)
 
 
-func _drop(entry: Entry, message: String) -> void:
+## Its session is told that it failed, or it would wait for ever. Who awaits `submit` is told `told`, or the same: of the one
+## pushed out by the twentieth, `pending`, as in `inlet-sdk`.
+func _drop(entry: Entry, message: String, told: Dictionary = {}) -> void:
 	_core.say(message)
 	_remove(entry)
-	_settle(entry, {"status": "failed", "error": {"code": "network_unavailable", "message": message}})
+	_settle(entry, {"status": "failed", "error": {"code": "network_unavailable", "message": message}}, told)
 
 
-func _settle(entry: Entry, outcome: Dictionary) -> void:
+func _settle(entry: Entry, outcome: Dictionary, told: Dictionary = {}) -> void:
 	if entry.on_answer.is_valid():
 		entry.on_answer.call(outcome)
-	_end_the_waiters(entry, outcome)
+	_end_the_waiters(entry, outcome if told.is_empty() else told)
 
 
 # Who is resumed may queue again at once: the list is no longer the entry's by then.

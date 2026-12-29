@@ -3,6 +3,7 @@ extends Node
 
 const Core := preload("core/core.gd")
 const Module := preload("core/module.gd")
+const Pictures := preload("feedback/pictures.gd")
 const Runs := preload("core/runs.gd")
 
 ## Seconds. A store's overlay takes the focus at each notification (GD-033).
@@ -100,29 +101,31 @@ func flush(seconds: float = 5.0) -> void:
 
 ## GD-072: what the game shows, once it is drawn, without the nodes of `hidden`, which are shown again. Null where nothing is
 ## drawn, as on a server, and where it cannot be. The SDK never takes one by itself, nor sends it. Coroutine.
-func take_screenshot(hidden: Array[CanvasItem] = []) -> Image:
+func take_screenshot(hidden: Array[Node] = []) -> Image:
 	if not _core.is_on_main("take_screenshot") or not is_inside_tree() or DisplayServer.get_name() == "headless":
 		return null
 	return await hidden_while(hidden, get_tree(), _draw_now)
 
 
 ## `draw` with these hidden, and they are as they were once it is done.
-static func hidden_while(hidden: Array[CanvasItem], tree: SceneTree, draw: Callable) -> Image:
+static func hidden_while(hidden: Array[Node], tree: SceneTree, draw: Callable) -> Image:
 	var were: Array[int] = []
 	for one: Variant in hidden:
 		if not is_instance_valid(one):
 			continue
-		var item: CanvasItem = one
-		if item.visible:
-			item.visible = false
-			were.append(item.get_instance_id())
+		var node: Node = one
+		# A CanvasItem, a CanvasLayer, a Node3D or a Window: whatever has `visible`.
+		var shown: Variant = node.get(&"visible")
+		if shown is bool and shown == true:
+			node.set(&"visible", false)
+			were.append(node.get_instance_id())
 	# The next frame: what a container does of a hidden node is done, and the scene may have been left.
 	await tree.process_frame
 	var image: Image = draw.call()
 	for id: int in were:
-		var item := instance_from_id(id) as CanvasItem
-		if item != null:
-			item.visible = true
+		var node := instance_from_id(id) as Node
+		if node != null:
+			node.set(&"visible", true)
 	return image
 
 
@@ -132,7 +135,7 @@ func _draw_now() -> Image:
 		return null
 	RenderingServer.force_draw(false)
 	var texture := get_viewport().get_texture()
-	return texture.get_image() if texture != null else null
+	return Pictures.to_srgb(texture.get_image()) if texture != null else null
 
 
 func _send_all() -> void:

@@ -87,10 +87,10 @@ func test_an_intent_is_asked_for_at_the_first_upload_or_submit_and_not_before() 
 
 func test_what_is_sent_is_what_the_contract_names_and_nothing_else() -> void:
 	await start({"client_context": {"Level_Name": "crypt", "n": 1}, "identity": false})
-	var one := await answered({"client_context": {"n": 2, "My Key": [1.5]}, "source": "pause-menu"})
+	var one := await answered({"client_context": {"n": 2, "My Key": [1.5]}})
 	await one.submit()
 	var body: Dictionary = server.to("/submit")[0]["body"]
-	check_equal(body, {"formVersion": 1, "answers": {"el_door": {"optionId": "op_a"}}, "clientContext": {"Level_Name": "crypt", "n": 2, "My Key": [1.5], "source": "pause-menu"}})
+	check_equal(body, {"formVersion": 1, "answers": {"el_door": {"optionId": "op_a"}}, "clientContext": {"Level_Name": "crypt", "n": 2, "My Key": [1.5]}})
 
 
 func test_the_identity_is_beside_what_a_retry_is_compared_on() -> void:
@@ -103,15 +103,6 @@ func test_the_identity_is_beside_what_a_retry_is_compared_on() -> void:
 	check(str(body["sessionId"]).length() == 36, "a session")
 	check(not body.has("installationId"), "analytics is off")
 	check(not on_disk("player-1"), "gone once answered")
-
-
-func test_a_question_can_be_answered_to_begin_with() -> void:
-	await start()
-	var one := await session({"answer": {"el_door": {"option_id": "op_b"}}})
-	check_equal(one.get_snapshot()["answers"], {"el_door": {"option_id": "op_b"}})
-	check(one.next(), "an ordinary answer")
-	check_equal(error_of(await feedback.create_session({"answer": {"nope": DOOR}})), "unknown_question")
-	check_equal(error_of(await feedback.create_session({"source": "x".repeat(201)})), "validation_failed")
 
 
 func test_an_oversized_context_fails_before_any_request() -> void:
@@ -471,6 +462,288 @@ func test_leaving_the_game_ends_what_waits() -> void:
 	check_equal(inlet._core.store.keys("submission-").size(), 1, "kept for the next run")
 	# The server that is none still has its answer to give.
 	await tree.create_timer(0.3).timeout
+
+
+# --- Closed, started again, and called back ---
+
+
+func test_closed_while_a_submit_waits_nothing_leaves() -> void:
+	server.slow = 0.05
+	await start()
+	var one := await answered()
+	# With an intent already, so that nothing but the upload is waited for.
+	await one.add_screenshot("el_picture", png())
+	var results: Array[Dictionary] = []
+	var add := func() -> void: await one.add_screenshot("el_picture", png())
+	var press := func() -> void: results.append(await one.submit())
+	add.call()
+	press.call()
+	feedback.close()
+	check(feedback.init({"database_id": "fdb_otherotherot"}), "init")
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(error_of(results[0]), "client_closed")
+	await tree.create_timer(0.3).timeout
+	check_equal(server.to("/submit").size(), 0, "nothing for either database")
+
+
+func test_closed_without_a_new_start_nothing_leaves_without_its_picture() -> void:
+	server.slow = 0.05
+	await start()
+	var one := await answered()
+	# With an intent already, so that nothing but the upload is waited for.
+	await one.add_screenshot("el_picture", png())
+	var results: Array[Dictionary] = []
+	var add := func() -> void: await one.add_screenshot("el_picture", png())
+	var press := func() -> void: results.append(await one.submit())
+	add.call()
+	press.call()
+	feedback.close()
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(error_of(results[0]), "client_closed")
+	check_equal(error_of(await one.add_screenshot("el_picture", png())), "client_closed")
+	await tree.create_timer(0.3).timeout
+	check_equal(server.to("/submit").size(), 0)
+
+
+func test_a_hook_that_closes_the_module_sends_nothing() -> void:
+	await start()
+	feedback.before_send = func(payload: Dictionary) -> Variant:
+		feedback.close()
+		return payload
+	var one := await answered()
+	check_equal(error_of(await one.submit()), "client_closed")
+	check_equal(waiting().size(), 0)
+
+
+func test_what_is_queued_does_not_change_afterwards() -> void:
+	server.lose_answers = 1
+	await start()
+	var held := {}
+	var node := Node.new()
+	feedback.before_send = func(payload: Dictionary) -> Variant:
+		payload["client_context"] = {"node": node, "n": 1.0}
+		held["payload"] = payload
+		return payload
+	var one := await answered()
+	check_equal((await one.submit())["status"], "pending")
+	node.free()
+	var payload: Dictionary = held["payload"]
+	payload["answers"]["el_door"] = {"option_id": "op_b"}
+	payload["client_context"]["n"] = 2
+	online()
+	check(await until(func() -> bool: return one.get_snapshot()["status"] == "submitted"), str(one.get_snapshot()["error"]))
+	check_equal(server.stored.size(), 1)
+
+
+func test_who_pressed_is_read_at_the_press() -> void:
+	server.slow = 0.05
+	await start()
+	inlet.set_user_id("first")
+	var one := await answered()
+	var results: Array[Dictionary] = []
+	var press := func() -> void: results.append(await one.submit())
+	press.call()
+	inlet.set_user_id("second")
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(Json.dictionary_of(server.to("/submit")[0], "body").get("userId"), "first")
+
+
+func test_an_upload_that_fails_while_submit_waits_is_said() -> void:
+	server.slow = 0.05
+	await start()
+	var one := await answered()
+	server.next = [{"route": "/attachments", "status": 500, "body": {"error": {"code": "internal_error", "message": "No."}}}]
+	var results: Array[Dictionary] = []
+	var add := func() -> void: await one.add_screenshot("el_picture", png())
+	var press := func() -> void: results.append(await one.submit())
+	add.call()
+	press.call()
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(results[0]["status"], "failed")
+	check_equal(error_of(results[0]), "internal_error")
+	check_equal(server.to("/submit").size(), 0)
+	check_equal(one.get_snapshot()["status"], "failed")
+	check_equal((await one.submit())["status"], "accepted")
+	check_equal(server.to("/submit")[0]["body"]["answers"], {"el_door": {"optionId": "op_a"}}, "without it")
+
+
+func test_closing_stops_a_picture_that_is_being_made() -> void:
+	await start()
+	var one := await answered()
+	var results: Array[Dictionary] = []
+	var image := Image.create_empty(4000, 4000, false, Image.FORMAT_RGBA8)
+	var add := func() -> void: results.append(await one.add_screenshot("el_picture", image))
+	add.call()
+	feedback.close()
+	check_equal(feedback._jobs.size(), 0, "no thread is left")
+	check_equal(results.size(), 1)
+	check_equal(error_of(results[0]), "client_closed")
+
+
+func test_a_form_of_a_closed_module_is_not_given_to_the_next() -> void:
+	server.slow = 0.1
+	await start()
+	var results: Array[Dictionary] = []
+	var ask := func() -> void: results.append(await feedback.get_form())
+	ask.call()
+	feedback.close()
+	check(feedback.init({"database_id": DATABASE}), "init")
+	var form: Dictionary = await feedback.get_form()
+	check_equal(form["ok"], true, str(form))
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(error_of(results[0]), "client_closed")
+	check_equal((await feedback.get_form())["ok"], true)
+
+
+func test_a_refresh_reads_anew_and_an_older_read_sets_nothing() -> void:
+	await start()
+	var newer := FakeFeedback.FORM.duplicate(true)
+	newer["formVersion"] = 2
+	server.next = [{"route": "/form", "status": 200, "body": newer}, {"route": "/form", "status": 409, "body": {"error": {"code": "form_not_published", "message": "No."}}}]
+	server.slow = 0.1
+	var results: Array[Dictionary] = []
+	var ask := func() -> void: results.append(await feedback.get_form())
+	ask.call()
+	server.slow = 0.0
+	var fresh: Dictionary = await feedback.refresh_form()
+	check_equal(fresh["ok"], true, str(fresh))
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	var kept: Dictionary = await feedback.get_form()
+	check_equal(kept["ok"], true, str(kept))
+	check_equal(server.to("/form").size(), 2)
+
+
+func test_an_answer_that_is_no_dictionary_is_refused_and_empties_nothing() -> void:
+	await start()
+	var one := await answered()
+	one.set_answer("el_words", {"value": "kept"})
+	one.set_answer("el_words", "text")
+	one.set_answer("el_door", 3)
+	check_equal(one.get_snapshot()["answers"], {"el_door": DOOR, "el_words": {"value": "kept"}})
+
+
+func test_a_handler_of_the_outcome_may_answer_and_submit_again() -> void:
+	server.next = [{"route": "/submit", "status": 400, "body": {"error": {"code": "validation_failed", "message": "No.", "details": [{"questionId": "el_door", "code": "invalid_option", "message": "No."}]}}}]
+	await start()
+	var one := await answered()
+	var results: Array[Dictionary] = []
+	var done: Array[bool] = [false]
+	one.changed.connect(func(snapshot: Dictionary) -> void:
+		if snapshot["status"] == "editing" and not done[0]:
+			done[0] = true
+			one.set_answer("el_door", {"option_id": "op_b"})
+			results.append(await one.submit()))
+	var first: Dictionary = await one.submit()
+	check_equal(first["status"], "invalid")
+	check(await until(func() -> bool: return results.size() == 1), "ends")
+	check_equal(results[0]["status"], "accepted")
+	check_equal(Json.dictionary_of(server.to("/submit")[1], "body")["answers"], {"el_door": {"optionId": "op_b"}})
+	check_equal(one.get_snapshot()["status"], "submitted")
+	# Or the session holds the handler that holds it.
+	one.abandon()
+
+
+func test_the_bytes_that_were_given_are_the_sessions_own() -> void:
+	await start()
+	var one := await answered()
+	var bytes := png()
+	await one.add_screenshot("el_picture", bytes)
+	bytes.fill(0)
+	var held: Dictionary = one._retained.values()[0]
+	check_equal(held["bytes"], png(), "a copy")
+
+
+func test_a_form_version_of_another_type_is_a_result() -> void:
+	await start()
+	check_equal(error_of(await feedback.create_session({"form_version": "1"})), "form_version_unknown")
+
+
+func test_a_hook_that_breaks_or_waits_has_failed() -> void:
+	expected_errors = ["Invalid access", "Invalid call"]
+	await start()
+	feedback.before_send = func(payload: Dictionary) -> Variant: return payload["nothing"]["at_all"]
+	check_equal(error_of(await (await answered()).submit()), "before_send_failed")
+	feedback.before_send = func(payload: Dictionary) -> Variant:
+		await tree.process_frame
+		return payload
+	check_equal(error_of(await (await answered()).submit()), "before_send_failed")
+	check_equal(server.to("/submit").size(), 0)
+
+
+func test_details_that_are_no_dictionaries_leave_nothing_submitting() -> void:
+	server.next = [{"route": "/submit", "status": 400, "body": {"error": {"code": "validation_failed", "message": "No.", "details": ["x", 3, null]}}}]
+	await start()
+	var one := await answered()
+	var result: Dictionary = await one.submit()
+	check_equal(result["status"], "invalid")
+	check_equal(one.get_snapshot()["status"], "editing")
+
+
+func test_a_session_is_of_the_main_thread() -> void:
+	await start()
+	var one := await answered()
+	var given: Array[Dictionary] = []
+	var thread := Thread.new()
+	thread.start(func() -> void:
+		one.set_answer("el_door", {"option_id": "op_b"})
+		one.next()
+		one.abandon()
+		given.append(await one.submit()))
+	await until(func() -> bool: return not thread.is_alive())
+	thread.wait_to_finish()
+	check_equal(one.get_snapshot()["answers"], {"el_door": DOOR})
+	check_equal(one.get_snapshot()["page_index"], 0)
+	check_equal(given[0]["status"], "failed")
+
+
+func test_a_context_that_holds_itself_fails_without_an_error() -> void:
+	await start()
+	var circle := {"a": 1}
+	circle["self"] = circle
+	circle["again"] = circle
+	feedback.client_context = circle
+	var one := await answered({"client_context": circle})
+	check_equal(error_of(await one.submit()), "client_context_too_large")
+	circle.clear()
+
+
+func test_a_viewport_texture_without_a_viewport_is_quiet() -> void:
+	expected_errors = ["Viewport"]
+	await start()
+	var one := await answered()
+	var ears := Heard.new()
+	OS.add_logger(ears)
+	check_equal(error_of(await one.add_screenshot("el_picture", ViewportTexture.new())), "unsupported_image_format")
+	OS.remove_logger(ears)
+	check(not ears.quiet.is_empty() and ears.quiet.all(func(is_quiet: bool) -> bool: return is_quiet), str(ears.quiet))
+
+
+func test_the_oldest_pushed_out_is_told_pending_and_does_not_hang() -> void:
+	server.slow = 0.3
+	await start()
+	var sessions: Array[InletFeedbackSession] = []
+	for at: int in 22:
+		sessions.append(await answered())
+	var results := {}
+	var press := func(at: int) -> void: results[at] = await sessions[at].submit()
+	for at: int in 22:
+		press.call(at)
+		if at < 2:
+			await until(func() -> bool: return server.to("/submission-intents").size() == at + 1)
+	check(await until(func() -> bool: return results.has(1)), "the one behind the one on its way")
+	var second: Dictionary = results[1]
+	check_equal(second["status"], "pending")
+	check_equal(sessions[1].get_snapshot()["status"], "failed", "not left hanging")
+	server.is_off = true
+
+
+class Heard:
+	extends Logger
+	const Quiet := preload("res://addons/inlet/core/quiet.gd")
+	var quiet: Array[bool] = []
+
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor: bool, _type: int, _traces: Array[ScriptBacktrace]) -> void:
+		quiet.append(Quiet.hears(false))
 
 
 class Scene:

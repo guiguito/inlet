@@ -35,7 +35,7 @@ func _stored(id: String) -> Dictionary:
 
 func test_every_type_of_question_and_two_pictures_are_stored_as_given() -> void:
 	inlet.set_user_id("player-9")
-	var one := await session({"source": "pause-menu", "client_context": {"Level": 3}})
+	var one := await session({"client_context": {"Level": 3}})
 	one.set_answer("el_000000000002", {"option_id": "op_bbbbbbbbbbbb"})
 	one.set_answer("el_000000000003", {"option_ids": ["op_dddddddddddd", "op_ffffffffffff"]})
 	check(one.next(), str(one.get_snapshot()["validation"]))
@@ -54,7 +54,7 @@ func test_every_type_of_question_and_two_pictures_are_stored_as_given() -> void:
 	check_equal(Json.dictionary_of(answers, "el_000000000004").get("value"), "The key is lost 😀\nbehind the door")
 	check_equal(Json.dictionary_of(answers, "el_000000000003").get("optionIds"), ["op_dddddddddddd", "op_ffffffffffff"])
 	check_equal(Json.list_of(Json.dictionary_of(answers, "el_000000000006"), "attachmentIds").size(), 2)
-	check_equal(Json.dictionary_of(stored, "clientContext"), {"Level": 3, "source": "pause-menu"})
+	check_equal(Json.dictionary_of(stored, "clientContext"), {"Level": 3})
 	check_equal(Json.text_of(stored, "userId"), "player-9")
 	check_equal((await one.submit())["status"], "duplicate")
 
