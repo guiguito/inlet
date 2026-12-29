@@ -378,7 +378,7 @@ The core is `lib/src/core`. What it provides differs from the sketch in Task 2 w
 
 **Requests.** `core.client.send(method, path, headers: proofs, body: Body.json(…) | Body.form(…), onProgress: …)` always ends. Look at `status` first; 0 has the reason `network` or `timeout`. `429`, and `503` with a `retryAfter`, are `pacer.paused`; 0 and `5xx` `pacer.failed()`; the rest `pacer.answered()`. One `Pacer` for each route, `await core.wait(Pacer.between)` between two of a queue. `client.sendAndLeave` gives null when it did not leave; its answer comes if the page is still there. `await core.health.lists('config')` before the first request of analytics, config and support.
 
-**Context.** `core/context.dart`: `osFacts(core.platform.os)`, `flutterFacts` for crash, `runtimeFacts(os)` for analytics and support, `sdkFacts`. `languageTag('${PlatformDispatcher.instance.locale}')`.
+**Context.** `core/context.dart`: `osFacts(core.platform.os)`, `flutterFacts` for crash, `runtimeFacts(os)` for analytics and support, `sdkFacts`, `localeTag`.
 
 **Tests.** `Harness` (`test/support/harness.dart`) is one process on a `FakeDevice` that may outlive it, with a clock the test moves (`clock.pass`), a server (`platform.answer`) and the lifecycle (`Harness.hide`, `show`, `detach`). `kill()` ends it as the system does. It begins the `ProbeModule`; for a real module call `Inlet.init` with its options after `Harness()`, and find it in `core.modules`. The clock of `testWidgets` is not this one. `tool/test.mjs web` compiles for a browser, which refuses what the analyser lets pass (a tear-off of an external member); `tool/web.mjs [chromium|firefox|webkit] [--js|--wasm]` opens `test/web/page/main.dart` from another origin than its Inlet: add a `do` there and a trial.
 

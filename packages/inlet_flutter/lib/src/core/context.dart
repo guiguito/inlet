@@ -4,9 +4,12 @@
 /// What every module says of where it runs (9.3), and nothing that tells one device from another (FL-023).
 library;
 
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/services.dart' show FlutterVersion;
 
 import 'platform.dart';
+import 'text.dart';
 
 const sdkName = 'inlet_flutter';
 
@@ -26,6 +29,9 @@ Map<String, String>? runtimeFacts(OsFacts os) => os.platform != 'web'
     : os.browser == null
     ? null
     : {'name': os.browser!, 'version': ?os.browserVersion};
+
+/// The first of the person's languages, as a BCP 47 tag, or null. Asked each time: it may change.
+String? get localeTag => languageTag('${PlatformDispatcher.instance.locale}');
 
 final _windows = RegExp(r'(\d+\.\d+) \(Build (\d+)\)');
 final _apple = RegExp(r'^(?:Version )?(\d+(?:\.\d+)*)');

@@ -117,6 +117,7 @@ void main() {
     expect(platform.isUnderTest, isTrue);
     expect(platform.isMainIsolate, isTrue);
     expect(platform.process, pid);
+    expect(localeTag, anyOf(isNull, matches(r'^[a-z]{2,8}(-[A-Za-z0-9]+)*$')));
   });
 }
 
