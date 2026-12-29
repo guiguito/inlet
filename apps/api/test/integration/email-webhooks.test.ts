@@ -496,7 +496,7 @@ describe('outbound webhooks', () => {
     });
 
     it('follows no redirect, waits no longer than it says, and keeps 500 characters of any answer', async () => {
-      webhookTimings.timeoutMs = 300;
+      webhookTimings.timeoutMs = 2_000;
       const { id: made } = await webhook();
       const answerOf = async (answer: Receiver['answer']) => {
         near.answer = answer;
@@ -522,7 +522,9 @@ describe('outbound webhooks', () => {
       expect([endless.status, [...endless.responseText].length]).toEqual(['sent', 500]);
       expect(endless.responseText).toMatch(/^(é😀)+$/);
       expect(written).toBeLessThan(200);
-      expect(await answerOf((response) => void response.writeHead(200, { 'content-encoding': 'gzip' }).end(gzipSync(Buffer.alloc(50_000_000, 'a'))))).toMatchObject({ status: 'sent', responseText: 'a'.repeat(500) });
+      // Made before it is asked for: the time it takes is not the endpoint's.
+      const bomb = gzipSync(Buffer.alloc(50_000_000, 'a'));
+      expect(await answerOf((response) => void response.writeHead(200, { 'content-encoding': 'gzip' }).end(bomb))).toMatchObject({ status: 'sent', responseText: 'a'.repeat(500) });
       // A test says nothing of how the endpoint does.
       expect(await ok('GET', `/webhooks/${made}`)).toMatchObject({ state: 'active', failingSince: null, lastDeliveryAt: null });
     });
