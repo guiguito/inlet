@@ -181,3 +181,36 @@ jobs:
           key: clickhouse-26.8.12.53-${{ runner.os }}-${{ runner.arch }}
 
       - run: node packages/godot/tools/with-server.mjs -- node packages/godot/tools/test.mjs contract
+
+  flutter:
+    name: Flutter SDK on Flutter ${{ matrix.flutter }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter: ['3.41.9', '3.47.9', '3.50.4']
+    env:
+      FLUTTER_VERSION: ${{ matrix.flutter }}
+      INLET_TEST_SLOT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Pinned with its checksum in packages/inlet_flutter/tool/flutter-releases.json.
+      - name: Cache Flutter
+        uses: actions/cache@v4
+        with:
+          path: .dev/flutter
+          key: flutter-${{ matrix.flutter }}-${{ runner.os }}-${{ runner.arch }}
+
+      - run: node packages/inlet_flutter/tool/test.mjs unit
+
+      - run: node packages/inlet_flutter/tool/test.mjs unit --lowest
+        if: matrix.flutter == '3.41.9'

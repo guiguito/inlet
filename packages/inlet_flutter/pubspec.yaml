@@ -1,0 +1,33 @@
+name: inlet_flutter
+description: Crash reports, UX analytics, remote config, feedback and customer support for Flutter, sent to your own Inlet server. In Dart alone, on six platforms.
+version: 0.1.0
+homepage: https://github.com/guiguito/inlet
+repository: https://github.com/guiguito/inlet/tree/main/packages/inlet_flutter
+issue_tracker: https://github.com/guiguito/inlet/issues
+topics: [crash-reporting, analytics, remote-config, feedback, support]
+publish_to: https://pub.dev
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.41.0"
+
+# Known to pub.dev without a `plugin:` section, since there is none.
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
+
+dependencies:
+  crypto: ^3.0.0
+  flutter:
+    sdk: flutter
+  path_provider: ^2.1.0
+  web: ^1.0.0
+
+dev_dependencies:
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
