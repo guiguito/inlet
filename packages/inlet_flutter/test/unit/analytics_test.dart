@@ -276,6 +276,188 @@ void main() {
     expect([app.platform.asked, app.device.values, app.device.lines, dropped], everyElement(isEmpty));
   });
 
+  test('a first run waits the flush interval, as any other', () async {
+    final app = await running();
+    Inlet.analytics.track('a');
+    await app.clock.pass(const Duration(seconds: 5));
+    expect(app.sent, isEmpty);
+  });
+
+  test('a page closed before its first flush sends what waits', () async {
+    final app = await running(platform: 'web');
+    Inlet.analytics.track('quick');
+    app.platform.hidden!();
+    expect(app.platform.left.map((ask) => App.bodyOf(ask)['events']).expand((events) => events! as List<Object?>).map((event) => (event! as Map<String, Object?>)['name']), contains('quick'));
+  });
+
+  test('after another window forgot, a later yes has a new session and none of the old values', () async {
+    final app = await running();
+    Inlet.analytics.setAttribution('ads');
+    Inlet.analytics.setExperiment('x', 'v');
+    await send(app);
+    final session = Inlet.analytics.getSessionId();
+    for (final key in [Store.installation, Identity.state, 'session', 'crash-flags']) {
+      app.device.remove(key);
+    }
+    app.device.write(Store.optOut, '{"optedOut":true}');
+    Inlet.analytics.track('unheard');
+    await send(app);
+    Inlet.analytics.setEnabled(true);
+    Inlet.analytics.track('after');
+    await send(app);
+    final after = app.sent.last;
+    expect(after['name'], 'after');
+    expect(after['sessionId'], isNot(session));
+    expect(after['attribution'], isNull);
+    expect(after['experiments'], isNull);
+  });
+
+  test('a no said while batches leave stops the next one, in a core that closes too', () async {
+    for (final isClosed in [false, true]) {
+      final app = App()..isOnline = false;
+      app.init(analytics: options);
+      await settle();
+      for (var i = 0; i < 120; i += 1) {
+        Inlet.analytics.track('e$i');
+      }
+      await app.clock.pass(const Duration(seconds: 1));
+      app.isOnline = true;
+      var batches = 0;
+      app.onBatch = (_) {
+        batches += 1;
+        app.device.write(Store.optOut, '{"optedOut":true}');
+        return jsonAnswer(200, {'rejected': <Object?>[]});
+      };
+      Future<void>? closing;
+      if (isClosed) {
+        closing = Inlet.close();
+      } else {
+        unawaited(Inlet.analytics.flush(timeout: const Duration(minutes: 1)));
+      }
+      await app.clock.pass(const Duration(minutes: 6));
+      await closing;
+      expect(batches, 1, reason: 'closed: $isClosed');
+      await Inlet.close();
+    }
+  });
+
+  test('what was tracked after a stored no never reaches the device, and enabled: true overrides it', () async {
+    final device = FakeDevice()..write(Store.optOut, '{"optedOut":true}');
+    var app = App(device: device)..init(analytics: options, release: null, readRelease: () => Completer<InletRelease>().future);
+    Inlet.analytics.track('never');
+    await settle();
+    expect(device.everything, isNot(contains('never')));
+    app.kill();
+    app = App(device: device)..init(analytics: const AnalyticsOptions(databaseId: 'adb_one', enabled: true), release: null, readRelease: () => Completer<InletRelease>().future);
+    Inlet.analytics.track('kept');
+    await settle();
+    expect(device.everything, contains('kept'));
+    expect(device.values, isNot(contains(Store.optOut)));
+    app.kill();
+  });
+
+  test('more than nine segments leave in the order they were tracked, one segment read a turn', () async {
+    final device = FakeDevice();
+    final clock = FakeClock();
+    final first = await running(device: device, clock: clock, platform: 'android', analytics: const AnalyticsOptions(databaseId: 'adb_one', queueSize: 2000));
+    Harness.show();
+    first.isOnline = false;
+    for (var i = 0; i < 1100; i += 1) {
+      Inlet.analytics.track('e$i');
+    }
+    await clock.pass(const Duration(seconds: 1));
+    first.kill();
+    device.rowReads = 0;
+    final second = await running(device: device, clock: clock, platform: 'android', process: 2, analytics: const AnalyticsOptions(databaseId: 'adb_one', queueSize: 2000));
+    Harness.show();
+    await settle();
+    expect(device.rowReads, lessThanOrEqualTo(1));
+    for (var i = 0; i < 6; i += 1) {
+      await send(second);
+    }
+    expect(second.names.where((name) => name.startsWith('e')).toList(), [for (var i = 0; i < 1100; i += 1) 'e$i']);
+  });
+
+  test('an installation that is another after a no and a yes is installed', () async {
+    final app = await running();
+    await send(app);
+    Inlet.analytics.setEnabled(false);
+    app.device.remove(Store.installation);
+    Inlet.analytics.setEnabled(true);
+    await send(app);
+    expect(app.names.where((name) => name == 'app_installed'), hasLength(2));
+  });
+
+  test('a queue that makes room while it is read for a batch still sends', () async {
+    final app = await running(analytics: const AnalyticsOptions(databaseId: 'adb_one', flushInterval: Duration(seconds: 30), batchSize: 100));
+    app.isOnline = false;
+    for (var i = 0; i < 250; i += 1) {
+      Inlet.analytics.track('e$i');
+    }
+    await app.clock.pass(const Duration(seconds: 1));
+    app.device.most = app.device.sizes().values.fold(0, (sum, size) => sum + size) + 20;
+    app.isOnline = true;
+    final errors = <String>[];
+    Inlet.debugMessages.listen((message) => errors.add(message.text));
+    await app.clock.pass(const Duration(minutes: 2));
+    expect(errors.where((text) => text.contains('failed in the SDK')), isEmpty);
+    expect(app.sent, isNotEmpty);
+  });
+
+  test('forget before the folder is known takes the attribution with it, and what follows a yes arrives', () async {
+    final app = App()..init(analytics: options);
+    Inlet.analytics.setAttribution('ads');
+    Inlet.analytics.setEnabled(false, forget: true);
+    Inlet.analytics.setEnabled(true);
+    Inlet.analytics.track('after');
+    await settle();
+    await send(app);
+    final after = app.sent.singleWhere((event) => event['name'] == 'after');
+    expect(after['attribution'], isNull);
+  });
+
+  test('while analytics is not listed, events wait without a timer every few seconds', () async {
+    final app = App();
+    app.platform.answer = (ask) => jsonAnswer(200, {'capabilities': <String>[]});
+    app.init(analytics: options);
+    await settle();
+    Inlet.analytics.track('a');
+    await app.clock.pass(const Duration(seconds: 30));
+    final made = app.clock.made;
+    await app.clock.pass(const Duration(minutes: 10));
+    expect(app.clock.made - made, lessThan(20));
+  });
+
+  test('a full queue writes one row for a few drops, not one for each', () async {
+    final app = App()..isOnline = false;
+    app.init(analytics: const AnalyticsOptions(databaseId: 'adb_one', queueSize: 100));
+    await settle();
+    for (var i = 0; i < 200; i += 1) {
+      Inlet.analytics.track('e$i');
+      await app.clock.pass(const Duration(seconds: 1));
+    }
+    final gone = app.device.lines.values.expand((rows) => rows).where((row) => row.contains('"gone"'));
+    expect(gone.length, lessThan(40));
+  });
+
+  test('the queue is on the device as setEnabled(false) returns', () async {
+    final app = await running();
+    Inlet.analytics.track('mine');
+    Inlet.analytics.setEnabled(false);
+    expect(app.device.everything, contains('mine'));
+  });
+
+  test('events that another window\'s no drops are told', () async {
+    final app = await running();
+    app.isOnline = false;
+    final dropped = <String?>[];
+    Inlet.analytics.dropped.listen((drop) => dropped.add(drop.name));
+    Inlet.analytics.track('mine');
+    app.device.write(Store.optOut, '{"optedOut":true}');
+    await send(app);
+    expect(dropped, contains('mine'));
+  });
+
   test('beforeSend may change or drop an event, keeps its ID, and one that throws lets nothing leave', () async {
     final dropped = <String>[];
     final app = await running(analytics: AnalyticsOptions(databaseId: 'adb_one', standardEvents: const StandardEvents(appStarted: false, appInstalled: false), beforeSend: (event) => switch (event['name']) {

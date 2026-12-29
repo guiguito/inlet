@@ -8,12 +8,15 @@ import 'package:inlet_flutter/inlet_flutter.dart';
 import 'package:inlet_flutter/src/core/client.dart';
 
 import '../../support/probe_module.dart';
+import 'crash.dart';
 
 void tell(Map<String, Object?> what) => Zone.root.print('TRIAL ${jsonEncode(what)}');
 
 void main() {
   final asked = Uri.base.queryParameters;
   if (asked['do'] == 'tabs') return unawaited(tabs(asked['url'] ?? ''));
+  if (asked['do'] == 'quick') return unawaited(quick(asked['url'] ?? ''));
+  if (asked['do'] == 'crash') return unawaited(crashes(asked['url'] ?? '', hasApp: asked['app'] == 'yes', tell: tell));
   final messages = <String>[];
   Inlet.restartForTest(null, probes: (core) => [ProbeModule(core)], probeOptions: {'probe': const ProbeOptions(databaseId: 'prb_one')});
   Inlet.debugMessages.listen((message) => messages.add(message.text));
@@ -88,4 +91,20 @@ Future<void> tabs(String url) async {
   final isReady = await Inlet.config.ready(timeout: const Duration(seconds: 20));
   await Inlet.flush();
   tell({'ready': isReady, 'session': Inlet.analytics.getSessionId(), 'greeting': Inlet.config.getString('greeting')});
+}
+
+/// An event, and the page closes a second later, before anything was due.
+Future<void> quick(String url) async {
+  Inlet.init(
+    baseUrl: url,
+    publishableKey: 'ipk_x',
+    release: const InletRelease('1.0.0'),
+    analytics: const AnalyticsOptions(databaseId: 'adb_one'),
+    app: () => runApp(const SizedBox()),
+  );
+  while (Inlet.analytics.getSessionId() == null) {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  Inlet.analytics.track('quick');
+  tell({'ready': true});
 }

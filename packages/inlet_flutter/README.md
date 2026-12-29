@@ -136,8 +136,10 @@ if var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: 
 ## UX analytics
 
 ```dart
-analytics: const AnalyticsOptions(databaseId: 'adb_…'),
+analytics: const AnalyticsOptions(databaseId: 'adb_…', enabled: false),
 ```
+
+`enabled: false` sends nothing until the person agrees (see Consent below). Leave it out where nothing has to be asked.
 
 ```dart
 Inlet.analytics.track('level_done', category: 'game', params: {'level': 3, 'won': true});
@@ -221,6 +223,8 @@ ValueListenableBuilder(
 ```
 
 A phone's application that returns after thirty minutes is a launch again, and fetches. After a sign-in, a sign-out or `setAttributes`, the SDK fetches within a second, and a new user's values apply on arrival; `await Inlet.config.refresh()` if you want them before you draw.
+
+**Who is signed in.** Pass `userId` to `init` when you know it then: until the first fetch of a launch is answered, the values are those of whoever used the application last. On the web, another tab takes a live value at its next refresh.
 
 **The installation ID** is sent with each fetch, so that percentages and experiments hold. It is a persistent identifier stored on the device: whether it needs consent is yours to say. `installationId: false` sends none until `setInstallationIdEnabled(true)`. An application that withdraws consent with analytics' `forget` also calls `setInstallationIdEnabled(false)`, or a new ID is made at the next fetch.
 

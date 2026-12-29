@@ -135,7 +135,7 @@ void main() {
   });
 
   test('getInt refuses 5.5 with type-mismatch and takes 5.0, and a value of another type is left out once', () async {
-    final app = App()..values = {'count': 5.5, 'ratio': 2, 'flag': 'yes', 'shop': [1]};
+    final app = App()..values = {'count': 5.5, 'ratio': 2, 'flag': 'yes', 'shop': 'x'};
     app.init(config: options);
     final errors = <ConfigError>[];
     Inlet.config.errors.listen(errors.add);
@@ -271,6 +271,121 @@ void main() {
     Inlet.config.setInstallationIdEnabled(false);
     expect(Inlet.config.getInstallationId(), isNull);
     expect(app.device.values, isNot(contains(Store.installation)));
+  });
+
+  test('the consent flow of the README keeps one installation across launches', () async {
+    final device = FakeDevice();
+    final clock = FakeClock();
+    final ids = <String?>{};
+    var installs = 0;
+    for (var i = 0; i < 3; i += 1) {
+      final app = App(device: device, clock: clock)
+        ..init(analytics: const AnalyticsOptions(databaseId: 'adb_one', enabled: false), config: const ConfigOptions(databaseId: 'cfg_one', installationId: false));
+      await settle();
+      Inlet.analytics.setEnabled(true);
+      await clock.pass(const Duration(seconds: 15));
+      ids.add(Inlet.analytics.getInstallationId());
+      installs += app.names.where((name) => name == 'app_installed').length;
+      await Inlet.close();
+    }
+    expect(ids, hasLength(1));
+    expect(installs, 1);
+  });
+
+  test('what changed while a tab was hidden is fetched, whatever another tab stored meanwhile', () async {
+    final app = await running(platform: 'web', userId: 'ann');
+    Inlet.config.getString('greeting');
+    app.platform.hidden!();
+    Inlet.config.setAttributes({'level': 3});
+    await app.clock.pass(const Duration(seconds: 2));
+    // Another tab, which fetched just now.
+    final key = app.device.values.keys.singleWhere((key) => key.startsWith('configat-'));
+    app.device.write(key, '{"fetchedAt":${app.clock.now()},"interval":600}');
+    final asked = app.fetches.length;
+    app.platform.shown!();
+    await settle();
+    expect(app.fetches, hasLength(asked + 1));
+    expect(app.fetches.last['attributes'], {'level': 3});
+  });
+
+  test('the values another tab fetched for a user who signed in apply at once', () async {
+    final device = FakeDevice();
+    final clock = FakeClock();
+    await running(device: device, clock: clock, platform: 'web', userId: 'bob', values: {'greeting': 'bob'});
+    final bobs = {for (final entry in device.values.entries) if (entry.key.startsWith('config')) entry.key: entry.value};
+    await Inlet.close();
+    device.values.removeWhere((key, _) => key.startsWith('config'));
+    final app = await running(device: device, clock: clock, platform: 'web', userId: 'ann', values: {'greeting': 'ann'});
+    Inlet.config.getString('greeting');
+    app.platform.hidden!();
+    device.values.addAll(bobs);
+    Inlet.setUserId('bob');
+    app.platform.shown!();
+    await settle();
+    expect(Inlet.config.getString('greeting'), 'bob');
+  });
+
+  test('refresh after a launch without a network asks at once', () async {
+    final app = App()..isOnline = false;
+    app.init(config: options);
+    await settle();
+    app.isOnline = true;
+    expect(await Inlet.config.refresh(), isTrue);
+  });
+
+  test('a phone that returns after thirty minutes asks again, also after a refusal', () async {
+    final app = App(platform: 'android')..onFetch = (_) => jsonAnswer(403, {'error': {'code': 'x'}});
+    app.init(config: options);
+    Harness.show();
+    await settle();
+    Harness.hide();
+    await app.clock.pass(const Duration(minutes: 31));
+    app.onFetch = null;
+    Harness.show();
+    await settle();
+    expect(app.fetches, hasLength(2));
+    expect(Inlet.config.getString('greeting'), 'hello');
+  });
+
+  test('app_started of a phone\'s return carries the variants that apply from then on', () async {
+    final app = App(platform: 'android')..experiments = {'door': 'red'};
+    app.init(config: options, analytics: const AnalyticsOptions(databaseId: 'adb_one'));
+    Harness.show();
+    await app.clock.pass(const Duration(seconds: 15));
+    Inlet.config.getString('greeting');
+    app.experiments = {'door': 'blue'};
+    await Inlet.config.refresh();
+    Harness.hide();
+    await app.clock.pass(const Duration(minutes: 31));
+    Harness.show();
+    await app.clock.pass(const Duration(seconds: 15));
+    expect(app.sent.where((event) => event['name'] == 'app_started').last['experiments'], {'door': 'blue'});
+  });
+
+  test('a run that is hidden at its start fetches as it is shown', () async {
+    Harness.hide();
+    final app = App(platform: 'android')..init(config: options);
+    await settle();
+    expect(app.fetches, isEmpty);
+    Harness.show();
+    await settle();
+    expect(app.fetches, hasLength(1));
+  });
+
+  test('an object, a list and null are one kind, json', () async {
+    final app = App()..values = {'shop': [1], 'none': 'x'};
+    app.init(config: const ConfigOptions(databaseId: 'cfg_one', defaults: {'shop': {'open': false}, 'none': null}));
+    await settle();
+    expect(Inlet.config.get('shop'), [1]);
+    expect(Inlet.config.get('none'), isNull);
+  });
+
+  test('an answer that changed nothing writes its time alone', () async {
+    final app = await running();
+    app.device.log.clear();
+    await Inlet.config.refresh();
+    expect(app.device.log.where((key) => key.startsWith('config-')), isEmpty);
+    expect(app.device.log.where((key) => key.startsWith('configat-')), hasLength(1));
   });
 
   test('under flutter test config answers its defaults, and every future ends', () async {

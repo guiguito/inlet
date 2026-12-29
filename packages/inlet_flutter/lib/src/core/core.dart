@@ -444,9 +444,10 @@ final class InletCore implements IdentityEars {
     _hiddenSince = null;
     if (since != null) {
       health.hurry();
+      final away = clock.since(since);
+      _each(_started, (module) => module.returning(away));
       // FL-022: a return is activity.
       if (_isInFront && !isClosing) identity.sessionId(isActivity: true);
-      final away = clock.since(since);
       _each(_started, (module) => module.shown(away));
     }
     _comeInFront();

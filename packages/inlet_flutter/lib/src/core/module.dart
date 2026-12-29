@@ -73,6 +73,9 @@ abstract base class InletModule<O extends ModuleOptions> {
   /// `core.isHidden` is true, and what is recorded is written and sent at once.
   void hidden() {}
 
+  /// It is coming back after this long, and the session has not yet begun anew if it is over.
+  void returning(Duration away) {}
+
   /// It is back, after this long.
   void shown(Duration away) {}
 

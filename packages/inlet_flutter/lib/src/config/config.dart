@@ -259,6 +259,9 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   String? _user;
   String? _userAtStart;
   bool _isOpened = false;
+
+  /// `setInstallationIdEnabled(false)` before the store was open: the option alone deletes nothing (RC-119).
+  bool _isDropDue = false;
   bool _wasRead = false;
   bool _isAnswered = false;
   bool _isFresh = false;
@@ -376,6 +379,7 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   Future<bool> refresh({bool activate = false}) async {
     if (!may('refresh')) return false;
     return core.safelyLater(false, () async {
+      core.health.hurry();
       // The launch's fetch is this one until it has begun.
       final isOk = await Future.any([if (_isOpened) _fetch() else _settled.future.then((_) => _isFresh), _closed.future]);
       if (activate && isStarted) this.activate();
@@ -397,6 +401,7 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     if (!may('setInstallationIdEnabled')) return;
     core.safely(null, () {
       _isInstallationOn = isEnabled;
+      _isDropDue = !isEnabled && !_isOpened;
       if (!isEnabled) {
         // Before the store is open, whether analytics is on is not known: [opened] deletes it then.
         if (_isOpened) core.identity.dropInstallation();
@@ -429,12 +434,13 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   @override
   void opened() {
     _isOpened = true;
-    if (!_isInstallationOn) core.identity.dropInstallation();
+    if (_isDropDue) core.identity.dropInstallation();
     _user = core.identity.userId;
     final record = core.store.read(_key);
+    final timing = core.store.read(_timingKey);
     if (record != null && record['v'] == 1) {
-      final interval = record['interval'];
-      final fetchedAt = record['fetchedAt'];
+      final interval = timing?['interval'];
+      final fetchedAt = timing?['fetchedAt'];
       _serverInterval = interval is int && interval > 0 ? min(interval, _intervalMost) : null;
       _fetchedAt = fetchedAt is int ? fetchedAt : 0;
       _active = ConfigAnswer.of(record['active']);
@@ -444,7 +450,8 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     // A user who signed in since `init`, unless what is kept is theirs.
     _isSwitched = _user != _userAtStart && _active?.user != userHash(_user);
     if (core.isClosing) return _settle(false);
-    if (!_adoptFromAnotherTab(isLaunch: true)) unawaited(_fetch());
+    // While hidden nothing is fetched (FL-072): [shown] does.
+    if (!_adoptFromAnotherTab(isLaunch: true) && !core.isHidden) unawaited(_fetch());
   }
 
   @override
@@ -459,20 +466,27 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   }
 
   @override
+  void returning(Duration away) {
+    // Before the session of a launch begins, so that it says the variants that apply in it (RC-129).
+    if (_isOpened && core.isPhone && away >= _relaunchAfter) activate();
+  }
+
+  @override
   void shown(Duration away) {
-    if (!_isOpened || _isStopped) return;
+    if (!_isOpened) return;
     if (core.isPhone && away >= _relaunchAfter) {
       // A launch again (FL-072).
+      _isStopped = false;
       _wasRead = false;
       _isAnswered = false;
       _isFresh = false;
       if (_settled.isCompleted) _settled = Completer<bool>();
-      activate();
       unawaited(_fetch());
       return;
     }
-    // RC-123: what another tab fetched since.
-    if (_isAnswered && _adoptFromAnotherTab()) return;
+    if (_isStopped) return;
+    // RC-123: what another tab fetched since, unless something changed here that it was not asked with.
+    if (_isAnswered && !_isContextStale && _adoptFromAnotherTab()) return;
     // Nothing yet in this launch: the retry that waits may be far away.
     if (!_isAnswered || _isContextStale) {
       unawaited(_fetch());
@@ -502,6 +516,9 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   // --- Launch and activation (RC-114, RC-117, RC-120) ---
 
   String get _key => 'config-$ending';
+
+  /// When the last fetch was and how long to wait, apart from the answers, which a fetch that changed nothing does not write.
+  String get _timingKey => 'configat-$ending';
 
   bool _isBound(ConfigAnswer answer, {bool isAnyUser = false}) =>
       answer.appVersion == core.release?.version && answer.appBuild == core.release?.build && (isAnyUser || answer.user == userHash(core.identity.userId));
@@ -604,13 +621,12 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     if (!_settled.isCompleted) _settled.complete(isReady);
   }
 
-  void _persist() => core.store.write(_key, {
-    'v': 1,
-    'interval': _serverInterval,
-    'fetchedAt': _fetchedAt,
-    'active': _active?.toJson(),
-    'staged': _staged?.toJson(),
-  });
+  void _persist() {
+    core.store.writeText(_key, '{"v":1,"active":${_active?.text ?? 'null'},"staged":${_staged?.text ?? 'null'}}');
+    _persistTiming();
+  }
+
+  void _persistTiming() => core.store.write(_timingKey, {'interval': _serverInterval, 'fetchedAt': _fetchedAt});
 
   // --- Values ---
 
@@ -618,12 +634,11 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
     bool() => 'boolean',
     num() => 'number',
     String() => 'string',
-    List() => 'array',
-    Map() => 'object',
-    _ => '',
+    // An object, a list and null are one kind.
+    _ => 'json',
   };
 
-  String _wanted(String key) => _kind(_defaults[key]);
+  String _wanted(String key) => _defaults.containsKey(key) ? _kind(_defaults[key]) : '';
 
   static bool _fits(Object? value, String want) => switch (want) {
     '' => true,
@@ -696,17 +711,20 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
   /// RC-123: on the web, the answer that another tab fetched within the interval is this one's.
   bool _adoptFromAnotherTab({bool isLaunch = false}) {
     if (core.platform.os.platform != 'web') return false;
-    final record = core.store.read(_key);
-    final fetchedAt = record?['fetchedAt'];
-    final newest = ConfigAnswer.of(record?['staged']) ?? ConfigAnswer.of(record?['active']);
-    if (fetchedAt is! int || newest == null || !_isBound(newest)) return false;
+    final fetchedAt = core.store.read(_timingKey)?['fetchedAt'];
+    // The answers are read only once the time says that there is something to take.
+    if (fetchedAt is! int) return false;
     final age = Duration(milliseconds: core.clock.now() - fetchedAt);
     // A timer allows for its jitter, or it would find this tab's own fetch and skip.
     if (age < Duration.zero || age >= _interval * (isLaunch ? 1.0 : 0.9)) return false;
+    final record = core.store.read(_key);
+    final newest = ConfigAnswer.of(record?['staged']) ?? ConfigAnswer.of(record?['active']);
+    if (newest == null || !_isBound(newest)) return false;
     _fetchedAt = fetchedAt;
     _lastFetch = (ticks: core.clock.ticks() - age, at: fetchedAt);
     if (newest.etag != (_staged ?? _active)?.etag) {
-      _receive(newest);
+      _receive(newest, isUserChange: _isSwitched);
+      _isSwitched = false;
     } else {
       _isAnswered = true;
       _isFresh = true;
@@ -763,14 +781,20 @@ final class ConfigModule extends InletModule<ConfigOptions> implements InletConf
       _receive(answer, isUserChange: isSwitched);
     } else {
       // RC-042: nothing changed: what is held is this context's answer.
-      (_staged ?? _active)?.user = userHash(user);
+      final held = _staged ?? _active;
+      final isAnothers = held != null && held.user != userHash(user);
+      held?.user = userHash(user);
       if (isSwitched && _staged != null) activate();
       _isFresh = true;
       if (!_isAnswered) {
         _isAnswered = true;
         _settle(_staged == null);
       }
-      _persist();
+      if (isAnothers) {
+        _persist();
+      } else {
+        _persistTiming();
+      }
     }
     _schedule(_jittered);
     return true;

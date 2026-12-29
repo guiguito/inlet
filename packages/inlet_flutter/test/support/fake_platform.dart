@@ -17,6 +17,9 @@ final class FakeDevice implements StoreBackend {
   /// How often it was listed or asked for a key: a page's storage is listed whole for either.
   int looks = 0;
 
+  /// How often the rows of a key were read.
+  int rowReads = 0;
+
   /// Everything that is written, one after the other.
   final log = <String>[];
 
@@ -49,7 +52,10 @@ final class FakeDevice implements StoreBackend {
   }
 
   @override
-  List<String> rows(String key) => lines[key] ?? const [];
+  List<String> rows(String key) {
+    rowReads += 1;
+    return lines[key] ?? const [];
+  }
 
   @override
   void append(String key, List<String> rows) {
@@ -93,6 +99,9 @@ final class FakeClock extends InletClock {
   Duration engine = Duration.zero;
   final timers = <FakeTimer>[];
 
+  /// How many were ever made.
+  int made = 0;
+
   @override
   int now() => wall;
 
@@ -101,6 +110,7 @@ final class FakeClock extends InletClock {
 
   @override
   Timer timer(Duration after, void Function() then) {
+    made += 1;
     final timer = FakeTimer(engine + after, then);
     timers.add(timer);
     return timer;

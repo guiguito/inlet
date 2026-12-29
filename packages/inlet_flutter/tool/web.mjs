@@ -60,7 +60,9 @@ const inlet = await listen((request, response) => {
     const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'Retry-After' };
     if (redirects) return response.writeHead(307, { ...cors, location: `http://127.0.0.1:${elsewhere.address().port}${request.url}` }).end();
     if (request.method === 'OPTIONS') return response.writeHead(204, { ...cors, 'access-control-allow-methods': 'POST, GET, DELETE, OPTIONS', 'access-control-allow-headers': 'authorization, content-type, x-inlet-intent-token, inlet-participant, inlet-user-token' }).end();
-    const answer = !listed ? { capabilities: [], length: body.length }
+    const answer = request.url.endsWith('/reports') ? { reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false }
+      : request.url.endsWith('/reports/batch') ? { results: JSON.parse(body).reports.map((_, index) => ({ ok: true, index, reportId: 'rep_1', groupId: 'grp_1', isNewGroup: true, isRegression: false })) }
+      : !listed ? { capabilities: [], length: body.length }
       : request.url.endsWith('/fetch') ? { version: 1, values: { greeting: 'hello' }, experiments: {}, live: [], etag: 'e1', refreshIntervalSeconds: 600, warnings: [] }
       : request.url.endsWith('/batch') ? { accepted: 0, duplicates: 0, rejected: [], warnings: [] }
       : { capabilities: ['analytics', 'config'] };
@@ -114,6 +116,19 @@ function trials(browser, origin, kind) {
         assert.equal(arrived.filter(({ url }) => url.endsWith('/fetch')).length, 1);
         const events = arrived.filter(({ url }) => url.endsWith('/batch')).flatMap(({ body }) => JSON.parse(body).events);
         assert.deepEqual(events.map(({ name }) => name), ['app_installed', 'app_started']);
+      } finally {
+        listed = false;
+      }
+    }),
+    'a page closed a second after an event has sent it': () => isolated(async (context) => {
+      listed = true;
+      arrived.length = 0;
+      try {
+        const { page, next } = await open(context, { do: 'quick' });
+        await next();
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await page.goto('about:blank');
+        await until(() => arrived.some(({ url, body }) => url.endsWith('/batch') && body.toString().includes('"quick"')), () => 'it never arrived');
       } finally {
         listed = false;
       }
@@ -183,6 +198,35 @@ function trials(browser, origin, kind) {
       } finally {
         redirects = false;
       }
+    }),
+
+    'an error in a timer, a future, a click and a build is one report each, and nothing in it is a person’s': () => isolated(async (context) => {
+      arrived.length = 0;
+      const { page, next, console } = await open(context, { do: 'crash', app: 'yes' });
+      await next();
+      await page.mouse.click(200, 200);
+      const { dropped } = await next();
+      const reports = arrived.filter(({ url }) => url.includes('/reports')).flatMap(({ body }) => JSON.parse(body).reports ?? [JSON.parse(body)]);
+      const told = reports.map(({ kind, exception }) => `${kind} ${exception.type}`).sort();
+      assert.deepEqual(told, ['exception FormatException', 'exception RangeError', 'exception StateError', 'render-error UnsupportedError'], console.join('\n'));
+      assert.deepEqual(dropped, []);
+      assert.doesNotMatch(JSON.stringify(reports), /Alice|localhost|127\.0\.0\.1|minified/);
+      for (const { exception, platform, runtime, os } of reports) {
+        assert.ok(exception.frames.length > 0 && exception.frames.every(({ inApp, file }) => inApp && /^main\.dart\.(js|wasm)$/.test(file)), JSON.stringify(exception.frames));
+        assert.deepEqual([exception.message, exception.handled, platform, runtime.name, os.arch], ['<redacted>', true, 'other', 'flutter', undefined]);
+      }
+    }),
+
+    'without app, the page still tells of a timer’s error': () => isolated(async (context) => {
+      arrived.length = 0;
+      const { next, console } = await open(context, { do: 'crash', app: 'no' });
+      await next();
+      await next();
+      const reports = arrived.filter(({ url }) => url.includes('/reports')).flatMap(({ body }) => JSON.parse(body).reports ?? [JSON.parse(body)]);
+      assert.equal(reports.filter(({ kind }) => kind === 'render-error').length, 1, console.join('\n'));
+      const others = reports.filter(({ kind }) => kind === 'exception');
+      assert.ok(others.length >= 1 && others.every(({ exception }) => exception.type === 'Error' && exception.frames.some(({ inApp }) => inApp)), JSON.stringify(others));
+      assert.doesNotMatch(JSON.stringify(reports), /Alice|localhost/);
     }),
 
     'errors of timers and futures are heard by the zone of app, and told again by the page': () => isolated(async (context) => {

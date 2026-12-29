@@ -187,7 +187,8 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   /// What `setEnabled` said in this run.
   bool? _choice;
   bool _hasLaunched = false;
-  bool _isArmed = false;
+  Duration? _armedAt;
+  Future<void>? _loading;
   bool _isWriteArmed = false;
   int _generation = 0;
   int _mostInBatch = 50;
@@ -277,8 +278,13 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
         return;
       }
       core.store.write(Store.optOut, {'optedOut': true});
+      // What waits is kept, so it is on the device now.
+      _queue?.write();
       _turnOff();
-      if (forget) core.identity.forget();
+      if (forget) {
+        _whenOpened.clear();
+        core.identity.forget();
+      }
     });
   }
 
@@ -302,6 +308,8 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     if (options == null) return;
     _queue = EventQueue(core, ending, options.queueSize < 1 ? 1 : options.queueSize);
     _mostInBatch = options.batchSize.clamp(1, 100);
+    // Before the store is open, so that it keeps what is tracked meanwhile.
+    if (options.enabled == true) core.store.remove(Store.optOut);
     core.identity.sessionTimeout = Duration(minutes: options.sessionTimeout.inMinutes.clamp(1, 240));
   }
 
@@ -337,7 +345,7 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     final queue = _queue;
     final session = core.identity.sessionId(isActivity: false);
     if (queue == null || session == null) return;
-    for (final one in queue.items.where((one) => one.needsSession && !_onTheWay.contains(one.id))) {
+    for (final one in queue.items.where((one) => one.needsSession && !_onTheWay.contains(one.id)).toList()) {
       one.event['sessionId'] = session;
       one.needsSession = false;
       queue.rewrite(one);
@@ -392,7 +400,6 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   void forgetInstallation() {
     _generation += 1;
     _queue?.clear();
-    _held.clear();
     _onTheWay.clear();
     _hasLaunched = false;
     _attribution = null;
@@ -402,6 +409,10 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     // Of every database and run: all of it is this person's (AN-225).
     for (final key in core.store.keys('${Store.events}-')) {
       if (_ourKey.hasMatch(key)) core.store.remove(key);
+    }
+    // What is held has no installation yet: what was tracked before the forget went with the no that asked for it.
+    for (final call in _held) {
+      _writeHeld(call);
     }
   }
 
@@ -447,17 +458,25 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
   /// A no that another window wrote, seen where something is written or sent, not at each event. What waits is dropped.
   void _followOptOut() {
     if (!_isOn || !_hasOptedOut) return;
+    // That window may have forgotten too, which is followed first: it turns analytics off itself.
+    core.identity.followTheDevice();
+    if (!_isOn) return;
     _turnOff();
     _dropQueue();
   }
 
   void _dropQueue() {
     final queue = _queue;
-    queue?.remove(queue.items.toList());
+    if (queue == null) return;
+    for (final one in queue.items.toList()) {
+      _drop(AnalyticsDropReason.disabled, id: one.id, name: _name(one.event));
+    }
+    queue.remove(queue.items.toList());
   }
 
   void _turnOff() {
     _isOn = false;
+    _hasLaunched = false;
     core.identity.setAnalyticsOn(false);
     _dropHeld();
   }
@@ -467,6 +486,8 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     core.store.remove(Store.optOut);
     core.identity.setAnalyticsOn(true);
     _applyConfig();
+    // AN-241: a page may close before anything was sent, and only a deployment that is known to list analytics is sent to then.
+    if (core.platform.os.platform == 'web') unawaited(core.health.lists('analytics'));
     if (core.isClosing) return;
     if (core.isInFront) {
       _launch();
@@ -561,9 +582,12 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
       final gone = _held.removeAt(0).raw;
       _drop(AnalyticsDropReason.queueFull, id: _text(gone['eventId']), name: _name(gone));
     }
-    core.store.append(_heldKey, [{'raw': call.raw, 'attribution': ?call.attribution, 'experiments': ?call.experiments}]);
+    _writeHeld(call);
     if (_isOpened) _arm();
   }
+
+  void _writeHeld(({Map<String, Object?> raw, String? attribution, Map<String, String>? experiments}) call) =>
+      core.store.append(_heldKey, [{'raw': call.raw, 'attribution': ?call.attribution, 'experiments': ?call.experiments}]);
 
   /// What was held goes through the rules and into the queue, with what is known now.
   void _release() {
@@ -714,29 +738,50 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
 
   // --- The device and the server ---
 
+  /// What other runs left, a segment a turn (9.5): a thousand events are several milliseconds.
   void _loadOthers() {
+    if (_queue == null || !_isOpened) return;
+    _loading ??= core.safelyLater(null, _load).whenComplete(() => _loading = null);
+  }
+
+  Future<void> _load() async {
     final queue = _queue;
-    if (queue == null || !_isOpened) return;
-    // What another run tracked before it knew its version takes this one's (FL-006).
+    if (queue == null) return;
+    final generation = _generation;
+    bool isStale() => generation != _generation || !_isOn || core.isOver;
+    var at = 0;
     for (final key in core.store.keys('${Store.events}-')) {
-      if (!key.endsWith('-$ending') || !key.contains('-held-') || key == _heldKey || !core.runs.mayTake(key)) continue;
-      for (final row in core.store.rows(key)) {
-        if (row['raw'] case final Map<String, Object?> raw) {
-          final experiments = row['experiments'];
-          _admit(raw, _text(row['attribution']), {
-            if (experiments is Map<String, Object?>)
-              for (final MapEntry(:key, :value) in experiments.entries)
-                if (value is String) key: value,
-          });
+      if (!key.endsWith('-$ending') || key == _heldKey || !_ourKey.hasMatch(key) || queue.holds(key) || !core.runs.mayTake(key)) continue;
+      if (key.contains('-held-')) {
+        _takeHeld(key);
+      } else {
+        final added = queue.load(key, at);
+        at += added.loaded;
+        for (final gone in added.dropped) {
+          _drop(AnalyticsDropReason.queueFull, id: gone.id, name: _name(gone.event));
         }
       }
-      queue.write();
-      core.store.remove(key);
+      await core.wait(Duration.zero);
+      if (isStale()) return;
     }
-    for (final gone in queue.load()) {
-      _drop(AnalyticsDropReason.queueFull, id: gone.id, name: _name(gone.event));
+    // What another run left goes at once; what this one tracked keeps its time.
+    if (at > 0) _arm(Duration.zero);
+  }
+
+  /// What another run tracked before it knew its version takes this one's (FL-006).
+  void _takeHeld(String key) {
+    for (final row in core.store.rows(key)) {
+      if (row['raw'] case final Map<String, Object?> raw) {
+        final experiments = row['experiments'];
+        _admit(raw, _text(row['attribution']), {
+          if (experiments is Map<String, Object?>)
+            for (final MapEntry(:key, :value) in experiments.entries)
+              if (value is String) key: value,
+        });
+      }
     }
-    if (queue.items.isNotEmpty) _arm(Duration.zero);
+    _queue?.write();
+    core.store.remove(key);
   }
 
   void _armWrite() {
@@ -749,13 +794,19 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     });
   }
 
-  /// One timer for what waits, and none while nothing does (9.5).
+  /// One timer for what waits, and none while nothing does (9.5). Not before `/v1/health` would be asked again.
   void _arm([Duration? after]) {
-    if (_isArmed) return;
-    _isArmed = true;
     final interval = options?.flushInterval ?? Duration(seconds: core.platform.os.platform == 'web' ? 5 : 10);
-    core.after(after ?? (interval < const Duration(milliseconds: 100) ? const Duration(milliseconds: 100) : interval), () {
-      _isArmed = false;
+    var wait = after ?? (interval < const Duration(milliseconds: 100) ? const Duration(milliseconds: 100) : interval);
+    final health = core.health.untilNext('analytics');
+    if (health > wait) wait = health;
+    final due = core.clock.ticks() + wait;
+    final armed = _armedAt;
+    if (armed != null && armed <= due) return;
+    _armedAt = due;
+    core.after(wait, () {
+      if (_armedAt != due) return;
+      _armedAt = null;
       _release();
       unawaited(_send());
     });
@@ -778,11 +829,14 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     if (queue == null || !_isOpened) return;
     _followOptOut();
     var isFirst = true;
+    await _loading;
     while (_isOn && !core.isOver && _pacer.isOpen && queue.items.any(_waits)) {
       if (!isFirst) await core.wait(Pacer.between);
       isFirst = false;
-      if (!await core.health.lists('analytics') || core.isOver || !_isOn) break;
-      final batch = _batch(queue.items.where(_waits));
+      // Said meanwhile: in another window, or by the client that this one closed for.
+      _followOptOut();
+      if (!_isOn || !await core.health.lists('analytics') || core.isOver || !_isOn) break;
+      final batch = _batch(queue.items.where(_waits).toList());
       if (batch.isEmpty) break;
       final generation = _generation;
       final answer = await core.client.send('POST', _path, body: _body(batch), timeout: options?.timeout ?? Client.timeout);
@@ -861,7 +915,7 @@ final class AnalyticsModule extends InletModule<AnalyticsOptions> implements Inl
     final queue = _queue;
     if (queue == null || !_isOn || !_isOpened || !_pacer.isOpen || !core.health.knows('analytics')) return;
     while (true) {
-      var batch = _batch(queue.items.where(_waits));
+      var batch = _batch(queue.items.where(_waits).toList());
       if (batch.isEmpty) return;
       var sent = core.client.sendAndLeave(_path, _body(batch));
       while (sent == null && batch.length > 1) {

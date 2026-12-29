@@ -33,6 +33,14 @@ final class Health {
   /// How long the server asked to wait before it is asked again.
   Duration get left => _pause.left;
 
+  /// How long until [lists] would ask again, or zero when it lists [capability] or would ask now.
+  Duration untilNext(String capability) {
+    if (knows(capability)) return Duration.zero;
+    final wait = _isKnown ? _again - (_clock.ticks() - _askedAt) : _pacer.left;
+    final longer = wait > _pause.left ? wait : _pause.left;
+    return longer > Duration.zero ? longer : Duration.zero;
+  }
+
   /// Something happened, as a person who writes or comes back: what is not known yet is asked for at the next [lists], however
   /// often it could not be.
   void hurry() {

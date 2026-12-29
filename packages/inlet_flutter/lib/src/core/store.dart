@@ -67,6 +67,10 @@ final class Store {
     _sizes = device.sizes();
     // Of two first launches at one moment, the one that was written stays for both.
     if (readObject(device.read(installation)) != null && !_memory.gone.contains(installation)) _memory.values.remove(installation);
+    // AN-225: what was tracked before a stored no could be read is not written. A yes of this run has removed the no by now.
+    if (!_memory.gone.contains(optOut) && readObject(device.read(optOut)) != null) {
+      _memory.rows.removeWhere((key, _) => key.startsWith('$events-') && key.contains('-held-'));
+    }
     _writeWhatWaits();
   }
 
@@ -83,6 +87,9 @@ final class Store {
     }
     return _write(key, text);
   }
+
+  /// [write] of JSON that is written already.
+  bool writeText(String key, String text) => _write(key, text);
 
   /// [write] where there is nothing yet, for one of all runs alone: whether it is ours.
   bool create(String key, Map<String, Object?> value) {

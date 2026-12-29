@@ -68,7 +68,7 @@ final class EventQueue {
     while (_unwritten.isNotEmpty) {
       if (_segment.isEmpty || _rows >= _segmentSize || Store.runOf(_segment) != _core.runs.id) {
         _rows = 0;
-        _segment = Store.keyOf(Store.events, _core.runs.id, 'q${_numbered += 1}', _ending);
+        _segment = Store.keyOf(Store.events, _core.runs.id, 'q${'${_numbered += 1}'.padLeft(6, '0')}', _ending);
       }
       final taken = _unwritten.take(_segmentSize - _rows).toList();
       _unwritten.removeRange(0, taken.length);
@@ -111,43 +111,39 @@ final class EventQueue {
   }
 
   List<Queued> _bound() {
-    final over = items.length - _most;
-    if (over <= 0) return const [];
+    if (items.length <= _most) return const [];
+    // A few more than it must, so that a queue that stays full writes one row for several.
+    final over = items.length - _most + _most ~/ 20;
     final going = [...items.where((one) => !one.standard), ...items.where((one) => one.standard)].take(over).toList();
     remove(going);
     return going;
   }
 
-  /// Segments that are free now (9.4): those another run left, and those this one wrote before it was another. Those that had to go
-  /// for them.
-  // ponytail: all are read at once; a thousand events are a few milliseconds. One segment a turn if a device says otherwise.
-  List<Queued> load() {
-    var at = 0;
-    for (final key in _core.store.keys('${Store.events}-')) {
-      if (!key.endsWith('-$_ending') || _left.containsKey(key) || key.contains('-held-') || !_core.runs.mayTake(key)) continue;
-      final found = <String, Queued>{};
-      final gone = <Object?>[];
-      for (final row in _core.store.rows(key)) {
-        if (row['gone'] case final List<Object?> ids) {
-          gone.addAll(ids);
-        } else if (row['event'] case final Map<String, Object?> event) {
-          if (normalizeUuid(event['eventId']) case final id?) {
-            found[id] = Queued(event, standard: row['standard'] == true, resolve: row['resolve'] == true)
-              ..segment = key;
-          }
+  /// Whether a segment is this queue's already.
+  bool holds(String key) => _left.containsKey(key);
+
+  /// A segment that another run left, or that this one wrote before it was another (9.4): its events go at [at], in front of
+  /// what this run tracked. How many went there, and those that had to go for them.
+  ({int loaded, List<Queued> dropped}) load(String key, int at) {
+    final found = <String, Queued>{};
+    final gone = <Object?>[];
+    for (final row in _core.store.rows(key)) {
+      if (row['gone'] case final List<Object?> ids) {
+        gone.addAll(ids);
+      } else if (row['event'] case final Map<String, Object?> event) {
+        if (normalizeUuid(event['eventId']) case final id?) {
+          found[id] = Queued(event, standard: row['standard'] == true, resolve: row['resolve'] == true)..segment = key;
         }
       }
-      gone.forEach(found.remove);
-      if (found.isEmpty) {
-        _core.store.remove(key);
-        continue;
-      }
-      _left[key] = found.length;
-      // Older than what this run tracked, and in front of it.
-      items.insertAll(at, found.values);
-      at += found.length;
     }
-    return at == 0 ? const [] : _bound();
+    gone.forEach(found.remove);
+    if (found.isEmpty) {
+      _core.store.remove(key);
+      return (loaded: 0, dropped: const []);
+    }
+    _left[key] = found.length;
+    items.insertAll(at < items.length ? at : items.length, found.values);
+    return (loaded: found.length, dropped: _bound());
   }
 
   /// The store let a segment go to make room. Those that were in it.

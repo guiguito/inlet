@@ -4,6 +4,7 @@
 /// An answer of the server as it is held and kept (RC-120), read by its shape: anybody may have written the device's.
 library;
 
+import '../core/json.dart';
 import '../core/text.dart';
 
 /// Read-only all the way down, so that what one reader changes no other sees.
@@ -37,9 +38,10 @@ final class ConfigAnswer {
     required this.fetchedAt,
     required this.appVersion,
     required this.appBuild,
-    required this.user,
+    required String? user,
     this.from = const {},
-  }) : values = frozen(values)! as Map<String, Object?>,
+  }) : _user = user,
+       values = frozen(values)! as Map<String, Object?>,
        experiments = {
          for (final MapEntry(:key, :value) in experiments.entries)
            if (value is String) '$key': value,
@@ -58,7 +60,19 @@ final class ConfigAnswer {
   final String? appBuild;
 
   /// [userHash] of who it was fetched for.
-  String? user;
+  String? get user => _user;
+
+  set user(String? user) {
+    if (user == _user) return;
+    _user = user;
+    _text = null;
+  }
+
+  String? _user;
+  String? _text;
+
+  /// As it is kept, made once: an answer may be 512 KB.
+  String get text => _text ??= writeJson(toJson()) ?? 'null';
 
   /// Of a live parameter taken from a later answer: that answer's version and time.
   final Map<String, (int?, int)> from;
