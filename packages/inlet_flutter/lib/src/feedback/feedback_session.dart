@@ -469,11 +469,7 @@ final class FeedbackSession {
     // A renewal that lost a picture may have left a question unanswered.
     final details = _check(_form.pages);
     if (details.isNotEmpty) return SubmitResult(SubmitStatus.invalid, details: details);
-    var payload = readObject(writeJson({
-      'formVersion': _form.formVersion,
-      'answers': _answers,
-      if (_context case final context? when context.isNotEmpty) 'clientContext': context,
-    }));
+    var payload = _wire(_form.formVersion, _answers, _context);
     final hook = _module.options?.beforeSend;
     if (payload != null && hook != null) {
       // A copy of its own to change.
@@ -496,17 +492,17 @@ final class FeedbackSession {
       }
       final grown = _tooLarge(changed.clientContext ?? const {});
       if (grown != null) return failed(grown);
-      payload = readObject(writeJson({
-        'formVersion': changed.formVersion,
-        'answers': changed.answers,
-        if (changed.clientContext case final context? when context.isNotEmpty) 'clientContext': context,
-      }));
+      payload = _wire(changed.formVersion, changed.answers, changed.clientContext);
     }
     // Frozen here: what is queued stays what it is, or a retry would differ and be refused.
     if (payload == null) return failed(const FeedbackError('before_send_failed', 'What beforeSend gave is no JSON.'));
     if (_isAbandoned) return failed(_abandonedError);
     return _module._finalize(intent.id, intent.token, payload, identity, _answeredLater);
   }
+
+  /// The body of a submission, as a copy of its own; null when it holds what JSON has no word for.
+  static Map<String, Object?>? _wire(int formVersion, Map<String, Object?> answers, Map<String, Object?>? context) =>
+      readObject(writeJson({'formVersion': formVersion, 'answers': answers, if (context != null && context.isNotEmpty) 'clientContext': context}));
 
   /// FR-062A, in bytes of UTF-8.
   static FeedbackError? _tooLarge(Map<String, Object?>? context) {
