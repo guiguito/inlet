@@ -30,6 +30,7 @@ Release 16: the Godot SDK, `inlet-godot` ([requirements](prd/godot-sdk.md), [pla
 | Order | What | Where it is described | Plan |
 | --- | --- | --- | --- |
 | 1 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
+| 2 | Release 17: the Flutter SDK, `inlet_flutter`, once the Godot SDK is merged | [Flutter SDK](prd/flutter-sdk.md) | [Plan](plans/flutter-sdk-release-17.md) |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
 | Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |
