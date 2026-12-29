@@ -1,5 +1,6 @@
 extends "res://tests/test_case.gd"
 
+const Json := preload("res://addons/inlet/core/json.gd")
 const Text := preload("res://addons/inlet/core/text.gd")
 
 
@@ -22,6 +23,8 @@ func test_the_examples_of_the_shared_code() -> void:
 					out = Text.is_placeholder_user_id(text)
 				"sha256":
 					out = Text.sha256_hex(text)
+				"number":
+					out = Json.write(text.to_float())
 				_:
 					check(false, "no function for " + name)
 		check_equal(out, one["out"], name)

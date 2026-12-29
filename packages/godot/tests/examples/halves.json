@@ -1,0 +1,18 @@
+[
+{"name":"truncate: a first half at the end","in":["ab\ud83d",3],"out":"ab\ud83d"},
+{"name":"truncate: a first half at the cut","in":["ab\ud83dc",3],"out":"ab"},
+{"name":"truncate: a second half at the cut","in":["ab\ude00c",3],"out":"ab\ude00"},
+{"name":"truncate: halves the wrong way round","in":["\ude00\ud83d",1],"out":"\ude00"},
+{"name":"truncate: U+0000","in":["a\u0000b",2],"out":"a\u0000"},
+{"name":"sanitize: none","in":"abc","out":"abc"},
+{"name":"sanitize: pair","in":"a😀b","out":"a😀b"},
+{"name":"sanitize: U+0000","in":"\u0000a\u0000","out":"a"},
+{"name":"sanitize: first half","in":"a\ud83db","out":"a�b"},
+{"name":"sanitize: second half","in":"a\ude00b","out":"a�b"},
+{"name":"sanitize: the wrong way round","in":"\ude00\ud83d","out":"��"},
+{"name":"sanitize: a half before a pair","in":"\ud83d😀","out":"�😀"},
+{"name":"sanitize: a half after a pair","in":"😀\ude00","out":"😀�"},
+{"name":"sanitize: halves with U+0000 between","in":"\ud83d\u0000\ude00","out":"😀"},
+{"name":"placeholder: half","in":"\ud83dnone","out":false},
+{"name":"placeholder: the capital that JavaScript makes two letters of","in":"nİl","out":false}
+]

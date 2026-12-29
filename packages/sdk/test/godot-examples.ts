@@ -2,14 +2,14 @@ import { CRASH_LIMITS, computeFingerprint, effectiveFingerprintParts, normalizeC
 import { ANALYTICS_LIMITS, PLACEHOLDER_USER_IDS, isPlaceholderUserId, validateEvent } from '@inlet/shared/analytics-core';
 import { validateAnswers, type AnswersInput, type FormDefinition } from '@inlet/shared/feedback-core';
 import { parseReply, type ReplyInline } from '@inlet/shared/support-markdown';
-import { normalizeUuid, sha256Hex, truncateText } from '@inlet/shared/text';
+import { normalizeUuid, sanitizeText, sha256Hex, truncateText } from '@inlet/shared/text';
 import { redactPatterns } from '../src/crash/redaction.js';
 import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippet } from '../../../apps/web/src/lib/godot-snippets.js';
 
 /**
  * What both SDKs must answer alike (Godot SDK GD-100): cases, and what the TypeScript code makes of each. The files in
- * packages/godot/tests/examples are written from this, and the tests of the Godot SDK read them. Text with a U+0000 or half a surrogate
- * pair is not among them: a string of Godot cannot hold them.
+ * packages/godot/tests/examples are written from this, and the tests of the Godot and Flutter SDKs read them. Text with a U+0000 or half
+ * a surrogate pair is in `halves` alone: a string of Godot cannot hold them.
  */
 export type Example = { name: string; in: unknown; out: unknown };
 const each = <T>(cases: Record<string, T>, answer: (value: T) => unknown): Example[] => Object.entries(cases).map(([name, value]) => ({ name, in: value, out: answer(value) }));
@@ -20,8 +20,20 @@ const EMOJI = '😀';
 const text = (): Example[] => [
   ...each({ short: ['abc', 5], exact: ['abcde', 5], long: ['abcdef', 5], 'a pair at the cut': [`abcd${EMOJI}`, 5], 'a pair that fits': [`abc${EMOJI}`, 5], 'pairs count two': [EMOJI.repeat(4), 6], accents: ['éèêëē', 3], none: ['', 3] }, ([value, max]) => truncateText(value as string, max as number)).map((one) => ({ ...one, name: `truncate: ${one.name}` })),
   ...each({ dashed: UUID, bare: UUID.replaceAll('-', ''), lower: UUID.toLowerCase(), short: UUID.slice(1), wrong: UUID.replace('A', 'G'), empty: '', spaced: ` ${UUID}` }, (value) => normalizeUuid(value) ?? '').map((one) => ({ ...one, name: `uuid: ${one.name}` })),
-  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
+  ...each(Object.fromEntries([...PLACEHOLDER_USER_IDS, ' Null ', 'GUEST', '', '   ', '00000000-0000-0000-0000-000000000000', '0'.repeat(32), 'user_1', '00', 'nobody', '\u00a0none\u00a0', '\ufeffnull', '\u0085none', 'none\u0085', 'un\u212anown', 'N\u0131L'].map((id) => [JSON.stringify(id), id])), isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
+  // A whole number is written without decimals, whatever it was read from (Flutter SDK FL-100).
+  ...['3.0', '3', '-0.0', '0.1', '5.5', '-2.50', '1048576.0', '123456789.0'].map((number) => ({ name: `number: ${number}`, in: number, out: JSON.stringify(JSON.parse(number)) })),
   ...each({ empty: '', ascii: 'abc', long: 'a'.repeat(200), wide: `é${EMOJI}中` }, (value) => sha256Hex(new TextEncoder().encode(value))).map((one) => ({ ...one, name: `sha256: ${one.name}` })),
+];
+
+/**
+ * Texts that a string of Dart can hold and one of Godot cannot (Flutter SDK FL-100), and one that Godot's lower case takes for a
+ * placeholder, which the Godot SDK lets be: in a file that its suite does not read.
+ */
+const halves = (): Example[] => [
+  ...each({ 'a first half at the end': ['ab\ud83d', 3], 'a first half at the cut': ['ab\ud83dc', 3], 'a second half at the cut': ['ab\ude00c', 3], 'halves the wrong way round': ['\ude00\ud83d', 1], 'U+0000': ['a\u0000b', 2] }, ([value, max]) => truncateText(value as string, max as number)).map((one) => ({ ...one, name: `truncate: ${one.name}` })),
+  ...each({ none: 'abc', pair: `a${EMOJI}b`, 'U+0000': '\u0000a\u0000', 'first half': 'a\ud83db', 'second half': 'a\ude00b', 'the wrong way round': '\ude00\ud83d', 'a half before a pair': `\ud83d${EMOJI}`, 'a half after a pair': `${EMOJI}\ude00`, 'halves with U+0000 between': '\ud83d\u0000\ude00' }, sanitizeText).map((one) => ({ ...one, name: `sanitize: ${one.name}` })),
+  ...each({ half: '\ud83dnone', 'the capital that JavaScript makes two letters of': 'n\u0130l' }, isPlaceholderUserId).map((one) => ({ ...one, name: `placeholder: ${one.name}` })),
 ];
 
 const MESSAGES = [
@@ -161,4 +173,4 @@ const snippets = (): Example[] => {
   ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null }));
 };
 
-export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
+export const examples = async (): Promise<Record<string, Example[]>> => ({ text: text(), halves: halves(), markdown: markdown(), fingerprint: await fingerprint(), patterns: patterns(), events: events(), snippets: snippets(), answers: [...answers(), { name: 'another question', in: { definition: { pages: [] }, answers: { x: { value: 'a' } } }, out: { ok: false, codes: (validateAnswers({ pages: [] }, { x: { value: 'a' } }) as { details: { code: string }[] }).details.map(({ code }) => code) } }] });
