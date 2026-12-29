@@ -152,7 +152,7 @@ Nothing changes on the server. No route, field, role, key or notification is add
 - **FL-073:** The README shall show the first screen that waits, `await Inlet.config.ready(timeout: const Duration(milliseconds: 1500))`, and say what a read before it costs (RC-114).
 
 ### 6.8 Feedback
-- **FL-080:** The module shall offer `getForm`, `refreshForm`, `createSession` and `flush`. A `FeedbackSession` is the controller of FR-193 to FR-200: `snapshot`, `setAnswer`, `next`, `back`, `validatePage`, `addScreenshot`, `removeScreenshot`, `submit`, `abandon` and `dispose`. Leaving the screen during a submission stops nothing that was sent.
+- **FL-080:** The module shall offer `getForm`, `refreshForm`, `createSession` and `flush`. A `FeedbackSession` is the controller of FR-193 to FR-200: `snapshot`, `setAnswer`, `next`, `back`, `validatePage`, `addScreenshot`, `removeScreenshot`, `submit`, `abandon` and `dispose`. Leaving the screen during a submission stops nothing that was sent; leaving it before, or `abandon`, sends no picture any more.
 - **FL-081:** `addScreenshot` shall take the bytes of a picture, with what `image_picker` and `file_picker` give shown in the README, or a `ui.Image`, which is encoded as PNG and made smaller until it fits the question's bytes and the platform's 25 million pixels. Bytes are checked and sent as they are, and refused when they are too many: Flutter has no encoder for the smaller formats.
 - **FL-082:** The README shall show how to take a picture of the application itself, with a `RepaintBoundary` around it, and say what is not in it: a map, a web page or a video drawn by the system.
 - **FL-083:** `progress` of an upload shall go from 0 to 1 as the bytes are taken by the connection. On the web it is 0 until the upload is done, and 1 then: what tells more there follows redirects, with its headers (FL-031).
@@ -442,6 +442,8 @@ What the research changed in this PRD:
 | What a reply may contain | Markdown, for the application | And a safe conversion | And a safe conversion | FL-088 |
 | The browser of a page | The runtime of everything | Not known | The runtime of events and conversations; a crash report says `flutter` | 9.3 |
 | Several tabs and one configuration | A tab takes another's answer at once, and one asks for both | A launch takes another tab's answer | At its next refresh, or as it is shown; two opened at the same instant both ask, and on a first visit may count as two installations | FL-070 |
+| `submit` while a picture is on its way | Sent without it | Waits for it | Waits for it, also where the question is required | FL-080 |
+| A picture lost as an intent is renewed | Sent without it | Fails the call | `failed` with `screenshot_lost`; the next `submit` sends without it | FL-080 |
 | Under a test | As any run | As any run | Silent | FL-010 |
 | Dependencies | None | None | Three, of the Dart and Flutter teams | FL-001 |
 | Shared rules | Bundled from the server's code | Written again, held by examples | Written again, held by the same examples | FL-100 |
