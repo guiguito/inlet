@@ -23,20 +23,27 @@ func _ready() -> void:
 		Inlet.analytics.screen("Shop")
 		state.text = "Said that the player sees the shop.")
 	visibility_changed.connect(_show)
+	# The yes of an earlier start, once the modules have started: Connect's screen, or the settings, come first.
+	_give_again.call_deferred()
+
+
+func _give_again() -> void:
+	var kept := ConfigFile.new()
+	if kept.load(KEPT) == OK and kept.get_value("player", "consent", false) == true:
+		Inlet.analytics.set_enabled(true)
+		Inlet.config.set_installation_id_enabled(true)
 
 
 func answer(is_yes: bool) -> void:
 	_keep(is_yes)
-	Inlet.analytics.set_enabled(is_yes)
+	# No also forgets: without it the ID made after an earlier yes would stay.
+	Inlet.analytics.set_enabled(is_yes, not is_yes)
 	Inlet.config.set_installation_id_enabled(is_yes)
 	_show()
 
 
 func forget_me() -> void:
-	_keep(false)
-	Inlet.analytics.set_enabled(false, true)
-	Inlet.config.set_installation_id_enabled(false)
-	_show()
+	answer(false)
 	state.text = "The ID and everything kept with it are deleted."
 
 

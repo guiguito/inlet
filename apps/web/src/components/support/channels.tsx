@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError, type SupportDatabase } from '@/lib/api';
 import { supportSnippets, userTokenRoute } from '@/lib/support-snippets';
-import { godotSupportSnippet } from '@/lib/godot-snippets';
+import { godotSupportSnippets } from '@/lib/godot-snippets';
 import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
 import { CopyField } from '@/components/copy-field';
 import { Choice } from '@/components/email/parts';
@@ -94,7 +94,7 @@ export default function ChannelsPanel({ database }: SupportPanelProps) {
           </CardHeader>
           <CardContent className="space-y-4">
             <CodeBlock code="npm install inlet-sdk" label="the command" />
-            <RuntimeSnippets snippets={[...supportSnippets(target), godotSupportSnippet(target)]} testIdPrefix="support-snippet-" />
+            <RuntimeSnippets snippets={[...supportSnippets(target), ...godotSupportSnippets(target)]} testIdPrefix="support-snippet-" />
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">Write a first message from your app: it shows in the Inbox within seconds.</p>
           </CardContent>
         </Card>

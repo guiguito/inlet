@@ -23,7 +23,7 @@ const ALL: Dictionary[String, Array] = {
 	"crash/channel": ["", "The channel of the release, like beta or steam."],
 	"crash/engine_errors": [false, "Capture the errors of the engine that no script of the game caused, too."],
 	"crash/unclean_exit": [true, "Report a run that ended without leaving: an engine that died, a game that was killed."],
-	"crash/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"crash/identity": [true, "Attach the session, and the installation while analytics is on. The user ID you set is sent either way."],
 	"analytics/database_id": ["", "The analytics database, which begins with adb_. Empty: the module does not start."],
 	"analytics/enabled": [true, "How analytics starts when the player has chosen nothing. Off, where a player must agree first."],
 	"analytics/session_timeout_minutes": [30, "Minutes without playing after which a session is over.", PROPERTY_HINT_RANGE, "1,240"],
@@ -32,9 +32,9 @@ const ALL: Dictionary[String, Array] = {
 	"config/installation_id": [true, "Keep a random ID on the device, so that a share of the players stays the same. Off, where a player must agree first."],
 	"config/activation": ["launch", "Whether a new answer waits for the next launch, or is used at once.", PROPERTY_HINT_ENUM, "launch,immediate"],
 	"feedback/database_id": ["", "The feedback database, which begins with fdb_. Empty: the module does not start."],
-	"feedback/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"feedback/identity": [true, "Attach the session, the user ID, and the installation while analytics is on. Off: none of them."],
 	"support/database_id": ["", "The support database, which begins with sup_. Empty: the module does not start."],
-	"support/identity": [true, "Attach the session, the user, and the installation while analytics is on."],
+	"support/identity": [true, "Attach the session, the user ID, and the installation while analytics is on. Off: none, but a user token still says who."],
 	"support/keep_secret": [true, "On the web, keep the proof of who wrote in the page's storage, which every game of the same address can read."],
 }
 

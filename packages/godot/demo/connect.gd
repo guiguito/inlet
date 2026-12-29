@@ -58,11 +58,6 @@ func connect_to_inlet() -> void:
 	if not refused.is_empty():
 		state.text += " Refused: %s. The Output panel says why." % ", ".join(refused)
 	_keep()
-	# The player's earlier answer, which the consent screen keeps.
-	var kept := ConfigFile.new()
-	if kept.load(KEPT) == OK and kept.get_value("player", "consent", false) == true:
-		Inlet.analytics.set_enabled(true)
-		Inlet.config.set_installation_id_enabled(true)
 
 
 func _keep() -> void:

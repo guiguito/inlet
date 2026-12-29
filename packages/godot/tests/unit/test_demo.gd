@@ -15,8 +15,6 @@ func test_every_screen_of_the_demo_opens() -> void:
 		check(shown.is_visible_in_tree() and shown.get_child_count() > 0, screen)
 	main.queue_free()
 	await frames(2)
-	# The last screen listens to every payload.
-	Inlet.crash.before_send = Callable()
-	Inlet.analytics.before_send = Callable()
-	Inlet.feedback.before_send = Callable()
-	Inlet.support.before_send = Callable()
+	# A hook set by a screen would let nothing leave once that screen is freed: the demo's are an autoload's.
+	for hook: Callable in [Inlet.crash.before_send, Inlet.analytics.before_send, Inlet.feedback.before_send, Inlet.support.before_send]:
+		check(hook.is_valid(), "a hook of the demo outlives its screens")

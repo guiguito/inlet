@@ -4,7 +4,7 @@ import { validateAnswers, type AnswersInput, type FormDefinition } from '@inlet/
 import { parseReply, type ReplyInline } from '@inlet/shared/support-markdown';
 import { normalizeUuid, sha256Hex, truncateText } from '@inlet/shared/text';
 import { redactPatterns } from '../src/crash/redaction.js';
-import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippet } from '../../../apps/web/src/lib/godot-snippets.js';
+import { godotAnalyticsSnippet, godotConfigSnippet, godotCrashSnippet, godotFeedbackSnippet, godotSupportSnippets } from '../../../apps/web/src/lib/godot-snippets.js';
 
 /**
  * What both SDKs must answer alike (Godot SDK GD-100): cases, and what the TypeScript code makes of each. The files in
@@ -157,7 +157,7 @@ const snippets = (): Example[] => {
   const at = (databaseId: string) => ({ baseUrl: 'https://inlet.example.com', publishableKey: 'ipk_x', databaseId });
   return [
     godotCrashSnippet(at('cdb_123456789012')), godotAnalyticsSnippet(at('adb_123456789012')), godotConfigSnippet(at('cfg_123456789012')),
-    godotFeedbackSnippet(at('fdb_123456789012')), godotSupportSnippet({ ...at('sup_123456789012'), signIn: false }), godotSupportSnippet({ ...at('sup_123456789012'), signIn: true }),
+    godotFeedbackSnippet(at('fdb_123456789012')), ...godotSupportSnippets({ ...at('sup_123456789012'), signIn: true }),
   ].map(({ code }, index) => ({ name: `snippet ${index}`, in: code, out: null }));
 };
 

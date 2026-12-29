@@ -166,6 +166,7 @@ test.describe('crash reports', () => {
     // GD-093: and Godot.
     await page.getByRole('tab', { name: 'Godot', exact: true }).click();
     await expect(page.getByRole('tabpanel', { name: 'Godot', exact: true }).locator('pre')).toContainText(`#   crash/database_id  ${f.databaseId}`);
+    await expect(page.getByRole('tabpanel', { name: 'Godot', exact: true }).locator('pre')).toContainText('send_from_editor');
     await page.getByRole('button', { name: 'Send a test report' }).click();
     await expect(page.getByText('Test report stored in a new group.')).toBeVisible();
     await page.goto(`/crash-databases/${f.databaseId}`);

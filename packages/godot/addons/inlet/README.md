@@ -22,7 +22,8 @@ editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your ex
 
 1. **Add the addon.** Unzip it so that you have `res://addons/inlet/`. Turn it on in
    **Project > Project Settings > Plugins**. It asks one question about call stacks: answer
-   **Keep call stacks**.
+   **Keep call stacks**. Use that window for the plugin: enabling it by editing `project.godot`
+   adds no autoload. If Godot says `Identifier "Inlet" not declared`, the plugin is off.
 2. **Make a place for the reports.** In Inlet, create a project, a **crash database** (its ID
    begins with `cdb_`) and a **publishable key** (it begins with `ipk_`).
 3. **Fill three settings** under **Project Settings > Inlet**: `base_url`,
@@ -30,7 +31,11 @@ editor's part out: add `addons/inlet/plugin.gd` to the exclude filter of your ex
 4. **Export a debug build** and run it. A game run from the editor sends no report. To test
    from the editor, turn on the setting `send_from_editor`.
 5. **Break something.** Write `push_error("Hello from my game")` in a script and run that
-   line. Open the crash database in Inlet. Your report is there.
+   line. Open the crash database in Inlet. Your report is there, as a `PushedError` whose
+   message is `<redacted>`: messages are hidden by default, see
+   [Messages are redacted](#messages-are-redacted). The same error is sent once a day. To try
+   again, move the line to a function with another name, or delete `user://inlet` (from the editor,
+   `user://inlet-editor`).
 
 Never put a **secret key** (`isk_…`) in a game. Everything in your project is in every build.
 The addon refuses one.
@@ -74,7 +79,7 @@ call ever raises an error in your game.
 | `crash/channel` | empty | Such as `beta` or `steam`. |
 | `crash/engine_errors` | off | Also capture engine errors that no script of yours caused. |
 | `crash/unclean_exit` | on | Report a run that ended without leaving. |
-| `crash/identity` | on | Attach the session, the user and the installation ID. |
+| `crash/identity` | on | Attach the session and installation IDs. Your user ID is sent either way. |
 | `analytics/database_id` | empty | The analytics database, `adb_…`. |
 | `analytics/enabled` | on | How analytics starts when the player has chosen nothing. |
 | `analytics/session_timeout_minutes` | 30 | Minutes without playing before a new session, 1 to 240. |
@@ -83,9 +88,9 @@ call ever raises an error in your game.
 | `config/installation_id` | on | Keep a random ID on the device for percentage rollouts. |
 | `config/activation` | `launch` | When a new answer applies: `launch` or `immediate`. |
 | `feedback/database_id` | empty | The feedback database, `fdb_…`. |
-| `feedback/identity` | on | As `crash/identity`. |
+| `feedback/identity` | on | Attach the session, user and installation IDs. Off: none. |
 | `support/database_id` | empty | The support database, `sup_…`. |
-| `support/identity` | on | As `crash/identity`. |
+| `support/identity` | on | Attach the session, user and installation IDs. Off: none, but a user token still says who. |
 | `support/keep_secret` | on | Web only. See [Web](#web). |
 
 ### setup options
@@ -117,7 +122,8 @@ and the options listed under each module.
 | `await flush(seconds)` | Waits until everything left, or the time is over. For before you quit. |
 | `await take_screenshot(hidden)` | An `Image` of the game, without the nodes of `hidden`. |
 
-The game never waits for Inlet when it quits. Wait first if you must:
+The game never waits for Inlet when it quits. Wait first if you must. Nothing is sent before
+the first frame, so `flush` in the `_ready` of your first scene sends no event.
 
 ```gdscript
 await Inlet.flush(2.0)
@@ -139,7 +145,9 @@ stays connected.
 ### A released game does not report script errors
 
 Godot's release templates leave out the code that finds them. A call on `null`, a missing
-key, a bad type: in a release export, nothing is raised, and no tool can see it.
+key, a bad type: in a release export nothing is raised, and no tool can see it. The function
+may stop there, or the whole game may crash. A crash is reported at the next start, as an
+unclean end.
 
 What to do:
 
@@ -174,11 +182,20 @@ Inlet.crash.capture_message("The level took more than a minute to load.")
 Inlet.crash.set_tag("modded", true)
 ```
 
+With the default redaction, these texts are hidden too, and all your messages count as one
+error: they are all `<redacted>`. Two `push_error` in one function are one error too. Set a
+`redaction` (below), or give each its own group:
+
+```gdscript
+Inlet.crash.capture_message("The level took too long.", {"fingerprint": ["slow-level"]})
+```
+
 ### What is sent
 
 The error's kind, type, message and frames (function, file, line). Your version, build and
 channel. The system, its version and architecture, and the Godot version. Your tags and
-context. The session, user and installation IDs, unless `identity` is off.
+context. The session and installation IDs, unless `identity` is off. **The user ID you set is
+sent even with `identity` off**: set none if it must not leave.
 
 Never sent by itself: the engine's log, printed lines, variable values, node names and paths,
 the scene, the command line, environment variables, and paths outside `res://`.
@@ -201,7 +218,11 @@ Inlet.crash.redaction = InletRedaction.by_shape # The default.
 `before_send` sees each report before it is queued. Return it, a changed copy, or `null` to
 drop it.
 
+**Set hooks in an autoload** (Project Settings > Globals > Autoload), below `Inlet`. A hook
+lives as long as the node that holds it. When that node is freed, nothing leaves any more.
+
 ```gdscript
+# res://inlet_hooks.gd, an autoload
 extends Node
 
 
@@ -313,24 +334,29 @@ your own tool found. `previous_run` in it means: it is about the run before this
 
 ### Consent first
 
-An installation ID stored on a device generally needs consent in the European Union. You
-decide. Where you need consent, set `analytics/enabled` to off, ask, and turn it on:
+Where a player must agree before you count them (an installation ID stored on a device
+generally needs consent in the European Union; you decide), first turn off **both**
+`analytics/enabled` and `config/installation_id` in the Project Settings. Config is on by
+default, and stores and sends an installation ID at the first start.
+
+Then connect `on_consent` to your Yes button. Call it again at later starts, only if your game
+saved that yes:
 
 ```gdscript
 extends Node
 
 
-func _ready() -> void:
-	# With analytics/enabled off in the settings, nothing is stored and nothing sent until this.
-	Inlet.analytics.set_enabled(true) # Call this when the player said yes.
+## Connect your Yes button to this, and call it at later starts if your game saved that yes.
+func on_consent() -> void:
+	Inlet.analytics.set_enabled(true)
+	Inlet.config.set_installation_id_enabled(true)
 	Inlet.analytics.track("level_won", {"params": {"level": 3, "seconds": 48.5}})
 	Inlet.analytics.screen("Shop")
 ```
 
-Call it at **every start** after the player said yes: a module that starts off stays off until
-you say. To forget a player: `Inlet.analytics.set_enabled(false, true)`. It deletes the
-installation ID and everything kept with it. Also call
-`Inlet.config.set_installation_id_enabled(false)`, or config makes a new one.
+To forget a player: `Inlet.analytics.set_enabled(false, true)`. It deletes the installation ID
+and everything kept with it. Also call `Inlet.config.set_installation_id_enabled(false)`, or
+config makes a new one.
 
 `track` takes a name, and params that are booleans, numbers or strings. It returns at once,
 from any thread. An event with any other value, such as a `Vector2`, is dropped.
@@ -454,8 +480,8 @@ the server's value, or your default, or what you pass.
 
 ### Wait in your loading screen
 
-The first answer a game reads before it arrives only applies at the next launch. So wait a
-moment in your loading screen:
+If your game reads a value before the first answer arrives, that answer waits for the next
+launch. So wait a moment in your loading screen:
 
 ```gdscript
 extends Node
@@ -499,19 +525,28 @@ Put your defaults in the project, so that they go with the build. In Inlet, **Hi
 them as a JSON file. Set `config/defaults_file` to it, and make sure it is **part of the
 export** (in the export preset, include `*.json`).
 
+`get_details(key)` says where a value came from: its `source` is `remote`, `default` or
+`fallback`. A misspelt key gives your fallback. `fetched_at` is in milliseconds since 1970.
+
 A whole number stays whole. `get_value` gives 5 for a remote 5 and 5.5 for a remote 5.5.
 `get_int` gives the default for a remote 5.5 and reports `type-mismatch`.
 
 ### The installation ID
 
 Config keeps a random ID on the device so that a percentage rollout stays stable. Where that
-needs consent, set `config/installation_id` off and call
-`Inlet.config.set_installation_id_enabled(true)` when the player says yes.
+needs consent, set `config/installation_id` off and allow it in your `on_consent`, as
+[Consent first](#consent-first) shows.
+
+Attributes are what your team's rules may look at:
 
 ```gdscript
-Inlet.config.set_installation_id_enabled(true)
 Inlet.config.attributes = {"difficulty": "hard"}
 ```
+
+**What a fetch sends:** the platform, the system and its version, the version, build and ID of
+your game, the SDK's name and version, the language, your attributes, your user ID if you set
+one, the installation ID if it may, and the tag of the values it already has. The server can
+derive a country from the request.
 
 Targeting is not access control. Anyone with your publishable key can ask for any user's
 values. Do not put a secret in a config value.
@@ -614,6 +649,20 @@ func send() -> void:
 		print(outcome["details"])
 ```
 
+### Elements of a form
+
+A page's `elements` are these, by `type`. All have `id`.
+
+| Type | Keys | Answer |
+| --- | --- | --- |
+| `title`, `subtitle`, `body_text` | `text` | none |
+| `choice` | `label`, `helper_text`, `required`, `option_kind` (`text` or `emoji`), `selection` (`single` or `multi`), `orientation`, `options` (`id`, `label`, `emoji`) | `option_id` or `option_ids` |
+| `text` | `label`, `helper_text`, `required`, `multiline`, `max_length`, `placeholder` | `value` |
+| `email` | `label`, `helper_text`, `required`, `placeholder` | `value` |
+| `screenshot` | `label`, `helper_text`, `required`, `max_count`, `accepted_media_types`, `max_file_bytes` | by `add_screenshot` |
+
+`helper_text`, `placeholder` and `emoji` may be absent.
+
 Answers are `{"option_id": …}`, `{"option_ids": […]}` or `{"value": "text"}`. `next()` checks
 the page and goes on; `submit()` checks everything.
 
@@ -624,6 +673,12 @@ the page and goes on; `submit()` checks everything.
 **A form needs the network to open.** A player who is offline cannot answer. A submission
 that the server never received is lost once its intent ends, thirty minutes by default. A
 submission that waits for the network is dropped after seven days, and at most 20 wait.
+
+### What is sent
+
+The form's version, your player's answers, the pictures they added, and the `client_context` you
+pass. With `identity` on, also the session ID, your user ID, and the installation ID while
+analytics is on. Nothing else is added. Inlet records the sender's network address.
 
 ### Screenshots
 
@@ -796,15 +851,42 @@ extends Control
 @onready var words: RichTextLabel = $Words
 
 
-func show_reply(entry: Dictionary) -> void:
+func _ready() -> void:
 	words.bbcode_enabled = true
-	words.text = InletText.to_bbcode(str(entry["markdown"]))
 	words.meta_clicked.connect(_open)
+
+
+func show_reply(entry: Dictionary) -> void:
+	words.text = InletText.to_bbcode(str(entry["markdown"]))
 
 
 func _open(address: Variant) -> void:
 	OS.shell_open(str(address))
 ```
+
+### What is in an entry
+
+`conversation.get_snapshot()["entries"]` lists them, oldest first. Every entry has the same
+keys. What is not known yet is `null`.
+
+### Conversation entries
+
+| Key | What it is |
+| --- | --- |
+| `id` | The entry. `null` until the server has it. |
+| `position` | Its place. `null` until then. |
+| `kind` | `message` is the player's, `reply` is your team's. `null` until then. |
+| `at` | When, as RFC 3339 text. |
+| `text` | The words, plain. |
+| `markdown` | Of a reply, the words with their marks. |
+| `author` | Of a reply, the team member's name. |
+| `message_id` | The player's own message, for `discard`. |
+| `attachments` | A list of `{id, name, type, bytes, width, height}`, for `load_image`. |
+| `images` | Of a message that waits: `{name, state}`, `state` being `uploading`, `uploaded` or `failed`. |
+| `status` | `sent`, `sending` or `failed`. |
+| `reason` | Of a failed one. See [Message reasons](#message-reasons). |
+
+A reply from the team is an entry whose `kind` is `reply`.
 
 `load_image(id)` gives an `ImageTexture` for a picture, and the bytes of any other file. Never
 open those bytes by itself.
@@ -820,7 +902,11 @@ POST /v1/projects/<project>/user-tokens     (Authorization: Bearer isk_…)
 {"userId": "player-42"}                     answers {"token": "iut_…"}
 ```
 
+Set `get_user_token` in an autoload: once the node that holds it is freed, no token comes, and
+messages wait for ever.
+
 ```gdscript
+# res://inlet_hooks.gd, an autoload
 extends Node
 
 
@@ -864,11 +950,14 @@ func solved_it() -> void:
 
 The text and what you give with it, the platform, the system, the runtime, the version, build
 and ID of your game, the language, your attributes, and the session, user and installation
-IDs (unless `identity` is off). `before_send(message)` sees each message first; `null` drops
+IDs. With `identity` off none of those three is in the message. A user token, when you use
+`get_user_token`, still says who the player is. `before_send(message)` sees each message first; `null` drops
 it. Write it as a method, `func filter(message: Dictionary) -> Variant`: a lambda of another
-shape looks like one that drops every message.
+shape looks like one that drops every message. Set it in an autoload, as every hook: once its
+node is freed, no message leaves.
 
 ```gdscript
+# res://inlet_hooks.gd, an autoload
 extends Node
 
 
@@ -996,6 +1085,8 @@ events go first. A file that was damaged is ignored: it never stops your game.
   refuses to store, everything stays in memory and events are marked as such.
 - Your game may run on another origin than Inlet. Both kinds of export work, with or without
   threads.
+- Config answers, reports that wait and the support secret are written to `localStorage`
+  whatever the player said about analytics.
 - When the page is hidden or closed, up to 60 KiB of events and reports leave with it.
 - A config answer is read and written on the game's thread. Without threads, so is a picture.
 - **`keep_secret`**: the support secret is in `localStorage`, which every game on the same
@@ -1059,8 +1150,8 @@ For a game that children play:
 - Do not use the support module.
 - Make forms without an email address, a free text or a picture.
 
-What still leaves: errors, with the kind of device and system, and with a submission the
-network address. The law that applies is for you, the publisher, to know.
+What still leaves: errors, with the kind of device and system; a config fetch, with the system,
+the version and the language, if you use config; and with a submission the network address. The law that applies is for you, the publisher, to know.
 
 ## What to declare to the stores
 
@@ -1108,6 +1199,9 @@ change: check them when you publish.
 | Times | Milliseconds | Seconds |
 | Pictures too large | Refused | An `Image` is made to fit |
 | Browser name and version | Sent | Not sent |
+| Unclean ends | Off, Electron only | On, but for the web and dedicated servers |
 
 Names follow GDScript: `setUserId` is `set_user_id`, `onDrop` is the signal `dropped`,
-`captureException` is `capture_error`, `config.get` is `get_value`.
+`onError` is `failed`, `captureException` is `capture_error`, `config.get` is `get_value`,
+`getBoolean` is `get_bool`, `redactPatterns` is `InletRedaction.by_pattern` and `redactExcept`
+is `InletRedaction.except`.
