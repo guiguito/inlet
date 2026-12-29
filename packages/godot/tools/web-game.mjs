@@ -1,12 +1,12 @@
 /**
- * A web build that uses the five modules, in Chromium, from another origin than Inlet's (section 12, "Delivery" and "Conformance"):
- *   INLET_TEST_SLOT=4 node tools/with-server.mjs --built -- node tools/web-game.mjs
+ * A web build that uses the five modules, in Chromium, Firefox and WebKit, from another origin than Inlet's (section 12, "Delivery" and "Conformance"):
+ *   INLET_TEST_SLOT=4 node tools/with-server.mjs --built -- node tools/web-game.mjs [--browser=firefox]
  */
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
+import * as playwright from '@playwright/test';
 import { exportWeb } from './export-web.mjs';
 
 const env = (name) => process.env[`INLET_TEST_${name}`];
@@ -41,7 +41,7 @@ const server = createServer((request, response) => {
   }
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+let browser;
 
 async function play(context) {
   const page = await context.newPage();
@@ -58,8 +58,9 @@ async function play(context) {
   return { page, told, until };
 }
 
-try {
+async function trial() {
   const context = await browser.newContext();
+  const talks = (await api(`/support-databases/${env('SUPPORT')}/conversations?view=all`)).conversations.length;
   const first = await play(context);
   const done = await first.until('done');
   console.log('  what it costs here, in us:', JSON.stringify(first.told('cost_us')[0]), 'worst frame, ms:', done.worst_frame_ms);
@@ -70,7 +71,7 @@ try {
   const groups = (await api(`/crash-databases/${env('CRASH')}/groups`)).groups;
   check('the pushed error is a group', groups.some((one) => JSON.stringify(one).includes('PushedError')), groups);
   check('a web build is not watched, and says so', first.told('started')[0].watching === false, first.told('started'));
-  check('the message is in the inbox', (await api(`/support-databases/${env('SUPPORT')}/conversations?view=all`)).conversations.length === 1);
+  check('the message is in the inbox', (await api(`/support-databases/${env('SUPPORT')}/conversations?view=all`)).conversations.length === talks + 1);
 
   // Two at once, and one of them closed a second after it began: what it tracked has not left by itself yet.
   const [second, third] = await Promise.all([play(context), play(context)]);
@@ -92,8 +93,18 @@ try {
   await sleep(6);
   const kept = await events(last.installation);
   check('where nothing can be stored, events arrive and say so', kept.length > 50 && bodies.length >= kept.length && bodies.every(({ ephemeral }) => ephemeral === true), [kept.length, bodies.length, bodies[0]]);
+}
+
+const asked = process.argv.find((one) => one.startsWith('--browser='))?.slice(10).split(',') ?? ['chromium', 'firefox', 'webkit'];
+try {
+  for (const name of asked) {
+    console.log(name);
+    browser = await playwright[name].launch(name === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {});
+    await trial();
+    await browser.close();
+  }
 } finally {
-  await browser.close();
+  await browser?.close();
   server.close();
   rmSync(folder, { recursive: true, force: true });
 }
