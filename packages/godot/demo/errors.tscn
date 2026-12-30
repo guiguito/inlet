@@ -9,7 +9,7 @@ script = ExtResource("1")
 unique_name_in_owner = true
 layout_mode = 2
 autowrap_mode = 3
-text = "Each button raises one kind of error. A released game reports no script error."
+text = "Each button raises one kind of error. In a released game a script error is not reported: it does nothing, or ends the game, and the next start reports an unclean end."
 
 [node name="Push" type="Button" parent="."]
 unique_name_in_owner = true

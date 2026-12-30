@@ -6,7 +6,7 @@ What no emulator, browser or continuous integration can show (Godot SDK GD-102).
 
 - An Android phone with developer mode, and an iPhone with an Apple developer account in Xcode.
 - An Inlet that the phones reach over `https`, with one project and a database of each kind. Never the one your customers use.
-- The demo, `packages/godot/demo`, with the address, the key and the five IDs in Project Settings, Inlet. Raise the version in the settings for each round, so that its reports can be told apart.
+- The demo, `packages/godot/demo`, with the address, the key and the five IDs in Project Settings, Inlet, or typed on its first screen. `inlet/auto_start` stays off: the demo starts the modules itself, and counts nobody before their yes. Raise the version in the settings for each round, so that its reports can be told apart.
 - Godot's export templates of the latest version, and call stacks kept (`debug/settings/gdscript/always_track_call_stacks`).
 
 ## On each phone, with a release export

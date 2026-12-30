@@ -23,7 +23,8 @@ void startInlet(Settings settings, {VoidCallback? app}) {
     readRelease: readRelease,
     // Why: so that "End the process" on the Errors screen is reported in a debug run too. An application leaves it out, since you
     // end a debug run by killing it, which is then taken for a crash.
-    crash: crash == null ? null : CrashOptions(databaseId: crash, uncleanExit: true, beforeSend: seeReport),
+    // And `dedupe`, so that each press on that screen is sent: by default a device sends five reports an hour, and the same one once a day.
+    crash: crash == null ? null : CrashOptions(databaseId: crash, uncleanExit: true, dedupe: null, beforeSend: seeReport),
     // No installation ID is made until the person says yes. The other modules still write what they need, and carry a session ID:
     // an application that needs a yes for that gives them no options before it has one.
     analytics: analytics == null ? null : AnalyticsOptions(databaseId: analytics, enabled: false, beforeSend: seeEvent),
