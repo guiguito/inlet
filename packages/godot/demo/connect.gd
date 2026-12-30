@@ -49,7 +49,12 @@ func connect_to_inlet() -> void:
 		if id == "":
 			continue
 		var one: RefCounted = Inlet.get(module)
-		var is_started: bool = one.call("init", {"database_id": id})
+		var options := {"database_id": id}
+		if module == "crash":
+			# So that each press on the Errors screen is sent: by default a device sends five reports an hour, and the same one
+			# once a day. Your game leaves this out.
+			options["dedupe"] = false
+		var is_started: bool = one.call("init", options)
 		(started if is_started else refused).append(module)
 	_is_connected = not started.is_empty()
 	state.text = "Started: %s." % (", ".join(started) if not started.is_empty() else "nothing")

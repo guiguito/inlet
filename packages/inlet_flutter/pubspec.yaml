@@ -5,7 +5,6 @@ homepage: https://github.com/guiguito/inlet
 repository: https://github.com/guiguito/inlet/tree/main/packages/inlet_flutter
 issue_tracker: https://github.com/guiguito/inlet/issues
 topics: [crash-reporting, analytics, remote-config, feedback, support]
-publish_to: https://pub.dev
 
 environment:
   sdk: ^3.11.0

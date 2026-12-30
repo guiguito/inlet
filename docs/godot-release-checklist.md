@@ -6,12 +6,14 @@ What no emulator, browser or continuous integration can show (Godot SDK GD-102).
 
 - An Android phone with developer mode, and an iPhone with an Apple developer account in Xcode.
 - An Inlet that the phones reach over `https`, with one project and a database of each kind. Never the one your customers use.
-- The demo, `packages/godot/demo`, with the address, the key and the five IDs in Project Settings, Inlet. Raise the version in the settings for each round, so that its reports can be told apart.
+- The demo, `packages/godot/demo`, with the address, the key and the five IDs in Project Settings, Inlet, or typed on its first screen. `inlet/auto_start` stays off: the demo starts the modules itself, and counts nobody before their yes. Raise the version in the settings for each round, so that its reports can be told apart.
 - Godot's export templates of the latest version, and call stacks kept (`debug/settings/gdscript/always_track_call_stacks`).
 
 ## On each phone, with a release export
 
 Mark each line done, or say what happened.
+
+What a run that was killed or swiped away left behind, and its unclean end, are looked for once it is known to be dead: up to four minutes, with the application on the screen. Installing over an application that is open ends it, and is reported as an unclean end.
 
 | | Do | Expect |
 | --- | --- | --- |
@@ -48,3 +50,5 @@ On the slowest phone: the budgets of section 9.5 of the [requirements](prd/godot
 
 | Date | Version | Device and system | Lines that failed | Figures |
 | --- | --- | --- | --- | --- |
+| 2026-12-30 | 0.1.0, demo 1.0.2 | Oppo CPH2305, Android 16, Adreno 730 | None of the 14. 7 by `am kill`; the report of 10 with the network of the game cut by `cmd connectivity`. Large text and a screen reader still to do | 60 frames a second, at most one frame skipped while twenty errors were pushed |
+| 2026-12-30 | 0.1.0, demo 1.0.3 | iPhone 16, iOS 27.2.1 | None of those done, by a UI test that pressed the buttons: 1 to 9, 11 and 14; 10 without closing the game. **Not done:** 12 with the phone locked, 13, large text, VoiceOver | Not measured |

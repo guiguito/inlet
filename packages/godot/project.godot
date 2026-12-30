@@ -36,6 +36,11 @@ window/stretch/aspect="expand"
 
 enabled=PackedStringArray("res://addons/inlet/plugin.cfg")
 
+[inlet]
+
+; The player is asked first: the demo starts the modules itself, with analytics off, also when their IDs are in the settings.
+auto_start=false
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

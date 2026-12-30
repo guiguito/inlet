@@ -32,9 +32,9 @@ async function run(version) {
   });
   try {
     cpSync(project, copy, { recursive: true, filter: (from) => !/[\\/](\.godot|node_modules|build)$/.test(from) });
-    // Without the window of the demo: a test that presses on a place of the screen counts its pixels.
+    // Without the window of the demo: a test that presses on a place of the screen counts its pixels. Nor its way to start.
     const settings = path.join(copy, 'project.godot');
-    writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^window\/.*\n/gm, '').replace('[application]', `[application]\nconfig/use_custom_user_dir=true\nconfig/custom_user_dir_name="${path.basename(copy)}"`));
+    writeFileSync(settings, readFileSync(settings, 'utf8').replace(/^window\/.*\n/gm, '').replace(/^auto_start=.*\n/m, '').replace('[application]', `[application]\nconfig/use_custom_user_dir=true\nconfig/custom_user_dir_name="${path.basename(copy)}"`));
     const imported = await start(['--import']);
     if (UNREAD.test(imported.out)) return { version, code: 1, out: imported.out };
     const ran = await start(['-s', 'res://tests/run.gd', '--', folder, filter]);

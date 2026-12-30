@@ -78,15 +78,13 @@ When every version of your application sends a token, turn on **Refuse whoever h
 2. Answer its question: do your users sign in? The code below it follows your answer, with your address, your key and your database ID in it.
 3. Put it in your application and write a first message. It shows in the **Inbox** within seconds.
 
-The module is in `inlet-sdk` 0.6.0, which **is not on npm yet**. Until it is, make the package from a checkout of this repository, and install the file:
+The module is in [`inlet-sdk`](https://www.npmjs.com/package/inlet-sdk) 0.6.0 or later:
 
 ```bash
-npm install && npm run build
-npm pack -w inlet-sdk                 # makes inlet-sdk-0.6.0.tgz
-
-# in your application
-npm install /path/to/inlet-sdk-0.6.0.tgz
+npm install inlet-sdk
 ```
+
+A Flutter application has it in [`inlet_flutter`](../packages/inlet_flutter/README.md), and a Godot game in the [addon](../packages/godot/addons/inlet/README.md).
 
 ## Your backend: a route that gives a user token
 

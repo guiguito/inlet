@@ -106,6 +106,8 @@ func test_a_change_of_person_drops_the_snapshot_and_keeps_their_messages_unseen(
 	support.set_attributes({"of": "ana"})
 	core.identity.set_user_id("bob")
 	check_equal([listed(), texts(waiting), support.get_snapshot()["unread"]], [[], [], 0])
+	# What was on its way when she left arrives as hers: here it finds no network either.
+	await pass_time(0.1)
 	server.is_off = false
 	support.open_conversation("bob's")
 	await pass_time(5.0)

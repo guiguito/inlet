@@ -40,7 +40,7 @@ async function build() {
   const file = path.join(copy, 'project.godot');
   const url = env('URL').replace('127.0.0.1', '10.0.2.2');
   const ids = ['crash', 'analytics', 'config', 'feedback', 'support'].map((one) => `${one}/database_id="${env(one.toUpperCase())}"`).join('\n');
-  writeFileSync(file, readFileSync(file, 'utf8').replace(/^run\/main_scene=.*\n/m, '')
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/^run\/main_scene=.*\n/m, '').replace('auto_start=false', 'auto_start=true')
     .replace('[application]', '[application]\nrun/main_scene="res://tests/exported/phone.tscn"\nrun/flush_stdout_on_print=true')
     .replace('[debug]\n', '[debug]\n\nsettings/gdscript/always_track_call_stacks=true')
     .replace('[editor_plugins]', `[inlet]\n\nbase_url="${url}"\npublishable_key="${env('PUBLISHABLE')}"\n${ids}\n\n[editor_plugins]`));
