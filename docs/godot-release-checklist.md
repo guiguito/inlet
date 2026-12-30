@@ -51,3 +51,4 @@ On the slowest phone: the budgets of section 9.5 of the [requirements](prd/godot
 | Date | Version | Device and system | Lines that failed | Figures |
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | 0.1.0, demo 1.0.2 | Oppo CPH2305, Android 16, Adreno 730 | None of the 14. 7 by `am kill`; the report of 10 with the network of the game cut by `cmd connectivity`. Large text and a screen reader still to do | 60 frames a second, at most one frame skipped while twenty errors were pushed |
+| 2026-12-30 | 0.1.0, demo 1.0.3 | iPhone 16, iOS 27.2.1 | None of those done, by a UI test that pressed the buttons: 1 to 9, 11 and 14; 10 without closing the game. **Not done:** 12 with the phone locked, 13, large text, VoiceOver | Not measured |

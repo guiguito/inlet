@@ -52,3 +52,4 @@ On the slowest phone, in release: the budgets of section 9.5 of the [requirement
 | Date | Version | Device and system | Lines that failed | Figures |
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | 0.1.0, example 1.0.1 | Oppo CPH2305, Android 16 | None of the 14 for Android. 7 by `am kill`. Large text and TalkBack still to do | An answer of support shown after 16 s, 10 of them the time to take it back |
+| 2026-12-30 | 0.1.0, example 1.0.1 | iPhone 16, iOS 27.2.1 | None of those done, by a UI test that pressed the buttons: 1 to 3, 5 to 8, 10 to 12, 14 (it arrived while the application was hidden) and 15. **Not done:** 4 and 13 with a picture, 16, large text, VoiceOver | An unclean end told at the next start, at once |
