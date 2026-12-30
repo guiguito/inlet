@@ -12,6 +12,8 @@ What no emulator, browser or continuous integration can show (Flutter SDK FL-101
 
 Mark each line done, or say what happened.
 
+What a run that was killed or swiped away left behind, and its unclean end, are looked for once it is known to be dead: up to four minutes, with the application on the screen. Installing over an application that is open ends it, and is reported as an unclean end.
+
 | | Do | Expect |
 | --- | --- | --- |
 | 1 | Install, open, say no. Use it for a minute | Nothing in the analytics database. No installation ID in a crash report |
@@ -49,3 +51,4 @@ On the slowest phone, in release: the budgets of section 9.5 of the [requirement
 
 | Date | Version | Device and system | Lines that failed | Figures |
 | --- | --- | --- | --- | --- |
+| 2026-12-30 | 0.1.0, example 1.0.1 | Oppo CPH2305, Android 16 | None of the 14 for Android. 7 by `am kill`. Large text and TalkBack still to do | An answer of support shown after 16 s, 10 of them the time to take it back |

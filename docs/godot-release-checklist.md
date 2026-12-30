@@ -13,6 +13,8 @@ What no emulator, browser or continuous integration can show (Godot SDK GD-102).
 
 Mark each line done, or say what happened.
 
+What a run that was killed or swiped away left behind, and its unclean end, are looked for once it is known to be dead: up to four minutes, with the application on the screen. Installing over an application that is open ends it, and is reported as an unclean end.
+
 | | Do | Expect |
 | --- | --- | --- |
 | 1 | Install, open, say no. Play for a minute | Nothing in the analytics database. No installation ID in a crash report |
@@ -48,3 +50,4 @@ On the slowest phone: the budgets of section 9.5 of the [requirements](prd/godot
 
 | Date | Version | Device and system | Lines that failed | Figures |
 | --- | --- | --- | --- | --- |
+| 2026-12-30 | 0.1.0, demo 1.0.2 | Oppo CPH2305, Android 16, Adreno 730 | None of the 14. 7 by `am kill`; the report of 10 with the network of the game cut by `cmd connectivity`. Large text and a screen reader still to do | 60 frames a second, at most one frame skipped while twenty errors were pushed |
