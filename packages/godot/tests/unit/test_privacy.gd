@@ -123,6 +123,8 @@ func test_every_request_of_the_five_modules_has_what_the_requirements_list_and_n
 	numbers.config = {"version": 1, "values": {"a": 1}, "experiments": {"door": "red"}, "live": [], "etag": "e1", "refreshIntervalSeconds": 3600, "warnings": []}
 	inlet = Inlet.new()
 	inlet.support._is_minimised = func() -> bool: return false
+	# On a slow machine what waits is read one report to a frame, and leaves one by one: here two are to leave together.
+	inlet.crash._usec_to_read = INF
 	check(inlet.setup({"base_url": "http://127.0.0.1:%d" % socket.get_local_port(), "publishable_key": "ipk_x", "version": "1.2.0", "build": "7"}), "setup")
 	check(inlet.crash.init({"database_id": "cdb_123456789012", "channel": "beta", "tags": {"level": "3"}, "dedupe": false}), "crash")
 	check(inlet.analytics.init({"database_id": "adb_123456789012"}), "analytics")

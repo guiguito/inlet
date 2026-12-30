@@ -61,13 +61,18 @@ export function useRefresh() {
 
 /** What was pressed has gone with what it removed: the keyboard goes on from this control, not from the top of the page. */
 export function focusNext(control: RefObject<HTMLElement | null>): void {
-  // On a slow machine a frame comes before the control is drawn, or while it is still disabled: again at each one for a second, unless the focus went somewhere else meanwhile.
+  // On a slow machine a frame comes before the control is drawn, or while it is still disabled, or while the page that goes still has one of the same name: again
+  // at each one for a second, unless the focus went somewhere else meanwhile.
   let left = 60;
+  let reached: HTMLElement | null = null;
   const from = document.activeElement;
   const go = () => {
-    control.current?.focus();
+    if (!reached?.isConnected) {
+      control.current?.focus();
+      reached = document.activeElement === control.current ? control.current : null;
+    }
     const at = document.activeElement;
-    if (at !== control.current && (at === from || at === document.body) && (left -= 1) > 0) window.requestAnimationFrame(go);
+    if ((at === reached || at === from || at === document.body) && (left -= 1) > 0) window.requestAnimationFrame(go);
   };
   window.requestAnimationFrame(go);
 }

@@ -182,6 +182,26 @@ test('a domain that has mail already is said before its record is, with the way 
   await expect(page.getByTestId('dns-record')).toHaveCount(0);
 });
 
+test('on a slow machine too, linking and unlinking leave the keyboard at the title of the page that comes, and not of the one that goes', async ({ page, request }) => {
+  const s = await seed(request, 'late');
+  const mail = await harbourMail(request, s, ses, dns);
+  await mail.receiving();
+  // What was read is drawn some frames after it is known.
+  await page.addInitScript(() => {
+    const soon = window.setTimeout;
+    window.setTimeout = ((act: TimerHandler, after = 0, ...given: unknown[]) => soon(act, Math.max(after, 100), ...given)) as typeof window.setTimeout;
+  });
+  await signIn(page);
+  await page.goto(at(s));
+  await page.route('**/channel', (route) => (route.request().method() === 'PUT' ? loses(route) : route.continue()));
+  await page.getByTestId('channel-link').getByRole('button', { name: 'Link', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Linked to Harbour mail' })).toBeFocused();
+  await page.getByRole('button', { name: 'Unlink' }).click();
+  await dialog(page).getByRole('button', { name: 'Unlink' }).click();
+  await expect(page.getByTestId('channel-link')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Link an email database' })).toBeFocused();
+});
+
 test('each button survives a slow, a refused and a lost answer, a double press, and Escape', async ({ page, request }) => {
   test.setTimeout(120_000);
   const s = await seed(request, 'answers');
