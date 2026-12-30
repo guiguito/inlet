@@ -270,7 +270,8 @@ Rules for every hook (`before_send`, `redaction`):
 ### Delivery and limits
 
 A report is written to the device, then sent. It stays until the server answers, across
-restarts. One error is sent once in 24 hours, and at most five reports an hour. Up to 200
+restarts. An error page of a proxy, while the server is replaced, or a sign-in page of a network is no answer, for this
+module as for the others: what waits is kept. One error is sent once in 24 hours, and at most five reports an hour. Up to 200
 reports wait. A repeated error costs your game almost nothing.
 
 ### Unclean ends
@@ -1108,7 +1109,8 @@ events go first. A file that was damaged is ignored: it never stops your game.
   threads.
 - Config answers, reports that wait and the support secret are written to `localStorage`
   whatever the player said about analytics.
-- When the page is hidden or closed, up to 60 KiB of events and reports leave with it.
+- When the page is hidden or closed, up to 60 KiB of events and reports leave with it. They are kept until a yes: what was
+  refused then, or not heard, is sent once more, and the server knows it again.
 - A config answer is read and written on the game's thread. Without threads, so is a picture.
 - **`keep_secret`**: the support secret is in `localStorage`, which every game on the same
   address can read, as on a site that hosts many games. Turn `support/keep_secret` off there.

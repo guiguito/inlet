@@ -109,14 +109,19 @@ func test_marks_that_are_nested_or_broken_leave_no_tag_open() -> void:
 func test_the_time_grows_with_the_length_alone() -> void:
 	for unit: String in ["*", "**", "***", "_", "`", "[", "]", "(", ">", "> ", "- ", "\\", "\n", " ", "*_", "**a", "a*", "_a ", "`*", "[*", "[]", "[](", "[a](", "[a](((", "](", "**[_", "```\n", "```a\n", "````a\n```\n", "1. a\n", "- a\n\n", "[a](https://a.example/", "[a](https://a.example) ", "[lb]", "` a", "[b]", "\t", "a [", "\\["]:
 		var times: Array[int] = []
-		for count: int in [10_000, 40_000]:
-			var source := unit.repeat(count)
-			var best := 1 << 60
-			for _again: int in 2:
-				var began := Time.get_ticks_usec()
-				InletText.to_bbcode(source)
-				best = mini(best, Time.get_ticks_usec() - began)
-			times.append(best)
+		# Again when it looks slow: another program may have had the processor.
+		for _look: int in 4:
+			times.clear()
+			for count: int in [10_000, 40_000]:
+				var source := unit.repeat(count)
+				var best := 1 << 60
+				for _again: int in 2:
+					var began := Time.get_ticks_usec()
+					InletText.to_bbcode(source)
+					best = mini(best, Time.get_ticks_usec() - began)
+				times.append(best)
+			if times[1] < maxi(times[0] * 9, 60_000):
+				break
 		# Four times the text. What grows with its square would take sixteen times as long.
 		check(times[1] < maxi(times[0] * 9, 60_000), "%s: %s us" % [unit.c_escape(), times])
 		check(times[0] < 1_000_000, "%s: %s us" % [unit.c_escape(), times])

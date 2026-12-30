@@ -74,10 +74,11 @@ func _ask() -> void:
 	var answer := await _requests.send(HTTPClient.METHOD_GET, Requests.HEALTH, {}, PackedByteArray(), Requests.TIMEOUT)
 	var status: int = answer["status"]
 	var body: Variant = answer["body"]
-	if status == 200 and body is Dictionary:
-		var health: Dictionary = body
+	var said: Dictionary = body if body is Dictionary else {}
+	# A 200 without the list is of something in front of the server.
+	if status == 200 and said.get("capabilities") is Array:
 		_capabilities = PackedStringArray()
-		for one: Variant in Requests.Json.list_of(health, "capabilities"):
+		for one: Variant in Requests.Json.list_of(said, "capabilities"):
 			if one is String:
 				var name: String = one
 				_capabilities.append(name)

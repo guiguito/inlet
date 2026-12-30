@@ -35,6 +35,19 @@
 {"name":"placeholder: \" none \"","in":" none ","out":true},
 {"name":"placeholder: \"nİl\"","in":"nİl","out":false},
 {"name":"placeholder: \"guestİ\"","in":"guestİ","out":false},
+{"name":"placeholder: \"﻿null\"","in":"﻿null","out":true},
+{"name":"placeholder: \"none\"","in":"none","out":false},
+{"name":"placeholder: \"none\"","in":"none","out":false},
+{"name":"placeholder: \"unKnown\"","in":"unKnown","out":true},
+{"name":"placeholder: \"NıL\"","in":"NıL","out":false},
+{"name":"number: 3.0","in":"3.0","out":"3"},
+{"name":"number: 3","in":"3","out":"3"},
+{"name":"number: -0.0","in":"-0.0","out":"0"},
+{"name":"number: 0.1","in":"0.1","out":"0.1"},
+{"name":"number: 5.5","in":"5.5","out":"5.5"},
+{"name":"number: -2.50","in":"-2.50","out":"-2.5"},
+{"name":"number: 1048576.0","in":"1048576.0","out":"1048576"},
+{"name":"number: 123456789.0","in":"123456789.0","out":"123456789"},
 {"name":"sha256: empty","in":"","out":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
 {"name":"sha256: ascii","in":"abc","out":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
 {"name":"sha256: long","in":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","out":"c2a908d98f5df987ade41b5fce213067efbcc21ef2240212a41e54b5e7c28ae5"},

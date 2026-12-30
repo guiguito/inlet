@@ -12,11 +12,13 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 import { CrashTimelineChart, type TimelineRange } from '@/components/crash-timeline';
 import { DatabaseSwitcher } from '@/components/database-switcher';
 import { EmptyState } from '@/components/empty-state';
+import { CodeBlock } from '@/components/code-block';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { flutterTrace } from '@/lib/flutter-snippets';
 import { cn } from '@/lib/utils';
 import { formatDateTime, formatRelative, pluralize } from '@/lib/format';
 import { ResolveDialog, StateBadge, groupTitle } from '@/pages/crash-database';
@@ -315,8 +317,12 @@ function ReportView({ report, projectId }: { report: CrashReport; projectId: str
   const [raw, setRaw] = useState(false);
   const { databaseId } = useParams();
   const e = report.envelope;
+  // FL-052: the coded trace of a Flutter build without names has a block of its own, and is not shown twice.
+  const coded = e.runtime?.name === 'flutter' ? flutterTrace(e.context) : null;
+  const context = coded ? coded.rest : e.context;
   return (
-    <div className="space-y-4 px-5 py-5" data-testid="crash-report-view">
+    // It stands in a table cell, which would grow to the longest line of a trace or of a context: they scroll instead.
+    <div className="w-0 min-w-full space-y-4 px-5 py-5" data-testid="crash-report-view">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h3 className="text-[15px] font-semibold leading-tight">
@@ -352,6 +358,16 @@ function ReportView({ report, projectId }: { report: CrashReport; projectId: str
                   ))}
                   {e.exception.frames.length === 0 ? <li className="text-muted-foreground">No frames</li> : null}
                 </ol>
+              </div>
+            ) : null}
+            {coded ? (
+              <div className="space-y-1" role="group" aria-label="Trace of the build">
+                <p className="text-xs font-medium text-muted-foreground">Trace of the build</p>
+                <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+                  This build has no names. Save the trace to a file and read it with <code className="font-mono">native_stack_traces</code> and the symbols kept from
+                  this build: the package’s README, “Builds without names”, has the command.
+                </p>
+                <CodeBlock code={coded.trace} label="the trace" testId="crash-flutter-trace" />
               </div>
             ) : null}
             <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2 2xl:grid-cols-3">
@@ -402,10 +418,10 @@ function ReportView({ report, projectId }: { report: CrashReport; projectId: str
             </div>
             {e.tags && Object.keys(e.tags).length > 0 ? <KeyValues title="Tags" entries={Object.entries(e.tags)} /> : null}
             </div>
-            {e.context && Object.keys(e.context).length > 0 ? (
+            {context && Object.keys(context).length > 0 ? (
               <div className="space-y-1">
                 <p className="text-xs font-medium text-muted-foreground">Context (integrator-supplied, unreviewed)</p>
-                <pre className="overflow-x-auto rounded-md border bg-rail p-3 font-mono text-xs leading-relaxed">{JSON.stringify(e.context, null, 2)}</pre>
+                <pre className="overflow-x-auto rounded-md border bg-rail p-3 font-mono text-xs leading-relaxed">{JSON.stringify(context, null, 2)}</pre>
               </div>
             ) : null}
           </>

@@ -8,6 +8,10 @@ Customer support.
 as in 0.5.0. The module does nothing until `inlet-sdk/support` is initialised.
 `SDK_VERSION` is `0.6.0` in every module.
 
+Except that crash, analytics, config and feedback no longer take the error page of a proxy, or a sign-in page, for an answer
+of Inlet: a `4xx` without `{"error": {"code"}}` (but a `413`) and a `2xx` that says nothing of Inlet's are like a network
+that failed, so nothing is dropped while a server is replaced.
+
 - **`inlet-sdk/support`** (Customer Support SU-160 to SU-169), with `/browser`, `/node`, `/electron`,
   `/electron-renderer` and `/react-native` entries and the bare entry for any runtime with `fetch`. A person
   writes to your team, with images, and reads the answers: `openConversation`, `conversation(id)`,

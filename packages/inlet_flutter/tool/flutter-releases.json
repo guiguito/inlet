@@ -1,0 +1,17 @@
+{
+  "3.41.9": {
+    "darwin-arm64": ["macos/flutter_macos_arm64_3.41.9-stable.zip", "d692b030a63466c44d6b2bc88583380371ecbe328f22cc4057835f59739821a1"],
+    "darwin-x64": ["macos/flutter_macos_3.41.9-stable.zip", "eaee3b6aa6da114eb0be843ac53f4f138d3d8827779ff1e4546b345c75b9cba1"],
+    "linux-x64": ["linux/flutter_linux_3.41.9-stable.tar.xz", "cf2631dde02570733921a530f47a96abe896b5e334682d2743c29530ea88bb2e"]
+  },
+  "3.47.9": {
+    "darwin-arm64": ["macos/flutter_macos_arm64_3.47.9-stable.zip", "6545b85938745dc5070e9faf2adf70233c1811009d87fe6d27bfcda5a04b7698"],
+    "darwin-x64": ["macos/flutter_macos_3.47.9-stable.zip", "0dc38b4038a0b002a6258696a5b327a58473c175c9e334b9f329ef7d79a4fdcd"],
+    "linux-x64": ["linux/flutter_linux_3.47.9-stable.tar.xz", "25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a"]
+  },
+  "3.50.4": {
+    "darwin-arm64": ["macos/flutter_macos_arm64_3.50.4-stable.zip", "1a2b7f8d79929ac65234d9e779f88be6f7ef94b1244abd694637c371ed72f8ed"],
+    "darwin-x64": ["macos/flutter_macos_3.50.4-stable.zip", "e8bda45ddb055a6358e5d466f98390a713e52de3703980fd248e9660be03a539"],
+    "linux-x64": ["linux/flutter_linux_3.50.4-stable.tar.xz", "42e2c5ae1fb14b1653570b17d5f7b30d11cc3fb412d03e695ef8150bb8abf468"]
+  }
+}

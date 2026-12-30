@@ -9750,3 +9750,25 @@ What the [requirements](prd/godot-sdk.md) decide is not repeated: their section 
 **The interface shows Godot beside `inlet-sdk`,** from one file of snippets that the addon's own tests run, so that what a developer copies from Inlet is known to work.
 
 **Tested on four versions of Godot, without a display, at each push**; and before a release, by hand, exported: on macOS, in three browsers and on an Android emulator, each with a game that is killed. What only a device shows is on [a list](godot-release-checklist.md).
+
+## 41. Release 17: the Flutter SDK
+
+What the [requirements](prd/flutter-sdk.md) decide is not repeated: their section 14 says why there is no native code of its own, why an error that is survived is no crash, and what was tried on released applications. What Flutter answered is in [a page of its own](plans/flutter-sdk-release-17-engine.md).
+
+**A third client reads the examples of the second.** The files that `packages/sdk/test/godot-examples.ts` writes are read by the Dart tests as they are. Dart counts text as JavaScript does, but trims, lowers and writes numbers in ways of its own; cases for each were added, and one of them found a fault in the Godot SDK.
+
+**On the web, the application runs in a zone, and nowhere else.** Flutter tells its error handler nothing of a timer or a future in a browser. On phones and computers the same zone would keep errors from every other tool. There is one zone a page, whatever the number of `init`.
+
+**Uploads on the web show no measure.** `XMLHttpRequest` gives one, and follows a redirect with the header that proves whose conversation it is. `fetch` can refuse it.
+
+**The default redaction is collected, not imagined.** A program provokes some three hundred errors of Dart, of its libraries and of Flutter, obfuscated, plain, as JavaScript and as WebAssembly, with a person's name in every place that takes a text. A sentence is kept when it is one of those, without what it quotes. *Rejected*: hiding everything, which leaves a team with a list of `<redacted>`; and patterns for names and addresses, which miss the rest.
+
+**The trace of an obfuscated build is rebased.** Its addresses are counted from the start of the library, so that the decoder reads it and it tells nothing of the memory. `flutter symbolize` does not read the traces of Flutter 3.47 and later: the README shows the decoder it is made of.
+
+**A run on a phone counts from the moment a person sees it.** Android starts an application for a message in the background, and ends it: neither a session nor a crash. After the back button it runs `main` again in the same process, so a mark holds the number of the process, and a run that was detached has left.
+
+**A debug build reports as any other,** by the owner's decision, as the other two SDKs do. Only the unclean end is off there, since a developer ends an application by killing it. A development environment has a project of its own.
+
+**An answer is Inlet's when it says so.** A 4xx without the body of an Inlet error comes from a proxy and is no answer: what waits stays. Found by starting an application with everything waiting behind a proxy that said "404 page not found"; the other two SDKs had the same fault, and follow the same rule since.
+
+**Tested on three versions of Flutter at each push**, in browsers and beside a real Inlet; and before a release, by hand, on an Android emulator, an iPhone simulator, macOS and three browsers. What only a device shows is on [a list](flutter-release-checklist.md).

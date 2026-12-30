@@ -8,7 +8,7 @@ import {
 } from '@inlet/shared/config-core';
 import type { LockManagerLike } from '../analytics/client.js';
 import { normalizeLocale, type EventContext } from '../context.js';
-import { capabilities, defaultFetch, timeoutSignal } from '../health.js';
+import { capabilities, defaultFetch, timeoutSignal, isRefusal } from '../health.js';
 import type { Identity } from '../identity.js';
 import { CONFIG_EXPERIMENTS_SLOT, IDENTITY_KEYS, MemoryIdentityStorage, watchUserId, type IdentityStorage } from '../identity-keys.js';
 import type { ConfigDefaults, ConfigDetails, ConfigErrorReason, ConfigInitOptions, ConfigUpdate, Widen } from './types.js';
@@ -772,17 +772,19 @@ export class ConfigClient<D extends ConfigDefaults = ConfigDefaults> extends Con
         this.fail('rate-limited', { retryAfterMs: Math.round(wait) });
         return null;
       }
-      if (status === 401 || status === 403 || status === 404) {
-        const parsed = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
-        this.stopped = true;
-        this.clearTimer();
-        this.fail(status === 404 ? 'not-found' : 'refused', { status, code: parsed?.error?.code });
-        this.debug('The server refused the config fetch; the cached values stay, and nothing is fetched until the next launch.');
-        return null;
-      }
       if (!response.ok) {
+        const parsed = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
+        // A proxy's error page is no answer: the next fetch asks again (`isRefusal`).
+        const refused = isRefusal(status, parsed);
+        if (refused && (status === 401 || status === 403 || status === 404)) {
+          this.stopped = true;
+          this.clearTimer();
+          this.fail(status === 404 ? 'not-found' : 'refused', { status, code: parsed?.error?.code });
+          this.debug('The server refused the config fetch; the cached values stay, and nothing is fetched until the next launch.');
+          return null;
+        }
         this.failures += 1;
-        this.fail(status >= 500 ? 'network' : 'refused', { status });
+        this.fail(refused ? 'refused' : 'network', { status });
         return null;
       }
       const parsed = (await response.json()) as Record<string, unknown>;

@@ -84,7 +84,8 @@ key at all.
 
 Four calls collect one response. `inlet-sdk/feedback` makes all four for you and is
 documented in [packages/sdk/README.md](../packages/sdk/README.md#feedback); a Godot game has the
-[`addons/inlet` addon](../packages/godot/addons/inlet/README.md). What follows
+[`addons/inlet` addon](../packages/godot/addons/inlet/README.md) and a Flutter application the
+[`inlet_flutter` package](../packages/inlet_flutter/README.md). What follows
 is the contract underneath both, for any language or runtime the SDK does not cover.
 
 **These four routes answer cross-origin requests**, so a browser on

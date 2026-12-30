@@ -143,6 +143,13 @@ test('History: compare, roll back, copy to draft, Integrate, and unpublish', asy
   const ts = await (await request.get(`${base}/export?source=active&format=ts`)).text();
   expect(ts).toContain('new_checkout: false');
   expect(await page.getByTestId('config-defaults-ts').textContent()).toBe(ts);
+  // FL-093, FL-071: Flutter, reached with the arrow keys, and the same defaults as a Dart map.
+  await page.getByRole('tab', { name: 'Godot', exact: true }).press('ArrowRight');
+  await expect(page.getByRole('tab', { name: 'Flutter', exact: true })).toBeFocused();
+  for (const part of [`databaseId: '${databaseId}', defaults: configDefaults, installationId: false`, 'Inlet.config.setInstallationIdEnabled(true)', "import 'inlet_config_defaults.dart';"]) await expect(page.getByTestId('config-snippet-Flutter')).toContainText(part);
+  const dart = page.getByTestId('config-defaults-dart');
+  for (const part of ['const Map<String, Object?> configDefaults = {', "'new_checkout': false,"]) await expect(dart).toContainText(part);
+  await expect(page.getByRole('button', { name: 'Copy the defaults in Dart' })).toBeVisible();
   await expect(page.getByTestId('integrate-reach')).toHaveText('3 fetches in the last 24 hours, 100.0% of them on version 3, the active version.');
   await expect(page.getByText('Targeting is not access control. Anyone with your publishable key can ask for the values of any user.')).toBeVisible();
   await expect(page.getByText('How values reach your app')).toBeVisible();

@@ -48,6 +48,7 @@
     "test:coverage": "node scripts/coverage.mjs",
     "test:e2e": "playwright test",
     "test:godot": "node packages/godot/tools/test.mjs unit && node packages/godot/tools/with-server.mjs -- node packages/godot/tools/test.mjs contract",
+    "test:flutter": "node packages/inlet_flutter/tool/test.mjs unit && node packages/inlet_flutter/tool/test.mjs web && node packages/godot/tools/with-server.mjs -- node packages/inlet_flutter/tool/test.mjs contract",
     "godot:examples": "npm run build:shared && WRITE_EXAMPLES=1 npm run test -w inlet-sdk -- godot-examples",
     "test:all": "npm run test:unit && npm run test:integration && npm run test:e2e",
     "db:generate": "npm run db:generate -w @inlet/api --",

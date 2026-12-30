@@ -166,6 +166,9 @@ test.describe('crash reports', () => {
     // GD-093: and Godot.
     await page.getByRole('tab', { name: 'Godot', exact: true }).click();
     await expect(page.getByRole('tabpanel', { name: 'Godot', exact: true }).locator('pre')).toContainText(`#   crash/database_id  ${f.databaseId}`);
+    // FL-093: and Flutter.
+    await page.getByRole('tab', { name: 'Flutter', exact: true }).click();
+    await expect(page.getByRole('tabpanel', { name: 'Flutter', exact: true }).locator('pre')).toContainText(`const CrashOptions(databaseId: '${f.databaseId}')`);
     await page.getByRole('button', { name: 'Send a test report' }).click();
     await expect(page.getByText('Test report stored in a new group.')).toBeVisible();
     await page.goto(`/crash-databases/${f.databaseId}`);
@@ -185,6 +188,60 @@ test.describe('crash reports', () => {
     await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
     await expect(page.getByRole('heading', { name: 'Crash databases' })).toBeVisible();
     await expect(page.getByText('No crash databases yet.')).toBeVisible();
+  });
+
+  test('draws the coded trace of a Flutter build in a block that can be copied, and not a second time (FL-052)', async ({ page, request, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const f = await setup(request, `Crash trace ${Date.now()}`);
+    const trace = ['*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***', "build_id: '0123456789abcdef'", '    #00 abs 000000000014a38b virt 000000000014a38b _kDartIsolateSnapshotInstructions+0x14a38b'].join('\n');
+    const send = async (name: string, given: Record<string, unknown>) => {
+      const response = await request.post(`/v1/crash-databases/${f.databaseId}/reports`, {
+        headers: { authorization: `Bearer ${f.key}` },
+        data: {
+          eventId: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          sdk: { name: 'inlet_flutter', version: '0.1.0' },
+          kind: 'exception',
+          release: { version: '1.0.0' },
+          runtime: { name: 'flutter', version: '3.50.4' },
+          exception: { type: name, message: '<redacted>', handled: false, frames: [{ function: '+0x14a38b', inApp: true }] },
+          context: given,
+        },
+      });
+      expect(response.status(), await response.text()).toBe(201);
+      return ((await response.json()) as { groupId: string }).groupId;
+    };
+    const coded = await send('StateError', { flutter: { buildId: '0123456789abcdef', architecture: 'arm64', trace }, items: 40 });
+    const own = await send('TypeError', { flutter: { trace: 'mine', screen: 'cart' } });
+    await signIn(page);
+    const open = async (groupId: string) => {
+      await page.goto(`/crash-databases/${f.databaseId}/groups/${groupId}`);
+      await page.getByTestId('crash-report-row').first().getByRole('button', { name: 'Open' }).click();
+      return page.getByTestId('crash-report-view');
+    };
+
+    const view = await open(coded);
+    await expect(view.getByText('flutter 3.50.4')).toBeVisible();
+    await expect(view.getByRole('group', { name: 'Trace of the build' })).toBeVisible();
+    expect(await view.getByTestId('crash-flutter-trace').textContent()).toBe(trace);
+    const contextBlock = view.locator('pre', { hasText: '"items": 40' });
+    await expect(contextBlock).toContainText('"architecture": "arm64"');
+    await expect(contextBlock).not.toContainText('"trace"');
+    await view.getByRole('button', { name: 'Copy the trace' }).press('Enter');
+    await expect(view.getByRole('button', { name: 'Copied' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(trace);
+
+    // A long line scrolls in its block: on a phone the report is no wider than the table without it.
+    await page.setViewportSize({ width: 390, height: 900 });
+    const { report, table } = await view.evaluate((node) => ({ report: node.getBoundingClientRect().width, table: node.closest('table')!.querySelector('thead')!.getBoundingClientRect().width }));
+    expect(report).toBeLessThanOrEqual(table + 1);
+    expect(await view.getByTestId('crash-flutter-trace').evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // A `flutter` of the application's own stays where it was.
+    const other = await open(own);
+    await expect(other.locator('pre', { hasText: '"screen": "cart"' })).toContainText('"trace": "mine"');
+    await expect(other.getByTestId('crash-flutter-trace')).toHaveCount(0);
   });
 
   test('shows a report’s SDK identity and opens the groups of its session (CR-040, CR-118)', async ({ page, request }) => {

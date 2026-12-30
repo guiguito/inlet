@@ -21,10 +21,11 @@ These go out together once Customer Support is on `main`.
 | Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
 | `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
 | Release 16: the Godot SDK, `inlet-godot` 0.1.0, to be tried on real phones first ([list](godot-release-checklist.md)) | [packages/godot](../packages/godot/addons/inlet/README.md), [requirements](prd/godot-sdk.md) |
+| Release 17: the Flutter SDK, `inlet_flutter` 0.1.0, to be tried on real phones first ([list](flutter-release-checklist.md)) | [packages/inlet_flutter](../packages/inlet_flutter/README.md), [requirements](prd/flutter-sdk.md) |
 
 ## Being built
 
-Release 17: the Flutter SDK, `inlet_flutter`, for every client-side feature on Android, iOS, the web and computers.
+Nothing.
 
 ## Next
 

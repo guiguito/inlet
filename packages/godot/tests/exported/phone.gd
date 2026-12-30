@@ -37,7 +37,7 @@ func _ready() -> void:
 var _told_status := ""
 
 
-func _on_talk(talk: InletConversation) -> void:
+func _on_talk(_now: Dictionary, talk: InletConversation) -> void:
 	var said := JSON.stringify(talk.get_snapshot())
 	if said != _told_status:
 		_told_status = said

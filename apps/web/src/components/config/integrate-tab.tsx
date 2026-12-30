@@ -4,6 +4,7 @@ import { api, ApiError, configExportPath, type ConfigDatabase } from '@/lib/api'
 import { CONFIG_CONSENT_NOTE, configSnippets } from '@/lib/config-snippets';
 import { CodeBlock, RuntimeSnippets } from '@/components/code-block';
 import { CopyField } from '@/components/copy-field';
+import { dartDefaults, flutterConfigSnippet } from '@/lib/flutter-snippets';
 import { godotConfigSnippet } from '@/lib/godot-snippets';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -26,10 +27,16 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
     publishableKey: publishable[0]?.key ?? 'ipk_your_publishable_client_key',
     databaseId: database.id,
   };
-  const snippets = [...configSnippets(target), godotConfigSnippet(target)];
+  const snippets = [...configSnippets(target), godotConfigSnippet(target), flutterConfigSnippet(target)];
   const defaults = useQuery({
     queryKey: ['config-export', database.id, database.activeVersion, 'ts'],
     queryFn: () => api.exportConfig(database.id, 'active', 'ts'),
+    enabled: database.activeVersion !== null,
+  });
+  // FL-071: the same values as a Dart map, made here of the JSON the Godot download gives.
+  const dart = useQuery({
+    queryKey: ['config-export', database.id, database.activeVersion, 'dart'],
+    queryFn: async () => dartDefaults(JSON.parse(await api.exportConfig(database.id, 'active', 'defaults')) as Record<string, unknown>),
     enabled: database.activeVersion !== null,
   });
   const reach = useQuery({ queryKey: reachKey(database.id), queryFn: () => api.getConfigReach(database.id), retry: false, staleTime: 60_000 });
@@ -111,7 +118,8 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           <CardDescription>
             The active version’s defaults as a TypeScript object: save it as <code className="font-mono">inlet-config-defaults.ts</code> and pass it as{' '}
             <code className="font-mono">defaults</code>, so your app reads sensible values before its first fetch and offline. A Godot game takes the same
-            values as a JSON file: save it in the project, and name it in the setting <code className="font-mono">config/defaults_file</code>.
+            values as a JSON file: save it in the project, and name it in the setting <code className="font-mono">config/defaults_file</code>. A Flutter
+            application takes them as a Dart map: save it as <code className="font-mono">lib/inlet_config_defaults.dart</code>.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -124,6 +132,11 @@ export function IntegrateTab({ database }: { database: ConfigDatabase }) {
           ) : (
             <>
               <CodeBlock code={defaults.data} label="the defaults" testId="config-defaults-ts" />
+              {dart.data !== undefined ? (
+                <CodeBlock code={dart.data} label="the defaults in Dart" testId="config-defaults-dart" className="mt-3" />
+              ) : dart.error ? (
+                <p className="mt-3 text-sm text-destructive">{dart.error instanceof ApiError ? dart.error.message : 'The Dart defaults could not be read.'}</p>
+              ) : null}
               <Button variant="outline" size="sm" className="mt-3" asChild>
                 <a href={configExportPath(database.id, 'active', 'defaults')} download>
                   Download as JSON for Godot

@@ -5,6 +5,7 @@ import { PauseIcon, PlayIcon, SendIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError, type AnalyticsLiveEvent, type CurrentUser } from '@/lib/api';
 import { ANALYTICS_CONSENT_NOTE, analyticsSnippets } from '@/lib/analytics-snippets';
+import { flutterAnalyticsSnippet } from '@/lib/flutter-snippets';
 import { godotAnalyticsSnippet } from '@/lib/godot-snippets';
 import { AccessPanel } from '@/components/access-panel';
 import { EventsPanel } from '@/components/analytics-events';
@@ -359,6 +360,7 @@ function CollectPanel({ databaseId, projectId }: { databaseId: string; projectId
   const snippets = [
     ...analyticsSnippets({ baseUrl, publishableKey, analyticsDatabaseId: databaseId }),
     godotAnalyticsSnippet({ baseUrl, publishableKey, databaseId }),
+    flutterAnalyticsSnippet({ baseUrl, publishableKey, databaseId }),
   ];
   const queryClient = useQueryClient();
   const test = useMutation({

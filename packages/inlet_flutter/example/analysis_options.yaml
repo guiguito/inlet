@@ -1,0 +1,19 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    discarded_futures: error
+    unawaited_futures: error
+    # From Flutter 3.50 `package:flutter/material.dart` is deprecated for the `material_ui` package, which needs that Flutter or
+    # later. This example also runs on 3.41, so it keeps to what is in Flutter itself. On 3.50 and later, you may change the import
+    # of the screens you copy to `package:material_ui/material_ui.dart`: the names are the same.
+    deprecated_member_use: ignore
+
+linter:
+  rules:
+    - discarded_futures
+    - unawaited_futures

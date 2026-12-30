@@ -94,6 +94,10 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 		return _nothing("network")
 	if exchange.result != HTTPRequest.RESULT_SUCCESS or exchange.status == 0:
 		return _nothing("network")
+	# A refusal of Inlet's carries `{"error": {"code"}}`. A 4xx without is of what stands in front, as a proxy while the server
+	# is replaced: no answer, and asked again. But a 413, final whoever says it, and a 429, which says to wait.
+	if exchange.status >= 400 and exchange.status < 500 and exchange.status not in [413, 429] and _code_of(exchange.body) == "":
+		return _nothing("network")
 	_tell_of_a_refusal(path, exchange)
 	return {
 		"status": exchange.status, "reason": "", "retry_after": maxf(_header(exchange.headers, "retry-after").to_float(), 0.0),
@@ -103,15 +107,21 @@ func send(method: HTTPClient.Method, path: String, headers: Dictionary, body: Pa
 
 ## What only the project can put right.
 func _tell_of_a_refusal(path: String, exchange: Exchange) -> void:
-	if exchange.status not in [401, 403, 404] or not exchange.body is Dictionary:
+	if exchange.status not in [401, 403, 404]:
 		return
-	var said: Dictionary = exchange.body
-	var code := Json.text_of(Json.dictionary_of(said, "error"), "code")
+	var code := _code_of(exchange.body)
 	if OF_THE_KEY.has(code):
 		warned.emit("the server refused this key (%s). Check publishable_key." % code)
 	elif code.ends_with(OF_A_DATABASE):
 		var module := code.trim_suffix(OF_A_DATABASE)
 		warned.emit("the server has no %s database %s for this key. Check %s/database_id." % [module, path.get_slice("/", 3), module])
+
+
+static func _code_of(body: Variant) -> String:
+	if not body is Dictionary:
+		return ""
+	var said: Dictionary = body
+	return Json.text_of(Json.dictionary_of(said, "error"), "code")
 
 
 func _send_by_the_browser(exchange: Exchange, method: HTTPClient.Method, path: String, lines: PackedStringArray, body: PackedByteArray) -> void:

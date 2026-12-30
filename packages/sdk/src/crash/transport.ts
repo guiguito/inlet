@@ -1,7 +1,7 @@
 import { CRASH_LIMITS } from '@inlet/shared/crash-core';
 export { MemoryStore } from '../store.js';
 import type { QueueStore } from '../store.js';
-import { settleWithin, timeoutSignal } from '../health.js';
+import { settleWithin, timeoutSignal, isRefusal } from '../health.js';
 import type { CrashEnvelope, DropReason, SentReport } from './types.js';
 
 /**
@@ -291,18 +291,21 @@ export class Transport {
     } catch {
       body = null;
     }
+    const accepted = body as { reportId?: unknown; results?: unknown } | null;
+    if (batch.length === 1 && response.ok && typeof accepted?.reportId === 'string') {
+      const result = body as { reportId: string; groupId: string; isNewGroup: boolean; isRegression: boolean };
+      return { kind: 'answered', results: [{ ok: true, index: 0, ...result }] };
+    }
+    if (batch.length > 1 && response.status === 207 && Array.isArray(accepted?.results)) {
+      return { kind: 'answered', results: accepted.results as BatchResult[] };
+    }
+    // Neither Inlet's yes nor its no (`isRefusal`): everything is kept.
+    if (!isRefusal(response.status, body)) return { kind: 'failed', reason: `http ${response.status}` };
     if (batch.length === 1) {
-      if (response.ok) {
-        const result = body as { reportId: string; groupId: string; isNewGroup: boolean; isRegression: boolean };
-        return { kind: 'answered', results: [{ ok: true, index: 0, ...result }] };
-      }
       const error = (body as { error?: { code?: string; message?: string } } | null)?.error;
       // A 4xx for one report is the server's final answer about that report (CR-098).
       // A 401 or 403 is about the key or the database, which resending cannot fix either.
       return { kind: 'answered', results: [{ ok: false, index: 0, error: { code: error?.code ?? `http_${response.status}`, message: error?.message ?? '' } }] };
-    }
-    if (response.status === 207 && body && typeof body === 'object' && Array.isArray((body as { results?: unknown }).results)) {
-      return { kind: 'answered', results: (body as { results: BatchResult[] }).results };
     }
     const error = (body as { error?: { code?: string; message?: string } } | null)?.error;
     return {

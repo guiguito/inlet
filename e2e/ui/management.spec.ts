@@ -220,6 +220,9 @@ test.describe('the management interface', () => {
     // GD-093: and Godot.
     await expect(page.getByTestId('feedback-snippet-Godot')).toContainText(`#   feedback/database_id  ${databaseId}`);
     await expect(page.getByTestId('feedback-snippet-Godot')).toContainText('Inlet.feedback.create_session()');
+    // FL-093: and Flutter.
+    await expect(page.getByTestId('feedback-snippet-Flutter')).toContainText(`const FeedbackOptions(databaseId: '${databaseId}')`);
+    await expect(page.getByTestId('feedback-snippet-Flutter')).toContainText('Inlet.feedback.createSession()');
 
     // --- Submit through the reference renderer ------------------------------
     await page.goto(`/render/${databaseId}?key=${encodeURIComponent(publishableKey)}`);
