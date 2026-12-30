@@ -18,13 +18,16 @@ over MCP.
 [Deploying it](docs/DEPLOYMENT.md) ·
 [Email](docs/EMAIL.md) ·
 [Support](docs/SUPPORT.md) ·
-[SDK](packages/sdk/README.md) ·
+[JavaScript](packages/sdk/README.md) ·
+[Flutter](packages/inlet_flutter/README.md) ·
+[Godot](packages/godot/addons/inlet/README.md) ·
 [API](docs/API.md) ·
 [MCP](docs/MCP.md) ·
 [Decisions](docs/DECISIONS.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE)
 [![npm: inlet-sdk](https://img.shields.io/npm/v/inlet-sdk?label=inlet-sdk&color=0F766E)](https://www.npmjs.com/package/inlet-sdk)
+[![pub.dev: inlet_flutter](https://img.shields.io/pub/v/inlet_flutter?label=inlet_flutter&color=0F766E)](https://pub.dev/packages/inlet_flutter)
 [![CI](https://github.com/guiguito/inlet/actions/workflows/ci.yml/badge.svg)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fguiguito%2Finlet%2Fbadges%2Fcoverage.json)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
 [![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fguiguito%2Finlet%2Fbadges%2Ftests.json)](https://github.com/guiguito/inlet/actions/workflows/ci.yml)
@@ -98,11 +101,11 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | **Email** | The people your product writes to and the lists they agreed to be on. Receipts and alerts from your backend, newsletters with their public pages, and campaigns that leave in waves and stop when something is wrong, through your own Amazon SES or Resend account. Automatic series come with a later release. | PostgreSQL, S3, and an account at Amazon SES or Resend to deliver. A new email database starts on a test connection that delivers nothing |
 | **Support** | People write to your team from inside your application or by email. One inbox, with an assignee, notes, tags and saved replies, and beside each conversation the crashes and the usage of the person. An agent proposes, a member sends. Reports, a reply target, ratings and webhooks. | PostgreSQL, S3; Amazon SES or Resend for email |
 
-`inlet-sdk` has zero runtime dependencies and one entry per runtime for every module but Email,
+[`inlet-sdk`](https://www.npmjs.com/package/inlet-sdk), on npm, has zero runtime dependencies and one entry per runtime for every module but Email,
 which only your backend may call:
 browsers, Electron, React Native and Node. Games made with Godot 4.5 and later have their own
-[addon](packages/godot/addons/inlet/README.md), with the same five modules in GDScript. Flutter applications have the
-[`inlet_flutter` package](packages/inlet_flutter/README.md), with the same five modules in Dart.
+[addon](packages/godot/addons/inlet/README.md), with the same five modules in GDScript. Flutter applications have
+[`inlet_flutter`](https://pub.dev/packages/inlet_flutter), on pub.dev, with the same five modules in Dart ([guide](packages/inlet_flutter/README.md)).
 
 ```ts
 import * as crash from 'inlet-sdk/crash/browser';
@@ -325,9 +328,9 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 | [EMAIL.md](docs/EMAIL.md) | Email for whoever writes the code: content, contacts, consent, sending, providers and domains, reports, webhooks. |
 | [SUPPORT.md](docs/SUPPORT.md) | Support, from nothing: the two proofs of who is asking, your backend's route, the module in an application, what an agent may do, reports, ratings, webhooks and the personal data it holds. |
 | [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Configuration, reverse proxies, managed PostgreSQL and S3, the optional analytics event store, backups, upgrades. |
-| [packages/sdk](packages/sdk/README.md) | `inlet-sdk` for integrators: every module and runtime, what is sent and what never is. |
+| [packages/sdk](packages/sdk/README.md) | [`inlet-sdk`](https://www.npmjs.com/package/inlet-sdk) for integrators: every module and runtime, what is sent and what never is. |
 | [Godot addon](packages/godot/addons/inlet/README.md) | `inlet-godot` for game developers: install, the five modules, the web and phones, what to declare to the stores. |
-| [Flutter package](packages/inlet_flutter/README.md) | `inlet_flutter` for Flutter developers: install, the five modules, identity and consent, the web, phones and computers. |
+| [Flutter package](packages/inlet_flutter/README.md) | [`inlet_flutter`](https://pub.dev/packages/inlet_flutter) for Flutter developers: install, the five modules, identity and consent, the web, phones and computers. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
 | [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), the [Godot SDK](docs/prd/godot-sdk.md), the [Flutter SDK](docs/prd/flutter-sdk.md), and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |

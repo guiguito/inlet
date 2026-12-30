@@ -2,15 +2,13 @@
 
 What is built, what is being built and what comes next, on one page. What each release holds is in its PRD, what is known to be weak and has no release is in [GAPS.md](GAPS.md), and why something was left out is in [DECISIONS.md](DECISIONS.md). There are no dates: a release is ready when it is.
 
-Updated on December 29, 2026, and with every merge that changes a line of it.
+Updated on December 31, 2026, and with every merge that changes a line of it.
 
 ## Released
 
 Feedback, crash reports, analytics, remote config, and the first release of email (Release 10: contacts, templates, one message at a time).
 
-## Built, not released yet
-
-These go out together once Customer Support is on `main`.
+Since December 30, 2026:
 
 | What | Where it is described |
 | --- | --- |
@@ -19,9 +17,13 @@ These go out together once Customer Support is on `main`.
 | Release 13, stage B: what Inlet knows of the person beside a conversation, links to crashes, a conversation that waits for a fix | [SUPPORT.md](SUPPORT.md) |
 | Release 13, stage C: email in Customer Support. People write to a support address and are answered by email, in the same inbox; and a submission can become a conversation | [SUPPORT.md](SUPPORT.md), [EMAIL.md](EMAIL.md) |
 | Release 13, stage D: reports, a reply target, ratings and webhooks. The last of Customer Support | [SUPPORT.md](SUPPORT.md) |
-| `inlet-sdk` 0.6.0, with `inlet-sdk/support` | [packages/sdk](../packages/sdk/README.md) |
-| Release 16: the Godot SDK, `inlet-godot` 0.1.0, to be tried on real phones first ([list](godot-release-checklist.md)) | [packages/godot](../packages/godot/addons/inlet/README.md), [requirements](prd/godot-sdk.md) |
-| Release 17: the Flutter SDK, `inlet_flutter` 0.1.0, to be tried on real phones first ([list](flutter-release-checklist.md)) | [packages/inlet_flutter](../packages/inlet_flutter/README.md), [requirements](prd/flutter-sdk.md) |
+| `inlet-sdk` 0.6.0, with `inlet-sdk/support`, on [npm](https://www.npmjs.com/package/inlet-sdk) | [packages/sdk](../packages/sdk/README.md) |
+| Release 16: the Godot SDK, `inlet-godot` 0.1.0 ([tried on phones](godot-release-checklist.md)): submitted to the Godot Asset Store, which reviews it before it is public | [packages/godot](../packages/godot/addons/inlet/README.md), [requirements](prd/godot-sdk.md) |
+| Release 17: the Flutter SDK, `inlet_flutter` 0.1.0, on [pub.dev](https://pub.dev/packages/inlet_flutter) ([tried on phones](flutter-release-checklist.md)) | [packages/inlet_flutter](../packages/inlet_flutter/README.md), [requirements](prd/flutter-sdk.md) |
+
+## Built, not released yet
+
+Nothing.
 
 ## Being built
 
@@ -31,7 +33,7 @@ Nothing.
 
 | Order | What | Where it is described | Plan |
 | --- | --- | --- | --- |
-| 1 | Release everything above | [DEPLOYMENT.md](DEPLOYMENT.md) | |
+| 1 | The Godot addon public on the asset store, then its link in the README | [packages/godot](../packages/godot/addons/inlet/README.md) | |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
 | Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |
