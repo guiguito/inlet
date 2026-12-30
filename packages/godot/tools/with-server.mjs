@@ -61,7 +61,8 @@ async function seed() {
 let code = 1;
 try {
   const end = Date.now() + 300_000;
-  while (!(await fetch(`${E2E.baseUrl}/v1/health`).then((r) => r.ok, () => false))) {
+  // The event store may be ready a moment after the server answers, and no analytics database is made before.
+  while (!(await fetch(`${E2E.baseUrl}/v1/health`).then((r) => r.json(), () => null))?.capabilities?.includes('analytics')) {
     if (ended || Date.now() > end) throw new Error('The server did not start.');
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
