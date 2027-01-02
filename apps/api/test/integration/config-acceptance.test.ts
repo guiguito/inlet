@@ -495,7 +495,8 @@ describe('Release 9 acceptance', () => {
 
     it('lists exactly the config tools of 8.3, states the paragraph 8.3 asks for, and an agent calls every one of them', { timeout: 120_000 }, async () => {
       const listed = ((await rpc('tools/list', {})) as { tools: { name: string }[] }).tools.map((t) => t.name);
-      expect(listed.filter((name) => name.includes('config')).sort()).toEqual([...SECTION_8_3].sort());
+      // list_config_experiments is a tool of Experiments 8.2, and `mcp.test.ts` holds it.
+      expect(listed.filter((name) => name.includes('config') && !name.includes('experiment')).sort()).toEqual([...SECTION_8_3].sort());
       // 8.3: the instructions' paragraph on config.
       const instructions = ((await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'acceptance', version: '0' } })) as { instructions: string }).instructions.replace(/\s+/g, ' ');
       for (const fragment of [
