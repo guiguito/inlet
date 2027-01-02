@@ -5256,6 +5256,16 @@
           "run": {
             "$ref": "#/components/schemas/ExperimentRunInput"
           },
+          "key": {
+            "type": "string",
+            "description": "The experiment key of this run, its control and its definition, as they were fixed at its start (EX-003). The experiment may have been edited, and its split published anew, since."
+          },
+          "control": {
+            "type": "string"
+          },
+          "definition": {
+            "description": "The definition of section 9.1 that this run measures."
+          },
           "variants": {
             "type": "array",
             "items": {
@@ -5849,6 +5859,9 @@
           "cautions",
           "verdicts",
           "run",
+          "key",
+          "control",
+          "definition",
           "variants",
           "balance",
           "interruptions",
@@ -12788,6 +12801,16 @@
           "run": {
             "$ref": "#/components/schemas/ExperimentRun"
           },
+          "key": {
+            "type": "string",
+            "description": "The experiment key of this run, its control and its definition, as they were fixed at its start (EX-003). The experiment may have been edited, and its split published anew, since."
+          },
+          "control": {
+            "type": "string"
+          },
+          "definition": {
+            "description": "The definition of section 9.1 that this run measures."
+          },
           "variants": {
             "type": "array",
             "items": {
@@ -13402,6 +13425,9 @@
           "cautions",
           "verdicts",
           "run",
+          "key",
+          "control",
+          "definition",
           "variants",
           "balance",
           "interruptions",
@@ -38421,7 +38447,7 @@
         "tags": [
           "Analytics queries"
         ],
-        "description": "AN-082 to AN-089. Viewer or above. A saved funnel’s `funnelId` or an inline `definition` (section 9.2), computed identically, with a `range` and a `view`; without them, the definition’s `defaultRange` (the last 30 days) and `defaultView` (the steps view).\n\nClosed (the default): a unit enters at its first occurrence of step 1 in the range and reaches step k at the earliest occurrence of step k’s event (matching step k’s filters and the global ones) after the occurrence that reached step k − 1, that one excepted, and no later than its entry plus the window (7 days by default); occurrences are ordered by effective time, then event ID; a step reached within the window counts even after the range ends. Open: a unit enters at the step it performed earliest in the range (the lower step winning a tie) and progresses from there; conversion counts only units that continued. Units are installations (device installations only) or user IDs (events without one are ignored). Background events count as steps.\n\nSteps view: per step `entered` (open), `continued`, `reached`, `shareOfEntered`, `shareOfPrevious`, `dropped`, exact `medianSeconds` and `meanSeconds` from the previous step; `conversion` and its `medianSeconds`. Trend view (`view: { kind: \"trend\", interval: day | week | month }`): one group per entry period in the reporting timezone, each run separately, a unit entering a group at its first entering occurrence there (so it may count in several groups); each group’s `entered`, `conversion`, `stepShares` and `incomplete` (its last instant plus the window is later than now). The trend view holds the caller’s funnel-trend slot, under its own time limit (120 s by default).\n\nA `split` (on the definition) answers `splits`: the ten values with the most entries, `Other` and `None`, taking the value on the entering event; an experiment split is descriptive, with no significance test. Every answer states the range it `covered`; a step whose event was deleted answers no units and a warning `event_deleted`. `?format=csv` or `?format=json` downloads the result.",
+        "description": "AN-082 to AN-089. Viewer or above. A saved funnel’s `funnelId` or an inline `definition` (section 9.2), computed identically, with a `range` and a `view`; without them, the definition’s `defaultRange` (the last 30 days) and `defaultView` (the steps view).\n\nClosed (the default): a unit enters at its first occurrence of step 1 in the range and reaches step k at the earliest occurrence of step k’s event (matching step k’s filters and the global ones) after the occurrence that reached step k − 1, that one excepted, and no later than its entry plus the window (7 days by default); occurrences are ordered by effective time, then event ID; a step reached within the window counts even after the range ends. Open: a unit enters at the step it performed earliest in the range (the lower step winning a tie) and progresses from there; conversion counts only units that continued. Units are installations (device installations only) or user IDs (events without one are ignored). Background events count as steps.\n\nSteps view: per step `entered` (open), `continued`, `reached`, `shareOfEntered`, `shareOfPrevious`, `dropped`, exact `medianSeconds` and `meanSeconds` from the previous step; `conversion` and its `medianSeconds`. Trend view (`view: { kind: \"trend\", interval: day | week | month }`): one group per entry period in the reporting timezone, each run separately, a unit entering a group at its first entering occurrence there (so it may count in several groups); each group’s `entered`, `conversion`, `stepShares` and `incomplete` (its last instant plus the window is later than now). The trend view holds the caller’s funnel-trend slot, under its own time limit (120 s by default).\n\nA `split` (on the definition) answers `splits`: the ten values with the most entries, `Other` and `None`, taking the value on the entering event; an experiment split is descriptive: everyone in the range counts, with no verdict, and its figures differ from those of an experiment (`/experiments`), which counts only whoever was followed for its whole window. Every answer states the range it `covered`; a step whose event was deleted answers no units and a warning `event_deleted`. `?format=csv` or `?format=json` downloads the result.",
         "requestBody": {
           "required": true,
           "content": {
@@ -47795,7 +47821,7 @@
         "tags": [
           "Config databases"
         ],
-        "description": "Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived.",
+        "description": "Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived. `ifUnpublished`: what unpublishing this config, or deleting it, would do to them, as `experimentWarnings` of a publication says it; those the caller may not read are there without their name.",
         "parameters": [
           {
             "schema": {
@@ -47938,10 +47964,51 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "ifUnpublished": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "experimentId": {
+                            "description": "Null, with the name, where the caller may not read that experiment.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "effect": {
+                            "type": "string",
+                            "enum": [
+                              "ends",
+                              "marks"
+                            ],
+                            "description": "`ends`: the run ends, or whoever one that has ended still follows is left out. `marks`: it goes on, and its page shows the day."
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "experimentId",
+                          "name",
+                          "effect",
+                          "message"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "RC-130, Experiments EX-041: the experiments touched. Never a refusal."
                     }
                   },
                   "required": [
-                    "experiments"
+                    "experiments",
+                    "ifUnpublished"
                   ],
                   "additionalProperties": false
                 }

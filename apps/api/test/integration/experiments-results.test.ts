@@ -502,13 +502,38 @@ describe('the results of an experiment', () => {
     expect(await marked()).toEqual([false, false]);
   });
 
+  it('answers with the key, the control and the definition that the run froze, whatever was published or edited since; and ships what was measured', async () => {
+    const one = await fx.running();
+    const frozen = { key: 'paywall', control: C, definition: expect.objectContaining({ control: C, primary: expect.objectContaining({ event: 'subscription_started', smallest: 0.4 }) }) };
+    expect(await results(one)).toMatchObject(frozen);
+    await fx.call('POST', url(one, '/end'));
+    // Another split under another key, and the next run asks something else of it.
+    await fx.publish(template({ experiment: 'paywall_2', variants: [{ key: 'monthly_first', weight: 5000 }, { key: 'control', weight: 2000 }, { key: V, weight: 3000 }] }));
+    const { revision } = await fx.read(one);
+    await fx.call('PATCH', url(one), { revision, definition: fx.definition({ control: 'monthly_first', primary: { kind: 'did', event: 'project_created', direction: 'up', smallest: 0.1 } }) });
+    expect((await fx.read(one)).variants.map(({ key }: Json) => key)).toEqual(['monthly_first', 'control', V]);
+    for (const query of ['', '?run=1']) {
+      const answer = await results(one, query);
+      expect(answer).toMatchObject(frozen);
+      expect(answer.variants.map(({ key }: Json) => key)).toEqual([C, V]);
+    }
+    await fx.call('POST', url(one, '/decide'), { decision: 'ship', variant: V });
+    expect((await fx.call('POST', url(one, '/ship'))).condition.variants).toEqual([{ key: 'monthly_first', weight: 0 }, { key: 'control', weight: 0 }, { key: V, weight: 10_000 }]);
+  });
+
   it('shows the experiments of a config database to who may read both', async () => {
     const one = await fx.running();
     await fx.create({ ...three, name: 'Elsewhere' });
     const reader = await fx.member(fx.config, 'viewer');
-    expect((await reader('GET', `${fx.config}/experiments`)).json()).toEqual({ experiments: [] });
+    expect((await reader('GET', `${fx.config}/experiments`)).json()).toEqual({
+      experiments: [],
+      // RC-130: that there is one, without its name.
+      ifUnpublished: [{ experimentId: null, name: null, effect: 'ends', message: expect.stringContaining('an experiment that you may not open') }],
+    });
     const both = (await fx.as(fx.secret)('GET', `${fx.config}/experiments`)).json() as Json;
     expect(both.experiments).toMatchObject([{ id: one.id, analyticsDatabaseId: fx.adb, analyticsDatabaseName: 'Usage', run: { number: 1 }, verdicts: [{ variant: V, verdict: null }] }]);
+    expect(both.ifUnpublished).toMatchObject([{ experimentId: one.id, name: 'Paywall copy', effect: 'ends' }]);
+    expect((await fx.call('GET', `${fx.config}/deletion-impact`)).experimentWarnings).toEqual(both.ifUnpublished);
     expect((await (await fx.member(fx.base, 'viewer'))('GET', `${fx.config}/experiments`)).statusCode).toBe(404);
   });
 

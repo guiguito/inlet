@@ -192,7 +192,7 @@ Endpoint paths are proposals; the flows are requirements. All are under `/v1/ana
 - `GET /experiments/{experimentId}/results?run&by`; `POST …/results/refresh`
 - `GET /experiments/{experimentId}/activity`; `GET /experiments/{experimentId}/export?format`
 - `POST /experiments/{experimentId}/ship` — writes the config draft of EX-061; `/redraw` — writes a new salt and key there (EX-003, EX-014)
-- `GET /v1/config-databases/{id}/experiments` — the experiments that read its splits, for the pages of Remote Config
+- `GET /v1/config-databases/{id}/experiments` — the experiments that read its splits, for the pages of Remote Config, with what unpublishing the config would do to them
 
 ### 7.1 Resource, Action and Credential Matrix — Experiment Rows
 | Resource | Action | Publishable key | Secret server key / MCP | User role required |
@@ -251,7 +251,7 @@ Experiments is a panel of **Insights** in the analytics database, after Cohorts.
 An application-made source is `{"kind": "app", "key": "checkout", "variants": [{"key": "a", "weight": 5000}, {"key": "b", "weight": 5000}]}`. The kinds of metric are `did`, `funnel` (with `funnelId`), `returned` (with `event`, `fromDay` and `toDay`), `count`, `sum` and `crashFree`. `smallest` is relative to control.
 
 ### 9.2 Results
-For the run: state, enrolled, matured and planned units per variant, units seen in two variants, the balance check with its probability, the interruptions, and `computedAt`. For each variant but control: `verdict`, `sentence`, `cautions`. For each metric and variant: units, value, difference, relative difference, low and high bounds of each, the confidence used, and for a sum the units capped.
+For the run: state, the key, the control and the definition it froze at its start, enrolled, matured and planned units per variant, units seen in two variants, the balance check with its probability, the interruptions, and `computedAt`. For each variant but control: `verdict`, `sentence`, `cautions`. For each metric and variant: units, value, difference, relative difference, low and high bounds of each, the confidence used, and for a sum the units capped.
 
 ### 9.3 Data Model
 **PostgreSQL**

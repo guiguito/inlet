@@ -2011,7 +2011,8 @@ for each of the ten values with the most entries, then `Other` (every remaining 
 of units) and `None` (no value), each with `label`, `value`, `group` (`value`, `other`, `none`)
 and the same figures (the steps view's per step, or the trend view's `groups`). An experiment
 split carries `split.descriptive: true` and a `note`: it is a readout of what happened per
-variant, with no significance test.
+variant. Everyone in the range counts, with no verdict, so its figures differ from those of an
+[experiment](#experiments), which counts only whoever was followed for its whole window.
 
 Every answer states the range it `covered` (from the oldest day kept to today); a range starting
 before the oldest event kept covers what is kept, and one wholly before it answers `covered: null`
@@ -2376,7 +2377,8 @@ GET               /experiments/{experimentId}/export        ?format=json|csv
 ```
 
 And for the pages of Remote Config, `GET /v1/config-databases/{id}/experiments`: the experiments
-that read its splits, those the caller may read.
+that read its splits, those the caller may read, and `ifUnpublished`, what unpublishing or deleting
+the config would do to them.
 
 **A definition** says what assigns the variants, which is the control, what counts and what decides:
 
@@ -2418,7 +2420,8 @@ live for a week, once 100 of its units were followed), `everybody` or `given`. `
 where no plan can be made, and `sentence` says why.
 
 **The results** answer first with `sentence`, the verdict in words, then `cautions`, the reasons to
-doubt it, then the figures of the latest run, or of `run`. Report the sentence: "Too early to tell"
+doubt it, then the figures of the latest run, or of `run`, with the `key`, the `control` and the
+`definition` which that run froze at its start. Report the sentence: "Too early to tell"
 is an answer. `verdicts[].verdict` is `better`, `worse`, `noDifference`, `tooEarly`,
 `couldNotTell`, `untrusted` (the balance check failed) or `null` (too few units for any). Below 100
 followed units in a variant, or for a share below 10 that did and 10 that did not, there are counts
@@ -2480,7 +2483,7 @@ GET    /v1/projects/{projectId}/config-databases     the ones you can read, newe
 POST   /v1/projects/{projectId}/config-databases     {name}
 GET    /v1/config-databases/{id}
 PATCH  /v1/config-databases/{id}                     {name?, refreshIntervalMinutes?, deriveCountry?}
-GET    /v1/config-databases/{id}/deletion-impact     → {versions, draftParameters, activeParameters, exportPath, notice}
+GET    /v1/config-databases/{id}/deletion-impact     → {versions, draftParameters, activeParameters, exportPath, experimentWarnings, notice}
 DELETE /v1/config-databases/{id}
 GET|PUT|DELETE /v1/config-databases/{id}/members[/{userId}]
 GET|POST       /v1/config-databases/{id}/invitations, …/invitations/{invitationId}/revoke

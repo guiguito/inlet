@@ -118,6 +118,10 @@ export async function publishedVersion(db: Db, databaseId: string): Promise<{ ve
   return row ?? null;
 }
 
+/** RC-130: the experiments that end when nothing is published any more, by an unpublish or a deletion. */
+export const warningsIfUnpublished = async (ctx: AppContext, database: ConfigDatabaseRow, principal: Principal) =>
+  experimentWarnings(ctx, principal, database.id, (await publishedVersion(ctx.db, database.id))?.template ?? null, CONFIG_EMPTY_TEMPLATE);
+
 /**
  * RC-003, FD-008: in the type's own units, versions and parameters. The parameters are the
  * draft's and the active version's, which differ once the draft has unpublished changes; the
@@ -136,7 +140,7 @@ export async function configDeletionImpact(ctx: AppContext, database: ConfigData
     draftParameters: Number(row?.draft ?? 0),
     activeParameters: row?.active === null || row?.active === undefined ? null : Number(row.active),
     exportPath: historyExportPath(database.id),
-    experimentWarnings: await experimentWarnings(ctx, principal, database.id, (await publishedVersion(ctx.db, database.id))?.template ?? null, CONFIG_EMPTY_TEMPLATE),
+    experimentWarnings: await warningsIfUnpublished(ctx, database, principal),
     notice: CONFIG_DELETION_NOTICE,
   };
 }

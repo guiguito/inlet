@@ -506,7 +506,7 @@ type AnswerBase = {
   covered: Covered;
   notice: 'range_outside_retention' | null;
   warnings: FunnelWarning[];
-  /** AN-087: the split, `descriptive` for an experiment (no significance test). */
+  /** AN-087: the split, `descriptive` for an experiment, without a verdict. */
   split: { field: string; key: string | null; descriptive: boolean; note: string | null } | null;
 };
 

@@ -11,6 +11,7 @@ import {
   effectiveRefreshInterval,
   refreshIntervalBounds,
   updateConfigDatabase,
+  warningsIfUnpublished,
 } from '../services/config-databases.js';
 import { configExperiments } from '../services/experiments/results.js';
 import { requireManagementPrincipal } from '../services/principal.js';
@@ -143,15 +144,15 @@ export function configRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         schema: {
           tags: ['Config databases'],
           summary: 'List the experiments that read its splits',
-          description: 'Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived.',
+          description: 'Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived. `ifUnpublished`: what unpublishing this config, or deleting it, would do to them, as `experimentWarnings` of a publication says it; those the caller may not read are there without their name.',
           params: databaseIdParam,
-          response: { 200: z.object({ experiments: z.array(experimentSummarySchema.extend({ analyticsDatabaseId: z.string(), analyticsDatabaseName: z.string() })) }), ...errorsFor(401, 403, 404) },
+          response: { 200: z.object({ experiments: z.array(experimentSummarySchema.extend({ analyticsDatabaseId: z.string(), analyticsDatabaseName: z.string() })), ifUnpublished: experimentWarningsSchema }), ...errorsFor(401, 403, 404) },
         },
       },
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
-        return { experiments: await configExperiments(ctx, database, principal) };
+        return { experiments: await configExperiments(ctx, database, principal), ifUnpublished: await warningsIfUnpublished(ctx, database, principal) };
       },
     );
 

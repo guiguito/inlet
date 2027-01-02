@@ -140,7 +140,7 @@ export function registerExperimentTools(server: McpServer, client: InletClient):
     'list_config_experiments',
     {
       title: 'List the experiments that read a config database',
-      description: 'The experiments of any analytics database you may read that measure a split of this config database, with their verdicts. Look here before you change or remove a split.',
+      description: 'The experiments of any analytics database you may read that measure a split of this config database, with their verdicts; `ifUnpublished` says which would end if the config were unpublished. Look here before you change or remove a split, or unpublish.',
       inputSchema: { configDatabaseId: z.string().describe('The config database identifier, like cfg_9rdayr4rstbv.') },
       annotations: read,
     },

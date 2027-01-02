@@ -636,7 +636,8 @@ time, choose a shorter range or a coarser interval.
 
 **Experiments.** Split by an experiment key to read conversion per variant, taken from each
 person's entering event. The page labels it descriptive: it reports what happened in each
-variant and runs no significance test, so treat small differences with care.
+variant, everyone in the range included, and gives no verdict. An [experiment](#experiments)
+counts only whoever was followed for its whole window, so its figures differ.
 
 **Export** downloads the result as CSV or JSON. Every answer says which dates it covers; a range
 that starts before the oldest event kept covers what is kept, and says so. If an event a saved

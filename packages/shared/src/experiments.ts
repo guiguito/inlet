@@ -559,6 +559,10 @@ export type ExperimentResults = {
   cautions: string[];
   verdicts: VariantVerdict[];
   run: ExperimentRunSummary;
+  /** What this run froze at its start (EX-003). The experiment itself may have been edited, and its split published anew, since. */
+  key: string;
+  control: string;
+  definition: ExperimentDefinition;
   /** `matured`: in the figures of the primary metric. `expected`: of all those enrolled, this variant's by its weight (EX-040). */
   variants: { key: string; weight: number; enrolled: number; expected: number; matured: number; waiting: number; planned: number | null; leftOut: number; otherVariant: number; knownBefore: number }[];
   /** The latest check, which is made once a day. Null: too few units so far. */
