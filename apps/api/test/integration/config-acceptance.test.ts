@@ -218,6 +218,8 @@ describe('Release 9 acceptance', () => {
         `GET ${db}/members`, `PUT ${db}/members/{userId}`, `DELETE ${db}/members/{userId}`,
         `GET ${db}/invitations`, `POST ${db}/invitations`, `POST ${db}/invitations/{invitationId}/revoke`,
         `GET ${db}/slack-notifications`, `PATCH ${db}/slack-notifications`, `POST ${db}/slack-notifications/test`,
+        // What measures its splits (RC-130, Experiments section 7).
+        `GET ${db}/experiments`,
         // The project's erasure covers config databases (RC-100, FD-033).
         'POST /v1/projects/{projectId}/erasures/preview', 'POST /v1/projects/{projectId}/erasures',
       ];
