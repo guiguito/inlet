@@ -3,7 +3,7 @@ import type { Db } from '../../db/index.js';
 import type { RunRow } from '../../db/schema-experiments.js';
 import { ApiError } from '../../lib/errors.js';
 import { eventStoreTime } from '../analytics-derive.js';
-import { addDays, compileFilters, mondayOf, SqlParams, type FilterScope } from '../analytics-query.js';
+import { addDays, compileFilters, daysInRange, mondayOf, SqlParams, type FilterScope } from '../analytics-query.js';
 
 /**
  * Who is enrolled in a run (Experiments EX-012 to EX-017, Appendix B.1), from the events to `experiment_enrolments`.
@@ -17,6 +17,8 @@ export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 /** B.1, 4: what lets late events arrive. */
 export const LATE_MS = 2 * DAY_MS;
+/** What a day of a batch too large for one statement is divided into. */
+const PARTS = 16;
 
 /** `counted_in` of a unit that is in no figure yet, and of one that never will be because retention took its events (EX-022). */
 const UNCOUNTED = 'toUInt32(4294967295)';
@@ -71,11 +73,17 @@ function rowsOf({ run, scope }: RunRead, days: Days, p: SqlParams): string {
 const duringRun = (run: RunRow, p: SqlParams) =>
   [`effective_time >= ${p.add(eventStoreTime(run.startedAt.getTime()), TIME)}`, ...(run.endedAt ? [`effective_time < ${p.add(eventStoreTime(run.endedAt.getTime()), TIME)}`] : [])].join(' AND ');
 
-/** The `enrolled` of an event: whether it passes the filters (EX-016), and what the figures are divided by, all read on it. */
+/**
+ * The `enrolled` of an event: whether it passes the filters (EX-016), and what the figures are divided by, all read on it.
+ *
+ * An installation is new unless its record says it is older. An insert writes the events before the record, so the record of a first event
+ * may not be there yet: "new" is then almost always right, and where it is not, the next pass reads the event again (`LANDING_MS`) and
+ * the minimum keeps its zero. The other way round, a zero written too soon would stay.
+ */
 function enrolledBy({ run, scope }: RunRead, p: SqlParams): string {
   const { definition } = run.frozen;
-  const fresh = `(installation_id IN (SELECT installation_id FROM installation_index WHERE database_key = ${p.add(scope.databaseKey, 'UInt32')} AND ${scope.skip.installations(p)}
-      GROUP BY installation_id HAVING max(has_qualifying) = 1 AND min(install).time >= ${p.add(eventStoreTime(run.startedAt.getTime()), TIME)}))`;
+  const fresh = `(installation_id NOT IN (SELECT installation_id FROM installation_index WHERE database_key = ${p.add(scope.databaseKey, 'UInt32')} AND ${scope.skip.installations(p)}
+      GROUP BY installation_id HAVING max(has_qualifying) = 1 AND min(install).time < ${p.add(eventStoreTime(run.startedAt.getTime()), TIME)}))`;
   const passes = `(${compileFilters(definition.filters, p, scope)})${definition.newInstallations ? ` AND ${fresh}` : ''}`;
   return `(effective_time, UUIDToNum(event_id), toUInt8(${passes}), local_day, toString(platform), toString(app_version), toString(country), toUInt8(${fresh}), ifNull(session_id, ${NO_UUID}))`;
 }
@@ -170,8 +178,8 @@ function followedSql(read: RunRead, p: SqlParams): string {
   const hours = value * (unit === 'day' ? 24 : 1);
   const time = (at: Date) => p.add(eventStoreTime(at.getTime()), TIME);
   const late = `toIntervalMillisecond(${LATE_MS})`;
-  // EX-042.
-  const waits = interruptions.map(({ from, to }) => `if(en.1 <= ${time(to)} AND until >= ${time(from)}, ${time(to)} + ${late}, ${EPOCH})`);
+  // EX-042, the two days of late events included: what the devices kept through an interruption comes after it.
+  const waits = interruptions.map(({ from, to }) => `if(en.1 <= ${time(to)} AND until + ${late} >= ${time(from)}, ${time(to)} + ${late}, ${EPOCH})`);
   const within = run.endReason === 'event_deleted' ? `batch <= ${p.add(run.countedBatch, 'UInt32')}` : run.cutoffAt ? `until <= ${time(run.cutoffAt)}` : '1';
   return `SELECT *, en.1 + toIntervalHour(${p.add(hours, 'UInt32')}) AS until, greatest(${[`until + ${late}`, ...waits].join(', ')}) AS matured, ${within} AS within
     FROM (${enrolmentsSql(read, p)})
@@ -193,14 +201,39 @@ export function markDueSql(read: RunRead, nowMs: number): Statement {
   return { sql: insertRows(read, params, from, { batch: next }), params };
 }
 
-/** The next batch, as the units a measure is taken for. `part` of `parts`: some of them, for a batch too large for one statement. */
-export function batchSql(read: RunRead, nowMs: number, params: SqlParams, { part, parts } = { part: 0, parts: 1 }): string {
+/** Some units of a batch: those that enrolled on these days, and a sixteenth of them. */
+export type Piece = Days & { part?: number };
+
+/** What `column` is for the units of a part. By range where events are sorted by it, so that no other is read. */
+function inPart(unit: Unit, column: string, part: number, p: SqlParams): string {
+  if (unit === 'user') return `cityHash64(${column}) % ${PARTS} = ${p.add(part, 'UInt32')}`;
+  // The event store compares a UUID by its second half first, which in a random one begins anywhere from 8 to b. Any other is at an end.
+  const bound = (at: number) => p.add(`00000000-0000-0000-${(0x8000 + at * (0x4000 / PARTS)).toString(16)}-000000000000`, 'UUID');
+  return [...(part > 0 ? [`${column} >= ${bound(part)}`] : []), ...(part < PARTS - 1 ? [`${column} < ${bound(part + 1)}`] : [])].join(' AND ');
+}
+
+/** A piece that one statement refused, as smaller ones: a day each, and then the parts of the day. None: it is as small as they get. */
+export function divide({ from, to, part }: Piece): Piece[] {
+  if (from < to) return Array.from({ length: daysInRange({ from, to }) }, (_, n) => ({ from: addDays(from, n), to: addDays(from, n) }));
+  return part === undefined ? Array.from({ length: PARTS }, (_, n) => ({ from, to, part: n })) : [];
+}
+
+/** What the events of a piece's units have to be: of the days that their windows touch, and of its part. */
+export function eventsOf({ run }: RunRead, { from, to, part }: Piece, last: string): { days: Days; some?: (column: string, p: SqlParams) => string } {
+  const { value, unit } = run.frozen.definition.window;
+  // One more, for an hour that the clocks gave back.
+  const end = addDays(to, (unit === 'day' ? value : Math.ceil(value / 24)) + 1);
+  return { days: { from, to: end < last ? end : last }, ...(part === undefined ? {} : { some: (column, p) => inPart(run.frozen.unit, column, part, p) }) };
+}
+
+/** The next batch, or a piece of it, as the units a measure is taken for. */
+export function batchSql(read: RunRead, nowMs: number, params: SqlParams, piece?: Piece): string {
   // A batch may be measured again under an interruption that was not known when it was marked: never a day to come.
   const day = `toDate(least(matured, ${params.add(eventStoreTime(nowMs), TIME)}), ${params.add(read.timezone, 'String')})`;
   return `SELECT unit, a.3 AS variant, en.1 AS at, en.2 AS event, until, en.9 AS session_id, ${day} AS matured_on,
       en.4 AS enrolled_on, en.5 AS platform, en.6 AS app_version, en.7 AS country, en.8 AS fresh
     FROM (${followedSql(read, params)})
-    WHERE batch = ${params.add(read.run.countedBatch + 1, 'UInt32')} AND within${parts > 1 ? ` AND cityHash64(unit) % ${params.add(parts, 'UInt32')} = ${params.add(part, 'UInt32')}` : ''}`;
+    WHERE batch = ${params.add(read.run.countedBatch + 1, 'UInt32')} AND within${piece ? ` AND en.4 BETWEEN ${params.add(piece.from, 'Date')} AND ${params.add(piece.to, 'Date')}` : ''}${piece?.part === undefined ? '' : ` AND ${inPart(read.run.frozen.unit, 'unit', piece.part, params)}`}`;
 }
 
 /** How the run stands once the batches up to `counted` are in the figures, by variant. */

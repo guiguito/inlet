@@ -148,6 +148,20 @@ describe('the enrolment of a run', () => {
     expect(await w.standing(run)).toMatchObject({ a: { enrolled: 1 }, b: { enrolled: 1 } });
   });
 
+  it('puts right who is new once the record of the installation is there', async () => {
+    const run = await w.begin({ definition: { newInstallations: true } });
+    const store = h.ctx.eventStore!;
+    await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }]);
+    // What an application kept from before the run comes with what enrols.
+    await w.send([{ at: s - HOUR, unit: 2 }, { at: s + HOUR, unit: 2, variant: 'a' }], s + HOUR + 1);
+    // The views of an insert are written one after the other, and that of the events is not the last.
+    await store.command('DELETE FROM installation_index WHERE database_key = {key:UInt32}', { key: w.database.key });
+    await w.pass(s + HOUR + 2);
+    await store.command(`INSERT INTO events_ingest SELECT *, true AS is_replay, 'none' AS session_event FROM events WHERE database_key = {key:UInt32}`, { key: w.database.key });
+    await w.pass(s + 2 * HOUR + 2);
+    expect(await w.enrolled(run)).toMatchObject([{ unit: 1, passes: true, fresh: true }, { unit: 2, passes: false, fresh: false }]);
+  });
+
   it('moves an enrolment earlier for a late event, an activation of an untouched week included, and never once counted', async () => {
     await w.send([{ at: s - DAY, unit: 50, name: 'paywall_viewed' }]);
     const run = await w.begin({ activation: 'paywall_viewed' });

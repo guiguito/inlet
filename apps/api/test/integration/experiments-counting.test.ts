@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyticsFunnelDefinition, ExperimentMetric } from '@inlet/shared';
 import type { AppContext } from '../../src/context.js';
@@ -59,6 +59,8 @@ describe('the counting of a run', () => {
   });
   const before = (on: (sql: string, params: Record<string, unknown>) => unknown, ctx = h.ctx): AppContext => ({ ...ctx, eventStore: observed(ctx.eventStore!, { before: on }) });
   const MEASURES = 'AS capped_units';
+  /** A measure that reads the events of some of the units. */
+  const DIVIDED = /FROM events\s+WHERE [^]*?(?:installation_id (?:<|>=) \{|cityHash64\(user_id\))/;
   const MARKS = (sql: string) => sql.startsWith('INSERT INTO experiment_enrolments') && sql.includes('matured <=');
 
   it('counts a unit with a window of seven days on day nine and not before, and shows it waiting on day six', async () => {
@@ -234,7 +236,7 @@ describe('the counting of a run', () => {
     await crowd(6);
     await w.daily(s + 2 * HOUR, s + 8 * DAY + 2 * HOUR);
     const at = s + 9 * DAY + HOUR + 2 * MINUTE;
-    await runExperiments(stopped(), at);
+    await runExperiments(stopped(), () => at);
     // Others are due by now, and one of those marked is moved by an event that arrives late.
     await w.send([{ at: s + HOUR / 2, unit: 1, variant: 'b' }], at);
     await w.daily(at + HOUR, at + DAY + HOUR);
@@ -327,7 +329,7 @@ describe('the counting of a run', () => {
         });
       });
     });
-    expect(await w.pass(s + 2 * DAY + 4 * HOUR, publishing)).toEqual({ counted: 0 });
+    expect(await w.pass(s + 2 * DAY + 3 * HOUR, publishing)).toEqual({ counted: 0 });
     await committed;
     await w.pass(s + 2 * DAY + 5 * HOUR);
     expect(await w.units(run)).toEqual({ a: 1 });
@@ -339,7 +341,7 @@ describe('the counting of a run', () => {
     await w.send([{ at: s + HOUR, unit: 1, experiments: { exp: 'a', other: 'a' } }]);
     await w.daily(s + 3 * HOUR, s + DAY + 3 * HOUR);
     const [primary, secondary] = run.frozen.metrics;
-    const at = new Date(s + 2 * DAY + 4 * HOUR);
+    const at = new Date(s + 2 * DAY + 3 * HOUR);
     let done = false;
     const meanwhile = before(async (sql) => {
       if (!sql.includes(MEASURES) || done) return;
@@ -387,7 +389,7 @@ describe('the counting of a run', () => {
     await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }, { at: s + 5.5 * DAY, unit: 2, variant: 'b' }]);
     await w.daily(s + 2 * HOUR, s + 6 * DAY + 2 * HOUR);
     const away = { ...h.ctx, eventStore: observed(h.ctx.eventStore!, { before: () => Promise.reject(analyticsUnavailable()) }) };
-    for (const day of [7, 8, 9]) expect(await runExperiments(away, s + day * DAY)).toEqual({ counted: 0 });
+    for (const day of [7, 8, 9]) expect(await runExperiments(away, () => s + day * DAY)).toEqual({ counted: 0 });
     expect(await w.interruptions(run)).toEqual([]);
     expect(await w.runOf(run)).toMatchObject({ readAt: new Date(s + 6 * DAY + 2 * HOUR) });
     const back = s + 9 * DAY + 2 * HOUR;
@@ -421,6 +423,179 @@ describe('the counting of a run', () => {
     await w.daily(s + 4 * DAY + 2 * HOUR, s + 4 * DAY + 6 * HOUR);
     await w.pass(s + 4 * DAY + 6 * HOUR);
     expect(await w.units(run)).toEqual({ a: 1 });
+  });
+
+  it('lets an hour without any event continue a stretch of refused ones, and neither begin nor end it', async () => {
+    const run = await w.begin();
+    await h.ctx.db.delete(analyticsDroppedCounts);
+    const hour = (n: number, accepted: number, refused: number) => ({ databaseKey: w.database.key, hour: new Date(s + n * HOUR), accepted, rateLimitExceeded: refused });
+    await h.ctx.db.insert(analyticsDroppedCounts).values([
+      // Twenty-three hours with the empty ones inside. Those around them do not make a day of it, whether they have a row or not.
+      hour(1, 0, 0), ...[2, 3, 9, 24].map((n) => hour(n, 1, 5)), hour(10, 0, 0), hour(25, 0, 0), hour(27, 5, 1),
+      ...[30, 40, 53].map((n) => hour(n, 1, 5)), hour(54, 0, 0),
+    ]);
+    await w.daily(s + HOUR, s + 2 * DAY + HOUR);
+    await w.pass(s + 2 * DAY + 10 * HOUR);
+    expect(await w.interruptions(run)).toEqual([{ runId: run.id, fromAt: new Date(s + 30 * HOUR), toAt: new Date(s + 54 * HOUR), reason: 'events_refused' }]);
+  });
+
+  /** The store does not answer, and the worker asks all the same. */
+  const away = async (at: number) => expect(await runExperiments(before(() => Promise.reject(analyticsUnavailable())), () => at)).toEqual({ counted: 0 });
+
+  it('waits for what the devices kept when the store went away in the two days after a window', async () => {
+    const run = await w.begin({ window: { value: 1, unit: 'day' } });
+    await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }]);
+    await w.pass(s + 2 * HOUR);
+    await w.pass(s + 25.5 * HOUR);
+    for (const day of [2, 3, 4]) await away(s + day * DAY);
+    expect(await w.pass(s + 5 * DAY)).toEqual({ counted: 0 });
+    await w.send([{ at: s + 20 * HOUR, unit: 1, name: 'bought' }], s + 5 * DAY + HOUR);
+    await w.pass(s + 6 * DAY);
+    expect(await w.pass(s + 7 * DAY - 1)).toEqual({ counted: 0 });
+    expect(await w.pass(s + 7 * DAY + HOUR)).toEqual({ counted: 1 });
+    expect(await w.totals(run)).toMatchObject({ a: { units: 1, sum: 1 } });
+  });
+
+  it('does not finish a run before two days after the store came back, and counts who enrolled before it went', async () => {
+    const run = await w.begin({ window: { value: 1, unit: 'hour' } });
+    await w.daily(s, s + 9 * DAY);
+    await w.change(run, { endedAt: new Date(s + 10 * DAY), endReason: 'hand' });
+    for (const day of [10, 11, 12]) await away(s + day * DAY);
+    await w.pass(s + 13 * DAY);
+    await w.send([{ at: s + 9.5 * DAY, unit: 1, variant: 'a' }, { at: s + 9.5 * DAY + MINUTE, unit: 1, name: 'bought' }], s + 13 * DAY + HOUR);
+    await w.pass(s + 14 * DAY);
+    expect(await w.standing(run)).toMatchObject({ a: { enrolled: 1, waiting: 1 } });
+    await w.pass(s + 15 * DAY - 1);
+    expect((await w.runOf(run)).finishedAt).toBeNull();
+    await w.pass(s + 15 * DAY + HOUR);
+    expect(await w.totals(run)).toMatchObject({ a: { units: 1, sum: 1 } });
+    expect((await w.runOf(run)).finishedAt).toEqual(new Date(s + 15 * DAY + HOUR));
+  });
+
+  // --- A pass that is slow, or fails ------------------------------------------------------------------
+
+  it('loses no event of a database that a slow pass reaches late', async () => {
+    const other = await world(h);
+    await w.begin();
+    const run = await other.begin({ at: s });
+    const first = s + 2 * HOUR;
+    let now = first;
+    await w.pass(() => now);
+    await other.send([{ at: first + MINUTE / 2, unit: 1, variant: 'a' }]);
+    // The event store's clock goes with this one, from the last part that was written.
+    let written = now;
+    const store = h.ctx.eventStore!;
+    const eventStore = Object.assign(Object.create(store) as typeof store, {
+      query: async (sql: string, ...rest: [object?, object?]) => {
+        if (now === first + HOUR) now += 11 * MINUTE;
+        if (sql.includes('AS lost_from') && Object.values(rest[0]!).includes(run.id) && now < first + 2 * HOUR) {
+          written = now + MINUTE;
+          await other.send([{ at: written, unit: 2, variant: 'b' }]);
+        }
+        return store.query(sql.replaceAll('now()', `(now() + toIntervalSecond(${(now - written) / 1000}))`), ...rest);
+      },
+    });
+    now = first + HOUR;
+    await w.pass(() => now, { ...h.ctx, eventStore });
+    expect(now).toBe(first + HOUR + 11 * MINUTE);
+    expect((await other.enrolled(run)).map((one) => one.unit)).toEqual([1]);
+    expect((await other.runOf(run)).readAt).toEqual(new Date(now));
+    now += HOUR;
+    await w.pass(() => now, { ...h.ctx, eventStore });
+    expect((await other.enrolled(run)).map((one) => one.unit)).toEqual([1, 2]);
+  });
+
+  it.each([['of the run', 'has(experiment_keys'], ['of the whole database', 'AS day, count() AS n']])('tries again an hour after a statement %s failed, and does not say that the store was away', async (_of, statement) => {
+    const run = await w.begin();
+    await w.pass(s + HOUR);
+    await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }]);
+    let tried = 0;
+    const failing = before((sql) => {
+      if (!sql.includes(statement)) return;
+      tried += 1;
+      throw new Error('broken');
+    });
+    const at = s + 3 * HOUR;
+    for (const later of [0, MINUTE / 2, HOUR - 1]) await runExperiments(failing, () => at + later);
+    expect(tried).toBe(1);
+    // Who asks for results does not wait for the hour.
+    await h.ctx.db.update(analyticsExperiments).set({ refreshAskedAt: new Date(at + MINUTE) });
+    for (const later of [2 * MINUTE, 3 * MINUTE]) await runExperiments(failing, () => at + later);
+    expect(tried).toBe(2);
+    for (let hours = 2; hours < 40; hours += 6) await runExperiments(failing, () => at + hours * HOUR);
+    expect(tried).toBe(9);
+    await w.pass(at + 40 * HOUR);
+    expect(await w.interruptions(run)).toEqual([]);
+    expect(await w.enrolled(run)).toHaveLength(1);
+    // A day without an answer among those that failed is one all the same.
+    await runExperiments(failing, () => at + 42 * HOUR);
+    await away(at + 60 * HOUR);
+    await w.pass(at + 70 * HOUR);
+    expect(await w.interruptions(run)).toMatchObject([{ reason: 'store_away', toAt: new Date(at + 70 * HOUR) }]);
+  });
+
+  it('tries again at once when the store was busy or away', async () => {
+    const run = await w.begin();
+    await away(s + HOUR);
+    await runExperiments(before((sql) => sql.includes('has(experiment_keys') && Promise.reject(apiError('analytics_busy', 'Busy.'))), () => s + HOUR + MINUTE);
+    await w.pass(s + HOUR + 2 * MINUTE);
+    expect((await w.runOf(run)).readAt).not.toBeNull();
+  });
+
+  it('goes on with a first pass where it failed', async () => {
+    await w.send([{ at: s - 10 * DAY, unit: 1, variant: 'a' }]);
+    const run = await w.begin();
+    await w.send([0, 7, 14, 21].map((day, n) => ({ at: s + day * DAY + HOUR, unit: n + 1, variant: 'a' })));
+    let read: string[] = [];
+    let failAt = 3;
+    const day = (at: number) => new Date(at).toISOString().slice(0, 10);
+    const failing = before((sql, params) => {
+      const from = Object.values(params).map(String).find((value) => /^\d{4}-\d\d-\d\d$/.test(value));
+      const what = sql.includes('DROP PARTITION') ? 'drop' : sql.includes('arrayMax') ? from! : sql.includes('has(experiment_keys') ? 'before' : null;
+      if (what === null) return;
+      if (what === from && (failAt -= 1) === 0) throw new Error('stopped');
+      read.push(what);
+    });
+    await runExperiments(failing, () => s + 22 * DAY);
+    expect(read).toEqual(['drop', 'before', 'before', 'before', day(s), day(s + 7 * DAY)]);
+    [read, failAt] = [[], 2];
+    await runExperiments(failing, () => s + 22 * DAY + HOUR);
+    expect(read).toEqual([day(s + 14 * DAY)]);
+    // Of a week that was read before it arrived.
+    await w.send([{ at: s + 8 * DAY, unit: 9, variant: 'b' }], s + 22 * DAY + HOUR + MINUTE);
+    await w.pass(s + 22 * DAY + 2 * HOUR);
+    expect((await w.enrolled(run)).map((one) => [one.unit, one.hours])).toEqual([[1, 1], [2, 169], [3, 337], [4, 505], [9, 192]]);
+    expect(await w.standing(run)).toMatchObject({ a: { enrolled: 4, knownBefore: 1 }, b: { enrolled: 1 } });
+  });
+
+  it('goes on with the activations of a first pass, from where an assignment has come since', async () => {
+    const run = await w.begin({ activation: 'seen' });
+    await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }, { at: s + 8 * DAY, unit: 1, name: 'seen' }, { at: s + 9 * DAY, unit: 2, name: 'seen' }, { at: s + 15 * DAY, unit: 1, name: 'seen' }]);
+    const activates = (text: string) => text.includes('(entry.1, entry.2) >= (a.1, a.2)');
+    let weeks = 0;
+    const failing = before((text) => {
+      if (activates(text) && (weeks += 1) === 3) throw new Error('stopped');
+    });
+    await runExperiments(failing, () => s + 16 * DAY);
+    weeks = 10;
+    await runExperiments(before((text) => void (activates(text) && (weeks += 1)) ?? (text.includes('matured <=') && Promise.reject(new Error('stopped')))), () => s + 16 * DAY + HOUR);
+    expect(weeks).toBe(11);
+    // Before the activation of a week that was read, when nobody had assigned this one.
+    await w.send([{ at: s + 2 * DAY, unit: 2, variant: 'b' }], s + 16 * DAY + HOUR + MINUTE);
+    await w.pass(s + 16 * DAY + 2 * HOUR);
+    expect((await w.enrolled(run)).map((one) => [one.unit, one.hours])).toEqual([[1, 192], [2, 216]]);
+  });
+
+  it('keeps its lock where the server ends transactions that do nothing', async () => {
+    const run = await w.begin();
+    const db = Object.assign(Object.create(h.ctx.db) as Db, {
+      transaction: (work: (tx: Db) => Promise<unknown>) => h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`set local idle_in_transaction_session_timeout = 100`);
+        return work(tx);
+      }),
+    });
+    await w.pass(s + HOUR, before((text) => text.includes('has(experiment_keys') && new Promise((resolve) => setTimeout(resolve, 400)), { ...h.ctx, db }));
+    expect((await w.runOf(run)).readAt).not.toBeNull();
   });
 
   it('leaves out, and says, whom retention took the events of', async () => {
@@ -487,7 +662,7 @@ describe('the counting of a run', () => {
       eventStore: observed(h.ctx.eventStore!, {
         before: (sql, params) => {
           const days = new Set(Object.values(params).filter((value) => /^\d{4}-\d\d-\d\d$/.test(String(value))));
-          const what = sql.includes(MEASURES) && !sql.includes('cityHash64') ? 'batch' : sql.includes('arrayMax') && days.size > 1 ? 'week' : null;
+          const what = sql.includes(MEASURES) && !DIVIDED.test(sql) ? 'batch' : sql.includes('arrayMax') && days.size > 1 ? 'week' : null;
           if (what === null) return;
           refused.push(what);
           throw apiError('query_limit_exceeded', 'Too much.');
@@ -497,18 +672,55 @@ describe('the counting of a run', () => {
     for (let day = 0; day <= 10; day += 1) {
       // One that arrives late has several days read again.
       if (day === 3) await w.send([{ at: s + 2 * HOUR, unit: 21, variant: 'a' }], s + 3 * DAY);
-      await runExperiments(small, s + day * DAY + 3 * HOUR);
+      await runExperiments(small, () => s + day * DAY + 3 * HOUR);
     }
     expect(refused).toEqual(['week', 'batch']);
     expect(await w.totals(run)).toMatchObject({ a: { units: 11, sum: 10 }, b: { units: 10, sum: 10 } });
     expect(await w.totals(run, did(), 'platform')).toMatchObject({ 'a ios': { units: 11 }, 'b ios': { units: 10 } });
   });
 
-  it('takes no slot while one or none is free, and never makes a reader wait', async () => {
+  it.each(['installation', 'user'] as const)('divides what a measure reads when it is refused, by the day of enrolment and then by %s', async (unit) => {
+    const run = await w.begin({ unit, window: { value: 1, unit: 'day' }, metrics: [count(), crashFree, funnel], funnel: funnelOf(['screen_viewed', 'bought'], { value: 1, unit: 'day' }) });
+    // Spread as real ones are, the first and the last there may be among them.
+    const ids = ['8000-000000000000', '8400-000000000000', '83ff-ffffffffffff', '97a1-0123456789ab', 'a800-00000000000c', 'bfff-ffffffffffff'].map((end) => `0192f5a0-0000-7000-${end}`);
+    const of = (n: number) => ({ installationId: ids[n], user: `user-${n}`, sessionId: session(n + 1) });
+    await w.send([0, 3].flatMap((day) => ids.flatMap((_, n) => (n % 2 === (day ? 1 : 0) ? [
+      { at: s + day * DAY + HOUR, name: 'app_started', params: { trigger: 'launch', crashReporting: true }, ...of(n) },
+      { at: s + day * DAY + HOUR + n, variant: n < 3 ? 'a' : 'b', ...of(n) },
+      { at: s + day * DAY + 25 * HOUR + n, name: 'bought', ...of(n) },
+    ] : []))));
+    const asked: string[] = [];
+    const small = before((text, params) => {
+      if (!text.includes(MEASURES)) return;
+      const days = [...new Set(Object.values(params).map(String).filter((value) => /^\d{4}-\d\d-\d\d$/.test(value)))].map(Date.parse);
+      // What the event store would say of a read of all units, or of more days than a window touches.
+      const fits = DIVIDED.test(text) && (Math.max(...days) - Math.min(...days)) / DAY <= 4;
+      asked.push(fits ? 'part' : 'refused');
+      if (!fits) throw apiError('query_limit_exceeded', 'Too much.');
+    });
+    await w.pass(s + 4 * DAY);
+    // Both days at once.
+    await w.change(run, { readAt: new Date(s + 6 * DAY + HOUR) });
+    expect(await runExperiments(small, () => s + 7 * DAY + HOUR)).toEqual({ counted: 6 });
+    expect(asked.filter((one) => one === 'refused')).toHaveLength(3 * (1 + 4));
+    expect(asked.filter((one) => one === 'part')).toHaveLength(3 * 4 * 16);
+    for (const metric of [count(), crashFree, funnel]) expect(await w.totals(run, metric), metric.kind).toMatchObject({ a: { units: 3, sum: 3 }, b: { units: 3, sum: 3 } });
+  });
+
+  it('takes no slot while somebody waits or none else is free, so that the next person to come never waits; a key may, for one statement', async () => {
     const slots = new QuerySlots(() => 3);
     const [release] = [slots.tryBackground()!];
     expect(slots.tryBackground()).toBeNull();
     release();
+    // Keys have one slot less than there are, and this takes one of theirs.
+    const key = await slots.acquire({ id: 'credential:1', user: false }, 'query');
+    const background = slots.tryBackground()!;
+    const next = slots.acquire({ id: 'credential:2', user: false }, 'query');
+    expect(slots.waiting).toBe(1);
+    (await slots.acquire({ id: 'user:1', user: true }, 'query'))();
+    background();
+    (await next)();
+    key();
     const first = await slots.acquire({ id: 'user:1', user: true }, 'query');
     slots.tryBackground()!();
     const second = await slots.acquire({ id: 'user:2', user: true }, 'query');
@@ -528,7 +740,7 @@ describe('the counting of a run', () => {
     const held = await Promise.all([1, 2].map((n) => querySlots.acquire({ id: `user:${n}`, user: true }, 'query')));
     const asked = vi.spyOn(h.ctx.eventStore!, 'command');
     try {
-      await runExperiments(h.ctx, s + 2 * HOUR);
+      await runExperiments(h.ctx, () => s + 2 * HOUR);
       expect(asked).not.toHaveBeenCalled();
       expect((await w.runOf(run)).readAt).toBeNull();
       held[0]!();
@@ -606,7 +818,7 @@ describe('the counting of a run', () => {
     await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }]);
     const said: string[] = [];
     const log = Object.assign(Object.create(h.ctx.log) as typeof h.ctx.log, { warn: (...about: unknown[]) => said.push(JSON.stringify(about)) });
-    await runExperiments({ ...before((sql) => sql.includes('has(experiment_keys') && Promise.reject(new Error(`bad ${installation(1)}`))), log }, s + 2 * HOUR);
+    await runExperiments({ ...before((sql) => sql.includes('has(experiment_keys') && Promise.reject(new Error(`bad ${installation(1)}`))), log }, () => s + 2 * HOUR);
     expect(said).toHaveLength(1);
     expect(said[0]).not.toContain('0192f5a0');
   });

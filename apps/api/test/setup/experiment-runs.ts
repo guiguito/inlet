@@ -145,10 +145,10 @@ export async function world(h: Harness, timezone = 'UTC') {
   };
   const rows = async (run: RunRow) => Number((await h.ctx.eventStore!.query<{ n: string }>('SELECT count() AS n FROM experiment_enrolments WHERE run = {run:UInt32}', { run: run.id }))[0]!.n);
   /** One that says nothing went wrong, since a pass that fails only logs it. */
-  const pass = async (at: number, ctx: AppContext = h.ctx) => {
+  const pass = async (at: number | (() => number), ctx: AppContext = h.ctx) => {
     const warned: unknown[] = [];
     const log = Object.assign(Object.create(ctx.log) as typeof ctx.log, { warn: (about: unknown) => warned.push(about) });
-    const answer = await runExperiments({ ...ctx, log, eventStore: ctx.eventStore && observed(ctx.eventStore, { failed: (error) => warned.push(error) }) }, at);
+    const answer = await runExperiments({ ...ctx, log, eventStore: ctx.eventStore && observed(ctx.eventStore, { failed: (error) => warned.push(error) }) }, typeof at === 'number' ? () => at : at);
     expect(warned).toEqual([]);
     return answer;
   };

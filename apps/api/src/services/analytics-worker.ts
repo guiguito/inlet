@@ -66,7 +66,7 @@ export function startAnalyticsWorker(ctx: AppContext, options: AnalyticsWorkerOp
     // Experiments EX-033: in PostgreSQL alone, so a run ends on its day while the event store is away.
     { name: 'overdue experiments', intervalMs: options.overdueRunsIntervalMs ?? 60_000, run: (context) => endOverdueRuns(context) },
     // Experiments EX-074: the units of each run found, and added to its figures once their window has closed.
-    { name: 'experiments', intervalMs: options.experimentsIntervalMs ?? 30_000, run: (context) => runExperiments(context, Date.now(), () => stopping) },
+    { name: 'experiments', intervalMs: options.experimentsIntervalMs ?? 30_000, run: (context) => runExperiments(context, Date.now, () => stopping) },
   ];
 
   let stopping = false;

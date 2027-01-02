@@ -36,7 +36,7 @@ export async function withEventIds(db: Db, databaseKey: number, metrics: FrozenR
   return metrics.map((metric) => ({ ...metric, events: [...frozen(metric), ...present.filter(({ name }) => namesOf(metric).includes(name) && !frozen(metric).some((event) => event.name === name))] }));
 }
 
-export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: { unit: 'installation' | 'user'; scope: FilterScope; skipFirst: boolean; days: Days }): string[] {
+export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: { unit: 'installation' | 'user'; scope: FilterScope; skipFirst: boolean; days: Days; some?: (column: string, p: SqlParams) => string }): string[] {
   const p = units.params;
   const column = unitColumn(of.unit);
   // EX-021: a background event counts when it names the unit, so nothing is asked of the platform.
@@ -46,7 +46,8 @@ export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: {
       to === null ? `local_day >= ${p.add(from, 'Date')}` : `local_day BETWEEN ${p.add(from, 'Date')} AND ${p.add(to, 'Date')}`,
       of.scope.skip.events(p),
     ].join(' AND ');
-  const ofUnits = of.unit === 'user' ? COUNTED_USER : DEVICE_INSTALLATION;
+  // `some`: where the units given are a part of them, the events of the others need not be read.
+  const ofUnits = [of.unit === 'user' ? COUNTED_USER : DEVICE_INSTALLATION, ...(of.some ? [of.some(column, p)] : [])].join(' AND ');
   const idOf = (metric: Metric, name: string) => metric.events.find((event) => event.name === name)?.id ?? null;
   const eventIs = (metric: Metric, name: string) => {
     const id = idOf(metric, name);

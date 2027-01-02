@@ -126,6 +126,10 @@ export class QuerySlots {
   /**
    * A slot for Inlet's own work that can wait for a quieter moment (Experiments EX-074): only when nobody waits and another stays free,
    * and never the one that is kept for people. Null otherwise, at once: it has no place in the queue.
+   *
+   * So the next person to come finds a slot. A key may not: this takes one of the slots that keys may have together, so with three a
+   * second key waits while it is held, and with two any key does, for one statement, since whoever waits comes before the next. A key
+   * never waits only if this ran beside the slots, above the number the operator set, or in the one that is kept for people.
    */
   tryBackground(): (() => void) | null {
     const caller = { id: 'inlet:background', user: false };
