@@ -161,8 +161,12 @@ function newByDay({ run, timezone, days }: RunState, today: string): number[] {
 function daysLeft(state: RunState, nowMs: number, waiting: number): number | null {
   const { run, timezone } = state;
   const follow = windowMs(run.frozen.definition) + LATE_MS;
-  // After a cutoff only a window that had closed by then counts, whose last late events come within two days.
-  if (run.endedAt) return ((waiting > 0 && run.cutoffAt ? run.cutoffAt : run.endedAt).getTime() + (waiting > 0 && !run.cutoffAt ? follow : LATE_MS) - nowMs) / DAY_MS;
+  if (run.endedAt) {
+    const ended = run.endedAt.getTime();
+    // After a cutoff only a window already closed counts, and the last one closes with the window of who came last.
+    const last = waiting === 0 ? ended + LATE_MS : Math.min(ended + follow, (run.cutoffAt?.getTime() ?? Infinity) + LATE_MS);
+    return (last - nowMs) / DAY_MS;
+  }
   if (run.plannedUnits === null) return null;
   const enrolling = daysToEnrol(newByDay(state, localDay(nowMs, timezone)), run.plannedUnits);
   return enrolling === null ? null : (Math.min(run.startedAt.getTime() + enrolling * DAY_MS, run.longestEndsAt.getTime()) + follow - nowMs) / DAY_MS;

@@ -93,6 +93,17 @@ test('what nobody touched is saved as it was read: a third, which the form shows
   expect(definition().primary.smallest).toBe(0.4);
 });
 
+test('an experiment of new installations can be changed to count user IDs, which asks for no new installation', async ({ page, request }) => {
+  const { adb, create, read } = await setup(request, 20);
+  const one = await create({ source: { kind: 'app', key: 'fresh', variants: [{ key: 'a', weight: 1 }, { key: 'b', weight: 1 }] }, control: 'a', newInstallations: true });
+  await signIn(page);
+  await page.goto(`${address(adb, one.id)}&edit=1`);
+  await page.getByLabel('Unit', { exact: true }).selectOption('user');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  expect((await read(one)).definition).toMatchObject({ unit: 'user', newInstallations: false });
+});
+
 test('a decision and an end are of the run on the screen, and never of one that somebody has started since', async ({ page, request }) => {
   const { adb, running, start, end, read } = await setup(request, 20);
   const one = await running();

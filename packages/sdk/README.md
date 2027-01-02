@@ -502,7 +502,8 @@ await flush(); // before a planned exit
 ```
 
 `captureReport` is for failure classes the SDK cannot see itself: a native crash your
-application parsed from a minidump on the next launch (`kind: 'native'`), or a sidecar the
+application parsed from a minidump on the next launch (`kind: 'native'`, with `previousRun: true`,
+so that it counts against the run that crashed and not the present one), or a sidecar the
 SDK does not supervise. You build the block for the kind; the SDK fills in the release,
 system, user and tags. On Electron you no longer have to write the unclean-exit
 sentinel yourself — `installElectronMain({ uncleanExit: true })` does it.

@@ -207,6 +207,8 @@ function definitionOf(draft: Draft, { draft: was, definition }: Read): Record<st
       else said[field] = definition[field];
     }
   }
+  // Asked of installations alone, and its switch is not there to turn off once user IDs are counted.
+  if (draft.unit === 'user') said.newInstallations = false;
   return said;
 }
 
