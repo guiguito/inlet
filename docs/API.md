@@ -2366,8 +2366,8 @@ POST              /experiments/plan                         {definition, given?}
 GET               /experiments/export                       ?format=json|csv
 GET|PATCH|DELETE  /experiments/{experimentId}               PATCH {revision?, definition?, archived?}; DELETE ?confirm=
 POST              /experiments/{experimentId}/start         {revision, given?}
-POST              /experiments/{experimentId}/end
-POST              /experiments/{experimentId}/decide        {decision: ship|control|none, variant?, reason?}
+POST              /experiments/{experimentId}/end           {run}
+POST              /experiments/{experimentId}/decide        {run, decision: ship|control|none, variant?, reason?}
 POST              /experiments/{experimentId}/ship          → {configDatabaseId, revision, condition}
 POST              /experiments/{experimentId}/redraw        {key} → the same
 GET               /experiments/{experimentId}/results       ?run&by=platform|appVersion|country|installs
@@ -2407,7 +2407,8 @@ version, country, and install attribution for installations), `newInstallations`
 
 **The states** are `draft`, `running`, `ended` and `decided`. A start makes a run, which freezes
 what it reads: while it goes on, only the name, the hypothesis and the secondary metrics change.
-A change and a start name the `revision` they read. A start plans the run first, within ten
+A change and a start name the `revision` they read, an end and a decision the number of the `run`:
+another that somebody has started since is neither ended nor decided. A start plans the run first, within ten
 seconds; past them it answers `query_limit_exceeded`, and `given` starts it without measuring:
 `{value, variance?, unitsPerDay}`, the present value of the primary metric and how many would be
 enrolled each day. The value of a share is between 0 and 1 (0.05 is 5%): one of 1 or more is
@@ -2440,8 +2441,8 @@ there. Both need Creator or Admin of the config database too, and both publish n
 | `experiment_source_missing` | 409 | The split is not in the published config (or, for `ship`, in the draft). |
 | `experiment_key_in_use` | 409 | Another experiment runs on the key. |
 | `experiment_key_reused` | 409 | The key was drawn otherwise before: `redraw`, and publish. |
-| `experiment_state_conflict` | 409 | The state does not allow it, a fixed field during a run, or a stale revision. |
-| `experiment_limit_reached` | 409 | 500 experiments a database, 20 running, unless the operator changed them. |
+| `experiment_state_conflict` | 409 | The state does not allow it, a fixed field during a run, a stale revision, or a `run` that is not the latest. |
+| `experiment_limit_reached` | 409 | 500 experiments a database, 20 running, unless the operator changed them; 20 metrics in one run, with those taken out of it that have figures. |
 | `experiment_window_too_long` | 409 | Storage may not keep events for the window and two days more. |
 
 ## Config databases

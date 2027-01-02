@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { analyticsDatabases, analyticsEventNames, analyticsExperimentRuns, analyticsExperiments } from '../../src/db/schema.js';
+import { analyticsDatabases, analyticsEventNames, analyticsExperimentFigures, analyticsExperimentRuns, analyticsExperiments } from '../../src/db/schema.js';
 import { endOverdueRuns } from '../../src/services/experiments/runs.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { asAdmin } from '../setup/api.js';
-import { CONDITION, experimentSetup, split, template, type ExperimentFixture, type Json, type Method } from '../setup/experiments.js';
+import { CONDITION, EVENTS, experimentSetup, split, template, type ExperimentFixture, type Json, type Method } from '../setup/experiments.js';
 
 /** Experiments, their states, their runs and their decisions (Experiments PRD 6.1, 6.3, 6.7, 7). What ties them to a split is `experiments-source.test.ts`. */
 
@@ -30,8 +30,8 @@ describe('experiments', () => {
   it('goes from state to state by the table of EX-002 and no other way', async () => {
     const one = await fx.create();
     expect(one).toMatchObject({ id: expect.stringMatching(/^aex_/), state: 'draft', archived: false, revision: 1, run: null, runs: [], verdicts: [], key: 'paywall' });
-    const none = { decision: 'none', reason: 'Too few people.' };
-    expect(await fx.refused('POST', at(one, '/end'))).toMatchObject(conflict);
+    const none = { run: 1, decision: 'none', reason: 'Too few people.' };
+    expect(await fx.refused('POST', at(one, '/end'), { run: 1 })).toMatchObject(conflict);
     expect(await fx.refused('POST', at(one, '/decide'), none)).toMatchObject(conflict);
 
     const begun = await fx.start(one);
@@ -40,14 +40,14 @@ describe('experiments', () => {
     expect(await fx.refused('POST', at(one, '/start'), { revision: 1 })).toMatchObject(conflict);
     expect(await fx.refused('PATCH', at(one, ''), { archived: true })).toMatchObject(conflict);
 
-    const over = await fx.call('POST', at(one, '/end'));
+    const over = await fx.end(one);
     expect(over).toMatchObject({ state: 'ended', run: { endReason: 'hand', endedAt: expect.any(String), finishedAt: null } });
     expect((await fx.runs(one))[0]!.cutoffAt).toBeNull();
-    expect(await fx.refused('POST', at(one, '/end'))).toMatchObject(conflict);
+    expect(await fx.refused('POST', at(one, '/end'), { run: 1 })).toMatchObject(conflict);
 
-    expect(await fx.call('POST', at(one, '/decide'), none)).toMatchObject({ state: 'decided', run: { decision: { decision: 'none', variant: null, reason: 'Too few people.' } } });
+    expect(await fx.decide(one, none)).toMatchObject({ state: 'decided', run: { decision: { decision: 'none', variant: null, reason: 'Too few people.' } } });
     expect(await fx.refused('POST', at(one, '/decide'), none)).toMatchObject(conflict);
-    expect(await fx.refused('POST', at(one, '/end'))).toMatchObject(conflict);
+    expect(await fx.refused('POST', at(one, '/end'), { run: 1 })).toMatchObject(conflict);
 
     // Archived, it does not start; and archiving hides it from the list.
     expect(await fx.call('PATCH', at(one, ''), { archived: true })).toMatchObject({ archived: true });
@@ -58,7 +58,7 @@ describe('experiments', () => {
 
     // A new run, from `decided`; decided while it runs, it is ended first.
     expect(await fx.start(one)).toMatchObject({ state: 'running', run: { number: 2, decision: null } });
-    expect(await fx.call('POST', at(one, '/decide'), { decision: 'control', reason: '' })).toMatchObject({ state: 'decided', run: { number: 2, endReason: 'decided', decision: { decision: 'control' } } });
+    expect(await fx.decide(one, { decision: 'control', reason: '' })).toMatchObject({ state: 'decided', run: { number: 2, endReason: 'decided', decision: { decision: 'control' } } });
     expect((await fx.activity(one)).map((entry) => entry.kind)).toEqual(['decided', 'ended', 'started', 'unarchived', 'archived', 'decided', 'ended', 'started', 'created']);
     expect((await fx.activity(one))[0]).toMatchObject({ actor: { kind: 'user', name: expect.any(String) }, run: 2, details: { decision: 'control' } });
   });
@@ -213,7 +213,7 @@ describe('experiments', () => {
     expect(renamed).toMatchObject({ name: 'Paywall, annual', revision: 2, state: 'running', definition: { hypothesis: 'Another reason.' } });
     expect((await fx.activity(one))[0]).toMatchObject({ kind: 'changed', details: { fields: ['name', 'hypothesis'] } });
     // Once it has ended, everything changes again, for the next run.
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     expect((await fx.call('PATCH', at(one, ''), { revision: 2, definition: { ...renamed.definition, window: { value: 3, unit: 'day' } } })).definition.window.value).toBe(3);
     expect((await fx.runs(one))[0]!.frozen.definition.window.value).toBe(7);
   });
@@ -228,11 +228,44 @@ describe('experiments', () => {
 
     await save(1, [{ ...projects, direction: 'down' }, viewed]);
     expect(await metrics()).toEqual([primary, ['secondary', 'project_created', 'down', false, false], ['secondary', 'paywall_viewed', 'up', true, false]]);
+    const measured = async () => {
+      const [run] = await fx.runs(one);
+      const held = new Set((await h.ctx.db.select().from(analyticsExperimentFigures)).map(({ metric }) => metric));
+      const fresh = run!.frozen.metrics.filter(({ key }) => !held.has(key));
+      await h.ctx.db.insert(analyticsExperimentFigures).values(fresh.map(({ key }) => ({ runId: run!.id, metric: key, variant: 'control', segment: 'all' as const, value: '', day: '2027-01-01', units: 1, sum: 1, squares: 1, rawSum: 1 })));
+    };
+    await measured();
     // One that is taken out ends, and keeps what it has; put back, it goes on from then.
     await save(2, [viewed]);
     expect(await metrics()).toEqual([primary, ['secondary', 'project_created', 'down', false, true], ['secondary', 'paywall_viewed', 'up', true, false]]);
     await save(3, [viewed, projects]);
     expect(await metrics()).toEqual([primary, ['secondary', 'paywall_viewed', 'up', true, false], ['secondary', 'project_created', 'up', true, false]]);
+  });
+
+  it('keeps of the metrics taken out of a run those that have figures, and holds twenty in all', async () => {
+    const few = (from: number) => Array.from({ length: 5 }, (_, n) => ({ kind: 'returned', event: EVENTS[from % 4]!, filters: [], fromDay: 2 + n, toDay: 7 + Math.floor(from / 4), direction: 'up' }));
+    const one = await fx.running({ window: { value: 9, unit: 'day' }, secondary: few(0) });
+    const save = (secondary: Json[]) => fx.read(one).then(({ revision }) => ({ revision, definition: { ...one.definition, secondary } }));
+    const held = async () => (await fx.runs(one))[0]!.frozen.metrics;
+    // Nothing was measured of them: nothing is kept.
+    for (let round = 1; round < 6; round += 1) await fx.call('PATCH', at(one, ''), await save(few(round)));
+    expect(await held()).toHaveLength(6);
+    const count = async () => {
+      const [run] = await fx.runs(one);
+      const rows = run!.frozen.metrics.filter(({ role, endedAt }) => role === 'secondary' && !endedAt);
+      await h.ctx.db.insert(analyticsExperimentFigures).values(rows.map(({ key }) => ({ runId: run!.id, metric: key, variant: 'control', segment: 'all' as const, value: '', day: '2027-01-01', units: 1, sum: 1, squares: 1, rawSum: 1 })));
+    };
+    for (const [round, total] of [[6, 11], [7, 16]] as const) {
+      await count();
+      await fx.call('PATCH', at(one, ''), await save(few(round)));
+      expect(await held()).toHaveLength(total);
+    }
+    await count();
+    expect(await fx.refused('PATCH', at(one, ''), await save(few(8)))).toMatchObject({ status: 409, code: 'experiment_limit_reached', message: expect.stringContaining('20 metrics') });
+    expect((await held()).filter(({ endedAt }) => !endedAt)).toHaveLength(6);
+    // What is there already takes no more room.
+    await fx.call('PATCH', at(one, ''), await save(few(6)));
+    expect(await held()).toHaveLength(16);
   });
 
   it('starts one of two that are started at once on one key, and names it to the other', async () => {
@@ -243,7 +276,7 @@ describe('experiments', () => {
     expect(lost!.json().error).toMatchObject({ code: 'experiment_key_in_use', message: expect.stringContaining(won!.json().name) });
     expect(await h.ctx.db.select().from(analyticsExperimentRuns)).toHaveLength(1);
     // A key is used in one analytics database; another one has its own.
-    await fx.call('POST', at(won!.json(), '/end'));
+    await fx.end(won!.json());
     await fx.start(answers[0] === won ? two : one);
   });
 
@@ -275,7 +308,7 @@ describe('experiments', () => {
     fx = await experimentSetup(h);
     const two = await fx.running();
     release = await gate(sql`select id from analytics_experiment_runs where experiment_id = ${two.id} for update`);
-    const ending = asAdmin(h, 'POST', at(two, '/end'));
+    const ending = asAdmin(h, 'POST', at(two, '/end'), { run: 1 });
     await wait();
     const again = asAdmin(h, 'DELETE', fx.base);
     await wait();
@@ -305,7 +338,7 @@ describe('experiments', () => {
       expect(await fx.refused('POST', fx.experiments, fx.app('other'))).toMatchObject({ status: 409, code: 'experiment_limit_reached', message: expect.stringContaining('2') });
       await fx.start(one);
       expect(await fx.refused('POST', at(two, '/start'), { revision: 1 })).toMatchObject({ status: 409, code: 'experiment_limit_reached' });
-      await fx.call('POST', at(one, '/end'));
+      await fx.end(one);
       await fx.start(two);
     } finally {
       Object.assign(limits, before);
@@ -316,13 +349,19 @@ describe('experiments', () => {
     const one = await fx.running();
     const reason = 'Annual first brings more.';
     for (const [body, path] of [[{ decision: 'ship' }, 'variant'], [{ decision: 'ship', variant: 'nobody' }, 'variant'], [{ decision: 'ship', variant: 'control' }, 'variant'], [{ decision: 'none', variant: 'annual_first' }, 'variant']] as const) {
-      expect(await fx.refused('POST', at(one, '/decide'), { reason, ...body })).toMatchObject({ status: 400, code: 'experiment_invalid', paths: [path] });
+      expect(await fx.refused('POST', at(one, '/decide'), { run: 1, reason, ...body })).toMatchObject({ status: 400, code: 'experiment_invalid', paths: [path] });
     }
-    expect((await fx.refused('POST', at(one, '/decide'), { decision: 'none', reason: 'x'.repeat(1001) })).status).toBe(400);
+    expect((await fx.refused('POST', at(one, '/decide'), { run: 1, decision: 'none', reason: 'x'.repeat(1001) })).status).toBe(400);
     expect((await fx.read(one)).state).toBe('running');
-    await fx.call('POST', at(one, '/decide'), { decision: 'ship', variant: 'annual_first', reason });
+    await fx.decide(one, { decision: 'ship', variant: 'annual_first', reason });
     await fx.start(one);
-    const { run, runs } = await fx.read(one);
+    // Who read the first run ends nothing of the second, and says nothing of it.
+    for (const [act, body] of [['/end', {}], ['/decide', { decision: 'control' }]] as const) {
+      expect(await fx.refused('POST', at(one, act), { run: 1, ...body })).toMatchObject({ ...conflict, message: expect.stringContaining('run 2') });
+      expect((await fx.refused('POST', at(one, act), body)).status).toBe(400);
+    }
+    const { run, runs, state } = await fx.read(one);
+    expect(state).toBe('running');
     expect(run).toMatchObject({ number: 2, decision: null });
     expect(runs).toMatchObject([{ number: 2 }, { number: 1, decision: { decision: 'ship', variant: 'annual_first', reason, decidedAt: expect.any(String), decidedBy: { kind: 'user' }, verdicts: [{ verdict: null }], mark: 'Decided before there was a verdict.' } }]);
   });
@@ -348,16 +387,22 @@ describe('experiments', () => {
     expect(await names('?state=running')).toEqual([one.id]);
     expect(await names('?query=steps')).toEqual([two.id]);
     expect(await names('?query=0%25_s')).toEqual([three.id]);
-    // The dialogs of AN-056 and AN-059: those that run.
+    // The dialogs of AN-056 and AN-059: those that still read it.
     expect(await names('?event=project_created')).toEqual([]);
     await fx.start(two);
     expect(await names('?event=project_created')).toEqual([two.id]);
-    await fx.call('POST', at(two, '/decide'), { decision: 'none', reason: 'Nobody Came' });
+    await fx.decide(two, { decision: 'none', reason: 'Nobody Came' });
+    // Ended, it still follows some, whom the end of the event leaves out; put away too.
+    expect(await names('?event=project_created')).toEqual([two.id]);
+    await fx.call('PATCH', at(two, ''), { archived: true });
+    expect([await names('?event=project_created'), await names('?event=project_created&archived=false')]).toEqual([[two.id], []]);
+    await fx.call('PATCH', at(two, ''), { archived: false });
+    await h.ctx.db.update(analyticsExperimentRuns).set({ finishedAt: new Date() }).where(eq(analyticsExperimentRuns.experimentId, two.id));
     expect(await names('?event=project_created')).toEqual([]);
     expect(await names('?query=nobody%20came')).toEqual([two.id]);
 
     // A split that one variant has whole is over, and not one to measure.
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     await fx.publish(template({ variants: [{ key: 'control', weight: 0 }, { key: 'annual_first', weight: 10_000 }] }));
     expect((await list()).unmeasured).toEqual([]);
   });
@@ -369,7 +414,7 @@ describe('experiments', () => {
     expect(impact).toMatchObject({ experiments: 2, runningExperiments: ['Paywall copy'], notice: expect.stringContaining('experiment') });
     const remove = (name: string) => `${at(one, '')}?confirm=${encodeURIComponent(name)}`;
     expect(await fx.refused('DELETE', remove('Paywall copy'))).toMatchObject(conflict);
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     expect(await fx.refused('DELETE', remove('paywall copy'))).toMatchObject({ status: 400, code: 'confirmation_mismatch' });
     await fx.call('DELETE', remove('Paywall copy'));
     expect(await fx.refused('GET', at(one, ''))).toMatchObject({ status: 404, code: 'experiment_not_found' });
@@ -419,8 +464,8 @@ describe('experiments', () => {
       ['POST', fx.experiments, fx.app('roles'), 'write'],
       ['PATCH', at(one, ''), { archived: false }, 'write'],
       ['POST', at(one, '/start'), { revision: 99 }, 'write'],
-      ['POST', at(one, '/end'), undefined, 'write'],
-      ['POST', at(one, '/decide'), { decision: 'none', reason: '' }, 'write'],
+      ['POST', at(one, '/end'), { run: 1 }, 'write'],
+      ['POST', at(one, '/decide'), { run: 1, decision: 'none', reason: '' }, 'write'],
       ['POST', at(one, '/ship'), undefined, 'write'],
       ['POST', at(one, '/redraw'), { key: 'paywall_2' }, 'write'],
       ['DELETE', `${at(one, '')}?confirm=wrong`, undefined, 'write'],
@@ -448,7 +493,7 @@ describe('experiments', () => {
     };
     const two = await key('POST', fx.experiments, fx.app('by_key', { name: 'By key' }));
     await key('POST', at(two, '/start'), { revision: 1 });
-    expect(await key('POST', at(two, '/decide'), { decision: 'ship', variant: 'b', reason: 'By a key.' })).toMatchObject({ run: { decision: { decidedBy: { kind: 'key', name: 'secret' } } } });
+    expect(await key('POST', at(two, '/decide'), { run: 1, decision: 'ship', variant: 'b', reason: 'By a key.' })).toMatchObject({ run: { decision: { decidedBy: { kind: 'key', name: 'secret' } } } });
     expect((await key('GET', at(two, '/activity'))).activity[0].actor).toMatchObject({ kind: 'key', name: 'secret' });
     await key('DELETE', `${at(two, '')}?confirm=By%20key`);
   });
@@ -457,7 +502,7 @@ describe('experiments', () => {
     const one = await fx.create();
     const reader = await fx.member(fx.base, 'creator');
     for (const act of ['', '/start', '/end']) {
-      if (act) await fx.call('POST', at(one, act), { revision: 1 });
+      if (act) await fx.call('POST', at(one, act), act === '/start' ? { revision: 1 } : { run: 1 });
       const mine = await fx.read(one);
       expect(mine).toMatchObject({
         key: 'paywall',

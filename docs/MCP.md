@@ -380,7 +380,7 @@ so it is done only when the user asks, after `diff_config` and its `experimentWa
 
 | Tool | What it does |
 | --- | --- |
-| `list_experiments` | Those that run first, with their verdicts, and the splits nobody measures. `event` keeps those that read one event. |
+| `list_experiments` | Those that run first, with their verdicts, and the splits nobody measures. `event` keeps those that still read one event. |
 | `get_experiment` | The definition and its `revision`, the runs, the decision of each with its figures, the key and the variants. |
 | `get_experiment_results` | The verdict, the reasons to doubt it, then the figures. `run`, and `by` platform, app version, country or new and returning installations. The daily chart is left out unless `chart` is true. |
 | `plan_experiment` | How many units and days the smallest difference takes, for a definition saved or not. Writes nothing. |
@@ -393,8 +393,8 @@ so it is done only when the user asks, after `diff_config` and its `experimentWa
 | Tool | What it does |
 | --- | --- |
 | `create_experiment`, `update_experiment` | A draft; then its definition, whole, over the `revision` read, or `archived`. While a run goes on, only the name, the hypothesis and the secondary metrics change. |
-| `start_experiment`, `end_experiment` | A run, planned and frozen at its start, without a planned size where there is no past data; then no more enrolment. |
-| `decide_experiment` | Ship a variant, keep control, or no conclusion, with a reason. Final for its run. Changes nothing that anybody receives. |
+| `start_experiment`, `end_experiment` | A run, planned and frozen at its start, without a planned size where there is no past data; then no more enrolment. An end names the `run` that was read. |
+| `decide_experiment` | Ship a variant, keep control, or no conclusion, with a reason, on the `run` that was read. Final for its run. Changes nothing that anybody receives. |
 | `ship_experiment_variant`, `redraw_experiment` | Write the decided variant at 100%, or a new salt and key, in the config **draft**. Both publish nothing. |
 | `refresh_experiment_results` | A pass within the minute, at most every five. |
 

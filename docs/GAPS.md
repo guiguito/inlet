@@ -148,6 +148,8 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | An event named by a start before anybody sent it | The catalog shows a "first seen" for it, and no "last seen" until one comes |
 | A day of events refused for their rate is known once it has lasted a day | Whoever matured before that is counted |
 | A store away only during the two days that another interruption added | Adds no further wait |
+| "Come back in" does not count the delay of an interruption | The units it touched count two days after it ended, so the last may come some days later than said |
+| The time of a crash is the device's own clock | On one that is slow, an exception of the first minutes after the enrolment looks as if it came before, and is not counted. It is so alike in every variant |
 | An enrolment written as the connection to ClickHouse breaks may land some seconds later | An erasure running just then would miss it |
 | An erasure limited to one API key, as Email makes, also deletes the person's enrolments | Seen again, they count as new |
 | A plan on user IDs reads as much with its sample as without | On a large database it may pass its ten seconds: give the figures by hand |
@@ -157,4 +159,4 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 
 The Notion pages and `docs/prd` say the same since December 27, 2026. When a change reaches the mirror alone, its page and section are listed here until Notion has it.
 
-Not in Notion yet, from Release 15: Experiments (its status, EX-001, 002, 016, 020, 030, 032, 033, 041, 042, 053, 055, 073, 074, sections 9.3 and 12, B.3, B.5), Foundations (its status, 10.15, and the decision on added migrations), UX Analytics (AN-190), Remote Config (RC-130), In-App Messages (section 15 and Appendix C).
+Not in Notion yet, from Release 15: Experiments (its status, EX-001, 002, 003, 016, 020, 023, 025, 030, 032, 033, 041, 042, 053, 055, 060, 062, 070, 073, 074, sections 7, 9.3 and 12, B.1, B.3, B.5), Foundations (its status, 10.15, and the decision on added migrations), UX Analytics (AN-056, AN-190), Remote Config (RC-130), In-App Messages (section 15 and Appendix C).

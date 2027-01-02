@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   canonicalJson,
   EXPERIMENT_LIMITS,
@@ -22,6 +22,7 @@ import type { Db } from '../../db/index.js';
 import {
   analyticsDatabases,
   analyticsEventNames,
+  analyticsExperimentFigures,
   analyticsExperimentRuns,
   analyticsExperiments,
   analyticsFunnels,
@@ -335,20 +336,26 @@ export const staleRevision = (row: ExperimentRow) => stateConflict(`This experim
 
 /**
  * EX-003: a secondary metric added during a run is measured on the units that mature afterwards. One that is taken out ends and keeps its
- * figures, and goes on adding to them if it is put back: whoever matured between the two is missing alike in every variant.
+ * figures, and goes on adding to them if it is put back: whoever matured between the two is missing alike in every variant. Without
+ * figures it leaves the run, which holds so many metrics at most, since each pass and each page reads them all.
  */
 async function changeSecondary(ctx: AppContext, tx: Db, database: AnalyticsDatabaseRow, run: RunRow, before: ExperimentDefinition, definition: ExperimentDefinition, now: string): Promise<void> {
   const had = new Set(before.secondary.map((metric) => metricKey(metric)));
   const has = new Map(definition.secondary.map((metric) => [metricKey(metric), metric]));
   const { metrics: added } = await freezeMetrics(ctx, tx, database, { ...definition, activation: undefined }, metricsOf(definition).filter(({ role, metric }) => role === 'secondary' && !had.has(metricKey(metric))));
+  const f = analyticsExperimentFigures;
+  const measured = new Set((await tx.selectDistinct({ metric: f.metric }).from(f).where(eq(f.runId, run.id))).map(({ metric }) => metric));
   const metrics = run.frozen.metrics
-    .filter((entry) => entry.role !== 'secondary' || !added.some(({ key }) => key === entry.key))
+    .filter((entry) => entry.role !== 'secondary' || (!added.some(({ key }) => key === entry.key) && (has.has(metricKey(entry.metric)) || measured.has(entry.key))))
     .map((entry) => {
       if (entry.role !== 'secondary' || entry.endedAt) return entry;
       const metric = has.get(metricKey(entry.metric));
       return metric ? { ...entry, metric } : { ...entry, endedAt: now };
     });
   const frozen: FrozenRun = { ...run.frozen, definition, metrics: [...metrics, ...added.map((entry) => ({ ...entry, addedAt: now }))] };
+  if (added.length > 0 && frozen.metrics.length > EXPERIMENT_LIMITS.runMetricsMax) {
+    throw apiError('experiment_limit_reached', `A run measures ${EXPERIMENT_LIMITS.runMetricsMax} metrics at most, with those taken out of it that have figures. Put one of them back, or measure this one in a new run.`);
+  }
   await tx.update(analyticsExperimentRuns).set({ frozen }).where(eq(analyticsExperimentRuns.id, run.id));
 }
 
@@ -415,11 +422,20 @@ export async function summariesOf(ctx: AppContext, rows: ExperimentRow[]): Promi
   );
   const nowMs = ctx.now();
   const verdicts = await verdictsOf(ctx, [...latest.values()].map(({ run }) => run), nowMs);
-  const sources = rows.flatMap(({ id, state, definition: { source } }) => (state === 'decided' && source.kind === 'split' && latest.get(id)!.run.decidedAt!.getTime() < nowMs - CLEAN_UP_MS ? [source] : []));
+  // The runs are read after the experiments: one may have been deleted since, or be in another run.
+  const sources = rows.flatMap(({ id, state, definition: { source } }) => {
+    const decidedAt = latest.get(id)?.run.decidedAt;
+    return state === 'decided' && source.kind === 'split' && decidedAt && decidedAt.getTime() < nowMs - CLEAN_UP_MS ? [source] : [];
+  });
+  const configs = [...new Set(sources.map(({ configDatabase }) => configDatabase))];
   const published = new Set<string>();
-  for (const config of new Set(sources.map(({ configDatabase }) => configDatabase))) {
+  for (const config of configs) {
     for (const { id } of (await publishedVersion(ctx.db, config))?.template.conditions ?? []) published.add(`${config} ${id}`);
   }
+  // What another run still enrols by is not to be taken out.
+  const r = analyticsExperimentRuns;
+  const reading = configs.length === 0 ? [] : await ctx.db.select({ config: r.configDatabaseId, condition: sql<string>`${r.frozen} #>> '{definition,source,condition}'` }).from(r).where(and(inArray(r.configDatabaseId, configs), isNull(r.endedAt)));
+  for (const { config, condition } of reading) published.delete(`${config} ${condition}`);
   return rows.map((row) => {
     const { source } = row.definition;
     const run = latest.get(row.id);
@@ -491,12 +507,13 @@ export async function listExperiments(ctx: AppContext, database: AnalyticsDataba
     .where(
       and(
         eq(e.analyticsDatabaseId, database.id),
-        eq(e.archived, filters.archived ?? false),
+        // Who deletes or blocks an event asks for all that still read it.
+        filters.event !== undefined && filters.archived === undefined ? undefined : eq(e.archived, filters.archived ?? false),
         filters.state && eq(e.state, filters.state),
         words ? sql`(${has(e.name)} or ${has(sql`${e.definition} ->> 'hypothesis'`)} or exists (select 1 from analytics_experiment_runs r where r.experiment_id = ${e.id} and ${has(sql`r.decision_reason`)}))` : undefined,
         filters.event === undefined
           ? undefined
-          : sql`exists (select 1 from analytics_experiment_runs r where r.experiment_id = ${e.id} and r.ended_at is null and (
+          : sql`exists (select 1 from analytics_experiment_runs r where r.experiment_id = ${e.id} and r.finished_at is null and (
               r.frozen #>> '{activation,name}' = ${filters.event}
               or exists (select 1 from jsonb_array_elements(r.frozen -> 'metrics') m where m ->> 'endedAt' is null and m -> 'events' @> ${JSON.stringify([{ name: filters.event }])}::jsonb)))`,
         place ? sql`(${e.state} = 'running', ${e.createdAt}, ${e.id}) < (${place[0]}::boolean, 'epoch'::timestamptz + ${place[1]}::bigint * interval '1 microsecond', ${place[2]}::text)` : undefined,

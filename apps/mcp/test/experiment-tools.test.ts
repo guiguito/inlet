@@ -46,8 +46,8 @@ describe('experiment tools', () => {
     await handlers.get('create_experiment')!({ analyticsDatabaseId: 'adb_1', definition });
     await call('update_experiment', { archived: true });
     await call('start_experiment', { revision: 3, given });
-    await call('end_experiment', {});
-    await call('decide_experiment', { decision: 'ship', variant: 'annual_first', reason: 'It is better.' });
+    await call('end_experiment', { run: 2 });
+    await call('decide_experiment', { run: 2, decision: 'ship', variant: 'annual_first', reason: 'It is better.' });
     await call('ship_experiment_variant', {});
     await call('redraw_experiment', { key: 'paywall_2' });
     await call('refresh_experiment_results', {});
@@ -64,8 +64,8 @@ describe('experiment tools', () => {
       { method: 'POST', path: base, body: definition },
       { method: 'PATCH', path: `${base}/aex_1`, body: { archived: true } },
       { method: 'POST', path: `${base}/aex_1/start`, body: { revision: 3, given } },
-      { method: 'POST', path: `${base}/aex_1/end` },
-      { method: 'POST', path: `${base}/aex_1/decide`, body: { decision: 'ship', variant: 'annual_first', reason: 'It is better.' } },
+      { method: 'POST', path: `${base}/aex_1/end`, body: { run: 2 } },
+      { method: 'POST', path: `${base}/aex_1/decide`, body: { run: 2, decision: 'ship', variant: 'annual_first', reason: 'It is better.' } },
       { method: 'POST', path: `${base}/aex_1/ship` },
       { method: 'POST', path: `${base}/aex_1/redraw`, body: { key: 'paywall_2' } },
       { method: 'POST', path: `${base}/aex_1/results/refresh` },
@@ -114,6 +114,7 @@ describe('experiment tools', () => {
     const said = (name: string) => configs.get(name)!.description;
     expect(said('start_experiment')).toContain('without a planned size');
     expect(said('decide_experiment')).toContain('final for its run');
+    for (const name of ['end_experiment', 'decide_experiment']) expect(said(name), name).toMatch(/Read .*first, and name/);
     expect(said('unpublish_config')).toContain('ends every run');
   });
 

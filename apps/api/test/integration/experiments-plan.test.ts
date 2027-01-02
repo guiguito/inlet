@@ -5,7 +5,7 @@ import { querySlots, resolveEventNames } from '../../src/services/analytics-quer
 import { planSample } from '../../src/services/experiments/plan.js';
 import { startExperiment, startTimings } from '../../src/services/experiments/runs.js';
 import { ApiError } from '../../src/lib/errors.js';
-import { DAY, HOUR, world, type Sent, type World } from '../setup/experiment-runs.js';
+import { DAY, HOUR, session, world, type Sent, type World } from '../setup/experiment-runs.js';
 import { experimentSetup, split, template, type ExperimentFixture, type Json } from '../setup/experiments.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 
@@ -61,6 +61,14 @@ describe('the plan of an experiment', () => {
     expect(active.measured).toMatchObject({ value: 0, newUnitsByDay: all28.map((day) => (day < 5 ? 2 : 0)) });
     expect((await plan({ filters: [{ field: 'platform', op: 'is', values: ['android'] }] })).measured).toMatchObject({ value: null, from: 'everybody' });
     expect((await plan({ newInstallations: true })).measured.newUnitsByDay).toEqual(all28.map(() => 10));
+  });
+
+  it('measures crash-free as a run does: a crash that took the first session counts, though it was last seen before (EX-023)', async () => {
+    await send(people(all28, 10, (unit, at) => [
+      { at, unit, name: 'app_started', sessionId: session(unit), params: { trigger: 'launch', crashReporting: true } },
+      ...(unit % 10 < 2 ? [{ at: at + HOUR, unit, name: 'session_crashed', sessionId: session(unit), params: { kind: unit % 10 ? 'unclean-exit' : 'exception', crashedAt: new Date(at - 1000).toISOString() } }] : []),
+    ]));
+    expect((await plan({ primary: { kind: 'crashFree', direction: 'up', smallest: 0.05 } })).measured).toMatchObject({ value: 0.9, from: 'everybody' });
   });
 
   it('measures some of the people where they are many, and counts for all', async () => {
@@ -221,7 +229,7 @@ describe('the plan of an experiment', () => {
     const [row] = await fx.runs(one);
     const { sentence: _sentence, ...kept } = answer;
     expect(row!.plan).toEqual(kept);
-    await fx.call('POST', `${fx.experiments}/${one.id}/end`);
+    await fx.end(one);
     const guess = await fx.start(one, { given: { value: 0.05, unitsPerDay: 640 } });
     expect(guess.run).toMatchObject({ planGuess: true, plannedUnits: plannedSize({ value: 0.05, change: 0.4, weights: [1, 1], control: 0 })!.total });
   });

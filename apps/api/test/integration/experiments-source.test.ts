@@ -2,6 +2,7 @@ import http from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { analyticsExperimentRuns, analyticsExperiments, configDatabases, configVersions, notificationDeliveries } from '../../src/db/schema.js';
+import { recordExperimentActivity } from '../../src/services/experiments/activity.js';
 import { endOverdueRuns } from '../../src/services/experiments/runs.js';
 import { runNotificationBatch } from '../../src/services/notifications.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -109,12 +110,12 @@ describe('the source of a run', () => {
     // For a test the application assigns, an earlier run is what says it.
     const two = await fx.call('POST', fx.experiments, fx.app(), 201);
     await fx.start(two);
-    await fx.call('POST', at(two, '/end'));
+    await fx.end(two);
     const variants = [{ key: 'b', weight: 5000 }, { key: 'a', weight: 5000 }];
     const next = async (revision: number, source: Json) => fx.call('PATCH', at(two, ''), { revision, definition: { ...two.definition, source: { ...two.definition.source, ...source } } });
     // The order says nothing of a draw that Inlet does not make, and its weights are shares.
     await fx.start(await next(1, { variants: variants.map(({ key }) => ({ key, weight: 1 })) }));
-    await fx.call('POST', at(two, '/end'));
+    await fx.end(two);
     expect(await start(await next(2, { variants: [{ key: 'a', weight: 9000 }, { key: 'b', weight: 1000 }] }))).toMatchObject(reused);
     await fx.start(await next(3, { key: 'checkout_2', variants: [{ key: 'a', weight: 9000 }, { key: 'b', weight: 1000 }] }));
   });
@@ -180,7 +181,7 @@ describe('the source of a run', () => {
     expect(await starting).toMatchObject({ key: 'paywall_2', run: { configVersion: 2 } });
 
     // However a start and a publication fall, no run goes on under a draw that is no longer published.
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     for (let round = 0; round < 6; round += 1) {
       const key = `race_${round}`;
       await fx.publish(template({ experiment: key }));
@@ -191,13 +192,13 @@ describe('the source of a run', () => {
       if (last.endedAt === null) expect(last.experimentKey).toBe(`${key}_next`);
       else expect(last).toMatchObject({ experimentKey: key, endReason: 'split_changed' });
       expect(last.endedAt === null || last.endedAt >= last.startedAt).toBe(true);
-      if (last.endedAt === null) await fx.call('POST', at(one, '/end'));
+      if (last.endedAt === null) await fx.end(one);
     }
   });
 
   it('cuts off a run ended by hand whose units still wait, and lets one that is finished be', async () => {
     const one = await fx.running();
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     const byHand = await run(one);
     expect(byHand.cutoffAt).toBeNull();
     const answer = await fx.publish(template(WEIGHTS));
@@ -209,7 +210,7 @@ describe('the source of a run', () => {
     expect((await run(one)).cutoffAt).toEqual(await publishedAt(2));
 
     const two = await fx.running({ name: 'Finished' });
-    await fx.call('POST', at(two, '/end'));
+    await fx.end(two);
     await h.ctx.db.update(analyticsExperimentRuns).set({ finishedAt: new Date() }).where(eq(analyticsExperimentRuns.experimentId, two.id));
     expect((await fx.publish(template({ experiment: 'paywall_4' }))).experimentWarnings).toEqual([]);
     expect((await run(two)).cutoffAt).toBeNull();
@@ -234,7 +235,7 @@ describe('the source of a run', () => {
     expect(await run(one)).toMatchObject({ endedAt: null, cutoffAt: null });
 
     // Of one that has ended and still follows some, nothing says that it measures on.
-    await fx.call('POST', at(one, '/end'));
+    await fx.end(one);
     for (const next of [template({ rules: [] }), template()]) {
       const { experimentWarnings } = await fx.publish(next);
       expect(experimentWarnings).toEqual([{ experimentId: one.id, name: 'Paywall copy', effect: 'marks', message: expect.stringContaining('has ended') }]);
@@ -308,7 +309,7 @@ describe('the source of a run', () => {
     // Of a run that had ended and still followed some.
     const three = await fx.call('POST', fx.experiments, fx.app('third', { primary: { ...metric('project_created'), smallest: 0.2 } }), 201);
     await fx.start(three);
-    await fx.call('POST', at(three, '/end'));
+    await fx.end(three);
     await remove('project_created');
     const waited = await run(three);
     expect(waited).toMatchObject({ endReason: 'hand', cutoffAt: waited.finishedAt, finishedAt: expect.any(Date) });
@@ -319,7 +320,7 @@ describe('the source of a run', () => {
     const one = await fx.running();
     const before = (await fx.call('GET', `${fx.config}/draft`)) as Json;
     expect(await fx.refused('POST', at(one, '/ship'))).toMatchObject({ status: 409, code: 'experiment_state_conflict' });
-    await fx.call('POST', at(one, '/decide'), { decision: 'ship', variant: 'annual_first', reason: 'Better.' });
+    await fx.decide(one, { decision: 'ship', variant: 'annual_first', reason: 'Better.' });
     const shipped = await fx.call('POST', at(one, '/ship'));
     expect(shipped).toEqual({ configDatabaseId: fx.cfg, revision: before.revision + 1, condition: { ...before.template.conditions[0], variants: [{ key: 'control', weight: 0 }, { key: 'annual_first', weight: 10_000 }] } });
     const after = await fx.call('GET', `${fx.config}/draft`);
@@ -333,14 +334,14 @@ describe('the source of a run', () => {
 
     await fx.publish(template({ experiment: 'paywall_2' }));
     await fx.start(one);
-    await fx.call('POST', at(one, '/decide'), { decision: 'control', reason: '' });
+    await fx.decide(one, { decision: 'control', reason: '' });
     expect((await fx.call('POST', at(one, '/ship'))).condition.variants).toEqual([{ key: 'control', weight: 10_000 }, { key: 'annual_first', weight: 0 }]);
     // Neither without a conclusion, nor where the draft no longer has the split or the application assigns.
     await fx.draft({ parameters: [], conditions: [] });
     expect(await fx.refused('POST', at(one, '/ship'))).toMatchObject({ status: 409, code: 'experiment_source_missing' });
     const two = await fx.call('POST', fx.experiments, fx.app(), 201);
     await fx.start(two);
-    await fx.call('POST', at(two, '/decide'), { decision: 'ship', variant: 'b', reason: '' });
+    await fx.decide(two, { decision: 'ship', variant: 'b', reason: '' });
     expect(await fx.refused('POST', at(two, '/ship'))).toMatchObject({ code: 'experiment_source_missing' });
   });
 
@@ -358,7 +359,7 @@ describe('the source of a run', () => {
     };
     const decided = async () => {
       const one = await fx.running();
-      await fx.call('POST', at(one, '/decide'), { decision: 'ship', variant: 'annual_first', reason: '' });
+      await fx.decide(one, { decision: 'ship', variant: 'annual_first', reason: '' });
       return one;
     };
     const { revision } = await fx.call('GET', `${fx.config}/draft`);
@@ -392,6 +393,23 @@ describe('the source of a run', () => {
     expect(await fx.refused('POST', at(two, '/redraw'), { key: 'x' })).toMatchObject({ code: 'experiment_source_missing' });
   });
 
+  it('says of a harmed guardrail what can still be done: of a run that has ended, only to see what', async () => {
+    await fx.call('PATCH', `${fx.base}/slack-notifications`, { webhookUrl: webhook, enabled: true });
+    const one = await fx.running();
+    const harmed = async () => {
+      received = [];
+      await recordExperimentActivity(h.ctx.db, { experimentId: one.id, runId: (await run(one)).id }, 'guardrail_harmed', { metric: 'x' });
+      await runNotificationBatch(h.ctx, { paceMs: 0 });
+      expect(received).toHaveLength(1);
+      return received[0]!;
+    };
+    expect(await harmed()).toContain('See what, and whether to end it.');
+    await fx.end(one);
+    const over = await harmed();
+    expect(over).toContain('Paywall copy harms something it must not. See what.');
+    expect(over).not.toContain('end it');
+  });
+
   it('announces an end by a publication or by its duration, as a kind that can be switched off, without a figure or a name of a variant', async () => {
     const slack = `${fx.base}/slack-notifications`;
     const all = { analytics_data_health: true, experiment_verdict: true, experiment_untrusted: true, experiment_guardrail: true, experiment_ended: true };
@@ -418,7 +436,7 @@ describe('the source of a run', () => {
     expect(await deliver()).toEqual([expect.stringContaining('longest duration')]);
     h.ctx.now = Date.now;
     await fx.start({ ...two });
-    await fx.call('POST', at(two, '/end'));
+    await fx.end(two);
     expect(await deliver()).toEqual([]);
 
     // Switched off, before it is queued or after.

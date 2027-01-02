@@ -136,7 +136,7 @@ describe('the acceptance of experiments', () => {
 
     const decidedAt = s + 21 * DAY + 5 * HOUR;
     at(decidedAt);
-    expect(await use('decide_experiment', { ...id, decision: 'ship', variant: 'annual_first', reason: 'More of them subscribe.' })).toMatchObject({ state: 'decided', run: { decision: { mark: null, verdicts: better.verdicts } } });
+    expect(await use('decide_experiment', { ...id, run: 1, decision: 'ship', variant: 'annual_first', reason: 'More of them subscribe.' })).toMatchObject({ state: 'decided', run: { decision: { mark: null, verdicts: better.verdicts } } });
     await use('ship_experiment_variant', id);
     const config = async () => (await fx.call('GET', fx.config)).activeVersion;
     const draft = await fx.call('GET', `${fx.config}/draft`);
@@ -216,7 +216,7 @@ describe('the acceptance of experiments', () => {
     expect(broken.cautions[0]).toBe('90.9% of those with `new_flow` had no crash, and 99.5% of those with `control`. Who crashes early may never be counted.');
 
     // The crash is corrected, and a new run started.
-    await fx.call('POST', `${fx.experiments}/${one.id}/end`);
+    await fx.end(one);
     await fx.start(one, { given: { value: 0.05, unitsPerDay: 5000 } });
     await arrive(s + 5 * DAY, [['control', 5020, 20, 200], ['new_flow', 4980, 5, 200]]);
     const sound = await results(one);

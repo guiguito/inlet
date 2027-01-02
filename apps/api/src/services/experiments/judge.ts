@@ -161,7 +161,8 @@ function newByDay({ run, timezone, days }: RunState, today: string): number[] {
 function daysLeft(state: RunState, nowMs: number, waiting: number): number | null {
   const { run, timezone } = state;
   const follow = windowMs(run.frozen.definition) + LATE_MS;
-  if (run.endedAt) return (run.endedAt.getTime() + (waiting > 0 ? follow : LATE_MS) - nowMs) / DAY_MS;
+  // After a cutoff only a window that had closed by then counts, whose last late events come within two days.
+  if (run.endedAt) return ((waiting > 0 && run.cutoffAt ? run.cutoffAt : run.endedAt).getTime() + (waiting > 0 && !run.cutoffAt ? follow : LATE_MS) - nowMs) / DAY_MS;
   if (run.plannedUnits === null) return null;
   const enrolling = daysToEnrol(newByDay(state, localDay(nowMs, timezone)), run.plannedUnits);
   return enrolling === null ? null : (Math.min(run.startedAt.getTime() + enrolling * DAY_MS, run.longestEndsAt.getTime()) + follow - nowMs) / DAY_MS;
@@ -180,7 +181,9 @@ export function judgementOf(state: RunState, nowMs: number): Judgement {
   const weight = frozen.variants.reduce((sum, one) => sum + one.weight, 0);
   const primary = frozen.metrics.find(({ role }) => role === 'primary')!;
   const variants = frozen.variants.map((variant) => {
-    const { enrolled = 0, waiting = 0, leftOut = 0, otherVariant = 0, knownBefore = 0 } = standing.get(variant.key) ?? {};
+    const { enrolled = 0, waiting: waited = 0, leftOut: left = 0, otherVariant = 0, knownBefore = 0 } = standing.get(variant.key) ?? {};
+    // A run that the deletion of its event finished has had no pass since: whoever still waited is left out (EX-025).
+    const [waiting, leftOut] = run.finishedAt ? [0, left + waited] : [waited, left];
     return { ...variant, enrolled, expected: (everybody * variant.weight) / weight, matured: totals.get(sampleKey(primary.key, variant.key))?.units ?? 0, waiting, planned: plannedOf(run, variant.key), leftOut, otherVariant, knownBefore };
   });
   // EX-040: made once a day, and true until the next.
@@ -272,7 +275,8 @@ export async function judge(tx: Db, { id }: Pick<RunRow, 'id'>, nowMs: number): 
       if (verdict === null || verdict === 'tooEarly' || state.said.findLast((one) => one.variant === variant)?.verdict === verdict) continue;
       // Each is kept (B.6), and the first of the run alone is announced.
       const again = state.said.length > 0 || news.length > 0;
-      news.push({ kind: 'verdict', details: { variant, verdict, day: today, ...(again ? { again } : {}) } });
+      // And none of a run that is decided, where there is nothing more to decide.
+      news.push({ kind: 'verdict', details: { variant, verdict, day: today, ...(again ? { again } : {}), ...(run.decision ? { decided: true } : {}) } });
     }
     for (const { key, variants } of metrics) {
       const harmed = variants.find((one) => one.harmed);

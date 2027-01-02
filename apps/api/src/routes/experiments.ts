@@ -199,6 +199,8 @@ const planSchema = z
   })
   .register(z.globalRegistry, { id: 'ExperimentPlan' });
 
+const readRun = z.int().min(1).max(2_147_483_647).describe('The number of the run that you read. `experiment_state_conflict` when it is not the latest: somebody has started another since.');
+
 const draftedSchema = z.object({ configDatabaseId: z.string(), revision: z.int().describe('Of the draft, to publish once it has been reviewed.'), condition: configTemplateSchema.shape.conditions.element.options[1] });
 
 const cursor = z
@@ -246,7 +248,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'List the experiments',
           description:
-            'EX-062, EX-063. Viewer or above. Those that run first, then the newest. `query` looks in the name, the hypothesis and the reasons of the decisions; `event` keeps the running ones that read that event, for who is about to delete or block it (UX Analytics AN-056, AN-059); `archived=true` lists the archived ones instead. Beside them, `unmeasured`: the splits of published configs of the project, those the caller may read, that no running experiment measures.',
+            'EX-062, EX-063. Viewer or above. Those that run first, then the newest. `query` looks in the name, the hypothesis and the reasons of the decisions; `event` keeps those that still read that event, which run or still follow somebody, the archived ones included, for who is about to delete or block it (UX Analytics AN-056, AN-059); `archived=true` lists the archived ones instead. Beside them, `unmeasured`: the splits of published configs of the project, those the caller may read, that no running experiment measures.',
           params: databaseIdParam,
           querystring: z.object({
             state: z.enum(EXPERIMENT_STATES).optional(),
@@ -269,7 +271,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const { principal, database } = await access(request, 'viewer');
         const { archived, ...filters } = request.query;
-        return listExperiments(ctx, database, principal, { ...filters, archived: archived === 'true' });
+        return listExperiments(ctx, database, principal, { ...filters, archived: archived && archived === 'true' });
       },
     );
 
@@ -361,7 +363,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Change or archive an experiment',
           description:
-            'EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on; its event is held to the same as at a start. Archiving hides it from the list, and is refused while it runs.',
+            'EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on; its event is held to the same as at a start. One taken out keeps its figures, if it has any, and a run holds 20 metrics in all (`experiment_limit_reached`). Archiving hides it from the list, and is refused while it runs.',
           params: experimentParam,
           body: updateSchema,
           response: { 200: detailSchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -425,12 +427,13 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           summary: 'End the run',
           description: 'EX-002. Creator or Admin. Nobody more is enrolled, and those who were are followed to the end of their window.',
           params: experimentParam,
+          body: z.strictObject({ run: readRun }),
           response: { 200: detailSchema, ...errorsFor(400, 401, 403, 404, 409) },
         },
       },
       async (request) => {
         const { principal, database } = await access(request, 'creator');
-        return endExperiment(ctx, database, principal, request.params.experimentId);
+        return endExperiment(ctx, database, principal, request.params.experimentId, request.body.run);
       },
     );
 
@@ -443,6 +446,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           description: 'EX-060. Creator or Admin. Ship a variant, keep control, or no conclusion, with a reason of at most 1,000 characters. It is the decision of the latest run, which is ended first if it goes on, and it changes nothing that anybody receives: `ship` writes it in the draft of the config.',
           params: experimentParam,
           body: z.strictObject({
+            run: readRun,
             decision: z.enum(EXPERIMENT_DECISIONS),
             variant: z.string().max(200).optional().describe('With `ship`: the variant.'),
             reason: z.string().trim().max(EXPERIMENT_LIMITS.reasonMaxLength).default(''),

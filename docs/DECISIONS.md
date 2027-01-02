@@ -9797,5 +9797,9 @@ What the [requirements](prd/experiments.md) decide is not repeated. Their sectio
 
 **An event nobody has sent gets its catalog row at a start.** A run freezes the IDs of the events it reads, and an experiment often measures an event that ships with the variant. The row takes a slot under the event-name limit, as its first event would have.
 
+**A crash of the session that enrolled came after the enrolment.** For a native crash and an unclean exit the SDKs know only when the run was last seen, up to a minute before it died, so a crash at the first sight of a variant looked older than the enrolment and was dropped: a guardrail would have said "no harm seen" of the very harm it is for. The session enrolled, then died, whatever the time says.
+
+**An end and a decision name the run.** Both are for good, and the page or the agent that sends them may have read a run that somebody has replaced since.
+
 **For agents, the sentence comes first.** `get_experiment_results` begins with the verdict, and everything a person typed stands after the notice that it is data. The one exception is a funnel's name inside the sentence, which stands in backticks, without line breaks or backticks of its own. No tool makes up the figures of a plan: a made-up present value would give a planned size that a run is then held to.
 

@@ -794,8 +794,8 @@ describe('the experiment tools', () => {
     expect(await useConfig('diff_config')).toMatchObject(warned);
 
     expect(await use('refresh_experiment_results', id)).toHaveProperty('asked');
-    await use('end_experiment', id);
-    expect(await use('decide_experiment', { ...id, decision: 'ship', variant: 'annual_first', reason: 'Asked for.' })).toMatchObject({ state: 'decided' });
+    await use('end_experiment', { ...id, run: 1 });
+    expect(await use('decide_experiment', { ...id, run: 1, decision: 'ship', variant: 'annual_first', reason: 'Asked for.' })).toMatchObject({ state: 'decided' });
     await fx.publish({ ...(await fx.call('GET', `${fx.config}/versions/1`)).template });
     expect(await use('ship_experiment_variant', id)).toMatchObject({ condition: { id: CONDITION } });
     expect(await use('redraw_experiment', { ...id, key: 'paywall_2' })).toMatchObject({ condition: { experiment: 'paywall_2' } });

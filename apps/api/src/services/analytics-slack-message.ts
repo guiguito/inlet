@@ -143,18 +143,20 @@ export type ExperimentSlackMessageInput = {
   experimentName: string;
   /** Of an end: by its longest duration, and not by a change of its config. */
   isOverdue: boolean;
+  /** The run it is of enrols nobody any more, so there is nothing to end. */
+  isOver: boolean;
   url: string;
   settings: AnalyticsSlackMessageInput['settings'];
 };
 
 /** Experiments EX-070, AN-182: the database, the experiment's name and what to do. No variant, no key, no event name, no figure. */
-export function buildExperimentSlackMessage({ kind, databaseName, experimentName, isOverdue, url, settings }: ExperimentSlackMessageInput): SlackMessage {
+export function buildExperimentSlackMessage({ kind, databaseName, experimentName, isOverdue, isOver, url, settings }: ExperimentSlackMessageInput): SlackMessage {
   const heading = settings.messageTitle?.trim() || 'Experiments';
   const [database, name] = [databaseName, experimentName].map((text) => escapeSlackText(truncateByCodePoint(text, 120)));
   const news = {
     experiment_verdict: `${name} has a verdict. Read it, then decide.`,
     experiment_untrusted: `The result of ${name} cannot be read: its groups did not receive the shares they should have. Look for the cause.`,
-    experiment_guardrail: `${name} harms something it must not. See what, and whether to end it.`,
+    experiment_guardrail: `${name} harms something it must not. See what${isOver ? '' : ', and whether to end it'}.`,
     experiment_ended: isOverdue ? `${name} has ended: it reached its longest duration. Read what it found, then decide.` : `${name} has ended, because the config it reads was changed. Read what it found, then decide or start a new run.`,
   }[kind];
   return messageOf(heading, [`*${heading}*`, `${database}: ${news}`, `<${url}|Open in Inlet>`], settings);

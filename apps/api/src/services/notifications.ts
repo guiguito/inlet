@@ -18,6 +18,7 @@ import type { Db } from '../db/index.js';
 import {
   analyticsDatabases,
   analyticsExperimentActivity,
+  analyticsExperimentRuns,
   analyticsExperiments,
   analyticsIncidents,
   configActivity,
@@ -683,16 +684,17 @@ type ExperimentNotificationKind = Exclude<AnalyticsNotificationKind, 'analytics_
 /** Experiments EX-070: from the activity, with the name the experiment has now. One deleted since took it along. */
 async function renderExperiment(ctx: AppContext, kind: ExperimentNotificationKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
   const [found] = await ctx.db
-    .select({ id: analyticsExperiments.id, name: analyticsExperiments.name, details: analyticsExperimentActivity.details, databaseId: analyticsDatabases.id, databaseName: analyticsDatabases.name, settings: slackNotifications })
+    .select({ id: analyticsExperiments.id, name: analyticsExperiments.name, details: analyticsExperimentActivity.details, endedAt: analyticsExperimentRuns.endedAt, databaseId: analyticsDatabases.id, databaseName: analyticsDatabases.name, settings: slackNotifications })
     .from(analyticsExperimentActivity)
     .innerJoin(analyticsExperiments, eq(analyticsExperiments.id, analyticsExperimentActivity.experimentId))
+    .leftJoin(analyticsExperimentRuns, eq(analyticsExperimentRuns.id, analyticsExperimentActivity.runId))
     .innerJoin(analyticsDatabases, eq(analyticsDatabases.id, analyticsExperiments.analyticsDatabaseId))
     .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, analyticsDatabases.id))
     .where(eq(analyticsExperimentActivity.id, activityId));
   if (!found || !found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes(kind)) return 'nothing';
-  const { id, name, details, databaseId, databaseName, settings } = found;
+  const { id, name, details, endedAt, databaseId, databaseName, settings } = found;
   const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/analytics-databases/${databaseId}?tab=insights&panel=experiments&experiment=${id}`;
-  return { url: settings.webhookUrl!, message: buildExperimentSlackMessage({ kind, databaseName, experimentName: name, isOverdue: details.reason === 'longest', url, settings }) };
+  return { url: settings.webhookUrl!, message: buildExperimentSlackMessage({ kind, databaseName, experimentName: name, isOverdue: details.reason === 'longest', isOver: endedAt !== null, url, settings }) };
 }
 
 /** RC-081, PRD 8.2: the History tab of a config database, the URL shape its page reads. */

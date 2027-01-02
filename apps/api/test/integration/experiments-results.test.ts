@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { metricKey, type ExperimentMetric } from '@inlet/shared';
 import { analyticsExperimentActivity, analyticsExperimentDays, analyticsExperimentFigures, analyticsExperimentInterruptions, analyticsExperimentRuns, analyticsExperiments, notificationDeliveries, type RunRow } from '../../src/db/schema.js';
 import { judge } from '../../src/services/experiments/judge.js';
+import { summariesOf } from '../../src/services/experiments/experiments.js';
 import { runExperiments } from '../../src/services/experiments/pass.js';
 import { DAY, HOUR, installation, world } from '../setup/experiment-runs.js';
 import { CONDITION, experimentSetup, template, type ExperimentFixture, type Json } from '../setup/experiments.js';
@@ -95,12 +96,48 @@ describe('the results of an experiment', () => {
     await figures(run, [[960, 48], [960, 55]], { day: 12 });
     at(12);
     expect((await results(one)).sentence).toBe('Too early to tell. 960 of 3,800 installations with `annual_first` have been followed for 7 days. Come back in 16 days.');
-    await fx.call('POST', url(one, '/end'));
+    await fx.end(one);
     at(14);
     expect((await results(one)).sentence).toContain('Come back in 7 days.');
+    // After a publication that cut it off nobody more is waited for, but the last late events.
+    await set(run, { cutoffAt: new Date(start + 13 * DAY) });
+    expect((await results(one)).sentence).toContain('Come back in 1 day.');
     await set(run, { finishedAt: new Date(start + 21 * DAY) });
     at(22);
-    expect((await results(one)).verdicts[0]).toMatchObject({ verdict: 'couldNotTell' });
+    expect((await results(one)).verdicts[0]).toMatchObject({ verdict: 'couldNotTell', sentence: 'Could not tell. Nobody is followed any more, and the range still holds zero.' });
+  });
+
+  it('shows nobody waiting once the deletion of its event has finished a run: they are left out', async () => {
+    const one = await fx.running();
+    const run = await runOf(one);
+    await stands(run, [500, 510], { waiting: 100, leftOut: 7 });
+    await figures(run, [[400, 20], [410, 22]]);
+    await fx.call('DELETE', `${fx.base}/events/subscription_started?confirm=subscription_started`);
+    const answer = await results(one);
+    expect(answer.variants).toMatchObject([{ waiting: 0, leftOut: 107 }, { waiting: 0, leftOut: 107 }]);
+    expect(answer.cautions.join()).toContain('214 installations are left out');
+  });
+
+  it('announces no verdict of a run that is decided, and keeps it', async () => {
+    await slack();
+    const one = await fx.running();
+    const run = await runOf(one);
+    await fx.decide(one, { decision: 'none' });
+    await figures(run, better);
+    await judged(run);
+    expect(await told(one)).toMatchObject([{ kind: 'verdict', verdict: 'better' }]);
+    expect(await sent()).toEqual([]);
+  });
+
+  it('reads a list while one of its experiments is started again, or deleted', async () => {
+    const one = await fx.running();
+    await fx.decide(one, { decision: 'control' });
+    const two = await fx.create({ name: 'Gone' });
+    const rows = [await fx.row(one), { ...(await fx.row(two)), state: 'decided' as const }];
+    await fx.start(one);
+    await fx.call('DELETE', `${url(two)}?confirm=Gone`);
+    at(40);
+    expect(await summariesOf(h.ctx, rows)).toMatchObject([{ id: one.id, cleanUp: false }, { id: two.id, run: null, cleanUp: false }]);
   });
 
   it('gives counts alone below the minimums, on every route', async () => {
@@ -357,7 +394,7 @@ describe('the results of an experiment', () => {
     expect(await sent()).toEqual(['experiment_verdict', 'experiment_guardrail', 'experiment_guardrail', 'experiment_untrusted']);
 
     await slack({ experiment_verdict: false });
-    await fx.call('POST', url(one, '/end'));
+    await fx.end(one);
     await fx.start(one);
     const second = await runOf(one);
     await figures(second, better);
@@ -401,7 +438,7 @@ describe('the results of an experiment', () => {
     const one = await fx.running({ activation: { event: 'paywall_viewed' } });
     const two = await fx.call('POST', fx.experiments, fx.app('checkout', { primary: { kind: 'did', event: 'project_created', direction: 'up', smallest: 0.4 } }), 201);
     await fx.start(two);
-    await fx.call('POST', url(two, '/end'));
+    await fx.end(two);
     await figures(await runOf(one), better);
     await figures(await runOf(two), [[4000, 200], [4000, 240]], { variants: ['a', 'b'] });
     await remove('paywall_viewed');
@@ -424,7 +461,7 @@ describe('the results of an experiment', () => {
     await figures(run, [[1000, 50], [1000, 55]]);
     at(20);
     const before = await results(one);
-    const decided = await fx.call('POST', url(one, '/decide'), { decision: 'ship', variant: V, reason: 'We like it.' });
+    const decided = await fx.decide(one, { decision: 'ship', variant: V, reason: 'We like it.' });
     expect(decided.run.decision).toMatchObject({ verdicts: before.verdicts, mark: 'Decided while it was too early to tell.' });
     await figures(run, [[6000, 200], [6000, 900]], { day: 21 });
     const after = await fx.read(one);
@@ -445,7 +482,7 @@ describe('the results of an experiment', () => {
     expect((await fx.as(fx.secret)('GET', `${fx.experiments}/export?format=csv`)).body).toContain('""units"":1000');
     expect((await fx.start(one)).runs.map(({ decisionFigures }: Json) => decisionFigures)).toEqual([null, kept]);
     await figures(await runOf(one), better);
-    expect((await fx.call('POST', url(one, '/decide'), { decision: 'control' })).run.decision.mark).toBe('Decided against the verdict.');
+    expect((await fx.decide(one, { decision: 'control' })).run.decision.mark).toBe('Decided against the verdict.');
     expect((await results(one, '?run=1')).run).toMatchObject({ number: 1, decision: decided.run.decision });
     expect(await fx.refused('GET', url(one, '/results?run=3'))).toMatchObject({ status: 404, code: 'experiment_not_found' });
     expect(await fx.refused('GET', url(await fx.create({ name: 'Draft' }), '/results'))).toMatchObject({ status: 409, code: 'experiment_state_conflict' });
@@ -459,7 +496,7 @@ describe('the results of an experiment', () => {
     await w.send([{ at: start + HOUR, unit: 7, variant: 'a', key: 'exp' }, { at: start + HOUR, unit: 8, variant: 'b', key: 'exp' }]);
     await w.daily(start + 2 * HOUR, start + 10 * DAY);
     at(10);
-    await fx.call('POST', url(one, '/decide'), { decision: 'none', reason: '@nobody came' });
+    await fx.decide(one, { decision: 'none', reason: '@nobody came' });
     const viewer = await fx.member(fx.base, 'viewer');
     const file = async (path: string) => {
       const answer = await viewer('GET', path);
@@ -487,17 +524,30 @@ describe('the results of an experiment', () => {
     const draft = await fx.create();
     expect((await file(url(draft, '/export?format=csv'))).trim().split('\r\n')).toHaveLength(2);
     expect(JSON.parse(await file(`${fx.experiments}/export`)).experiments).toHaveLength(2);
+    // The hypothesis of the latest run is the one of now, and an earlier one keeps its own.
+    const reworded = async (hypothesis: string) => fx.call('PATCH', url(one), { revision: (await fx.read(one)).revision, definition: { ...one.definition, hypothesis } });
+    await fx.start(await reworded('Second'));
+    await reworded('Said better');
+    const cells = (await file(url(one, '/export?format=csv'))).trim().split('\r\n').slice(1).map((line) => line.split(',')[2]);
+    expect([...new Set(cells)]).toEqual(["'+1", 'Said better']);
     for (const path of [url(one, '/export'), `${fx.experiments}/export`, url(one, '/results'), `${fx.config}/experiments`]) expect((await fx.as(fx.publishable)('GET', path)).statusCode).toBe(403);
   });
 
   it('marks one decided 30 days ago whose split is still published', async () => {
     const one = await fx.running();
-    await fx.call('POST', url(one, '/decide'), { decision: 'control' });
+    await fx.decide(one, { decision: 'control' });
     const marked = async () => [(await fx.read(one)).cleanUp, (await fx.call('GET', fx.experiments)).experiments[0].cleanUp];
     at(30);
     expect(await marked()).toEqual([false, false]);
     at(31);
     expect(await marked()).toEqual([true, true]);
+    // While another measures the split, it is not to be taken out.
+    const two = await fx.running({ name: 'Again' });
+    const cleanUp = async () => (await fx.read(one)).cleanUp;
+    expect(await cleanUp()).toBe(false);
+    await fx.end(two);
+    expect(await cleanUp()).toBe(true);
+    await fx.call('DELETE', `${url(two)}?confirm=Again`);
     await fx.publish({ parameters: [], conditions: [] });
     expect(await marked()).toEqual([false, false]);
   });
@@ -506,7 +556,7 @@ describe('the results of an experiment', () => {
     const one = await fx.running();
     const frozen = { key: 'paywall', control: C, definition: expect.objectContaining({ control: C, primary: expect.objectContaining({ event: 'subscription_started', smallest: 0.4 }) }) };
     expect(await results(one)).toMatchObject(frozen);
-    await fx.call('POST', url(one, '/end'));
+    await fx.end(one);
     // Another split under another key, and the next run asks something else of it.
     await fx.publish(template({ experiment: 'paywall_2', variants: [{ key: 'monthly_first', weight: 5000 }, { key: 'control', weight: 2000 }, { key: V, weight: 3000 }] }));
     const { revision } = await fx.read(one);
@@ -517,7 +567,7 @@ describe('the results of an experiment', () => {
       expect(answer).toMatchObject(frozen);
       expect(answer.variants.map(({ key }: Json) => key)).toEqual([C, V]);
     }
-    await fx.call('POST', url(one, '/decide'), { decision: 'ship', variant: V });
+    await fx.decide(one, { decision: 'ship', variant: V });
     expect((await fx.call('POST', url(one, '/ship'))).condition.variants).toEqual([{ key: 'monthly_first', weight: 0 }, { key: 'control', weight: 0 }, { key: V, weight: 10_000 }]);
   });
 

@@ -52,8 +52,10 @@ export async function exportExperiment(ctx: AppContext, database: AnalyticsDatab
   }
   const header = ['experimentId', 'name', 'hypothesis', 'definition', 'run', 'startedAt', 'endedAt', 'endReason', 'plannedUnits', 'verdict', ...DECISION, 'metric', 'role', 'measures', 'variant', 'day', 'units', 'sum', 'sumOfSquares', 'sumWithoutCap', 'unitsCapped', ...DECIDED_ON];
   const about = [experiment.id, experiment.name];
-  const lines = runs.flatMap((run) => {
-    const ofRun = [...about, run.definition.hypothesis, text(run.definition), text(run.number), run.startedAt, text(run.endedAt), text(run.endReason), text(run.plannedUnits), wordsOf(run.verdicts), ...decisionCells(run)];
+  const lines = runs.flatMap((run, at) => {
+    // It may be reworded while the run goes on (EX-003), and nothing of it is frozen.
+    const { hypothesis } = (at === runs.length - 1 ? experiment : run).definition;
+    const ofRun = [...about, hypothesis, text(run.definition), text(run.number), run.startedAt, text(run.endedAt), text(run.endReason), text(run.plannedUnits), wordsOf(run.verdicts), ...decisionCells(run)];
     const figures = run.figures.map(({ metric: key, variant, day, units, sum, squares, sumWithoutCap, capped }) => {
       const { role, metric } = run.metrics.find((one) => one.key === key)!;
       const then = run.decisionFigures?.metrics.find((one) => one.key === key)?.variants.find((one) => one.variant === variant);

@@ -27,6 +27,7 @@ const analyticsDatabaseId = z.string().describe('The analytics database identifi
 const experimentId = z.string().regex(/^aex_[0-9a-z]+$/).describe('An experiment identifier, like aex_4k2m9x7qpz1c.');
 const revision = z.int().min(1).describe('The revision of the definition that you read.');
 const definition = experimentDefinitionSchema.describe('The definition of Experiments 9.1. The smallest difference is relative to control: 0.2 is a fifth.');
+const run = z.int().min(1).describe('The number of the run that you read with get_experiment_results or get_experiment.');
 /** EX-032. A made-up figure would make a plan, and a planned size that a run is then held to. */
 const given = z
   .strictObject({ value: z.number().min(0).describe('Of a share (did, funnel, returned, crashFree), between 0 and 1: 0.05 is 5%. Of a count or a sum, the mean for each.'), variance: z.number().min(0).optional(), unitsPerDay: z.number().positive() })
@@ -73,7 +74,7 @@ export function registerExperimentTools(server: McpServer, client: InletClient):
     {
       title: 'List experiments',
       description:
-        'Those that run first, then the newest, each with its state, its latest run and its verdicts in words; and `unmeasured`, the splits of published configs that no running experiment measures. `query` looks in names, hypotheses and reasons of decisions; `event` keeps the running ones that read that event, for before it is deleted or blocked; `archived: true` lists the archived ones instead. Pass `nextCursor` back as `cursor`.',
+        'Those that run first, then the newest, each with its state, its latest run and its verdicts in words; and `unmeasured`, the splits of published configs that no running experiment measures. `query` looks in names, hypotheses and reasons of decisions; `event` keeps those that still read that event, which run or still follow somebody, for before it is deleted or blocked; `archived: true` lists the archived ones instead. Pass `nextCursor` back as `cursor`.',
       inputSchema: {
         analyticsDatabaseId,
         state: z.enum(EXPERIMENT_STATES).optional(),
@@ -196,20 +197,21 @@ export function registerExperimentTools(server: McpServer, client: InletClient):
     'end_experiment',
     {
       title: 'End the run of an experiment',
-      description: 'Nobody more is enrolled; those who were are followed to the end of their window. It cannot be undone: a new start is a new run. Confirm with the user first.',
-      inputSchema: one,
+      description: 'Nobody more is enrolled; those who were are followed to the end of their window. It cannot be undone: a new start is a new run. Read it first, and name its `run`: experiment_state_conflict when another was started since. Confirm with the user first.',
+      inputSchema: { ...one, run },
       annotations: write,
     },
-    async (args) => guard(async () => data(await client.request('POST', `${at(args)}/end`))),
+    async ({ run: number, ...args }) => guard(async () => data(await client.request('POST', `${at(args)}/end`, { run: number }))),
   );
 
   server.registerTool(
     'decide_experiment',
     {
       title: 'Record the decision of an experiment',
-      description: `Ship a variant, keep control, or no conclusion, with a reason. A run that goes on is ended first. The decision keeps the verdict and the figures of the moment, and one against the verdict, or before one, is marked. It is final for its run: only a new run takes another. It changes nothing that anybody receives: ship_experiment_variant writes it in the config draft. ${REPORT} The user decides, not you.`,
+      description: `Ship a variant, keep control, or no conclusion, with a reason. Read the results first, and name their \`run\`: experiment_state_conflict when another was started since; read that one, and ask the user again. A run that goes on is ended first. The decision keeps the verdict and the figures of the moment, and one against the verdict, or before one, is marked. It is final for its run: only a new run takes another. It changes nothing that anybody receives: ship_experiment_variant writes it in the config draft. ${REPORT} The user decides, not you.`,
       inputSchema: {
         ...one,
+        run,
         decision: z.enum(EXPERIMENT_DECISIONS),
         variant: z.string().max(200).optional().describe('With `ship`: the variant.'),
         reason: z.string().max(EXPERIMENT_LIMITS.reasonMaxLength).optional(),

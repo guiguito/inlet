@@ -44047,7 +44047,7 @@
         "tags": [
           "Experiments"
         ],
-        "description": "EX-062, EX-063. Viewer or above. Those that run first, then the newest. `query` looks in the name, the hypothesis and the reasons of the decisions; `event` keeps the running ones that read that event, for who is about to delete or block it (UX Analytics AN-056, AN-059); `archived=true` lists the archived ones instead. Beside them, `unmeasured`: the splits of published configs of the project, those the caller may read, that no running experiment measures.",
+        "description": "EX-062, EX-063. Viewer or above. Those that run first, then the newest. `query` looks in the name, the hypothesis and the reasons of the decisions; `event` keeps those that still read that event, which run or still follow somebody, the archived ones included, for who is about to delete or block it (UX Analytics AN-056, AN-059); `archived=true` lists the archived ones instead. Beside them, `unmeasured`: the splits of published configs of the project, those the caller may read, that no running experiment measures.",
         "parameters": [
           {
             "schema": {
@@ -44611,7 +44611,7 @@
         "tags": [
           "Experiments"
         ],
-        "description": "EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on; its event is held to the same as at a start. Archiving hides it from the list, and is refused while it runs.",
+        "description": "EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on; its event is held to the same as at a start. One taken out keeps its figures, if it has any, and a run holds 20 metrics in all (`experiment_limit_reached`). Archiving hides it from the list, and is refused while it runs.",
         "requestBody": {
           "required": true,
           "content": {
@@ -44987,6 +44987,28 @@
           "Experiments"
         ],
         "description": "EX-002. Creator or Admin. Nobody more is enrolled, and those who were are followed to the end of their window.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "run": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "The number of the run that you read. `experiment_state_conflict` when it is not the latest: somebody has started another since."
+                  }
+                },
+                "required": [
+                  "run"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {
@@ -45085,6 +45107,12 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "run": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "The number of the run that you read. `experiment_state_conflict` when it is not the latest: somebody has started another since."
+                  },
                   "decision": {
                     "type": "string",
                     "enum": [
@@ -45105,6 +45133,7 @@
                   }
                 },
                 "required": [
+                  "run",
                   "decision"
                 ],
                 "additionalProperties": false

@@ -175,11 +175,19 @@ export async function endRun(tx: Db, run: RunRow, end: { reason: EndReason; at: 
   await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'ended', { reason: end.reason, ...(end.version ? { version: end.version } : {}), ...(end.event ? { event: end.event } : {}) }, end.actor);
 }
 
-export async function endExperiment(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, id: string): Promise<ExperimentDetail> {
+/** The latest run, where it is the one that was read: what was meant for a run is never done to another that somebody has started since. */
+async function lockReadRun(tx: Db, id: string, number: number): Promise<RunRow> {
+  const run = (await lockLatestRun(tx, id))!;
+  if (run.number !== number) throw stateConflict(`You named run ${number}, and the latest of this experiment is run ${run.number}. Read it first.`);
+  return run;
+}
+
+/** `number`: the run that was read. */
+export async function endExperiment(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, id: string, number: number): Promise<ExperimentDetail> {
   await ctx.db.transaction(async (tx) => {
     const row = await lockExperiment(tx, database, id);
     if (row.state !== 'running') throw stateConflict('This experiment does not run.');
-    await endRun(tx, (await lockLatestRun(tx, id))!, { reason: 'hand', at: new Date(ctx.now()), actor: principal });
+    await endRun(tx, await lockReadRun(tx, id, number), { reason: 'hand', at: new Date(ctx.now()), actor: principal });
   });
   return getExperiment(ctx, database, principal, id);
 }
@@ -204,18 +212,18 @@ export async function endOverdueRuns(ctx: AppContext, nowMs = ctx.now()): Promis
 
 // --- Decide ------------------------------------------------------------------------------------------
 
-/** EX-060: of the latest run, and kept with it. One that still runs is ended first. */
+/** EX-060: of the latest run, which `body` names, and kept with it. One that still runs is ended first. */
 export async function decideExperiment(
   ctx: AppContext,
   database: AnalyticsDatabaseRow,
   principal: Principal,
   id: string,
-  body: { decision: ExperimentDecision; variant?: string | undefined; reason: string },
+  body: { run: number; decision: ExperimentDecision; variant?: string | undefined; reason: string },
 ): Promise<ExperimentDetail> {
   await ctx.db.transaction(async (tx) => {
     const row = await lockExperiment(tx, database, id);
     if (row.state !== 'running' && row.state !== 'ended') throw stateConflict(row.state === 'draft' ? 'This experiment has not run yet.' : 'This experiment is decided. Another run takes another decision.');
-    const run = (await lockLatestRun(tx, id))!;
+    const run = await lockReadRun(tx, id, body.run);
     const others = run.frozen.variants.map(({ key }) => key).filter((key) => key !== run.frozen.control);
     if (body.decision === 'ship' ? !others.includes(body.variant ?? '') : body.variant !== undefined) {
       throw experimentInvalid([{ path: ['variant'], message: body.decision === 'ship' ? `Name the variant to ship: ${others.join(', ')}.` : 'A variant is named only to ship it.' }]);

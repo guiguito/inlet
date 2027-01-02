@@ -79,6 +79,10 @@ export async function experimentSetup(h: Harness) {
   const start = (one: Json, body: Json = {}) => call('POST', `${experiments}/${one.id}/start`, { revision: one.revision, ...body });
   const running = async (fields: Json = {}) => start(await create(fields));
   const read = (one: Json) => call('GET', `${experiments}/${one.id}`);
+  /** As who has read the latest run. */
+  const named = async (one: Json) => ({ run: (await runs(one)).at(-1)!.number });
+  const end = async (one: Json) => call('POST', `${experiments}/${one.id}/end`, await named(one));
+  const decide = async (one: Json, body: Json) => call('POST', `${experiments}/${one.id}/decide`, { ...(await named(one)), ...body });
   const activity = async (one: Json) => (await call('GET', `${experiments}/${one.id}/activity`)).activity as Json[];
   const funnel = async (fields: Json = {}, name = 'Onboarding') =>
     (await call('POST', `${base}/funnels`, { name, definition: { steps: [{ event: 'paywall_viewed' }, { event: 'subscription_started' }], ...fields } }, 201)).id as string;
@@ -98,6 +102,6 @@ export async function experimentSetup(h: Harness) {
   }
   const as = (secretKey: string) => (method: Method, url: string, payload?: unknown) => withKey(h.app, secretKey, method, url, payload);
 
-  return { projectId, publishable, secret, adb, cfg, base, config, experiments, key, database, know, call, refused, draft, publish, definition, app, create, start, running, read, activity, funnel, runs, row, member, as };
+  return { projectId, publishable, secret, adb, cfg, base, config, experiments, key, database, know, call, refused, draft, publish, definition, app, create, start, end, decide, running, read, activity, funnel, runs, row, member, as };
 }
 export type ExperimentFixture = Awaited<ReturnType<typeof experimentSetup>>;
