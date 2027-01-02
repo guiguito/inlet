@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeftIcon, DownloadIcon, PencilIcon, RefreshCwIcon, TrashIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { EXPERIMENT_GROUPS, type ExperimentDetail, type ExperimentGroup, type ExperimentResults } from '@inlet/shared';
+import { canonicalJson, EXPERIMENT_GROUPS, type ExperimentDetail, type ExperimentGroup, type ExperimentResults } from '@inlet/shared';
 import { ApiError } from '@/lib/api';
-import { daysRun, day, endText, experimentsApi, metricLabel, unitWord, valueText, type Activity } from '@/lib/experiments';
+import { daysRun, day, endText, experimentsApi, metricLabel, sharesText, unitWord, useConfigRole, valueText, type Activity } from '@/lib/experiments';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { SELECT, LABELS } from '@/components/analytics-events';
 import { describeRule } from '@/components/config/format';
@@ -22,7 +22,8 @@ import { decisionText } from './list';
 import { MetricTable } from './metric-table';
 import type { PanelProps } from './panel';
 import { PlanPanel, givenOf, usePlan } from './plan';
-import { Said } from './said';
+import { Said, Verdicts } from './said';
+import { FIELD_LABELS, definitionTexts } from './words';
 
 const STATES = { draft: 'Not started', running: 'Running', ended: 'Ended', decided: 'Decided' };
 const NO_GIVEN = { value: '', unitsPerDay: '', variance: '' };
@@ -51,9 +52,11 @@ export function ExperimentPage(props: Props) {
 
 type Dialogs = 'start' | 'reshuffle' | 'decide' | 'ship' | 'end' | 'delete' | null;
 
-function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props & { experiment: ExperimentDetail }) {
+function Experiment({ databaseId, userId, canEdit, go, experiment }: Props & { experiment: ExperimentDetail }) {
   const [params, setParams] = useSearchParams();
   const { definition, state, runs, run } = experiment;
+  const queryClient = useQueryClient();
+  const title = useRef<HTMLHeadingElement>(null);
   const [number, setNumber] = useState<number | undefined>();
   const [by, setBy] = useState<ExperimentGroup | undefined>();
   // From the editor: "Save and start", "Reshuffle with a new key".
@@ -72,8 +75,26 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
     if (asked) setParams({ tab: 'insights', panel: 'experiments', experiment: experiment.id }, { replace: true });
   }, [asked]);
 
+  // Asked to compute: read again until what comes is newer than what was there, or three minutes have passed.
+  const [computing, setComputing] = useState<{ since: string | null; until: number } | null>(null);
+  const resultsKey = ['experiment-results', databaseId, experiment.id];
+  // Every act is of the latest run, whichever is on display.
+  const latest = useQuery({
+    queryKey: [...resultsKey, {}],
+    queryFn: () => experimentsApi.results(databaseId, experiment.id),
+    enabled: runs.length > 0,
+    refetchInterval: computing ? 5_000 : false,
+  });
+  useEffect(() => {
+    if (!computing || !latest.data) return;
+    if (latest.data.computedAt !== computing.since) {
+      setComputing(null);
+      toast.success('Computed.');
+      void queryClient.invalidateQueries({ queryKey: resultsKey });
+    } else if (Date.now() > computing.until) setComputing(null);
+  }, [latest.dataUpdatedAt, computing]);
   const results = useQuery({
-    queryKey: ['experiment-results', databaseId, experiment.id, { run: number, by }],
+    queryKey: [...resultsKey, { run: number, by }],
     queryFn: () => experimentsApi.results(databaseId, experiment.id, { ...(number ? { run: number } : {}), ...(by ? { by } : {}) }),
     enabled: runs.length > 0,
     placeholderData: keepPreviousData,
@@ -84,7 +105,7 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
     onSuccess: async () => {
       await refresh();
       setDialog(null);
-      toast.success('Enrolment has stopped. Who was enrolled is still followed.');
+      toast.success('Enrolment has stopped. Those enrolled already are still followed.');
     },
     onError: failed,
   });
@@ -107,15 +128,33 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
   });
   const compute = useMutation({
     mutationFn: () => experimentsApi.refresh(databaseId, experiment.id),
-    onSuccess: (answer) => toast.success(answer.asked ? 'Asked: the results are computed within a minute.' : 'These results are recent, or final. Nothing to compute.'),
+    onSuccess: ({ asked, computedAt }) => {
+      // Not asked and old: somebody asked already, and they are on their way.
+      if (!asked && computedAt && Date.now() - Date.parse(computedAt) < 5 * 60_000) return toast.success('These results are less than five minutes old.');
+      setComputing({ since: latest.data?.computedAt ?? null, until: Date.now() + 3 * 60_000 });
+      toast.success('Asked: the results are computed within a minute, and shown here.');
+    },
     onError: failed,
   });
 
   const source = definition.source;
+  const measured = latest.data?.definition.source;
   const decided = run?.decision;
-  const shipped = decided && source.kind === 'split' ? (decided.decision === 'ship' ? decided.variant : decided.decision === 'control' ? definition.control : null) : null;
-  const waiting = (results.data?.variants ?? []).reduce((sum, one) => sum + one.waiting, 0);
+  // What was measured is what is shipped, whatever the experiment reads since.
+  const shipped = decided && measured?.kind === 'split' ? (decided.decision === 'ship' ? decided.variant : decided.decision === 'control' ? latest.data!.control : null) : null;
+  // EX-061: of the config database, whose membership is another one.
+  const { canWrite: canShip } = useConfigRole(measured?.kind === 'split' ? measured.configDatabase : null, userId);
+  const { canRead: canReadSplit, canWrite: canRedraw } = useConfigRole(source.kind === 'split' ? source.configDatabase : null, userId);
   const startable = state !== 'running' && !experiment.archived;
+  // What opened a dialog may be gone with what the dialog did: the keyboard goes on from the name of the experiment.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    const closed = wasOpen.current && dialog === null;
+    wasOpen.current = dialog !== null;
+    if (!closed) return;
+    const timer = window.setTimeout(() => document.activeElement === document.body && title.current?.focus(), 50);
+    return () => window.clearTimeout(timer);
+  }, [dialog]);
 
   return (
     <div className="space-y-4">
@@ -126,7 +165,9 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
         </Button>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-[15px] font-semibold">{experiment.name}</h2>
+            <h2 ref={title} tabIndex={-1} className="min-w-0 break-words text-[15px] font-semibold">
+              {experiment.name}
+            </h2>
             <Badge variant={state === 'running' ? 'primary' : 'outline'}>{STATES[state]}</Badge>
             {experiment.archived ? <Badge variant="muted">Archived</Badge> : null}
             {run ? (
@@ -139,11 +180,11 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
             {canEdit ? (
               <>
                 {state === 'running' || state === 'ended' ? (
-                  <Button size="sm" onClick={() => setDialog('decide')}>
+                  <Button size="sm" disabled={!latest.data} onClick={() => setDialog('decide')}>
                     Decide
                   </Button>
                 ) : null}
-                {state === 'decided' && shipped ? (
+                {state === 'decided' && shipped && canShip ? (
                   <Button size="sm" onClick={() => setDialog('ship')}>
                     Ship {shipped} in the draft
                   </Button>
@@ -162,7 +203,7 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
                   <PencilIcon />
                   Edit
                 </Button>
-                {source.kind === 'split' && state !== 'draft' && state !== 'running' ? (
+                {source.kind === 'split' && canRedraw && state !== 'draft' && state !== 'running' ? (
                   <Button variant="outline" size="sm" onClick={() => setDialog('reshuffle')}>
                     Reshuffle
                   </Button>
@@ -190,12 +231,17 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
             ))}
           </div>
         </div>
+        {canEdit && state === 'decided' && shipped && !canShip ? (
+          <p className="text-[13px] text-muted-foreground" data-testid="ship-elsewhere">
+            To ship <code className="font-mono text-xs">{shipped}</code>, somebody who may change the config database of its split puts it at 100% there.
+          </p>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-4">
           {runs.length === 0 ? (
-            <DraftPlan databaseId={databaseId} experiment={experiment} unreachable={unreachable} byHand={byHand} onByHand={canEdit ? setByHand : undefined} />
+            <DraftPlan databaseId={databaseId} experiment={experiment} byHand={byHand} onByHand={canEdit ? setByHand : undefined} />
           ) : results.error ? (
             <p role="status" className="rounded-md border border-destructive/40 px-3 py-2 text-sm">
               {results.error instanceof ApiError ? results.error.message : 'The results could not be loaded.'}
@@ -203,20 +249,20 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
           ) : !results.data ? (
             <Skeleton className="h-64" />
           ) : (
-            <Results databaseId={databaseId} experiment={experiment} results={results.data} by={by} onBy={setBy} onCompute={() => compute.mutate()} computing={compute.isPending} />
+            <Results databaseId={databaseId} experiment={experiment} results={results.data} by={by} onBy={setBy} onLatest={() => setNumber(undefined)} onCompute={() => compute.mutate()} computing={compute.isPending || computing !== null} />
           )}
           {runs.length > 1 || decided ? <Runs experiment={experiment} shown={number ?? run!.number} onShow={setNumber} /> : null}
           <History databaseId={databaseId} id={experiment.id} />
         </div>
-        <Definition experiment={experiment} results={results.data} />
+        {runs.length > 0 && !results.data ? <Skeleton className="h-64" /> : <Definition experiment={experiment} results={results.data} canRead={canReadSplit} />}
       </div>
 
       {dialog === 'start' ? (
-        <StartDialog databaseId={databaseId} experiment={experiment} given={givenOf(definition, byHand)} results={results.data} onClose={() => setDialog(null)} onReshuffle={() => setDialog('reshuffle')} />
+        <StartDialog databaseId={databaseId} experiment={experiment} given={givenOf(definition, byHand)} results={latest.data} onClose={() => setDialog(null)} onReshuffle={canRedraw ? () => setDialog('reshuffle') : undefined} />
       ) : null}
       {dialog === 'reshuffle' ? <ReshuffleDialog databaseId={databaseId} experiment={experiment} onClose={() => setDialog(null)} /> : null}
-      {dialog === 'decide' ? <DecideDialog databaseId={databaseId} experiment={experiment} results={results.data} onClose={() => setDialog(null)} /> : null}
-      {dialog === 'ship' && shipped ? <ShipDialog databaseId={databaseId} experiment={experiment} variant={shipped} waiting={waiting} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'decide' && latest.data ? <DecideDialog databaseId={databaseId} experiment={experiment} results={latest.data} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'ship' && shipped && latest.data ? <ShipDialog databaseId={databaseId} experiment={experiment} results={latest.data} variant={shipped} onClose={() => setDialog(null)} /> : null}
       <ConfirmDialog
         open={dialog === 'end'}
         onOpenChange={(open) => !open && setDialog(null)}
@@ -226,7 +272,7 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
         pending={end.isPending}
         pendingLabel="Ending…"
         onConfirm={() => end.mutate()}
-        description={<p>Nobody new is enrolled. Who is enrolled is followed until their window closes, and the results go on until then. Nothing of what anybody receives changes.</p>}
+        description={<p>Nobody new is enrolled. Those enrolled already are followed until their window closes, and the results go on until then. The split goes on too: everybody keeps the variant they have.</p>}
       />
       <ConfirmDialog
         open={dialog === 'delete'}
@@ -244,7 +290,7 @@ function Experiment({ databaseId, canEdit, unreachable, go, experiment }: Props 
 const failed = (error: unknown) => toast.error(error instanceof ApiError ? error.message : 'The change did not complete.');
 
 /** Before the first run: what it would take (EX-030). */
-function DraftPlan({ databaseId, experiment, unreachable, byHand, onByHand }: { databaseId: string; experiment: ExperimentDetail; unreachable: string; byHand: typeof NO_GIVEN; onByHand?: (given: typeof NO_GIVEN) => void }) {
+function DraftPlan({ databaseId, experiment, byHand, onByHand }: { databaseId: string; experiment: ExperimentDetail; byHand: typeof NO_GIVEN; onByHand?: (given: typeof NO_GIVEN) => void }) {
   const { definition } = experiment;
   const plan = usePlan(databaseId, definition, givenOf(definition, byHand));
   return (
@@ -254,7 +300,7 @@ function DraftPlan({ databaseId, experiment, unreachable, byHand, onByHand }: { 
         <CardDescription>Nothing is measured until it starts.</CardDescription>
       </CardHeader>
       <CardContent>
-        <PlanPanel plan={plan} definition={definition} unreachable={unreachable} given={byHand} onGiven={onByHand} />
+        <PlanPanel plan={plan} definition={definition} given={byHand} onGiven={onByHand} />
       </CardContent>
     </Card>
   );
@@ -268,6 +314,7 @@ function Results({
   results,
   by,
   onBy,
+  onLatest,
   onCompute,
   computing,
 }: {
@@ -276,38 +323,69 @@ function Results({
   results: ExperimentResults;
   by: ExperimentGroup | undefined;
   onBy: (by: ExperimentGroup | undefined) => void;
+  onLatest: () => void;
   onCompute: () => void;
   computing: boolean;
 }) {
-  const { definition } = experiment;
-  const control = definition.control;
-  const several = results.verdicts.length > 1;
+  // Of the run on display: the experiment may have been edited, and its split published anew, since.
+  const { definition, control } = results;
+  const finished = results.run.finishedAt !== null;
   const untrusted = results.verdicts.some((verdict) => verdict.verdict === 'untrusted');
-  // One sentence says it, whichever variant is asked about.
-  const verdicts = untrusted ? results.verdicts.slice(0, 1) : results.verdicts;
   const cautions = [...new Set([...results.cautions, ...results.verdicts.flatMap((verdict) => verdict.cautions)])];
   const primary = results.metrics.find((metric) => metric.role === 'primary')!;
   const guardrails = results.metrics.filter((metric) => metric.role === 'guardrail');
   const secondary = results.metrics.filter((metric) => metric.role === 'secondary');
   const planned = results.variants.some((one) => one.planned);
+  const enrolled = results.variants.reduce((sum, one) => sum + one.enrolled, 0);
+  const known = results.variants.reduce((sum, one) => sum + one.knownBefore, 0) / enrolled;
 
   const figures = (
     <>
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1.5">
-            <CardTitle>Who is counted</CardTitle>
-            <CardDescription>
-              {results.computedAt ? `Computed ${formatDateTime(results.computedAt)}, then each hour.` : 'Not computed yet: the first results come within the hour.'}
-              {results.run.number !== experiment.run!.number ? ` Figures of run ${results.run.number}.` : ''}
-            </CardDescription>
+        <CardHeader>
+          <CardTitle>{metricLabel(primary.metric, primary.funnelName)}</CardTitle>
+          <CardDescription data-testid="range-note">The primary metric. This range holds however often you look.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <MetricTable metric={primary} control={control} finished={finished} />
+          <ResultChart results={results} metric={primary} control={control} />
+          <Explore databaseId={databaseId} results={results} />
+        </CardContent>
+      </Card>
+
+      {guardrails.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Guardrails</CardTitle>
+            <CardDescription>What must not get worse.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            {guardrails.map((metric) => (
+              <MetricTable key={metric.key} metric={metric} control={control} finished={finished} />
+            ))}
+            {guardrails.some((metric) => metric.metric.kind === 'crashFree') ? <p className="text-[13px] text-muted-foreground">A person who never opens the application again reports no crash: the balance of the variants and those who came back show them.</p> : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {secondary.length > 0 ? (
+        <details className="rounded-lg border bg-card p-5" data-testid="secondary-metrics">
+          <summary className="cursor-pointer text-[15px] font-semibold">To understand, not to decide</summary>
+          <div className="mt-4 space-y-5" data-slot="card-content">
+            <p className="text-[13px] text-muted-foreground">With enough metrics, one will move by chance.</p>
+            {secondary.map((metric) => (
+              <MetricTable key={metric.key} metric={metric} control={control} finished={finished} />
+            ))}
           </div>
-          {results.run.finishedAt === null ? (
-            <Button variant="outline" size="sm" disabled={computing} onClick={onCompute}>
-              <RefreshCwIcon />
-              Compute now
-            </Button>
-          ) : null}
+        </details>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Who is counted</CardTitle>
+          <CardDescription>
+            Only {unitWord(definition.unit)} followed for the whole window are in the figures. People who refused analytics received a variant and are not counted. It is normally the same in every variant.
+          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <Table region="Who is counted" data-testid="units-table">
@@ -339,48 +417,13 @@ function Results({
                 ))}
               </TableBody>
           </Table>
-          <p className="text-[13px] text-muted-foreground">Only {unitWord(definition.unit)} followed for the whole window are in the figures. People who refused analytics received a variant and are not counted. It is normally the same in every variant.</p>
+          {enrolled > 0 ? (
+            <p className="text-[13px] text-muted-foreground" data-testid="known-before">
+              {known === 0 ? 'None' : known < 0.005 ? 'Less than 1%' : `${Math.round(known * 100)}%`} of those enrolled had their variant before this run began.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>{metricLabel(primary.metric, primary.funnelName)}</CardTitle>
-          <CardDescription data-testid="range-note">The primary metric. This range holds however often you look.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <MetricTable metric={primary} control={control} />
-          <ResultChart results={results} metric={primary} control={control} />
-          <Explore databaseId={databaseId} experiment={experiment} results={results} />
-        </CardContent>
-      </Card>
-
-      {guardrails.length > 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Guardrails</CardTitle>
-            <CardDescription>What must not get worse.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            {guardrails.map((metric) => (
-              <MetricTable key={metric.key} metric={metric} control={control} />
-            ))}
-            {guardrails.some((metric) => metric.metric.kind === 'crashFree') ? <p className="text-[13px] text-muted-foreground">A person who never opens the application again reports no crash: the balance of the variants and those who came back show them.</p> : null}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {secondary.length > 0 ? (
-        <details className="rounded-lg border bg-card p-5" data-testid="secondary-metrics">
-          <summary className="cursor-pointer text-[15px] font-semibold">To understand, not to decide</summary>
-          <div className="mt-4 space-y-5" data-slot="card-content">
-            <p className="text-[13px] text-muted-foreground">With enough metrics, one will move by chance.</p>
-            {secondary.map((metric) => (
-              <MetricTable key={metric.key} metric={metric} control={control} />
-            ))}
-          </div>
-        </details>
-      ) : null}
 
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
@@ -410,11 +453,20 @@ function Results({
     <>
       <section className="space-y-3" aria-label="Verdict">
         <div className="space-y-2">
-          {verdicts.map((verdict) => (
-            <p key={verdict.variant} className="max-w-[60ch] text-2xl font-semibold leading-snug tracking-tight text-balance" data-testid="experiment-verdict">
-              <Said>{`${several && !untrusted ? `\`${verdict.variant}\`: ` : ''}${verdict.sentence}`}</Said>
+          {results.run.number !== experiment.runs[0]!.number ? (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="verdict-run">
+              <span>
+                <span className="font-semibold">
+                  Run {results.run.number} of {experiment.runs.length}
+                </span>
+                , not the latest.
+              </span>
+              <Button variant="outline" size="sm" onClick={onLatest}>
+                Show the latest
+              </Button>
             </p>
-          ))}
+          ) : null}
+          <Verdicts of={results.verdicts} className="max-w-[60ch] text-2xl font-semibold leading-snug tracking-tight text-balance" data-testid="experiment-verdict" />
         </div>
         {cautions.length > 0 ? (
           <ul className="max-w-[84ch] space-y-1.5 text-sm" data-testid="experiment-cautions">
@@ -425,6 +477,17 @@ function Results({
             ))}
           </ul>
         ) : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
+          <p data-testid="computed-at">
+            {results.computedAt ? `Computed ${formatDateTime(results.computedAt)}${finished ? '.' : ', then each hour.'}` : 'Not computed yet: the first results come within the hour.'}
+          </p>
+          {finished ? null : (
+            <Button variant="outline" size="sm" disabled={computing} onClick={onCompute}>
+              <RefreshCwIcon />
+              {computing ? 'Computing…' : 'Compute now'}
+            </Button>
+          )}
+        </div>
       </section>
       {untrusted ? (
         <details className="space-y-4" data-testid="unread-figures">
@@ -476,10 +539,9 @@ function Groups({ results }: { results: ExperimentResults }) {
 }
 
 /** EX-059: the funnel and the trend of UX Analytics split by the experiment, whose figures differ, and why. */
-function Explore({ databaseId, experiment, results }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults }) {
-  const { definition, key } = experiment;
+function Explore({ databaseId, results }: { databaseId: string; results: ExperimentResults }) {
+  const { definition, key } = results;
   const primary = definition.primary;
-  if (!key) return null;
   const from = results.run.startedAt.slice(0, 10);
   const to = (results.run.endedAt ?? new Date().toISOString()).slice(0, 10);
   const event = primary.kind === 'did' || primary.kind === 'count' || primary.kind === 'sum' || primary.kind === 'returned' ? primary.event : null;
@@ -543,11 +605,7 @@ function Runs({ experiment, shown, onShow }: { experiment: ExperimentDetail; sho
                     {run.decision.reason ? `: ${run.decision.reason}` : '.'}
                   </p>
                   {run.decision.mark ? <Badge variant="outline">{run.decision.mark}</Badge> : null}
-                  {run.decision.verdicts.map((verdict) => (
-                    <p key={verdict.variant} className="text-[13px] text-muted-foreground">
-                      It said then: <Said>{verdict.sentence}</Said>
-                    </p>
-                  ))}
+                  <Verdicts of={run.decision.verdicts} before="It said then: " className="text-[13px] text-muted-foreground" />
                 </div>
               ) : null}
             </li>
@@ -585,65 +643,89 @@ function activityText({ kind, details, run }: Activity): string {
 
 /** EX-071. */
 function History({ databaseId, id }: { databaseId: string; id: string }) {
-  const activity = useQuery({ queryKey: ['experiment-activity', databaseId, id], queryFn: () => experimentsApi.activity(databaseId, id) });
+  const activity = useInfiniteQuery({
+    queryKey: ['experiment-activity', databaseId, id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => experimentsApi.activity(databaseId, id, pageParam),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
   return (
     <details className="rounded-lg border bg-card p-5">
       <summary className="cursor-pointer text-[15px] font-semibold">Activity</summary>
       <ul className="mt-3 space-y-1.5 text-[13px]" data-testid="experiment-activity">
-        {(activity.data?.activity ?? []).map((entry) => (
-          <li key={entry.id}>
-            <span className="numeric text-muted-foreground">{formatDateTime(entry.at)}</span> {activityText(entry)}
-            <span className="text-muted-foreground"> by {entry.actor ? (entry.actor.name ?? 'someone who left') : 'Inlet'}</span>
-          </li>
-        ))}
+        {(activity.data?.pages ?? []).flatMap((page) =>
+          page.activity.map((entry) => (
+            <li key={entry.id}>
+              <span className="numeric text-muted-foreground">{formatDateTime(entry.at)}</span> {activityText(entry)}
+              <span className="text-muted-foreground"> by {entry.actor ? (entry.actor.name ?? 'someone who left') : 'Inlet'}</span>
+            </li>
+          )),
+        )}
       </ul>
+      {activity.error ? <p className="mt-3 text-[13px]">The activity could not be loaded.</p> : null}
+      {activity.hasNextPage ? (
+        <Button variant="outline" size="sm" className="mt-3" disabled={activity.isFetchingNextPage} onClick={() => void activity.fetchNextPage()}>
+          {activity.isFetchingNextPage ? 'Loading…' : 'Show older activity'}
+        </Button>
+      ) : null}
     </details>
   );
 }
 
-/** What was chosen before the start, at the side (8.1). */
-function Definition({ experiment, results }: { experiment: ExperimentDetail; results: ExperimentResults | undefined }) {
-  const { definition, split, key } = experiment;
-  const source = definition.source;
-  const name = (metric: ExperimentDetail['definition']['primary'] | ExperimentDetail['definition']['secondary'][number]) =>
-    metricLabel(metric, results?.metrics.find((one) => one.metric.kind === 'funnel' && metric.kind === 'funnel' && one.metric.funnelId === metric.funnelId)?.funnelName);
+const withoutWords = ({ name: _name, hypothesis: _hypothesis, ...definition }: ExperimentDetail['definition']) => canonicalJson(definition);
+
+/** What was chosen before the start, at the side (8.1): of the run on display, which froze it, and before the first of the experiment. */
+function Definition({ experiment, results, canRead }: { experiment: ExperimentDetail; results: ExperimentResults | undefined; canRead: boolean | undefined }) {
+  const definition = results?.definition ?? experiment.definition;
+  const { split } = experiment;
+  const { source, control } = definition;
+  const isLatest = !results || results.run.number === experiment.run!.number;
+  // The rules and the values of a split are those published now, which are those of a run only while it goes on.
+  const isNow = !results || (isLatest && experiment.state === 'running');
+  const isSameSplit = canonicalJson(source) === canonicalJson(experiment.definition.source);
+  const texts = definitionTexts(definition, (id) => results?.metrics.find(({ metric }) => metric.kind === 'funnel' && metric.funnelId === id)?.funnelName);
+  const rules = split?.rules.map(describeRule) ?? [];
+  const key = results?.key ?? experiment.key;
   const rows: [string, ReactNode][] = [
-    ['Hypothesis', definition.hypothesis || null],
-    ['Variants assigned by', source.kind === 'split' ? (split ? `${split.name}, in ${split.configDatabaseName}` : 'A split of Remote Config') : 'The application'],
-    ['Experiment key', key ? <code className="font-mono text-xs">{key}</code> : null],
-    ['Variants', experiment.variants.map((variant) => `${variant.key} ${variant.weight / 100}%${variant.key === definition.control ? ' (control)' : ''}`).join(', ') || null],
-    ['Counted', unitWord(definition.unit)],
-    ['From', definition.activation ? <>their first <code className="font-mono text-xs">{definition.activation.event}</code></> : 'their variant'],
-    ['Each followed for', pluralize(definition.window.value, definition.window.unit)],
-    [
-      'Only',
-      [...definition.filters.map((filter) => `${LABELS.field[filter.field]} ${LABELS.op[filter.op]} ${(filter.values ?? []).join(', ')}`), ...(definition.newInstallations ? ['new installations'] : []), ...(split?.rules.map(describeRule) ?? [])].join('; ') ||
-        null,
-    ],
-    ['Primary', `${name(definition.primary)}. Matters from ${definition.primary.smallest * 100}% relative.`],
-    ['Guardrails', definition.guardrails.map(name).join('; ') || 'None'],
-    ['Also watched', definition.secondary.map(name).join('; ') || null],
-    ['Longest duration', definition.longestDays ? pluralize(definition.longestDays, 'day') : null],
+    // A hypothesis stays editable, so the one of the latest run is the one written now.
+    [FIELD_LABELS.hypothesis, isLatest ? experiment.definition.hypothesis : definition.hypothesis],
+    [FIELD_LABELS.source, source.kind === 'split' ? (split && isSameSplit ? `${split.name}, in ${split.configDatabaseName}` : texts.source) : 'The application'],
+    ['Experiment key', key ? <code className="break-all font-mono text-xs">{key}</code> : null],
+    ['Variants', sharesText(results?.variants ?? experiment.variants, control)],
+    [FIELD_LABELS.unit, texts.unit],
+    [FIELD_LABELS.activation, texts.activation],
+    [FIELD_LABELS.window, texts.window],
+    [FIELD_LABELS.filters, [texts.filters, definition.newInstallations ? 'new installations' : '', ...(isNow ? rules : [])].filter(Boolean).join('; ')],
+    [FIELD_LABELS.primary, texts.primary],
+    [FIELD_LABELS.guardrails, texts.guardrails || 'None'],
+    [FIELD_LABELS.secondary, texts.secondary],
+    [FIELD_LABELS.longestDays, texts.longestDays],
   ];
   return (
     <Card>
       <CardHeader>
         <CardTitle>Definition</CardTitle>
+        {results && experiment.runs.length > 1 ? <CardDescription>Of run {results.run.number}.</CardDescription> : null}
       </CardHeader>
       <CardContent className="space-y-4">
+        {results && withoutWords(definition) !== withoutWords(experiment.definition) ? (
+          <p className="text-[13px]" data-testid="definition-edited">
+            This is what run {results.run.number} measured. The experiment was edited since, for the next run: Edit shows what it will measure.
+          </p>
+        ) : null}
         <dl className="space-y-2.5 text-sm" data-testid="definition">
           {rows.map(([label, value]) =>
             value ? (
               <div key={label}>
                 <dt className="text-xs text-muted-foreground">{label}</dt>
-                <dd>{value}</dd>
+                <dd className="break-words">{value}</dd>
               </div>
             ) : null,
           )}
         </dl>
         {split && split.values.length > 0 ? (
           <div className="space-y-1">
-            <p className="text-xs text-muted-foreground">What each variant gives</p>
+            <p className="text-xs text-muted-foreground">{isNow ? 'What each variant gives' : 'What the split published now gives'}</p>
             <ul className="space-y-0.5 font-mono text-xs">
               {split.values.map((value) => (
                 <li key={`${value.parameter}-${value.variant}`} className="break-words">
@@ -653,11 +735,16 @@ function Definition({ experiment, results }: { experiment: ExperimentDetail; res
             </ul>
           </div>
         ) : null}
-        {source.kind === 'app' ? <p className="text-[13px] text-muted-foreground">Inlet cannot know that the assignment is random.</p> : null}
-        {source.kind === 'split' ? (
+        {source.kind === 'app' ? (
+          <p className="text-[13px] text-muted-foreground">Inlet cannot know that the assignment is random.</p>
+        ) : canRead && isSameSplit ? (
           <Link className="text-[13px] font-medium underline underline-offset-4" to={`/config-databases/${source.configDatabase}?view=conditions`}>
             Open the split
           </Link>
+        ) : canRead === false ? (
+          <p className="text-[13px] text-muted-foreground" data-testid="source-unread">
+            Its config database is one you may not read, or is gone.
+          </p>
         ) : null}
       </CardContent>
     </Card>

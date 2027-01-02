@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChartMark, ExperimentResults } from '@inlet/shared';
 import { axisTicks, useWidth } from '@/lib/chart';
 import { differenceText, isShare } from '@/lib/experiments';
+import { notEnough } from './metric-table';
 import { TrendChart, seriesColor, type ChartAnswer } from '@/components/trend-chart';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
@@ -17,13 +18,36 @@ const markText = (mark: ChartMark) =>
       ? 'Planned number reached'
       : `${mark.version ? `Version ${mark.version}` : 'A publication'} ${mark.effect === 'ends' ? 'ended the run' : mark.effect === 'values' ? 'changed what a variant gives' : 'changed the population'}`;
 
+const INTERRUPTED = { store_away: 'the event store was away', events_refused: 'events were refused', retention: 'storage had dropped the events' };
+
+type Note = { number: number; from: string; to: string; text: string; kind: 'mark' | 'interruption' };
+/** EX-057, EX-042: what the chart marks, in order, each with the number it has on the drawing. What happened on one day has one. */
+function notesOf({ chart, interruptions }: Results): Note[] {
+  const marks = new Map<string, string[]>();
+  for (const mark of chart.marks) marks.set(mark.day, [...(marks.get(mark.day) ?? []), markText(mark)]);
+  return [
+    ...[...marks].map(([day, texts]) => ({ from: day, to: day, kind: 'mark' as const, text: `${shortDay(day)}: ${texts.join('. ')}.` })),
+    ...interruptions.map(({ from, to, reason }) => {
+      const days = [from, to].map((at) => at.slice(0, 10)) as [string, string];
+      return { from: days[0], to: days[1], kind: 'interruption' as const, text: `${days.map(shortDay).join(' to ')}: interruption, ${INTERRUPTED[reason]}.` };
+    }),
+  ]
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0))
+    .map((note, at) => ({ ...note, number: at + 1 }));
+}
+
+/** Every day from the first to the last of what is drawn, those without a figure too. */
+function everyDay(days: string[]): string[] {
+  const sorted = days.toSorted();
+  const out: string[] = [];
+  for (let at = Date.parse(sorted[0]!); at <= Date.parse(sorted.at(-1)!); at += 86_400_000) out.push(new Date(at).toISOString().slice(0, 10));
+  return out;
+}
+
 /** EX-057: the difference on the primary metric with its range as it was known each day, then each variant by day of enrolment. */
 export function ResultChart({ results, metric, control }: { results: Results; metric: Metric; control: string }) {
-  const { days, enrolledOn, marks } = results.chart;
-  const notes = [
-    ...marks.map((mark) => `${shortDay(mark.day)}: ${markText(mark)}.`),
-    ...results.interruptions.map((one) => `${shortDay(one.from.slice(0, 10))} to ${shortDay(one.to.slice(0, 10))}: interruption.`),
-  ];
+  const { days, enrolledOn } = results.chart;
+  const notes = notesOf(results);
   const others = metric.variants.map(({ variant }) => variant).filter((variant) => variant !== control);
   const scale = isShare(metric.metric) ? 100 : 1;
   const byDay: ChartAnswer = {
@@ -48,7 +72,7 @@ export function ResultChart({ results, metric, control }: { results: Results; me
         <TabsTrigger value="enrolled">By day of enrolment</TabsTrigger>
       </TabsList>
       <TabsContent value="difference" className="mt-3 space-y-3">
-        <Difference results={results} metric={metric} others={others} />
+        <Difference results={results} metric={metric} others={others} notes={notes} />
         <div className="max-h-64 overflow-auto rounded-md border" tabIndex={0} role="region" aria-label="The difference, day by day">
           <table className="w-full text-[13px]" data-testid="difference-table">
             <caption className="sr-only">The difference with {control} and its range, as known each day</caption>
@@ -74,7 +98,7 @@ export function ResultChart({ results, metric, control }: { results: Results; me
                     const range = row.variants.find((one) => one.variant === variant)?.difference;
                     return (
                       <td key={variant} className="numeric whitespace-nowrap px-3 py-1.5">
-                        {range ? differenceText(metric.metric, range) : 'Not enough people yet'}
+                        {range ? differenceText(metric.metric, range) : notEnough(results.run.finishedAt !== null)}
                       </td>
                     );
                   })}
@@ -88,27 +112,31 @@ export function ResultChart({ results, metric, control }: { results: Results; me
         <TrendChart answer={byDay} />
       </TabsContent>
       {notes.length > 0 ? (
-        <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground" data-testid="chart-marks">
-          {notes.map((note) => (
-            <li key={note}>{note}</li>
+        <ol className="mt-2 space-y-0.5 text-xs text-muted-foreground" aria-label="What the chart marks" data-testid="chart-marks">
+          {notes.map(({ number, text }) => (
+            <li key={number}>
+              <span className="numeric font-semibold text-foreground">{number}</span> {text}
+            </li>
           ))}
-        </ul>
+        </ol>
       ) : null}
     </Tabs>
   );
 }
 
 /** A band for each range and a line for each difference, about zero. Drawn for the eye: the table says the same. */
-function Difference({ results, metric, others }: { results: Results; metric: Metric; others: string[] }) {
+function Difference({ results, metric, others, notes }: { results: Results; metric: Metric; others: string[]; notes: Note[] }) {
   const [frame, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const { days, marks } = results.chart;
+  const axis = everyDay([...results.chart.days.map(({ day }) => day), ...notes.flatMap(({ from, to }) => [from, to])]);
+  const figures = new Map(results.chart.days.map((row) => [row.day, row]));
+  const days = axis.map((day) => figures.get(day) ?? { day, variants: [] });
   const scale = isShare(metric.metric) ? 100 : 1;
   const of = (at: number, variant: string) => days[at]!.variants.find((one) => one.variant === variant)?.difference ?? null;
   const all = days.flatMap((_, at) => others.flatMap((variant) => (of(at, variant) ? [of(at, variant)!.low, of(at, variant)!.high] : [])));
   if (all.length === 0) return <p className="text-sm text-muted-foreground">No range yet: not enough people.</p>;
   const height = 240;
-  const pad = { top: 12, right: 12, bottom: 26, left: 48 };
+  const pad = { top: notes.length > 0 ? 24 : 12, right: 12, bottom: 26, left: 48 };
   const ticks = axisTicks(Math.max(...all.map(Math.abs)) * scale || 1, 2);
   const max = ticks.at(-1)!;
   const signedTicks = [...ticks.slice(1).map((tick) => -tick).reverse(), ...ticks];
@@ -139,6 +167,11 @@ function Difference({ results, metric, others }: { results: Results; metric: Met
         }}
       >
         <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="block max-w-full text-muted-foreground" aria-hidden="true" focusable="false" data-testid="difference-chart">
+          <defs>
+            <pattern id="interruption" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <line x1="0" x2="0" y1="0" y2="6" stroke="currentColor" strokeOpacity={0.35} strokeWidth={2} />
+            </pattern>
+          </defs>
           {signedTicks.map((tick) => (
             <g key={tick}>
               <line x1={pad.left} x2={width - pad.right} y1={y(tick / scale)} y2={y(tick / scale)} stroke={tick === 0 ? 'currentColor' : 'var(--border)'} />
@@ -155,9 +188,24 @@ function Difference({ results, metric, others }: { results: Results; metric: Met
               </text>
             ) : null,
           )}
-          {marks.map((mark, index) => {
-            const at = days.findIndex((row) => row.day === mark.day);
-            return at === -1 ? null : <line key={index} x1={x(at)} x2={x(at)} y1={pad.top} y2={pad.top + innerH} stroke="currentColor" strokeOpacity={0.6} strokeDasharray="4 4" />;
+          {notes.map(({ number, from, to, kind }, index) => {
+            const [start, end] = [x(axis.indexOf(from)), x(axis.indexOf(to))];
+            // A day is a point: an interruption within one is still seen.
+            const width = Math.max(6, end - start);
+            const middle = kind === 'mark' ? start : start + width / 2;
+            return (
+              <g key={number} data-kind={kind}>
+                {kind === 'mark' ? (
+                  <line x1={start} x2={start} y1={pad.top} y2={pad.top + innerH} stroke="currentColor" strokeOpacity={0.6} strokeDasharray="4 4" />
+                ) : (
+                  <rect x={start} width={width} y={pad.top} height={innerH} fill="url(#interruption)" stroke="currentColor" strokeOpacity={0.35} />
+                )}
+                {/* Two marks side by side have their numbers one above the other. */}
+                <text x={middle} y={index % 2 ? 10 : 20} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--foreground)" className="numeric">
+                  {number}
+                </text>
+              </g>
+            );
           })}
           {others.map((variant, index) => {
             const color = others.length === 1 ? 'var(--primary)' : seriesColor(index);

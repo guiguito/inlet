@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { FlaskConicalIcon } from 'lucide-react';
 import { api } from '@/lib/api';
 import { experimentPath, experimentsApi } from '@/lib/experiments';
-import { Said } from '@/components/experiments/said';
+import { Verdicts } from '@/components/experiments/said';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 
@@ -26,11 +26,7 @@ export function SplitExperiment({ databaseId, condition, canEdit }: { databaseId
           </Link>
           {found.verdicts.length === 0 ? <span className="text-muted-foreground"> · not started</span> : null}
         </p>
-        {found.verdicts.map((verdict) => (
-          <p key={verdict.variant}>
-            <Said>{verdict.sentence}</Said>
-          </p>
-        ))}
+        <Verdicts of={found.verdicts} />
       </div>
     );
   }

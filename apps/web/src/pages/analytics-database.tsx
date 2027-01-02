@@ -170,7 +170,7 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                         ) : sub.value === 'cohorts' ? (
                           <CohortsPanel databaseId={databaseId} role={role} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'experiments' ? (
-                          <ExperimentsPanel databaseId={databaseId} projectId={database.data.projectId} role={role} unreachable={EVENT_STORE_UNREACHABLE} />
+                          <ExperimentsPanel databaseId={databaseId} projectId={database.data.projectId} userId={user.id} role={role} />
                         ) : sub.value === 'storage' ? (
                           <StoragePanel databaseId={databaseId} databaseName={database.data.name} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'general' ? (

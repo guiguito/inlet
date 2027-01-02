@@ -902,6 +902,18 @@ change of the split's variants, weights or key, removing it, or unpublishing the
 run**; the publish review says so first. A change of what a variant gives marks the chart, and asks
 for a new run.
 
+**End** stops a run by hand: nobody new is enrolled, those enrolled already are followed until their
+window closes, and the results go on until then. The split goes on too, and everybody keeps their
+variant. You may then decide, or start a new run; each run keeps its own figures and its decision.
+
+**Reshuffle** draws everybody anew, under a **new experiment key**. Do it before a new run when many
+people have already lived with their variant, or when you change the primary metric after seeing
+another, since the same people would show the same chance again. The start dialog recommends it in
+both cases. The new key matters: every device then waits alike for its new answer, where under the
+old one those whose variant did not change would be counted sooner. It is written in the config
+draft: review it, publish it, then start. It needs Creator or Admin of the config database too. A
+test your application assigns itself is drawn anew there, under another key.
+
 **3. Look whenever you like.** Results are computed each hour. The range they show holds however
 often you look, so there is no harm in looking every day. Only those followed for the whole window
 count. Read the sentence at the top:
@@ -924,6 +936,10 @@ the figures of that moment are kept with it; a decision against the verdict, or 
 and marked. **Shipping publishes nothing**: it puts the variant at 100% in the config draft, for you
 to review and publish. Later, give the parameter the winning value as its default and delete the
 split; the list reminds you after 30 days.
+
+**Archive** hides an experiment that is not running from the list and deletes nothing: switch the
+list to **Archived** to find it, and take it out again. **Delete** is for good: its runs, results
+and decisions go, and the events and the split stay.
 
 The list keeps every experiment, its hypothesis, verdict, decision and reason, to search and export:
 it is what the team has learnt. Slack can announce a verdict, a failed check, a harmed guardrail and

@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { CONFIG_EXPERIMENT_KEY_PATTERN, EXPERIMENT_LIMITS, metricKey, type ExperimentDetail, type ExperimentMetric, type ExperimentResults } from '@inlet/shared';
-import { ApiError } from '@/lib/api';
 import { experimentsApi, unitWord, type Drafted, type Given } from '@/lib/experiments';
 import { Problem } from '@/components/page-parts';
 import { Button } from '@/components/ui/button';
@@ -12,10 +11,10 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
-import { usePlan } from './plan';
-import { Said } from './said';
-
-const failure = (error: unknown) => (error instanceof ApiError ? error.message : 'The change did not complete.');
+import { cn } from '@/lib/utils';
+import { PlanCautions, PlanError, usePlan } from './plan';
+import { Said, Verdicts } from './said';
+import { refusal } from './words';
 
 /** What an act changed is read again: the experiment, the lists, its results and its history. */
 export function useExperimentRefresh(databaseId: string, id: string) {
@@ -48,8 +47,8 @@ const Cancel = ({ onClose, label = 'Cancel' }: { onClose: () => void; label?: st
 /** The wish and the smallest difference aside, whether two primary metrics measure the same. */
 const measures = (metric: ExperimentMetric) => metricKey(metric);
 
-/** EX-002, EX-003: what is fixed from now on, and what is better done first. */
-export function StartDialog({ databaseId, experiment, given, results, onClose, onReshuffle }: { databaseId: string; experiment: ExperimentDetail; given: Given | undefined; results: ExperimentResults | undefined; onClose: () => void; onReshuffle: () => void }) {
+/** EX-002, EX-003: what is fixed from now on, and what is better done first. `results`: of the latest run. `onReshuffle`: for who may change the split. */
+export function StartDialog({ databaseId, experiment, given, results, onClose, onReshuffle }: { databaseId: string; experiment: ExperimentDetail; given: Given | undefined; results: ExperimentResults | undefined; onClose: () => void; onReshuffle?: (() => void) | undefined }) {
   const refresh = useExperimentRefresh(databaseId, experiment.id);
   const { definition } = experiment;
   const plan = usePlan(databaseId, definition, given);
@@ -79,23 +78,33 @@ export function StartDialog({ databaseId, experiment, given, results, onClose, o
         </>
       }
     >
-      {plan.data ? (
-        <p className="text-sm" data-testid="start-plan">
-          <Said>{plan.data.sentence}</Said>
+      {plan.error ? (
+        <PlanError plan={plan} />
+      ) : plan.data ? (
+        <>
+          <p className="text-sm" data-testid="start-plan">
+            <Said>{plan.data.sentence}</Said>
+          </p>
+          <PlanCautions cautions={plan.data.cautions} />
+        </>
+      ) : (
+        <p role="status" className="text-sm text-muted-foreground">
+          Working out how long it will take.
         </p>
-      ) : null}
-      {changed || known ? (
-        <div className="space-y-2 rounded-md border border-warning/50 bg-warning/8 px-3 py-2 text-sm" data-testid="reshuffle-advice">
+      )}
+      {changed || (known && split) ? (
+        <div className={cn('space-y-2 text-sm', changed && 'rounded-md border border-warning/50 bg-warning/8 px-3 py-2')} data-testid="reshuffle-advice">
           {changed ? <p>The primary metric is not the one of the last run, which you have seen. The same people would show the same chance again: draw everybody anew under a new experiment key first.</p> : null}
-          {known ? <p>Many of these {unitWord(definition.unit)} had their variant already. Draw everybody anew under a new experiment key, so that everybody begins alike.</p> : null}
-          {split ? (
+          {split && onReshuffle ? (
             <Button variant="outline" size="sm" onClick={onReshuffle}>
               Reshuffle with a new key
             </Button>
-          ) : null}
+          ) : (
+            <p>{split ? 'Somebody who may change the config database of the split can reshuffle it.' : 'The application assigns the variants: give it another key there, and in this experiment.'}</p>
+          )}
         </div>
       ) : null}
-      <Problem>{start.error ? failure(start.error) : null}</Problem>
+      <Problem>{start.error ? refusal(start.error) : null}</Problem>
     </Shell>
   );
 }
@@ -114,7 +123,7 @@ function Draft({ drafted, children }: { drafted: Drafted; children: ReactNode })
 /** EX-012, EX-014: a new salt under a new key, written in the config draft. */
 export function ReshuffleDialog({ databaseId, experiment, onClose }: { databaseId: string; experiment: ExperimentDetail; onClose: () => void }) {
   const refresh = useExperimentRefresh(databaseId, experiment.id);
-  const [key, setKey] = useState(`${experiment.key ?? 'experiment'}_2`.slice(0, 40));
+  const [key, setKey] = useState(`${(experiment.key ?? 'experiment').slice(0, 38)}_2`);
   const redraw = useMutation({ mutationFn: () => experimentsApi.redraw(databaseId, experiment.id, key), onSuccess: refresh });
   return (
     <Shell
@@ -144,15 +153,15 @@ export function ReshuffleDialog({ databaseId, experiment, onClose }: { databaseI
           <Input id="new-key" className="font-mono" value={key} onChange={(event) => setKey(event.target.value)} />
         </div>
       )}
-      <Problem>{redraw.error ? failure(redraw.error) : null}</Problem>
+      <Problem>{redraw.error ? refusal(redraw.error) : null}</Problem>
     </Shell>
   );
 }
 
-/** EX-060: ship a variant, keep control, or no conclusion, with why. */
-export function DecideDialog({ databaseId, experiment, results, onClose }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults | undefined; onClose: () => void }) {
+/** EX-060: ship a variant, keep control, or no conclusion, with why. `results`: of the latest run, whose variants these are, whatever is published now. */
+export function DecideDialog({ databaseId, experiment, results, onClose }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults; onClose: () => void }) {
   const refresh = useExperimentRefresh(databaseId, experiment.id);
-  const others = experiment.variants.map(({ key }) => key).filter((key) => key !== experiment.definition.control);
+  const others = results.variants.map(({ key }) => key).filter((key) => key !== results.control);
   const [choice, setChoice] = useState('');
   const [reason, setReason] = useState('');
   const decide = useMutation({
@@ -170,7 +179,7 @@ export function DecideDialog({ databaseId, experiment, results, onClose }: { dat
   return (
     <Shell
       title="Decide"
-      description={`The verdict, the figures and the ranges of this moment are kept with the decision.${experiment.state === 'running' ? ' The run ends first.' : ''}`}
+      description={`${experiment.runs.length > 1 ? `Run ${results.run.number}, the latest. ` : ''}The verdict, the figures and the ranges of this moment are kept with the decision.${experiment.state === 'running' ? ' The run ends first.' : ''}`}
       onClose={onClose}
       footer={
         <>
@@ -181,14 +190,10 @@ export function DecideDialog({ databaseId, experiment, results, onClose }: { dat
         </>
       }
     >
-      {results?.verdicts.map((verdict) => (
-        <p key={verdict.variant} className="text-sm">
-          <Said>{verdict.sentence}</Said>
-        </p>
-      ))}
+      <Verdicts of={results.verdicts} className="text-sm" />
       <RadioGroup value={choice} onValueChange={setChoice} aria-label="Decision">
-        {[...others.map((variant) => [`ship:${variant}`, `Ship ${variant}`]), ['control', `Keep ${experiment.definition.control}`], ['none', 'No conclusion']].map(([value, label]) => (
-          <label key={value} className="flex items-center gap-3 text-sm">
+        {[...others.map((variant) => [`ship:${variant}`, `Ship ${variant}`]), ['control', `Keep ${results.control}`], ['none', 'No conclusion']].map(([value, label]) => (
+          <label key={value} className="flex min-w-0 items-center gap-3 break-all text-sm">
             <RadioGroupItem value={value!} />
             {label}
           </label>
@@ -198,14 +203,15 @@ export function DecideDialog({ databaseId, experiment, results, onClose }: { dat
         <Label htmlFor="decision-reason">Why, in a line</Label>
         <Textarea id="decision-reason" rows={2} maxLength={EXPERIMENT_LIMITS.reasonMaxLength} value={reason} onChange={(event) => setReason(event.target.value)} />
       </div>
-      <Problem>{decide.error ? failure(decide.error) : null}</Problem>
+      <Problem>{decide.error ? refusal(decide.error) : null}</Problem>
     </Shell>
   );
 }
 
 /** EX-061: what was decided, at 100% in the draft. EX-041: who is still followed is left out by its publication. */
-export function ShipDialog({ databaseId, experiment, variant, waiting, onClose }: { databaseId: string; experiment: ExperimentDetail; variant: string; waiting: number; onClose: () => void }) {
+export function ShipDialog({ databaseId, experiment, results, variant, onClose }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults; variant: string; onClose: () => void }) {
   const refresh = useExperimentRefresh(databaseId, experiment.id);
+  const waiting = results.variants.reduce((sum, one) => sum + one.waiting, 0);
   const ship = useMutation({ mutationFn: () => experimentsApi.ship(databaseId, experiment.id), onSuccess: refresh });
   return (
     <Shell
@@ -227,12 +233,12 @@ export function ShipDialog({ databaseId, experiment, variant, waiting, onClose }
     >
       {waiting > 0 ? (
         <p className="text-sm" data-testid="ship-waiting">
-          {waiting.toLocaleString('en-US')} {unitWord(experiment.definition.unit)} are still being followed. Publishing before their window closes leaves them out of the result.
+          {waiting.toLocaleString('en-US')} {unitWord(results.definition.unit)} are still being followed. Publishing before their window closes leaves them out of the result.
         </p>
       ) : null}
       {ship.data ? <Draft drafted={ship.data}>A draft waits with {variant} at 100%.</Draft> : null}
       <p className="text-[13px] text-muted-foreground">Later, the split can be removed by giving the winning value as the parameter’s default.</p>
-      <Problem>{ship.error ? failure(ship.error) : null}</Problem>
+      <Problem>{ship.error ? refusal(ship.error) : null}</Problem>
     </Shell>
   );
 }

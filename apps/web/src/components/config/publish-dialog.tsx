@@ -44,6 +44,7 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
         queryClient.invalidateQueries({ queryKey: draftKey(database.id) }),
         queryClient.invalidateQueries({ queryKey: ['config-database', database.id] }),
         queryClient.invalidateQueries({ queryKey: ['config-databases', database.projectId] }),
+        queryClient.invalidateQueries({ queryKey: ['config-experiments', database.id] }),
       ]);
       toast.success(answer.created ? `Version ${answer.version.number} published.` : `Nothing was published: the draft equals version ${answer.version.number}, which is active.`);
       onClose();
@@ -126,6 +127,20 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
   );
 }
 
+/** RC-130: the experiments that a publication, an unpublish or a deletion ends or marks, said before it is done. */
+export function ExperimentWarnings({ warnings }: { warnings: ConfigDiff['experimentWarnings'] }) {
+  return warnings.length === 0 ? null : (
+    <ul className="space-y-1.5" aria-label="Experiments" data-testid="experiment-warnings">
+      {warnings.map((warning, index) => (
+        <li key={warning.experimentId ?? index} className="flex items-start gap-2 rounded-md border border-warning/50 bg-warning/8 px-3 py-2 text-[13px] text-foreground">
+          <FlaskConicalIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+          {warning.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * A difference (RC-057) grouped by parameters and conditions, with the values before and after
  * as text, and the RC-017 warnings. The publish review uses it, and so do History's Compare and
@@ -134,17 +149,7 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
 export function ConfigDiffView({ diff, names }: { diff: ConfigDiff; names: Map<string, string> }) {
   return (
     <>
-      {/* RC-130: which experiment publishing this ends or marks, before anything is published. */}
-      {diff.experimentWarnings.length > 0 ? (
-        <ul className="space-y-1.5" aria-label="Experiments" data-testid="experiment-warnings">
-          {diff.experimentWarnings.map((warning, index) => (
-            <li key={warning.experimentId ?? index} className="flex items-start gap-2 rounded-md border border-warning/50 bg-warning/8 px-3 py-2 text-[13px]">
-              <FlaskConicalIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-              {warning.message}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <ExperimentWarnings warnings={diff.experimentWarnings} />
       {diff.parameters.length > 0 ? (
         <section className="space-y-2" aria-labelledby="review-parameters">
           <h3 id="review-parameters" className="text-sm font-medium">

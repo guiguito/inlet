@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { DownloadIcon, FlaskConicalIcon, PlusIcon } from 'lucide-react';
 import type { ExperimentSummary, UnmeasuredSplit } from '@inlet/shared';
 import { ApiError } from '@/lib/api';
-import { daysRun, day, endText, experimentPath, experimentsApi } from '@/lib/experiments';
+import { daysRun, day, endText, experimentPath, experimentsApi, useConfigRole } from '@/lib/experiments';
 import { EmptyState } from '@/components/empty-state';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,19 +15,21 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { pluralize } from '@/lib/format';
 import type { PanelProps } from './panel';
-import { Said } from './said';
+import { Verdicts } from './said';
 
 /** The list (8.1, EX-062, EX-063): running first, then what waits for somebody, then what was learnt. */
-export function ExperimentList({ databaseId, canEdit, go }: PanelProps) {
+export function ExperimentList({ databaseId, userId, canEdit, go }: PanelProps) {
   const [text, setText] = useState('');
   const [archived, setArchived] = useState(false);
-  const list = useQuery({
+  const list = useInfiniteQuery({
     queryKey: ['experiments', databaseId, { text, archived }],
-    queryFn: () => experimentsApi.list(databaseId, { ...(text.trim() ? { query: text.trim() } : {}), ...(archived ? { archived: 'true' } : {}) }),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => experimentsApi.list(databaseId, { ...(text.trim() ? { query: text.trim() } : {}), ...(archived ? { archived: 'true' } : {}), ...(pageParam ? { cursor: pageParam } : {}) }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
     placeholderData: keepPreviousData,
   });
-  const all = list.data?.experiments ?? [];
-  const unmeasured = list.data?.unmeasured ?? [];
+  const all = list.data?.pages.flatMap((page) => page.experiments) ?? [];
+  const unmeasured = list.data?.pages[0]?.unmeasured ?? [];
   const groups: [string, ExperimentSummary[]][] = [
     ['Running', all.filter((one) => one.state === 'running')],
     ['Ended, to decide', all.filter((one) => one.state === 'ended')],
@@ -78,7 +80,7 @@ export function ExperimentList({ databaseId, canEdit, go }: PanelProps) {
           <EmptyState
             icon={<FlaskConicalIcon />}
             title="No experiment yet"
-            description="An experiment reads a split of Remote Config, or a test your application assigns itself, and follows each installation for the same length of time. It says whether a variant is better, worse, no different in a way that matters, or that it is too early to tell. It changes nothing of what anybody receives."
+            description="An experiment reads a split of Remote Config, or a test your application assigns itself, and follows each installation for the same length of time. It says whether a variant is better, worse, no different in a way that matters, or that it is too early to tell. It only measures: everybody goes on receiving the variant they have."
             action={create}
           />
         ) : (
@@ -97,12 +99,17 @@ export function ExperimentList({ databaseId, canEdit, go }: PanelProps) {
                   <h3 className="text-sm font-semibold">{title}</h3>
                   <ul className="divide-y rounded-lg border">
                     {experiments.map((one) => (
-                      <Row key={one.id} databaseId={databaseId} experiment={one} />
+                      <Row key={one.id} databaseId={databaseId} userId={userId} experiment={one} />
                     ))}
                   </ul>
                 </section>
               ),
             )}
+            {list.hasNextPage ? (
+              <Button variant="outline" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+                {list.isFetchingNextPage ? 'Loading…' : 'Show older experiments'}
+              </Button>
+            ) : null}
           </>
         )}
         {unmeasured.length > 0 && !archived ? <Unmeasured databaseId={databaseId} splits={unmeasured} canEdit={canEdit} /> : null}
@@ -111,7 +118,7 @@ export function ExperimentList({ databaseId, canEdit, go }: PanelProps) {
   );
 }
 
-function Row({ databaseId, experiment }: { databaseId: string; experiment: ExperimentSummary }) {
+function Row({ databaseId, userId, experiment }: { databaseId: string; userId: string; experiment: ExperimentSummary }) {
   const { run, verdicts, definition, state, cleanUp } = experiment;
   const decision = run?.decision;
   const source = definition.source;
@@ -136,29 +143,31 @@ function Row({ databaseId, experiment }: { databaseId: string; experiment: Exper
             {decision.reason ? `: ${decision.reason}` : ''}
           </p>
           {decision.mark ? <Badge variant="outline">{decision.mark}</Badge> : null}
-          {decision.verdicts.map((verdict) => (
-            <p key={verdict.variant} className="text-[13px] text-muted-foreground">
-              <Said>{verdict.sentence}</Said>
-            </p>
-          ))}
+          <Verdicts of={decision.verdicts} className="text-[13px] text-muted-foreground" />
         </div>
       ) : (
-        verdicts.map((verdict) => (
-          <p key={verdict.variant} className="max-w-[90ch] text-sm">
-            <Said>{`${verdicts.length > 1 ? `\`${verdict.variant}\`: ` : ''}${verdict.sentence}`}</Said>
-          </p>
-        ))
+        <Verdicts of={verdicts} className="max-w-[90ch] text-sm" />
       )}
       {state === 'draft' && definition.hypothesis ? <p className="text-sm text-muted-foreground">{definition.hypothesis}</p> : null}
-      {cleanUp && source.kind === 'split' ? (
-        <p className="text-[13px]">
-          Its split is still published.{' '}
-          <Link className="font-medium underline underline-offset-4" to={`/config-databases/${source.configDatabase}?view=conditions`}>
-            Open the split to remove it
-          </Link>
-        </p>
-      ) : null}
+      {cleanUp && source.kind === 'split' ? <CleanUp configDatabase={source.configDatabase} userId={userId} /> : null}
     </li>
+  );
+}
+
+/** EX-062. */
+function CleanUp({ configDatabase, userId }: { configDatabase: string; userId: string }) {
+  const { canRead, canWrite } = useConfigRole(configDatabase, userId);
+  return (
+    <p className="text-[13px]">
+      Its split is still published.{' '}
+      {canRead ? (
+        <Link className="font-medium underline underline-offset-4" to={`/config-databases/${configDatabase}?view=conditions`}>
+          {canWrite ? 'Open the split to remove it' : 'Open the split'}
+        </Link>
+      ) : canRead === false ? (
+        'Somebody who may change its config database can remove it.'
+      ) : null}
+    </p>
   );
 }
 

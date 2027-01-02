@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import type {
   EndReason,
   ExperimentActor,
@@ -7,10 +8,11 @@ import type {
   ExperimentMetric,
   ExperimentResults,
   ExperimentSummary,
+  ExperimentWarning,
   PlanAnswer,
   UnmeasuredSplit,
 } from '@inlet/shared';
-import { query, request } from '@/lib/api';
+import { api, query, request } from '@/lib/api';
 
 /** Experiments (Experiments PRD 7), as the API answers them. */
 
@@ -28,7 +30,7 @@ const search = (params: Record<string, string | number | undefined>) => {
 };
 
 export const experimentsApi = {
-  list: (databaseId: string, params: { query?: string; archived?: 'true'; event?: string } = {}) =>
+  list: (databaseId: string, params: { query?: string; archived?: 'true'; event?: string; cursor?: string } = {}) =>
     request<{ experiments: ExperimentSummary[]; nextCursor: string | null; unmeasured: UnmeasuredSplit[] }>(`${base(databaseId)}${search({ ...params, limit: 200 })}`),
   get: (databaseId: string, id: string) => request<ExperimentDetail>(one(databaseId, id)),
   create: (databaseId: string, definition: ExperimentDefinition) => request<ExperimentDetail>(base(databaseId), { method: 'POST', body: definition }),
@@ -43,9 +45,9 @@ export const experimentsApi = {
   redraw: (databaseId: string, id: string, key: string) => request<Drafted>(`${one(databaseId, id)}/redraw`, { method: 'POST', body: { key } }),
   results: (databaseId: string, id: string, params: { run?: number; by?: ExperimentGroup } = {}) => request<ExperimentResults>(`${one(databaseId, id)}/results${search(params)}`),
   refresh: (databaseId: string, id: string) => request<{ asked: boolean; computedAt: string | null }>(`${one(databaseId, id)}/results/refresh`, { method: 'POST' }),
-  activity: (databaseId: string, id: string) => request<{ activity: Activity[] }>(`${one(databaseId, id)}/activity`),
+  activity: (databaseId: string, id: string, cursor?: string) => request<{ activity: Activity[]; nextCursor: string | null }>(`${one(databaseId, id)}/activity${search({ cursor })}`),
   exportHref: (databaseId: string, id: string | null, format: 'csv' | 'json') => `${id ? one(databaseId, id) : base(databaseId)}/export?format=${format}`,
-  ofConfig: (configDatabaseId: string) => request<{ experiments: ConfigExperiment[] }>(`/v1/config-databases/${configDatabaseId}/experiments`),
+  ofConfig: (configDatabaseId: string) => request<{ experiments: ConfigExperiment[]; ifUnpublished: ExperimentWarning[] }>(`/v1/config-databases/${configDatabaseId}/experiments`),
 };
 
 /** The address of one experiment: the one Slack links to. */
@@ -80,6 +82,14 @@ const number = (value: number, digits = 2) => value.toLocaleString('en-US', { ma
 export const isShare = (metric: ExperimentMetric) => metric.kind !== 'count' && metric.kind !== 'sum';
 export const valueText = (metric: ExperimentMetric, value: number) => (isShare(metric) ? `${number(value * 100)}%` : number(value));
 
+/** A fraction as a percentage, with two decimals at most: 0.07 × 100 is 7.000000000000001. */
+export const percentText = (fraction: number) => `${number(fraction * 100)}%`;
+/** The variants with their shares: the weights of a test the application assigns need not add up to a hundred. */
+export function sharesText(variants: { key: string; weight: number }[], control?: string): string {
+  const total = variants.reduce((sum, { weight }) => sum + weight, 0);
+  return variants.map(({ key, weight }) => `${key} ${percentText(weight / total)}${key === control ? ' (control)' : ''}`).join(', ');
+}
+
 const signed = (value: number) => `${value > 0 ? '+' : ''}${number(value)}`;
 /** A difference and its range: "+1.2 points (−0.3 to +2.7)". A share differs in points. */
 export function differenceText(metric: ExperimentMetric, range: { value: number; low: number; high: number }, relative = false): string {
@@ -101,3 +111,20 @@ const END: Record<EndReason, string> = {
 /** EX-041: an end by a publication names the version. */
 export const endText = (run: { endReason: EndReason | null; endedByVersion: number | null }) =>
   run.endReason ? `${END[run.endReason]}${run.endedByVersion ? ` (version ${run.endedByVersion})` : ''}` : 'Ended';
+
+// --- Who may read the split (EX-078) ----------------------------------------------------------------
+
+/**
+ * What the caller may do in the config database of a split, which another membership decides: nothing of it is offered that would be
+ * refused. Undefined while it is asked; null for who may not read it, or where it is gone.
+ */
+export function useConfigRole(configDatabase: string | null, userId: string) {
+  const members = useQuery({
+    queryKey: ['members', 'configDatabase', configDatabase],
+    queryFn: () => api.listDatabaseMembers(configDatabase!),
+    enabled: configDatabase !== null,
+    staleTime: 60_000,
+  });
+  const role = configDatabase === null || members.isError ? null : members.data ? (members.data.find((member) => member.userId === userId)?.effectiveRole ?? null) : undefined;
+  return { canRead: role === undefined ? undefined : role !== null, canWrite: role === 'creator' || role === 'admin' };
+}

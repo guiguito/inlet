@@ -538,6 +538,8 @@ export type ConfigDeletionImpact = {
   draftParameters: number;
   activeParameters: number | null;
   exportPath: string;
+  /** RC-130: the experiments that would end. */
+  experimentWarnings: ExperimentWarning[];
   notice: string;
 };
 
