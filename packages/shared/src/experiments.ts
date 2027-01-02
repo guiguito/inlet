@@ -64,7 +64,7 @@ const primaryMetricSchema = z.discriminatedUnion('kind', [did.extend(judged), fu
 export const EXPERIMENT_FILTER_FIELDS = ['platform', 'platformVersion', 'appVersion', 'country', 'installAttribution'] as const satisfies readonly AnalyticsFilterField[];
 
 /** An application's variant is any text it sends (UX Analytics 9.1), without what would break the sentence that names it. */
-const appVariantKey = z.string().regex(/^[^`\p{C}]+$/u, 'A variant has no backtick and no control character.').max(ANALYTICS_LIMITS.experimentVariantMaxLength);
+const appVariantKey = z.string().regex(/^[^`\p{C}\p{Zl}\p{Zp}]+$/u, 'A variant has no backtick, no line break and no control character.').max(ANALYTICS_LIMITS.experimentVariantMaxLength);
 
 const sourceSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -281,6 +281,11 @@ export type SentenceInput = {
 };
 
 const tick = (name: string) => `\`${name}\``;
+/** People name a funnel as they like. In a sentence it stays inside its backticks and on its line, which an agent reads before the mark of data (EX-073). */
+const funnelOf = (name = '') => {
+  const clean = name.replaceAll('`', '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').trim();
+  return clean === '' ? 'the funnel' : tick(clean);
+};
 const whole = (value: number) => Math.round(value).toLocaleString('en-US');
 /** One decimal below a hundred, and never rounded to nothing. */
 const figure = (value: number) => value.toLocaleString('en-US', Math.abs(value) >= 0.1 || value === 0 ? { maximumFractionDigits: Math.abs(value) >= 100 ? 0 : 1 } : { maximumSignificantDigits: 1 });
@@ -293,7 +298,7 @@ const unitWord = (unit: 'installation' | 'user') => (unit === 'user' ? 'people' 
 function doing({ metric, funnelName }: NamedMetric): string {
   switch (metric.kind) {
     case 'funnel':
-      return `finished ${funnelName ?? 'the funnel'}`;
+      return `finished ${funnelOf(funnelName)}`;
     case 'returned':
       return 'came back';
     case 'crashFree':
@@ -307,7 +312,7 @@ function doing({ metric, funnelName }: NamedMetric): string {
 function naming({ metric, funnelName }: NamedMetric): string {
   switch (metric.kind) {
     case 'funnel':
-      return funnelName ?? 'the funnel';
+      return funnelOf(funnelName);
     case 'returned':
       return 'coming back';
     case 'crashFree':

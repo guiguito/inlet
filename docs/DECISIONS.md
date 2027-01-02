@@ -6564,7 +6564,7 @@ applies the baseline and a start cut short applies it again.
 baseline before it (37.20).
 
 **Over for PostgreSQL since December 25, 2026** (38.1): `0000_initial_schema.sql` is frozen, and every change of schema is a new
-migration that only adds. It still holds for ClickHouse.
+migration that only adds. Over for ClickHouse too since Release 15 (42).
 
 Folding was checked, not assumed: the old chain and the new baseline were applied to scratch
 databases and their catalogs compared. PostgreSQL differed only by the two `environment`
@@ -8051,8 +8051,7 @@ Release 13 adds `0001_support.sql`.
 - The rewrite that partitioned `email_message_events` at generation (`db/baseline.ts`) is deleted. It worked on a
   whole baseline, which is no longer generated.
 
-This is for PostgreSQL. ClickHouse keeps one hand-written baseline, edited in place (35.2); Release 13 does not
-touch it.
+This is for PostgreSQL. ClickHouse follows since Release 15 (42).
 
 ### 38.2 The support database
 
@@ -9780,6 +9779,8 @@ What the [requirements](prd/experiments.md) decide is not repeated. Their sectio
 
 **Two databases, and each unit counted once.** Who is enrolled is in ClickHouse, the figures are in PostgreSQL, and no transaction covers both. So the units that are due are first marked with the number of the next batch in ClickHouse; every unit with that number is measured; and one PostgreSQL transaction adds the figures and makes the number the last one counted. A stop before it repeats the same batch, and after it there is nothing to repeat. The transaction reads the run again first, and adds nothing if a publication, retention or a deleted event changed it while it was measured. *Rejected*: a marker for each unit in PostgreSQL, which would put unit IDs there; and counting everything anew each hour, which an erasure or retention would change. *The price*: a ClickHouse restored from a backup older than PostgreSQL has forgotten the marks, and counts those units again. It is a line of [DEPLOYMENT](DEPLOYMENT.md#backups) and no guard.
 
+**ClickHouse changes by added migrations too.** `0001_events.sql` is deployed and holds data, so it is frozen, and Release 15 adds `0002_experiments.sql`. From here a change of the event store is a new file that only adds, written by hand, so that a deployment keeps its events and the version before still runs on the result. This replaces 35.2 for ClickHouse, as 38.1 did for PostgreSQL.
+
 **The pass and erasure take one advisory lock for a database.** An erasure deletes a person's enrolments. A pass that had read their events a moment before could write a new one just after, and nothing would delete it. The two take `pg_try_advisory_xact_lock` on the same key, and whoever does not get it comes back later. With an erasure pending, the pass lets go between runs, so that it never keeps one waiting for long.
 
 **The draw is computed in the event store.** A unit is assigned by its first event that carries the variant its draw gives it (EX-012), so the draw is asked of every event that carries the key. It is written in SQL, `SHA256` of the salt and the ID as Remote Config does it, and a test holds the two together. *Rejected*: reading the units out to draw them in the API, a round trip of millions of IDs an hour.
@@ -9792,7 +9793,9 @@ What the [requirements](prd/experiments.md) decide is not repeated. Their sectio
 
 **A verdict is words from `packages/shared`.** The page, the API, the tools and the exports call the same function, so that none of them can say it differently, and "significant", "confident" and "winner" are said nowhere.
 
+**Who was erased by an older version is erased again by hand.** The version before Experiments erases a person's events and links, and leaves their enrolments. A run that counts installations holds no user ID, by design, and the link that led from one to the other is gone, so no code can find the enrolment from the user ID afterwards. *Rejected*: deleting every enrolment whose installation has no record any more. It misses who came back, and takes who was only forgotten by retention. [DEPLOYMENT](DEPLOYMENT.md#going-back-from-it) gives the operator the steps.
+
 **An event nobody has sent gets its catalog row at a start.** A run freezes the IDs of the events it reads, and an experiment often measures an event that ships with the variant. The row takes a slot under the event-name limit, as its first event would have.
 
-**For agents, the sentence comes first.** `get_experiment_results` begins with the verdict, and everything a person typed stands after the notice that it is data. No tool makes up the figures of a plan: a made-up present value would give a planned size that a run is then held to.
+**For agents, the sentence comes first.** `get_experiment_results` begins with the verdict, and everything a person typed stands after the notice that it is data. The one exception is a funnel's name inside the sentence, which stands in backticks, without line breaks or backticks of its own. No tool makes up the figures of a plan: a made-up present value would give a planned size that a run is then held to.
 

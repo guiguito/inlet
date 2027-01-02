@@ -2408,7 +2408,8 @@ what it reads: while it goes on, only the name, the hypothesis and the secondary
 A change and a start name the `revision` they read. A start plans the run first, within ten
 seconds; past them it answers `query_limit_exceeded`, and `given` starts it without measuring:
 `{value, variance?, unitsPerDay}`, the present value of the primary metric and how many would be
-enrolled each day. An event that was never received is accepted, and gets its entry in the catalog
+enrolled each day. The value of a share is between 0 and 1 (0.05 is 5%): one of 1 or more is
+refused with `experiment_invalid` at `given.value`. An event that was never received is accepted, and gets its entry in the catalog
 at the start, under the limit of event names.
 
 **The plan** measures the 28 days that end one window ago, on 50,000 of those who would be enrolled

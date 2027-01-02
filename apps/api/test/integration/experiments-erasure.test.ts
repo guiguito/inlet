@@ -74,6 +74,37 @@ describe('the erasure of a unit', () => {
     expect(await w.units(installations)).toEqual({ a: 3, b: 1 });
   });
 
+  it('erases again who was erased by the version before, which leaves the enrolments: a user ID reaches the runs that count people, and an installation ID the others', async () => {
+    const installations = await w.begin();
+    const people = await w.begin({ unit: 'user', key: 'people' });
+    await w.send([1, 2, 3].map((unit) => ({ at: s + unit * HOUR, unit, user: `user-${unit}`, experiments: { exp: 'a', people: 'a' } })));
+    await w.pass(s + 4 * HOUR);
+    const who = async () => [(await w.enrolled(installations)).map((one) => one.unit), (await w.enrolled(people)).map((one) => one.unit)];
+    // What DEPLOYMENT tells the operator to write down first.
+    const profile = await asAdmin(h, 'GET', `/v1/analytics-databases/${w.database.id}/profiles/users/user-1`);
+    const [seen] = profile.json().identity as { installationId: string }[];
+    expect(seen!.installationId).toBe(installation(1));
+
+    const store = h.ctx.eventStore!;
+    const command: typeof store.command = async (sql, ...rest) => (sql.startsWith('DELETE FROM experiment_enrolments') ? undefined : store.command(sql, ...rest));
+    h.ctx.eventStore = Object.assign(Object.create(store) as typeof store, { command });
+    try {
+      await erase('user', 'user-1');
+      await complete();
+    } finally {
+      h.ctx.eventStore = store;
+    }
+    expect(await who()).toEqual([[1, 2, 3], ['user-1', 'user-2', 'user-3']]);
+
+    await erase('user', 'user-1');
+    await complete();
+    // Its link to the installation went with the first erasure.
+    expect(await who()).toEqual([[1, 2, 3], ['user-2', 'user-3']]);
+    await erase('installation', seen!.installationId);
+    await complete();
+    expect(await who()).toEqual([[2, 3], ['user-2', 'user-3']]);
+  });
+
   it('leaves nothing behind of an erasure that is asked for during a pass', async () => {
     const run = await w.begin();
     await w.send([{ at: s + HOUR, unit: 1, variant: 'a' }, { at: s + HOUR, unit: 2, variant: 'b' }]);

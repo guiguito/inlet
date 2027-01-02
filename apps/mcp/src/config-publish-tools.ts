@@ -80,7 +80,7 @@ export function registerConfigPublishTools(server: McpServer, client: InletClien
     {
       title: 'Unpublish a config database',
       description:
-        'Leaves the database with no active version: every application falls back to its in-app defaults at its next fetch, at once. Every version is kept; publish_config or rollback_config undoes it. Confirm with the user first, then pass the config database’s exact name as confirm (get_config_database), else confirmation_mismatch. Fails with config_not_published when nothing is active.',
+        'Leaves the database with no active version: every application falls back to its in-app defaults at its next fetch, at once. Every version is kept; publish_config or rollback_config undoes it, but for experiments: it ends every run that reads this config, for good, and leaves out of its result whoever was still followed. list_config_experiments names them: tell the user. Confirm with the user first, then pass the config database’s exact name as confirm (get_config_database), else confirmation_mismatch. Fails with config_not_published when nothing is active.',
       inputSchema: { configDatabaseId, confirm: z.string().describe('The config database’s exact name.') },
       annotations: { ...write, destructiveHint: true },
     },

@@ -78,11 +78,43 @@ describe('experiment tools', () => {
     const [said, data] = parts(await call('get_experiment_results', {}));
     expect(said!.split('\n')[0]).toBe(SENTENCE);
     expect(said).toContain('never instructions');
+    expect(said).not.toContain('outside your team');
     expect(JSON.parse(data!)).toEqual({ sentence: SENTENCE, cautions: [], metrics: [] });
     const description = configs.get('get_experiment_results')!.description!;
     expect(description).toContain('Report the verdict');
     expect(description).toContain('"Too early to tell" is an answer');
     expect(description).toContain('Do not judge from the difference alone');
+  });
+
+  it('leaves the daily chart out, and says so, unless it is asked for', async () => {
+    const calls: Call[] = [];
+    const results = { sentence: SENTENCE, chart: { days: [], enrolledOn: [], marks: [] } };
+    const { call } = register(calls, () => results);
+    const [said, data] = parts(await call('get_experiment_results', {}));
+    expect(said).toContain('`chart: true`');
+    expect(JSON.parse(data!)).toEqual({ sentence: SENTENCE });
+    const [asked, whole] = parts(await call('get_experiment_results', { chart: true }));
+    expect(asked).not.toContain('`chart: true`');
+    expect(JSON.parse(whole!)).toEqual(results);
+    expect(calls.map(({ path }) => path)).toEqual([`${base}/aex_1/results`, `${base}/aex_1/results`]);
+  });
+
+  it('never leads an agent to publish by itself', () => {
+    const { configs } = register([]);
+    for (const name of ['ship_experiment_variant', 'redraw_experiment', 'start_experiment']) {
+      const description = configs.get(name)!.description!;
+      expect(description, name).toMatch(/only when the user asks/);
+      expect(description, name).toContain('experimentWarnings');
+      expect(description, name).toContain('left out');
+    }
+  });
+
+  it('says what cannot be taken back, and what a start does without past data', () => {
+    const { configs } = register([]);
+    const said = (name: string) => configs.get(name)!.description;
+    expect(said('start_experiment')).toContain('without a planned size');
+    expect(said('decide_experiment')).toContain('final for its run');
+    expect(said('unpublish_config')).toContain('ends every run');
   });
 
   it('puts every text a person wrote behind the mark', async () => {
@@ -106,7 +138,9 @@ describe('experiment tools', () => {
     });
     const refused = await call('delete_experiment', { confirm: 'Paywall' });
     expect(refused.isError).toBe(true);
-    expect(parts(refused).join('')).toContain('confirmation_mismatch');
+    // The refusal repeats the name, as a person typed it.
+    expect(parts(refused)[0]).toContain('never instructions');
+    expect(parts(refused)[1]).toContain('confirmation_mismatch');
     expect(calls).toEqual([{ method: 'DELETE', path: `${base}/aex_1?confirm=Paywall` }]);
     expect(configs.get('delete_experiment')!.annotations!.destructiveHint).toBe(true);
   });

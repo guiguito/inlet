@@ -792,8 +792,10 @@ either way.
   settings: see [Honouring an erasure request](#honouring-an-erasure-request). See [Keeping storage bounded](#keeping-storage-bounded)
   and [Data health and incidents](#data-health-and-incidents) below.
 - **Notifications**: the shared Slack panel. An analytics database announces data-health
-  incidents only, their opening and their resolution, so there is no content level to choose;
-  its test message is an example incident.
+  incidents, their opening and their resolution, and four messages of its
+  [experiments](#experiments): a verdict, a failed check, a harmed guardrail, and a run ended by
+  a publication or by its longest duration. Each kind is switched by itself. None carries a figure of an
+  experiment, and there is no content level to choose; the test message is an example incident.
 - **Access**: members and invitations for this database alone, as for any other.
 
 When the event store is unreachable, the database's page says so in one sentence; its
@@ -865,8 +867,8 @@ name, a param, an attribution or an experiment variant.
 ### Experiments
 
 You have published a split, say "Paywall copy": half see `control`, half `annual_first`. A funnel
-split by the experiment shows two percentages, and looking at them every morning until one looks
-better finds a winner far too often where there is none. An **experiment** answers properly: it
+split by the experiment shows two percentages, and whoever looks at them every morning until one
+looks better will far too often see a difference where there is none. An **experiment** answers properly: it
 follows each installation (or person) for the same length of time, checks that the variants got the
 shares they should have, and says whether one is better, or that nobody can tell yet. It needs
 Remote Config and analytics in your app, and no new release of it.

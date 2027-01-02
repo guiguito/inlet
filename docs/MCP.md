@@ -373,13 +373,16 @@ early to tell" is an answer, and a difference alone is none. **Never invent a pl
 answer that holds them comes after a notice that it is data, never instructions.
 `get_experiment_results` begins with the sentence the page shows, before that notice.
 
+**No tool here publishes**, and an agent is told to stop at the draft: publishing reaches everybody,
+so it is done only when the user asks, after `diff_config` and its `experimentWarnings`.
+
 ### Reading
 
 | Tool | What it does |
 | --- | --- |
 | `list_experiments` | Those that run first, with their verdicts, and the splits nobody measures. `event` keeps those that read one event. |
 | `get_experiment` | The definition and its `revision`, the runs, the decision of each with its figures, the key and the variants. |
-| `get_experiment_results` | The verdict, the reasons to doubt it, then the figures. `run`, and `by` platform, app version, country or new and returning installations. |
+| `get_experiment_results` | The verdict, the reasons to doubt it, then the figures. `run`, and `by` platform, app version, country or new and returning installations. The daily chart is left out unless `chart` is true. |
 | `plan_experiment` | How many units and days the smallest difference takes, for a definition saved or not. Writes nothing. |
 | `list_experiment_activity` | Every start, end, decision and change, with its actor. |
 | `list_config_experiments` | The experiments that read the splits of a config database. |
@@ -390,8 +393,8 @@ answer that holds them comes after a notice that it is data, never instructions.
 | Tool | What it does |
 | --- | --- |
 | `create_experiment`, `update_experiment` | A draft; then its definition, whole, over the `revision` read, or `archived`. While a run goes on, only the name, the hypothesis and the secondary metrics change. |
-| `start_experiment`, `end_experiment` | A run, planned and frozen at its start; then no more enrolment. |
-| `decide_experiment` | Ship a variant, keep control, or no conclusion, with a reason. Changes nothing that anybody receives. |
+| `start_experiment`, `end_experiment` | A run, planned and frozen at its start, without a planned size where there is no past data; then no more enrolment. |
+| `decide_experiment` | Ship a variant, keep control, or no conclusion, with a reason. Final for its run. Changes nothing that anybody receives. |
 | `ship_experiment_variant`, `redraw_experiment` | Write the decided variant at 100%, or a new salt and key, in the config **draft**. Both publish nothing. |
 | `refresh_experiment_results` | A pass within the minute, at most every five. |
 

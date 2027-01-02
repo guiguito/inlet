@@ -682,7 +682,7 @@
                         "key": {
                           "type": "string",
                           "maxLength": 40,
-                          "pattern": "^[^`\\p{C}]+$"
+                          "pattern": "^[^`\\p{C}\\p{Zl}\\p{Zp}]+$"
                         },
                         "weight": {
                           "type": "integer",
@@ -8048,7 +8048,7 @@
                         "key": {
                           "type": "string",
                           "maxLength": 40,
-                          "pattern": "^[^`\\p{C}]+$"
+                          "pattern": "^[^`\\p{C}\\p{Zl}\\p{Zp}]+$"
                         },
                         "weight": {
                           "type": "integer",
@@ -44315,7 +44315,8 @@
                     "properties": {
                       "value": {
                         "type": "number",
-                        "minimum": 0
+                        "minimum": 0,
+                        "description": "Of a share, which every metric but `count` and `sum` is, between 0 and 1: 0.05 is 5%. One of 1 or more is refused with `experiment_invalid`."
                       },
                       "variance": {
                         "type": "number",
@@ -44832,7 +44833,8 @@
                     "properties": {
                       "value": {
                         "type": "number",
-                        "minimum": 0
+                        "minimum": 0,
+                        "description": "Of a share, which every metric but `count` and `sum` is, between 0 and 1: 0.05 is 5%. One of 1 or more is refused with `experiment_invalid`."
                       },
                       "variance": {
                         "type": "number",

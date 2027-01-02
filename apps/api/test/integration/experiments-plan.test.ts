@@ -168,6 +168,14 @@ describe('the plan of an experiment', () => {
     expect(guess.sentence).toMatch(/^By the figures you gave, 640 .* This plan is a guess\.$/);
     // Of a mean, its spread too: for a count it is supposed, and for a sum nothing says it.
     expect((await plan({ primary: did({ kind: 'count' }) }, { given: { ...given, value: 2 } })).chosen).toMatchObject({ total: plannedSize({ value: 2, variance: 6, change: 0.4, weights: [1, 1], control: 0 })!.total });
+    // A share is never all of them, nor 5 for 5%.
+    const one = await fx.create({ name: 'Five' });
+    for (const value of [1, 5]) {
+      const wrong = { ...given, value };
+      const refusal = { status: 400, code: 'experiment_invalid', paths: ['given.value'] };
+      expect(await fx.refused('POST', `${fx.experiments}/plan`, { definition: fx.definition(), given: wrong })).toMatchObject(refusal);
+      expect(await fx.refused('POST', `${fx.experiments}/${one.id}/start`, { revision: 1, given: wrong })).toMatchObject(refusal);
+    }
     const sum = did({ kind: 'sum', param: 'amount' });
     expect((await plan({ primary: sum }, { given })).chosen).toBeNull();
     expect((await plan({ primary: sum }, { given: { ...given, variance: 4 } })).chosen).not.toBeNull();

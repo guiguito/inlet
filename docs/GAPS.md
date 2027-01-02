@@ -157,4 +157,4 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 
 The Notion pages and `docs/prd` say the same since December 27, 2026. When a change reaches the mirror alone, its page and section are listed here until Notion has it.
 
-Not in Notion yet, from Release 15: Experiments (its status, EX-001, 002, 016, 020, 030, 032, 033, 041, 042, 053, 055, 074, sections 9.3 and 12, B.3), Foundations (its status and 10.15), UX Analytics (AN-190), Remote Config (RC-130), In-App Messages (section 15 and Appendix C).
+Not in Notion yet, from Release 15: Experiments (its status, EX-001, 002, 016, 020, 030, 032, 033, 041, 042, 053, 055, 073, 074, sections 9.3 and 12, B.3, B.5), Foundations (its status, 10.15, and the decision on added migrations), UX Analytics (AN-190), Remote Config (RC-130), In-App Messages (section 15 and Appendix C).

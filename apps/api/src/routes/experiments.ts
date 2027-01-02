@@ -164,7 +164,11 @@ const resultsSchema = z
   .register(z.globalRegistry, { id: 'ExperimentResults' });
 
 const givenSchema = z
-  .strictObject({ value: z.number().min(0), variance: z.number().min(0).optional(), unitsPerDay: z.number().positive() })
+  .strictObject({
+    value: z.number().min(0).describe('Of a share, which every metric but `count` and `sum` is, between 0 and 1: 0.05 is 5%. One of 1 or more is refused with `experiment_invalid`.'),
+    variance: z.number().min(0).optional(),
+    unitsPerDay: z.number().positive(),
+  })
   .optional()
   .describe('EX-032: without past data, the present value of the primary metric and how many would be enrolled each day. The plan is then a guess. A sum needs its variance to have a planned size.');
 const planChoice = z.object({ change: z.number(), total: z.number(), perVariant: z.array(z.number()), days: z.int().nullable().describe('Null: never at that pace.') });
