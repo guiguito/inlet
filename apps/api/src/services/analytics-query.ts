@@ -403,6 +403,11 @@ export class ReadSkip {
     return this.data.erasures.length > 0;
   }
 
+  /** When the oldest pending erasure was asked for. What its people sent since is to be read again once it is done. */
+  get erasingSince(): string | null {
+    return this.data.erasures.reduce<string | null>((oldest, { at }) => (oldest === null || at < oldest ? at : oldest), null);
+  }
+
   /** For `events`: an erased installation's or user's rows received before the erasure, and deleted names. */
   events(p: SqlParams): string {
     const parts: string[] = [];
@@ -806,6 +811,30 @@ export async function runAnalyticsQueryAs<T>(
   slotCapacity = ctx.env.limits.analyticsQuerySlots;
   const bound: ReadStore = { query: (sql, params, settings) => store.query(sql, params, settings, signal) };
   return querySlots.run(caller, kind, async () => work(bound, await querySettings(ctx, store, kind)), signal);
+}
+
+/** Experiments EX-074. A statement that finds no slot for this long leaves its work to the next pass. */
+export const backgroundTimings = { waitMs: 20_000, everyMs: 200 };
+/** Under the 30 s after which the client of `store.command` stops listening, so that what is refused is known to be. */
+const BACKGROUND_STATEMENT_S = 25;
+
+/** One statement of Inlet's own work, in a slot no reader waits for (`QuerySlots.tryBackground`). */
+export async function inBackground<T>(ctx: AppContext, work: (store: EventStore, settings: QuerySettings) => Promise<T>): Promise<T> {
+  const store = requireEventStore(ctx.eventStore);
+  slotCapacity = ctx.env.limits.analyticsQuerySlots;
+  const until = Date.now() + backgroundTimings.waitMs;
+  let release = querySlots.tryBackground();
+  while (!release) {
+    if (Date.now() >= until) throw apiError('analytics_busy', 'Every analytics query slot is busy.');
+    await new Promise((resolve) => setTimeout(resolve, backgroundTimings.everyMs));
+    release = querySlots.tryBackground();
+  }
+  try {
+    const settings = withSpill(await querySettings(ctx, store, 'query'));
+    return await work(store, { ...settings, max_execution_time: Math.min(BACKGROUND_STATEMENT_S, Number(settings.max_execution_time)) });
+  } finally {
+    release();
+  }
 }
 
 /** The most a read beside the slots may take, in the event store too: a server that does not see the connection close stops by itself. */
