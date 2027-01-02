@@ -53,7 +53,9 @@ export function sequentialInterval(
   const did = control.sum + variant.sum;
   if (control.units < MIN_UNITS || variant.units < MIN_UNITS) return null;
   if (of.shape === 'share' && (did < MIN_OF_EACH || units - did < MIN_OF_EACH)) return null;
-  const factor = intervalFactor(units, of.planned ?? UNITS_WITHOUT_PLAN, of.a);
+  // A size that is none would make a range of NaN, in which a harmed guardrail is not seen.
+  const planned = of.planned !== null && of.planned > 0 && of.planned < Infinity ? of.planned : UNITS_WITHOUT_PLAN;
+  const factor = intervalFactor(units, planned, of.a);
   const range = ({ value, standardError }: { value: number; standardError: number }) => ({ value, low: value - factor * standardError, high: value + factor * standardError });
   const { relative, ...absolute } = difference(control, variant);
   const interval = range(absolute);
@@ -92,18 +94,20 @@ const QUANTILES = [1.96, 2.2414027, 2.3939798, 2.4977055];
 
 /**
  * B.5: the matured units that show a relative `change` four times in five. `change` is negative where less is wished for, and with a
- * `variance` the value is a mean. `control` is its place in `weights`. Infinite where the value is zero.
+ * `variance` the value is a mean. `control` is its place in `weights`. Null where no number of units would: a share
+ * of nobody or of everybody, or that the change takes there or past it, a mean of zero, or values that are all the same.
  */
-export function plannedSize(of: { value: number; variance?: number; change: number; weights: readonly number[]; control: number }): { total: number; perVariant: number[] } {
+export function plannedSize(of: { value: number; variance?: number; change: number; weights: readonly number[]; control: number }): { total: number; perVariant: number[] } | null {
   const { value: p, variance, change, weights, control } = of;
   const q = p * (1 + change);
-  // A change that takes a share past 100% is asked of nobody; its variance is then zero rather than negative.
-  const spread = (share: number) => variance ?? Math.max(0, share * (1 - share));
+  if (variance === undefined && ![p, q].every((share) => share > 0 && share < 1)) return null;
+  const spread = (share: number) => variance ?? share * (1 - share);
   const scale = (1.7 * (QUANTILES[weights.length - 2]! + 0.84) ** 2) / (q - p) ** 2;
   // Units for each unit of weight. A pair needs its number divided by its weights, and the largest pair decides.
   const perWeight = Math.max(...weights.flatMap((weight, at) => (at === control ? [] : [scale * (spread(p) / weights[control]! + spread(q) / weight)])));
   const perVariant = weights.map((weight) => Math.ceil(perWeight * weight));
-  return { total: perVariant.reduce((sum, units) => sum + units, 0), perVariant };
+  const total = perVariant.reduce((sum, units) => sum + units, 0);
+  return total > 0 && total < Infinity ? { total, perVariant } : null;
 }
 
 /** EX-030: the day, counted from 1, at which `needed` units are enrolled. Past the curve the mean of its last seven days goes on. Null: never. */

@@ -14,7 +14,7 @@ const base: SentenceInput = {
   interval: { low: 0.0025, high: 0.0425, relative: { low: 0.05, high: 0.85 } },
   matured: 3800, planned: 3800, window: { value: 7, unit: 'day' }, daysLeft: null,
   received: [{ key: 'control', units: 4890, weight: 5000 }, { key: 'annual_first', units: 4120, weight: 5000 }],
-  harmed: [], underAWeek: false,
+  harmed: [], underAWeek: false, enrolling: true,
 };
 const say = (over: Partial<SentenceInput>) => sentenceOf({ ...base, ...over });
 const fewer = { low: -0.0425, high: -0.0025, relative: { low: -0.85, high: -0.05 } };
@@ -66,6 +66,9 @@ describe('the sentence of a verdict (Experiments PRD EX-053)', () => {
     expect(say({ verdict: 'tooEarly', matured: 960, planned: null, daysLeft: null, window: { value: 1, unit: 'hour' } })).toBe('Too early to tell. 960 installations with `annual_first` have been followed for 1 hour.');
     expect(say({ verdict: 'tooEarly', matured: 3799, daysLeft: 1 })).toMatch(/Come back in 1 day\.$/);
     expect(say({ verdict: 'tooEarly', matured: 3800, daysLeft: 9 })).toBe('Too early to tell. The planned number is reached and nothing shows. If there is no difference, half as many people again will usually say it.');
+    // Nobody more is enrolled: what is left is to wait for the last of them.
+    expect(say({ verdict: 'tooEarly', matured: 3900, daysLeft: 4, enrolling: false })).toBe('Too early to tell. 3,900 installations with `annual_first` have been followed for 7 days. Come back in 4 days.');
+    expect(say({ verdict: 'tooEarly', matured: 960, daysLeft: 4, enrolling: false })).toBe('Too early to tell. 960 of 3,800 installations with `annual_first` have been followed for 7 days. Come back in 4 days.');
     expect(say({ verdict: 'couldNotTell' })).toBe('Could not tell. Everybody was followed, and the range still holds zero.');
   });
 
@@ -151,7 +154,7 @@ describe('the verdict (B.6)', () => {
 
 describe('the plan in words (EX-030 to EX-032)', () => {
   const plan: PlanAnswer = {
-    unit: 'installation', metric: { metric: subscribed }, variants: [{ key: 'control', weight: 5000 }, { key: 'annual_first', weight: 5000 }], control: 'control',
+    unit: 'installation', metric: { metric: subscribed }, change: 0.2, variants: [{ key: 'control', weight: 5000 }, { key: 'annual_first', weight: 5000 }], control: 'control',
     measured: { value: 0.05, variance: null, newUnitsByDay: [900, 380], from: 'variant' }, guess: false,
     chosen: { change: 0.2, total: 27_696, perVariant: [13_848, 13_848], days: 53 }, choices: [], longestDays: 80, cap: null, notNumbers: null, knownBefore: null, cautions: [],
   };
@@ -169,6 +172,19 @@ describe('the plan in words (EX-030 to EX-032)', () => {
     expect(words({ chosen: { ...plan.chosen!, days: 90 } })).not.toContain(could);
     expect(words({ chosen: { ...plan.chosen!, days: 91 } })).toBe(`At the last 28 days' pace, 640 installations a day would be enrolled, and 5% did \`subscription_started\`. You need 13,900 in each variant: about 91 days. ${could}`);
     expect(words({ chosen: { ...plan.chosen!, days: null } })).toContain(`You need 13,900 in each variant, which that pace never reaches. ${could}`);
+  });
+
+  it('says why there is no plan', () => {
+    const none = (value: number, over: Partial<PlanAnswer> = {}) => words({ chosen: null, measured: { ...plan.measured, value }, ...over });
+    expect(none(0.95)).toBe('No plan: 95% of installations already did `subscription_started`, so a fifth more is not possible. Choose a smaller difference.');
+    expect(none(0.95, { unit: 'user', change: 0.1, metric: { metric: { kind: 'funnel', funnelId: 'afn_1', direction: 'up' }, funnelName: 'Onboarding' } })).toBe('No plan: 95% of people already finished Onboarding, so a tenth more is not possible. Choose a smaller difference.');
+    expect(none(0.8, { change: 0.4, metric: { metric: crashFree } })).toContain('80% of installations already had no crash, so two fifths more is not possible.');
+    expect(none(0.8, { change: 0.3 })).toContain('so 30% more is not possible.');
+    const nothing = 'No plan: nothing measured so far says how many installations it would take.';
+    // At nobody and at everybody a smaller difference changes nothing.
+    for (const value of [0, 1]) expect(none(value)).toBe(nothing);
+    expect(none(0, { unit: 'user' })).toBe('No plan: nothing measured so far says how many people it would take.');
+    for (const metric of [created, amount]) expect(none(0.95, { metric: { metric } })).toBe(nothing);
   });
 
   it('marks a guess, and asks for the figures where nothing was measured', () => {
@@ -215,6 +231,12 @@ describe('the definition (section 9.1)', () => {
     expect(refused({ unit: 'user', newInstallations: true })).toEqual(['newInstallations']);
     expect(refused({ unit: 'user', filters: [{ field: 'installAttribution', op: 'isSet' }] })).toEqual(['filters.0.field']);
     expect(refused({ primary: { ...example.primary, smallest: 0 } })).toEqual(['primary.smallest']);
+    // Nothing goes down by all of it or more.
+    for (const kind of [{ kind: 'did', event: 'e' }, { kind: 'count', event: 'e' }, { kind: 'sum', event: 'e', param: 'p' }, { kind: 'funnel', funnelId: 'afn_1' }, { kind: 'returned', fromDay: 2, toDay: 3 }]) {
+      expect(refused({ primary: { ...kind, direction: 'down', smallest: 1 } })).toEqual(['primary.smallest']);
+      expect(refused({ primary: { ...kind, direction: 'down', smallest: 0.99 } })).toEqual([]);
+      expect(refused({ primary: { ...kind, direction: 'up', smallest: 1 } })).toEqual([]);
+    }
     expect(refused({ guardrails: [{ kind: 'crashFree', direction: 'down' }] })).toEqual(['guardrails.0.direction']);
     const secondary = Array.from({ length: 6 }, (_, at) => ({ kind: 'count', event: `e${at}`, direction: 'up' }));
     expect(refused({ secondary })).toEqual(['secondary']);

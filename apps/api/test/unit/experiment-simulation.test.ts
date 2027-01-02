@@ -1,4 +1,4 @@
-import { plannedSize, sequentialInterval, type Sample } from '@inlet/shared';
+import { plannedSize, sequentialInterval, verdictOf, type Sample } from '@inlet/shared';
 import { describe, expect, it } from 'vitest';
 
 /** Experiments PRD section 12 and Appendix B.4: what the interval promises, tried. The generator is seeded, so that a run never fails by chance. */
@@ -77,8 +77,10 @@ function everSaid(groups: Arrivals[], shape: 'share' | 'mean', planned: number):
       groups.forEach((arrive, at) => arrive(samples[at]!));
       for (const variant of samples.slice(1)) {
         const interval = sequentialInterval(samples[0]!, variant, { shape, planned, a });
-        if (interval && interval.low > 0) up = true;
-        if (interval && interval.high < 0) down = true;
+        const control = samples[0]!.sum / samples[0]!.units;
+        const verdict = verdictOf({ balance: null, interval, control, smallest: 0.2, direction: 'up', maturing: true });
+        if (verdict === 'better') up = true;
+        if (verdict === 'worse') down = true;
       }
     }
     if (up) better += 1;
@@ -128,7 +130,7 @@ describe('without a difference, looked at 60 times', () => {
 describe('with a true difference equal to the smallest that matters', () => {
   it.each([[0.05, 0.2, 5000, 5000], [0.3, 0.1, 5000, 5000], [0.05, 0.4, 8000, 2000], [0.05, 0.4, 9000, 1000]])('of %d, and %d of it more, at %i to %i, at least 78 in a hundred say Better by the planned size', (value, change, ...weights) => {
     const random = generator(7);
-    const { perVariant } = plannedSize({ value, change, weights, control: 0 });
+    const { perVariant } = plannedSize({ value, change, weights, control: 0 })!;
     const [control, variant] = perVariant.map((units) => Math.round(units / LOOKS)) as [number, number];
     const groups = [shareOf(value)(control, random), shareOf(value * (1 + change))(variant, random)];
     expect(everSaid(groups, 'share', perVariant[0]! + perVariant[1]!).better).toBeGreaterThanOrEqual(0.78);

@@ -124,6 +124,9 @@ export const experimentDefinitionSchema = z
     });
     if (unit === 'user' && definition.newInstallations) issue(['newInstallations'], 'New installations only is for an experiment that counts installations.');
 
+    // Of a sum too: one below zero is nowhere in the PRD.
+    if (definition.primary.direction === 'down' && definition.primary.smallest >= 1) issue(['primary', 'smallest'], 'Nothing goes down by all of it or more: give less than 1.');
+
     const metrics = [
       { path: ['primary'], metric: definition.primary },
       ...definition.guardrails.map((metric, at) => ({ path: ['guardrails', at], metric })),
@@ -264,13 +267,15 @@ export type SentenceInput = {
   matured: number;
   planned: number | null;
   window: ExperimentWindow;
-  /** Until the planned size is reached, when it can be said. */
+  /** Until the planned size is reached or, once nobody more is enrolled, until the last unit has been followed. Null: it cannot be said. */
   daysLeft: number | null;
   /** Every variant, for the balance. */
   received: { key: string; units: number; weight: number }[];
   harmed: NamedMetric[];
   /** EX-043: under seven full days of enrolment. */
   underAWeek: boolean;
+  /** Whether units are still enrolled. False while the last of them are only followed. */
+  enrolling: boolean;
   /** No unit is followed any more. Only asked below the minimums, where the verdict does not say it. */
   over?: boolean;
 };
@@ -367,8 +372,8 @@ export function sentenceOf(input: SentenceInput): string {
     case 'noDifference':
       return `No difference that matters${harm}. If there is one, it is smaller than the ${figure(input.smallest * 100)}% you said would matter.${week}`;
     case 'tooEarly':
-      // EX-033.
-      if (planned !== null && matured >= planned) return `Too early to tell${harm}. The planned number is reached and nothing shows. If there is no difference, half as many people again will usually say it.${week}`;
+      // EX-033, which more people can only answer while some still come.
+      if (input.enrolling && planned !== null && matured >= planned) return `Too early to tell${harm}. The planned number is reached and nothing shows. If there is no difference, half as many people again will usually say it.${week}`;
       return `Too early to tell${harm}. ${followed(input)}${week}`;
     case 'couldNotTell':
       return `Could not tell${harm}. Everybody was followed, and the range still holds zero.${week}`;
@@ -396,9 +401,11 @@ export type PlanAnswer = {
   };
   /** EX-032. */
   guess: boolean;
-  /** Null where nothing was measured and nothing given. */
+  /** The one asked for, as `plannedSize` takes it: below zero where less is wished for. Said where it has no plan. */
+  change: number;
+  /** Null where nothing was measured and nothing given, and where `plannedSize` has no plan. */
   chosen: PlanChoice | null;
-  /** A tenth, a fifth and two fifths. */
+  /** A tenth, a fifth and two fifths, but for those that have no plan. */
   choices: PlanChoice[];
   longestDays: number;
   /** EX-024: proposed for a sum. */
@@ -413,11 +420,19 @@ export type PlanAnswer = {
 /** B.5: "rounded to the hundred above". */
 const hundreds = (units: number) => whole(Math.ceil(units / 100) * 100);
 
+const FRACTIONS: Record<number, string> = { 0.1: 'a tenth', 0.2: 'a fifth', 0.4: 'two fifths' };
+
 export function planSentence(plan: PlanAnswer): string {
-  const { measured, chosen, metric: named, variants } = plan;
+  const { measured, chosen, change, metric: named, variants } = plan;
   const units = unitWord(plan.unit);
-  if (measured.value === null || chosen === null) return `There is no past data to plan from. Give the present value and how many ${units} would be enrolled each day.`;
+  if (measured.value === null) return `There is no past data to plan from. Give the present value and how many ${units} would be enrolled each day.`;
   const { metric } = named;
+  if (chosen === null) {
+    // Where everybody does it already, a smaller difference is no more possible.
+    const past = metricShape(metric) === 'share' && measured.value < 1 && measured.value * (1 + change) >= 1;
+    if (!past) return `No plan: nothing measured so far says how many ${units} it would take.`;
+    return `No plan: ${figure(measured.value * 100)}% of ${units} already ${doing(named)}, so ${FRACTIONS[change] ?? `${figure(change * 100)}%`} more is not possible. Choose a smaller difference.`;
+  }
   const pace = measured.newUnitsByDay.reduce((total, day) => total + day, 0) / Math.max(1, measured.newUnitsByDay.length);
   const present =
     metric.kind === 'count' ? `${tick(metric.event)} happened ${figure(measured.value)} times for each` : metric.kind === 'sum' ? `${naming(named)} was ${figure(measured.value)} for each` : `${figure(measured.value * 100)}% ${doing(named)}`;

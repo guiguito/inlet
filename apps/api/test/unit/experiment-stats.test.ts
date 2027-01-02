@@ -55,7 +55,9 @@ describe('the difference and its interval', () => {
 
   it('takes 5,000 units where there is no plan', () => {
     const of = { shape: 'share', a: 0.05 } as const;
-    expect(sequentialInterval(C, C, { ...of, planned: null })).toEqual(sequentialInterval(C, C, { ...of, planned: 5000 }));
+    const without = sequentialInterval(C, C, { ...of, planned: 5000 })!;
+    expect(Number.isFinite(without.low) && Number.isFinite(without.high)).toBe(true);
+    for (const planned of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(sequentialInterval(C, C, { ...of, planned })).toEqual(without);
   });
 
   it('gives nothing below the minimums (EX-055)', () => {
@@ -103,19 +105,34 @@ describe('the balance', () => {
 
 describe('the plan', () => {
   it('plans as B.5', () => {
-    const each = (value: number, change: number, weights = [5000, 5000]) => plannedSize({ value, change, weights, control: 0 }).perVariant;
+    const each = (value: number, change: number, weights = [5000, 5000]) => plannedSize({ value, change, weights, control: 0 })!.perVariant;
     expect(each(0.05, 0.2)).toEqual([13_848, 13_848]);
     expect(each(0.05, 0.4)).toEqual([3752, 3752]);
     expect(each(0.05, 0.1)).toEqual([53_033, 53_033]);
     expect(each(0.3, 0.1)).toEqual([6385, 6385]);
     expect(each(0.05, 0.2, [9000, 1000])).toEqual([73_984, 8221]);
     expect(each(0.05, 0.2, [2000, 2000, 2000, 2000, 2000])).toEqual([19_678, 19_678, 19_678, 19_678, 19_678]);
-    expect(plannedSize({ value: 0.05, change: 0.2, weights: [1, 1], control: 0 }).total).toBe(27_696);
+    expect(plannedSize({ value: 0.05, change: 0.2, weights: [1, 1], control: 0 })!.total).toBe(27_696);
     // A mean: both variances are the one measured.
-    expect(plannedSize({ value: 4, variance: 50, change: 0.2, weights: [1, 1], control: 0 }).perVariant).toEqual([2083, 2083]);
+    expect(plannedSize({ value: 4, variance: 50, change: 0.2, weights: [1, 1], control: 0 })!.perVariant).toEqual([2083, 2083]);
     // Control need not come first.
     expect(each(0.05, 0.2, [1000, 9000])).not.toEqual([8221, 73_984]);
-    expect(plannedSize({ value: 0.05, change: 0.2, weights: [1000, 9000], control: 1 }).perVariant).toEqual([8221, 73_984]);
+    expect(plannedSize({ value: 0.05, change: 0.2, weights: [1000, 9000], control: 1 })!.perVariant).toEqual([8221, 73_984]);
+  });
+
+  it('has no plan where none can exist', () => {
+    const of = (value: number, change: number, variance?: number) => plannedSize({ value, change, variance, weights: [5000, 5000], control: 0 });
+    for (const change of [0.2, -0.2]) for (const value of [0, 1, Number.NaN]) expect(of(value, change)).toBeNull();
+    // Past everybody, everybody, nobody.
+    expect(of(0.95, 0.2)).toBeNull();
+    expect(of(0.5, 1)).toBeNull();
+    expect(of(0.5, -1)).toBeNull();
+    expect(of(0.95, -0.2)).not.toBeNull();
+    expect(of(4, 0.2, 0)).toBeNull();
+    expect(of(0, 0.2, 50)).toBeNull();
+    // A mean is no share: it may pass one, or be below zero.
+    expect(of(0.95, 0.2, 50)).not.toBeNull();
+    expect(of(-4, 0.2, 50)).toEqual(of(4, 0.2, 50));
   });
 
   it('says in how many days that many are enrolled, and null when it never is', () => {
