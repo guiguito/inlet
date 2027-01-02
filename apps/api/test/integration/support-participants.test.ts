@@ -80,7 +80,8 @@ describe('who takes part', () => {
       await replied(id, 'three');
       expect(letters().toSorted()).toEqual([['ana@example.org', 'one'], ['ana@example.org', 'three'], ['ana@example.org', 'two'], [LEA, 'three']]);
       const [hers] = m.fake.accepted.filter(({ to }) => to.address === LEA);
-      expect(JSON.stringify(hers)).not.toMatch(/SECRET|ana@example|"one|two/);
+      // Whole words: the random letters of a reply address spell anything one day.
+      expect(JSON.stringify(hers).replaceAll('\\n', ' ')).not.toMatch(/SECRET|ana@example|\b(one|two)\b/);
       expect(hers!.replyTo).not.toBe(m.fake.accepted.find(({ to }) => to.address === 'ana@example.org')!.replyTo);
       expect((await m.read(id)).participants).toEqual([
         expect.objectContaining({ email: 'ana@example.org', isRequester: true, addedAt: null, addedByUserId: null, removedAt: null }),
