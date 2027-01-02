@@ -67,9 +67,57 @@ export const experimentSummarySchema = z
   })
   .register(z.globalRegistry, { id: 'Experiment' });
 
+const range = z.object({ value: z.number(), low: z.number(), high: z.number() }).nullable();
+const groupValues = z.array(z.object({ variant: z.string(), units: z.int(), value: z.number().nullable() }));
+const day = z.string().describe('YYYY-MM-DD, in the reporting timezone.');
+const metricSchema = z.any().describe('As in the definition.');
+/** What a result is made of, and what a decision keeps of it (EX-060). */
+const figuresSchema = z.object({
+  variants: z.array(
+    z.object({
+      key: z.string(),
+      weight: z.int(),
+      enrolled: z.int(),
+      expected: z.number().describe('Of all those enrolled, this variant’s by its weight.'),
+      matured: z.int().describe('Followed for the whole window, and in the figures of the primary metric.'),
+      waiting: z.int(),
+      planned: z.number().nullable(),
+      leftOut: z.int(),
+      otherVariant: z.int().describe('Seen with another variant too (EX-012).'),
+      knownBefore: z.int().describe('Had their variant before the run (EX-014).'),
+    }),
+  ),
+  balance: z.object({ day, probability: z.number() }).nullable().describe('EX-040: the latest daily check. Below 0.001 the result is not to be read. Null: too few units.'),
+  metrics: z.array(
+    z.object({
+      key: z.string(),
+      role: z.enum(['primary', 'guardrail', 'secondary']).describe('A secondary metric is there to understand, not to decide.'),
+      metric: metricSchema,
+      funnelName: z.string().optional(),
+      confidence: z.number(),
+      addedAt: time.optional(),
+      endedAt: time.optional(),
+      variants: z.array(
+        z.object({
+          variant: z.string(),
+          units: z.int(),
+          value: z.number().nullable().describe('Null, with what follows, below 100 units in a variant, or for a share below 10 that did and 10 that did not (EX-055).'),
+          difference: range.describe('Against control, with a range that holds however often you look.'),
+          relative: range.describe('The same, relative to control.'),
+          capped: z.int().optional(),
+          uncapped: z.number().nullable().optional(),
+          harmed: z.boolean().optional().describe('A guardrail only, and not before it has a range. False is no harm seen, which is not safe.'),
+        }),
+      ),
+    }),
+  ),
+});
+
 const detailSchema = experimentSummarySchema
   .extend({
-    runs: z.array(runSchema).describe('Newest first, each with its own decision.'),
+    runs: z
+      .array(runSchema.extend({ decisionFigures: figuresSchema.nullable().describe('EX-060: the figures and the ranges of the moment of its decision, as the results gave them. They do not move with what came after.') }))
+      .describe('Newest first, each with its own decision.'),
     key: z.string().nullable().describe('The experiment key its events carry. Null while its split is not published.'),
     variants: variantsSchema.describe('In the order of the draw.'),
     split: z
@@ -84,55 +132,16 @@ const detailSchema = experimentSummarySchema
   })
   .register(z.globalRegistry, { id: 'ExperimentDetail' });
 
-const range = z.object({ value: z.number(), low: z.number(), high: z.number() }).nullable();
-const groupValues = z.array(z.object({ variant: z.string(), units: z.int(), value: z.number().nullable() }));
-const day = z.string().describe('YYYY-MM-DD, in the reporting timezone.');
-const metricSchema = z.any().describe('As in the definition.');
 const resultsSchema = z
   .object({
     sentence: z.string().describe('The verdict. Read this first, and report it.'),
     cautions: z.array(z.string()).describe('The reasons to doubt it. Where the balance check failed, its causes: those Inlet found, then those to look for.'),
     verdicts: verdictsSchema,
     run: runSchema,
-    variants: z.array(
-      z.object({
-        key: z.string(),
-        weight: z.int(),
-        enrolled: z.int(),
-        expected: z.number().describe('Of all those enrolled, this variant’s by its weight.'),
-        matured: z.int().describe('Followed for the whole window, and in the figures of the primary metric.'),
-        waiting: z.int(),
-        planned: z.number().nullable(),
-        leftOut: z.int(),
-        otherVariant: z.int().describe('Seen with another variant too (EX-012).'),
-        knownBefore: z.int().describe('Had their variant before the run (EX-014).'),
-      }),
-    ),
-    balance: z.object({ day, probability: z.number() }).nullable().describe('EX-040: the latest daily check. Below 0.001 the result is not to be read. Null: too few units.'),
+    variants: figuresSchema.shape.variants,
+    balance: figuresSchema.shape.balance,
     interruptions: z.array(z.object({ from: time, to: time, reason: z.enum(['store_away', 'events_refused', 'retention']) })),
-    metrics: z.array(
-      z.object({
-        key: z.string(),
-        role: z.enum(['primary', 'guardrail', 'secondary']).describe('A secondary metric is there to understand, not to decide.'),
-        metric: metricSchema,
-        funnelName: z.string().optional(),
-        confidence: z.number(),
-        addedAt: time.optional(),
-        endedAt: time.optional(),
-        variants: z.array(
-          z.object({
-            variant: z.string(),
-            units: z.int(),
-            value: z.number().nullable().describe('Null, with what follows, below 100 units in a variant, or for a share below 10 that did and 10 that did not (EX-055).'),
-            difference: range.describe('Against control, with a range that holds however often you look.'),
-            relative: range.describe('The same, relative to control.'),
-            capped: z.int().optional(),
-            uncapped: z.number().nullable().optional(),
-            harmed: z.boolean().optional().describe('A guardrail only. False is no harm seen, which is not safe.'),
-          }),
-        ),
-      }),
-    ),
+    metrics: figuresSchema.shape.metrics,
     chart: z
       .object({
         days: z.array(z.object({ day, variants: z.array(z.object({ variant: z.string(), units: z.int(), difference: range, relative: range })) })).describe('As it was known each day.'),
@@ -170,7 +179,7 @@ const planSchema = z
       value: z.number().nullable(),
       variance: z.number().nullable(),
       newUnitsByDay: z.array(z.number()),
-      from: z.enum(['variant', 'everybody', 'given']).describe('Who was measured: those who carry the experiment key, where it has been live for a week, or everybody the filters let through, or nobody: the figures you gave.'),
+      from: z.enum(['variant', 'everybody', 'given']).describe('Who was measured: those who carry the experiment key, where it has been live for a week and 100 of them were followed for the whole window, or everybody the filters let through, or nobody: the figures you gave.'),
     }),
     guess: z.boolean(),
     change: z.number(),
@@ -386,7 +395,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Start a run',
           description:
-            'EX-002, EX-010, EX-012. Creator or Admin. Plans the run first (`/plan`), which fixes its planned size and, without `longestDays`, its longest duration; one that cannot be planned for want of past data starts without a size. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event that is blocked. An event that was never received is accepted: it gets its entry in the catalog, which its first event takes, and a slot under the event-name limit but not of the hourly allowance. Where no slot is left, `experiment_invalid` says so at its path.',
+            'EX-002, EX-010, EX-012. Creator or Admin. Plans the run first (`/plan`), which fixes its planned size and, without `longestDays`, its longest duration; one that cannot be planned for want of past data starts without a size. Planning has ten seconds: past them, or past what a query may take, `query_limit_exceeded`, and `given` starts it without measuring. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event that is blocked. An event that was never received is accepted: it gets its entry in the catalog, which its first event takes, and a slot under the event-name limit but not of the hourly allowance. Where no slot is left, `experiment_invalid` says so at its path.',
           params: experimentParam,
           body: z.strictObject({
             revision: z.int().min(1).describe('The revision of the definition that you read.'),
@@ -395,9 +404,9 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           response: { 200: detailSchema, ...errorsFor(400, 401, 403, 404, 409, 503) },
         },
       },
-      async (request) => {
+      async (request, reply) => {
         const { principal, database } = await access(request, 'creator');
-        return startExperiment(ctx, database, principal, request.params.experimentId, request.body);
+        return startExperiment(ctx, database, principal, request.params.experimentId, request.body, undefined, clientGoneSignal(reply));
       },
     );
 

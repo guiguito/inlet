@@ -1,9 +1,9 @@
 import { sequentialInterval, type FrozenRun, type InterruptionReason } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
-import type { Principal } from '../access.js';
+import type { QuerySettings } from '../../db/clickhouse.js';
 import { ApiError } from '../../lib/errors.js';
 import { localDay } from '../analytics-derive.js';
-import { addDays, besideTheSlots, readSkip, SqlParams } from '../analytics-query.js';
+import { addDays, readSkip, SqlParams, type ReadStore } from '../analytics-query.js';
 import { lateCallsSql } from './enrol.js';
 import { addUp, meanOf, othersOf, plannedOf, type Figures, type Judgement, type RunState } from './judge.js';
 
@@ -18,8 +18,6 @@ const ABSENT_FROM = 10;
 /** EX-040: a unit had sent events this long before it carried the experiment, and how many such units are too many. */
 const LATE_CALL_S = 5;
 const MANY_LATE = 0.1;
-/** Reading the events for a cause is not worth a wait. */
-const LATE_WAIT_MS = 1_000;
 
 const percent = (share: number) => `${(share * 100).toLocaleString('en-US', share >= 0.1 && share <= 0.9 ? { maximumFractionDigits: 0 } : { maximumFractionDigits: 1 })}%`;
 const count = (n: number) => n.toLocaleString('en-US');
@@ -47,8 +45,8 @@ export function doubtsOf(state: RunState, { variants }: Judgement, interruptions
   return out;
 }
 
-/** EX-040: what Inlet can look for by itself, of a run whose balance fails, and then what it cannot. `segments` are of the primary metric. */
-export async function causesOf(ctx: AppContext, principal: Principal, state: RunState, judged: Judgement, segments: (Figures & { variant: string; segment: string; value: string })[]): Promise<string[]> {
+/** EX-040: what Inlet can look for by itself, of a run whose balance fails, and then what it cannot. `segments` are of the primary metric, `late` of `lateCalls`. */
+export function causesOf(state: RunState, judged: Judgement, segments: (Figures & { variant: string; segment: string; value: string })[], late: number | null): string[] {
   const { run } = state;
   const { frozen } = run;
   const { control, variants } = frozen;
@@ -87,9 +85,8 @@ export async function causesOf(ctx: AppContext, principal: Principal, state: Run
     }
   }
 
-  if (frozen.salt === null) {
-    const late = await lateCalls(ctx, principal, state);
-    if (late !== null && late > MANY_LATE) found.push(`${percent(late)} of ${unitsOf(frozen)} had sent events before they carried the experiment. Call \`setExperiment\` before the first of them: whoever leaves in between is missing.`);
+  if (frozen.salt === null && late !== null && late > MANY_LATE) {
+    found.push(`${percent(late)} of ${unitsOf(frozen)} had sent events before they carried the experiment. Call \`setExperiment\` before the first of them: whoever leaves in between is missing.`);
   }
 
   const others = [
@@ -109,23 +106,12 @@ export const orNothing = <T>(read: Promise<T>): Promise<T | null> =>
   });
 
 /** Of the units assigned on the last whole day of enrolment, how many had sent something without the experiment before. Null: the events did not say. */
-async function lateCalls(ctx: AppContext, principal: Principal, { run, timezone }: RunState): Promise<number | null> {
+export async function lateCalls(ctx: AppContext, store: ReadStore, settings: QuerySettings, { run, timezone }: RunState): Promise<number | null> {
   const first = localDay(run.startedAt.getTime(), timezone);
   const before = addDays(localDay(Math.min(ctx.now(), run.endedAt?.getTime() ?? Infinity), timezone), -1);
   const day = before > first ? before : first;
-  const row = await orNothing(
-    besideTheSlots(run.analyticsDatabaseId)(
-      ctx,
-      principal,
-      'query',
-      async (store, settings) => {
-        const params = new SqlParams();
-        const scope = { databaseKey: run.databaseKey, skip: await readSkip(ctx, run.databaseKey) };
-        const [found] = await store.query<{ n: string; late: string }>(lateCallsSql({ run, scope, timezone, interruptions: [] }, day, LATE_CALL_S, params), params.values, settings);
-        return found!;
-      },
-      AbortSignal.timeout(LATE_WAIT_MS),
-    ),
-  );
-  return row && Number(row.n) > 0 ? Number(row.late) / Number(row.n) : null;
+  const params = new SqlParams();
+  const scope = { databaseKey: run.databaseKey, skip: await readSkip(ctx, run.databaseKey) };
+  const [row] = await store.query<{ n: string; late: string }>(lateCallsSql({ run, scope, timezone, interruptions: [] }, day, LATE_CALL_S, params), params.values, settings);
+  return Number(row!.n) > 0 ? Number(row!.late) / Number(row!.n) : null;
 }

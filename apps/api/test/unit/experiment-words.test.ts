@@ -199,6 +199,12 @@ describe('the plan in words (EX-030 to EX-032)', () => {
     for (const metric of [created, amount]) expect(none(0.95, { metric: { metric } })).toBe(nothing);
   });
 
+  it('says that so small a difference has no number', () => {
+    const small = 'No plan: so small a difference would take more installations than there can be. Choose a larger one.';
+    expect(words({ chosen: null, change: 1e-7 })).toBe(small);
+    expect(words({ chosen: null, metric: { metric: amount }, measured: { ...plan.measured, value: 1e-9, variance: 50 } })).toBe(small);
+  });
+
   it('marks a guess, and asks for the figures where nothing was measured', () => {
     expect(words({ guess: true, measured: { ...plan.measured, from: 'given' } })).toBe('By the figures you gave, 640 installations a day would be enrolled, and 5% did `subscription_started`. You need 13,900 in each variant: about 53 days. This plan is a guess.');
     expect(words({ chosen: null, measured: { value: null, variance: null, newUnitsByDay: [], from: 'everybody' } })).toBe('There is no past data to plan from. Give the present value and how many installations would be enrolled each day.');

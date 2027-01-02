@@ -135,6 +135,14 @@ describe('the plan', () => {
     expect(of(-4, 0.2, 50)).toEqual(of(4, 0.2, 50));
   });
 
+  it('has no plan past what a whole number holds, which a tiny difference or a mean near zero would take', () => {
+    const of = (value: number, change: number, variance?: number) => plannedSize({ value, change, variance, weights: [5000, 5000], control: 0 });
+    for (const size of [of(0.05, 1e-7), of(0.05, 1e-300), of(1e-9, 0.2, 50), of(1e-16, 0.2)]) expect(size).toBeNull();
+    const { total, perVariant } = of(0.05, 1e-6)!;
+    expect(total).toBeGreaterThan(1e14);
+    for (const units of [total, ...perVariant]) expect(Number.isSafeInteger(units)).toBe(true);
+  });
+
   it('says in how many days that many are enrolled, and null when it never is', () => {
     expect(daysToEnrol([100, 50, 25], 100)).toBe(1);
     expect(daysToEnrol([100, 50, 25], 151)).toBe(3);

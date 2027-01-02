@@ -1,7 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { daysToEnrol, metricKey, plannedSize } from '@inlet/shared';
+import type { Principal } from '../../src/services/access.js';
 import { querySlots, resolveEventNames } from '../../src/services/analytics-query.js';
 import { planSample } from '../../src/services/experiments/plan.js';
+import { startExperiment, startTimings } from '../../src/services/experiments/runs.js';
+import { ApiError } from '../../src/lib/errors.js';
 import { DAY, HOUR, world, type Sent, type World } from '../setup/experiment-runs.js';
 import { experimentSetup, split, template, type ExperimentFixture, type Json } from '../setup/experiments.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -78,6 +81,39 @@ describe('the plan of an experiment', () => {
     }
   });
 
+  it('ranks only who would be enrolled: all who did a rare activation are measured, or who pass the filters', async () => {
+    // The last by their ID, which a sample of everybody would not have.
+    const isRare = (unit: number) => unit > 180;
+    await send(people(all28.slice(0, 20), 10, (unit, at) => [
+      { at, unit, platform: isRare(unit) ? 'android' : 'ios' },
+      ...(isRare(unit) ? [{ at: at + HOUR, unit, name: 'paywall_viewed', platform: 'android' }] : []),
+      ...(unit % 20 === 0 ? [buy(unit, at + 2 * HOUR)] : []),
+    ]));
+    const held = planSample.units;
+    planSample.units = 20;
+    try {
+      const twenty = { value: 0.05, newUnitsByDay: all28.map((day) => (day === 18 || day === 19 ? 10 : 0)) };
+      expect((await plan({ activation: { event: 'paywall_viewed' } })).measured).toMatchObject({ ...twenty, from: 'everybody' });
+      expect((await plan({ filters: [{ field: 'platform', op: 'is', values: ['android'] }] })).measured).toMatchObject(twenty);
+      planSample.units = 10;
+      const half = await plan({ activation: { event: 'paywall_viewed' } });
+      expect(half.measured).toMatchObject({ value: 0, newUnitsByDay: all28.map((day) => (day === 18 ? 20 : 0)) });
+    } finally {
+      planSample.units = held;
+    }
+  });
+
+  it('answers where a number would be past any: no planned size, and never', async () => {
+    const given = { value: 0.05, unitsPerDay: 640 };
+    const tiny = { primary: did({ smallest: 1e-7 }) };
+    expect(await plan(tiny, { given })).toMatchObject({ chosen: null, longestDays: 90, sentence: expect.stringMatching(/^No plan: so small a difference/) });
+    const begun = await fx.start(await fx.create(tiny), { given });
+    expect(begun.run).toMatchObject({ plannedUnits: null, planGuess: true });
+    expect((await fx.call('GET', fx.experiments)).experiments).toHaveLength(1);
+    expect((await plan({}, { given: { ...given, unitsPerDay: 1e-20 } })).chosen).toMatchObject({ days: null });
+    expect(await plan({ primary: did({ kind: 'count' }) }, { given: { ...given, value: 1e200 } })).toMatchObject({ chosen: null, measured: { variance: null } });
+  });
+
   it('gives a tenth, a fifth and two fifths side by side, in units of each variant and in days; says past 90 days what could answer; and refuses nothing', async () => {
     await send(people(all28, 10, (unit, at) => [{ at, unit }, ...(unit % 10 === 1 ? [buy(unit, at + HOUR)] : [])]));
     await fx.publish(template({ variants: [{ key: 'control', weight: 8000 }, { key: 'annual_first', weight: 2000 }] }));
@@ -100,12 +136,17 @@ describe('the plan of an experiment', () => {
   });
 
   it('takes the units that carry the key when the split has been live for a week, and otherwise everybody the filters let through, and says which', async () => {
-    const live = (from: number) => people([from, from + 1, 30, 31, 32, 33, 34], 4, (unit, at) => [{ at, unit, variant: unit % 2 ? 'a' : 'b', key: 'checkout' }, ...(unit <= 2 ? [buy(unit, at + HOUR)] : [])]);
-    await send([...people(all28, 3, (unit, at) => [{ at, unit: unit + 500 }]), ...live(27)]);
+    // Units 1 to 50 on day 27, 51 to 99 on day 28, and then some whom nobody can have followed for a week.
+    const key = (unit: number, at: number): Sent => ({ at, unit, variant: unit % 2 ? 'a' : 'b', key: 'checkout' });
+    const live = people([27, 28, 30, 31, 32, 33, 34], 50, (unit, at) => (unit === 100 ? [] : [key(unit, at), ...(unit <= 25 ? [buy(unit, at + HOUR)] : [])]));
+    await send([...people(all28, 3, (unit, at) => [{ at, unit: unit + 500 }]), ...live]);
     const { source, control } = fx.app();
+    // Ninety-nine of them say too little.
+    expect((await plan({ source, control })).measured).toMatchObject({ from: 'everybody', newUnitsByDay: all28.map((day) => (day === 27 ? 53 : 3)) });
+    await send([key(100, first + 28 * DAY + HOUR)]);
     const carried = await plan({ source, control });
     // 8 days of them, today left out since it is not over; the value is of those who were followed.
-    expect(carried.measured).toMatchObject({ from: 'variant', newUnitsByDay: [4, 4, 0, 4, 4, 4, 4, 4], value: 0.25 });
+    expect(carried.measured).toMatchObject({ from: 'variant', newUnitsByDay: [50, 50, 0, 50, 50, 50, 50, 50], value: 0.25 });
     // Carried since less than a week, or by another test.
     now = first + 33 * DAY + 12 * HOUR;
     expect((await plan({ source, control })).measured.from).toBe('everybody');
@@ -193,6 +234,41 @@ describe('the plan of an experiment', () => {
       expect(await fx.refused('POST', `${fx.experiments}/${one.id}/start`, { revision: 1 })).toMatchObject({ status: 503, code: 'analytics_unavailable' });
       expect((await fx.start(one, { given })).run.planGuess).toBe(true);
     } finally {
+      h.ctx.eventStore = store;
+    }
+  });
+
+  it('gives a start one limit for its whole plan, leaves it when its caller does, and says that the figures can be given by hand', async () => {
+    await send(people(all28, 1, (unit, at) => [{ at, unit }]));
+    const one = await fx.create();
+    const held = startTimings.planMs;
+    const store = h.ctx.eventStore!;
+    const starts = () => fx.refused('POST', `${fx.experiments}/${one.id}/start`, { revision: 1 });
+    const byHand = { status: 503, code: 'query_limit_exceeded', message: expect.stringContaining('by hand in `given`') };
+    const stub = (query: typeof store.query) => (h.ctx.eventStore = Object.assign(Object.create(store) as typeof store, { query }));
+    try {
+      // Each statement is quick enough, and all of them are not.
+      startTimings.planMs = 300;
+      let asked = 0;
+      stub(async (...of) => {
+        if (of[3]) asked += 1;
+        await new Promise((resolve) => setTimeout(resolve, of[3] ? 200 : 0));
+        return store.query(...of);
+      });
+      expect(await starts()).toMatchObject(byHand);
+      expect(asked).toBeLessThan(4);
+      startTimings.planMs = held;
+      stub((...of) => (of[3] ? Promise.reject(new ApiError('query_limit_exceeded', 'Too much.')) : store.query(...of)));
+      expect(await starts()).toMatchObject(byHand);
+      expect(await fx.refused('POST', `${fx.experiments}/plan`, { definition: fx.definition() })).toMatchObject(byHand);
+      const gone = new AbortController();
+      stub((...of) => (of[3] && gone.abort(new DOMException('Gone.', 'AbortError')), store.query(...of)));
+      await expect(startExperiment(h.ctx, await fx.database(), { kind: 'user', userId: 'usr_x' } as Principal, one.id, { revision: 1 }, undefined, gone.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(await fx.runs(one)).toEqual([]);
+      expect(querySlots.inUse).toBe(0);
+      expect((await fx.start(one, { given: { value: 0.05, unitsPerDay: 640 } })).run.planGuess).toBe(true);
+    } finally {
+      startTimings.planMs = held;
       h.ctx.eventStore = store;
     }
   });

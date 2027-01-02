@@ -437,7 +437,10 @@ export function planSentence(plan: PlanAnswer): string {
   const { metric } = named;
   if (chosen === null) {
     // Where everybody does it already, a smaller difference is no more possible.
-    const past = metricShape(metric) === 'share' && measured.value < 1 && measured.value * (1 + change) >= 1;
+    const isShare = metricShape(metric) === 'share';
+    const past = isShare && measured.value < 1 && measured.value * (1 + change) >= 1;
+    // Then there is a number, and it is past any (`plannedSize`).
+    if (!past && measured.value !== 0 && (isShare ? measured.value < 1 : measured.variance)) return `No plan: so small a difference would take more ${units} than there can be. Choose a larger one.`;
     if (!past) return `No plan: nothing measured so far says how many ${units} it would take.`;
     return `No plan: ${figure(measured.value * 100)}% of ${units} already ${doing(named)}, so ${FRACTIONS[change] ?? `${figure(change * 100)}%`} more is not possible. Choose a smaller difference.`;
   }
@@ -480,6 +483,9 @@ export type ExperimentRunSummary = {
   decision: { decision: ExperimentDecision; variant: string | null; reason: string; decidedAt: string; decidedBy: ExperimentActor; verdicts: VariantVerdict[]; mark: string | null } | null;
 };
 
+/** EX-060: the figures and the ranges of the moment of a decision, as `ExperimentResults` had them. */
+export type DecisionFigures = Pick<ExperimentResults, 'variants' | 'balance' | 'metrics'>;
+
 /** Who did it, with a name to show that is null once the account or the key is gone. Null: Inlet itself. */
 export type ExperimentActor = { kind: 'user' | 'key'; id: string; name: string | null } | null;
 
@@ -502,8 +508,8 @@ export type ExperimentSummary = {
 
 /** One experiment, as its page reads it. */
 export type ExperimentDetail = ExperimentSummary & {
-  /** Newest first. */
-  runs: ExperimentRunSummary[];
+  /** Newest first, each with the figures it was decided on. Null until it is. */
+  runs: (ExperimentRunSummary & { decisionFigures: DecisionFigures | null })[];
   /** Of the run while there is one, else of the split that is published. Null, and no variants, where it is not. */
   key: string | null;
   variants: { key: string; weight: number }[];
@@ -528,7 +534,7 @@ export type VariantResult = {
   /** For a sum with a cap: the units it touched, and the value without it (EX-024). */
   capped?: number;
   uncapped?: number | null;
-  /** A guardrail only (EX-054). */
+  /** A guardrail only, once it has a range (EX-054). */
   harmed?: boolean;
 };
 

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from 'drizzle-orm/pg-core';
-import { EXPERIMENT_DECISIONS, EXPERIMENT_STATES, type EndReason, type ExperimentActivityKind, type ExperimentDefinition, type ExperimentSegment, type FrozenRun, type InterruptionReason, type PlanAnswer, type VariantVerdict } from '@inlet/shared';
+import { EXPERIMENT_DECISIONS, EXPERIMENT_STATES, type DecisionFigures, type EndReason, type ExperimentActivityKind, type ExperimentDefinition, type ExperimentSegment, type FrozenRun, type InterruptionReason, type PlanAnswer, type VariantVerdict } from '@inlet/shared';
 import { analyticsDatabases, users } from './schema.js';
 
 // ---------------------------------------------------------------------------
@@ -89,7 +89,7 @@ export const analyticsExperimentRuns = pgTable(
     decidedByUserId: text('decided_by_user_id'),
     decidedByCredentialId: text('decided_by_credential_id'),
     /** The verdicts, the figures and the ranges of that moment. */
-    decisionFigures: jsonb('decision_figures').$type<{ verdicts: VariantVerdict[]; mark: string | null } & Record<string, unknown>>(),
+    decisionFigures: jsonb('decision_figures').$type<{ verdicts: VariantVerdict[]; mark: string | null } & DecisionFigures>(),
   },
   (table) => [
     uniqueIndex('analytics_experiment_runs_number_idx').on(table.experimentId, table.number),

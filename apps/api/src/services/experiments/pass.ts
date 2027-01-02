@@ -10,7 +10,7 @@ import { addDays, inBackground, invalidateReadSkip, mondayOf, oldestKeptDay, rea
 import { errorName } from '../email/provider-clients.js';
 import { activateSql, assignSql, batchSql, DAY_MS, divide, eachWeek, eventsOf, HOUR_MS, knownBeforeSql, LATE_MS, lockEnrolments, markDueSql, markLostSql, standingSql, type Days, type Piece, type RunRead, type Statement } from './enrol.js';
 import { findInterruptions, recordInterruption } from './interruptions.js';
-import { judge } from './judge.js';
+import { judge, RunChanged } from './judge.js';
 import { unitValuesSql, withEventIds } from './measure.js';
 
 /**
@@ -43,8 +43,6 @@ const SLOT_MS = 60_000;
 export const SEGMENT_VALUES = 50;
 export const OTHER_VALUES = '*';
 
-/** What a pass read is no longer so. */
-class RunChanged extends Error {}
 class Stopped extends Error {}
 
 /**

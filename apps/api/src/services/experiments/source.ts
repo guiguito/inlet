@@ -4,6 +4,7 @@ import type { Db } from '../../db/index.js';
 import { analyticsExperimentRuns, analyticsExperiments, type RunRow } from '../../db/schema.js';
 import { listAccessibleAnalyticsDatabaseIds, type Principal } from '../access.js';
 import { recordExperimentActivity } from './activity.js';
+import { judge } from './judge.js';
 import { endRun } from './runs.js';
 
 /**
@@ -107,6 +108,8 @@ export async function eventGone(tx: Db, databaseKey: number, name: string, how: 
     if (frozen.activation?.name === name || read.some(({ role }) => role === 'primary')) {
       if (run.endedAt === null) await endRun(tx, run, { reason: how === 'deleted' ? 'event_deleted' : 'event_blocked', at, cutoff: true, actor, event: name });
       else if (how === 'deleted' || !run.cutoffAt) await cutOff(tx, run, at, actor, details, how === 'deleted');
+      // It is finished, and no pass comes to it any more.
+      if (how === 'deleted') await judge(tx, run, at.getTime());
     } else if (read.length > 0) {
       await tx.update(r).set({ frozen: { ...frozen, metrics: frozen.metrics.map((metric) => (reads(metric) ? { ...metric, endedAt: at.toISOString() } : metric)) } }).where(eq(r.id, run.id));
       for (const { key } of read) await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'metric_ended', { metric: key, ...details }, actor);

@@ -80,13 +80,15 @@ const duringRun = (run: RunRow, p: SqlParams) =>
  * may not be there yet: "new" is then almost always right, and where it is not, the next pass reads the event again (`LANDING_MS`) and
  * the minimum keeps its zero. The other way round, a zero written too soon would stay.
  */
-function enrolledBy({ run, scope }: RunRead, p: SqlParams): string {
-  const { definition } = run.frozen;
-  const fresh = `(installation_id NOT IN (SELECT installation_id FROM installation_index WHERE database_key = ${p.add(scope.databaseKey, 'UInt32')} AND ${scope.skip.installations(p)}
-      GROUP BY installation_id HAVING max(has_qualifying) = 1 AND min(install).time < ${p.add(eventStoreTime(run.startedAt.getTime()), TIME)}))`;
-  const passes = `(${compileFilters(definition.filters, p, scope)})${definition.newInstallations ? ` AND ${fresh}` : ''}`;
-  return `(effective_time, UUIDToNum(event_id), toUInt8(${passes}), local_day, toString(platform), toString(app_version), toString(country), toUInt8(${fresh}), ifNull(session_id, ${NO_UUID}))`;
+function enrolledBy(read: RunRead, p: SqlParams): string {
+  const fresh = freshSql(read, p);
+  return `(effective_time, UUIDToNum(event_id), toUInt8(${passesSql(read, p, fresh)}), local_day, toString(platform), toString(app_version), toString(country), toUInt8(${fresh}), ifNull(session_id, ${NO_UUID}))`;
 }
+
+const freshSql = ({ run, scope }: RunRead, p: SqlParams) => `(installation_id NOT IN (SELECT installation_id FROM installation_index WHERE database_key = ${p.add(scope.databaseKey, 'UInt32')} AND ${scope.skip.installations(p)}
+      GROUP BY installation_id HAVING max(has_qualifying) = 1 AND min(install).time < ${p.add(eventStoreTime(run.startedAt.getTime()), TIME)}))`;
+
+const passesSql = ({ run: { frozen: { definition } }, scope }: RunRead, p: SqlParams, fresh: string) => `(${compileFilters(definition.filters, p, scope)})${definition.newInstallations ? ` AND ${fresh}` : ''}`;
 
 const variantOn = (key: string) => `toString(experiment_variants[indexOf(experiment_keys, ${key})])`;
 
@@ -168,19 +170,45 @@ export function activateSql(read: RunRead, days: Days, activationId: number): St
 /** Some of the units, as a condition on their events. */
 export type Only = (p: SqlParams) => string;
 
+/** What enrols in a run that never was. `carried`: the events that carry its key. With an activation event, only those of it. */
+export type Enrolling = { carried: boolean; activationId: number | null };
+const enrollingSql = ({ run }: RunRead, { carried, activationId }: Enrolling, p: SqlParams) =>
+  [...(carried ? [`has(experiment_keys, ${p.add(run.experimentKey, 'String')})`] : []), ...(activationId === null ? [] : [`event_name_id = ${p.add(activationId, 'UInt32')}`])].map((one) => ` AND ${one}`).join('');
+
+/**
+ * For a sample: how many units `by` may enrol, and the place of the last of the first `size` of them, which there is where they are more.
+ * By their ID, which is random: what the event store sorts them by within an event and a day, so that it reads theirs alone. User IDs are
+ * an application's own, and are ranked by a hash of them. `filtered`: only who passes the filters at some event, as whoever enrols does.
+ *
+ * It asks for no column that the event store does not keep by day, so that it reads those and not every event.
+ */
+export function placesSql(read: RunRead, days: Days, params: SqlParams, by: Enrolling, size: number, filtered: boolean): string {
+  const { run, scope } = read;
+  const passes = filtered ? ` AND ${passesSql(read, params, run.frozen.definition.newInstallations ? freshSql(read, params) : '')}` : '';
+  return `SELECT count() AS n, toString(groupArraySorted(${size})(place)[${size}]) AS last FROM (
+    SELECT ${placeOf(run.frozen.unit)} AS place FROM events
+    WHERE database_key = ${params.add(scope.databaseKey, 'UInt32')} AND local_day BETWEEN ${params.add(days.from, 'Date')} AND ${params.add(days.to, 'Date')}
+      AND installation_kind = 'device' AND platform != 'server'${run.frozen.unit === 'user' ? ` AND user_id != ''` : ''}${enrollingSql(read, by, params)}${passes}
+    GROUP BY place)`;
+}
+
+const placeOf = (unit: Unit) => (unit === 'user' ? 'cityHash64(user_id)' : 'installation_id');
+/** The units up to a place. */
+export const upTo = (unit: Unit, last: string): Only => (p) => `${placeOf(unit)} <= ${p.add(last, unit === 'user' ? 'UInt64' : 'UUID')}`;
+
 /**
  * For the plan (EX-030): the units that `run`, which never was, would have enrolled over its days, as `batchSql` gives those of a batch.
  * `carried`: by the events that carry its key with a variant of theirs. Otherwise by any, or by those of its activation event.
  */
-export function pastUnitsSql(read: RunRead, days: Days, params: SqlParams, { carried, activationId, only }: { carried: boolean; activationId: number | null; only: Only }): string {
+export function pastUnitsSql(read: RunRead, days: Days, params: SqlParams, { only, ...by }: Enrolling & { only: Only }): string {
+  const { carried } = by;
   const { run } = read;
   const { value, unit } = run.frozen.definition.window;
   const key = params.add(run.experimentKey, 'String');
-  const which = [...(carried ? [`has(experiment_keys, ${key})`] : []), ...(activationId === null ? [] : [`event_name_id = ${params.add(activationId, 'UInt32')}`])].map((one) => ` AND ${one}`).join('');
   return `SELECT unit, '' AS variant, en.1 AS at, en.2 AS event, en.1 + toIntervalHour(${params.add(value * (unit === 'day' ? 24 : 1), 'UInt32')}) AS until, en.9 AS session_id, en.4 AS enrolled_on
     FROM (SELECT unit, min(entry) AS en
       FROM (SELECT ${unitColumn(run.frozen.unit)} AS unit, ${carried ? variantOn(key) : `''`} AS variant, min(${enrolledBy(read, params)}) AS entry
-            FROM events WHERE ${rowsOf(read, days, params)} AND ${only(params)} AND ${duringRun(run, params)}${which} GROUP BY unit, variant)
+            FROM events WHERE ${rowsOf(read, days, params)} AND ${only(params)} AND ${duringRun(run, params)}${enrollingSql(read, by, params)} GROUP BY unit, variant)
       ${carried ? `WHERE ${validVariant(run, params)}` : ''}
       GROUP BY unit)
     WHERE en.3 = 1`;

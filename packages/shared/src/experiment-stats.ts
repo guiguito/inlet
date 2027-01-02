@@ -95,7 +95,8 @@ const QUANTILES = [1.96, 2.2414027, 2.3939798, 2.4977055];
 /**
  * B.5: the matured units that show a relative `change` four times in five. `change` is negative where less is wished for, and with a
  * `variance` the value is a mean. `control` is its place in `weights`. Null where no number of units would: a share
- * of nobody or of everybody, or that the change takes there or past it, a mean of zero, or values that are all the same.
+ * of nobody or of everybody, or that the change takes there or past it, a mean of zero, or values that are all the same. And past what a
+ * whole number holds exactly, which a change or a value near zero comes to.
  */
 export function plannedSize(of: { value: number; variance?: number; change: number; weights: readonly number[]; control: number }): { total: number; perVariant: number[] } | null {
   const { value: p, variance, change, weights, control } = of;
@@ -107,7 +108,7 @@ export function plannedSize(of: { value: number; variance?: number; change: numb
   const perWeight = Math.max(...weights.flatMap((weight, at) => (at === control ? [] : [scale * (spread(p) / weights[control]! + spread(q) / weight)])));
   const perVariant = weights.map((weight) => Math.ceil(perWeight * weight));
   const total = perVariant.reduce((sum, units) => sum + units, 0);
-  return total > 0 && total < Infinity ? { total, perVariant } : null;
+  return total > 0 && total <= Number.MAX_SAFE_INTEGER ? { total, perVariant } : null;
 }
 
 /** EX-030: the day, counted from 1, at which `needed` units are enrolled. Past the curve the mean of its last seven days goes on. Null: never. */

@@ -4,6 +4,7 @@ import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { analyticsExperimentRuns, analyticsExperiments, configDrafts, type AnalyticsDatabaseRow, type ExperimentRow, type RunRow } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
+import { timeLimit } from '../../lib/time-limit.js';
 import type { Principal } from '../access.js';
 import { readStorage } from '../analytics-storage.js';
 import { effectiveStorage } from '../analytics.js';
@@ -16,6 +17,8 @@ import { planOf, type Draw, type GivenFigures } from './plan.js';
 /** The runs of an experiment (Experiments PRD EX-002, EX-033, EX-060): one period of measure under one draw, and the decision that closes it. */
 
 const DAY_MS = 86_400_000;
+/** Section 9.4: the plan that a start makes, in all. */
+export const startTimings = { planMs: 10_000 };
 
 // --- Start -------------------------------------------------------------------------------------------
 
@@ -80,6 +83,7 @@ export async function startExperiment(
   id: string,
   body: { revision: number; given?: GivenFigures | undefined },
   nowMs?: number,
+  signal?: AbortSignal,
 ): Promise<ExperimentDetail> {
   const found = await experimentRow(ctx.db, database, id);
   assertStartable(found, body.revision);
@@ -90,7 +94,7 @@ export async function startExperiment(
   // EX-033, before any lock. What keeps a run from starting is said below, and not by the plan.
   const before = source.kind === 'split' ? await activeSplit(ctx.db, source.configDatabase, source.condition) : null;
   const drawn = before && runnableIssues(definition, before).length > 0 ? null : drawOf(definition, before);
-  const plan = drawn && (await resolveMetrics(ctx.db, database, definition.unit, metricsOf(definition))).issues.length === 0 ? await planOf(ctx, database, principal, definition, drawn, { given: body.given }) : null;
+  const plan = drawn && (await resolveMetrics(ctx.db, database, definition.unit, metricsOf(definition))).issues.length === 0 ? await planOf(ctx, database, principal, definition, drawn, { given: body.given, signal: timeLimit(startTimings.planMs, signal) }) : null;
 
   await ctx.db.transaction(async (tx) => {
     await holdDatabase(tx, database);

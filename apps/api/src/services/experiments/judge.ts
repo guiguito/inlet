@@ -131,7 +131,7 @@ export function compare(run: RunRow, entry: Entry, totals: Map<string, Figures>)
       difference: range,
       relative: interval?.relative ?? null,
       ...(entry.metric.kind === 'sum' && entry.metric.cap !== undefined ? { capped: own?.capped ?? 0, uncapped: value === null ? null : own!.raw / own!.units } : {}),
-      ...(entry.role === 'guardrail' && key !== control ? { harmed: isHarmed(interval, entry.metric.direction) } : {}),
+      ...(interval && entry.role === 'guardrail' ? { harmed: isHarmed(interval, entry.metric.direction) } : {}),
     };
   });
 }
@@ -239,9 +239,12 @@ export async function verdictsOf(ctx: Pick<AppContext, 'db'>, runs: RunRow[], no
 
 // --- What the pass says (EX-040, EX-070) -------------------------------------------------------------
 
+/** What a pass read is no longer so, or somebody is changing it: the next one, within a minute, does it. */
+export class RunChanged extends Error {}
+
 /**
  * After a pass has written the figures and the day of a run, in the same transaction: the balance of the day if nobody made it yet, then
- * what is new to announce. The run is read again and held, so that of two passes the second finds what the first has said.
+ * what is new to announce. And after what finishes a run without a pass (EX-025), which none comes after. The run is read again and held, so that of two passes the second finds what the first has said.
  */
 export async function judge(tx: Db, { id }: Pick<RunRow, 'id'>, nowMs: number): Promise<void> {
   const [run] = await tx.select().from(r).where(eq(r.id, id)).for('update');
@@ -279,6 +282,6 @@ export async function judge(tx: Db, { id }: Pick<RunRow, 'id'>, nowMs: number): 
   if (news.length === 0) return;
   // An activity holds its experiment, which everybody else takes before its run. Whoever has it now is not waited for: the pass is made anew.
   const [free] = await tx.select({ id: analyticsExperiments.id }).from(analyticsExperiments).where(eq(analyticsExperiments.id, run.experimentId)).for('key share', { skipLocked: true });
-  if (!free) throw new Error('the experiment is being changed');
+  if (!free) throw new RunChanged();
   for (const { kind, details } of news) await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: id }, kind, details);
 }

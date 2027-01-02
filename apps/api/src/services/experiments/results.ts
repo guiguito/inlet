@@ -15,8 +15,9 @@ import {
 import { apiError } from '../../lib/errors.js';
 import { listAccessibleAnalyticsDatabaseIds, type Principal } from '../access.js';
 import { localDay } from '../analytics-derive.js';
-import { besideTheSlots } from '../analytics-query.js';
-import { causesOf, doubtsOf, orNothing } from './causes.js';
+import type { QuerySettings } from '../../db/clickhouse.js';
+import { besideTheSlots, type ReadStore } from '../analytics-query.js';
+import { causesOf, doubtsOf, lateCalls, orNothing } from './causes.js';
 import { experimentRow, presentRun, runsQuery, stateConflict, summariesOf } from './experiments.js';
 import { addUp, compare, judgementOf, meanOf, plannedOf, readStates, type Figures, type Judgement, type RunState } from './judge.js';
 import { OTHER_VALUES } from './pass.js';
@@ -30,8 +31,8 @@ const GROUPS_SHOWN = 10;
 /** Past so many the marks would hide the chart. */
 const VERSIONS_SHOWN = 50;
 const GROUPS_NOTE = 'Differences between groups are often chance.';
-/** What the event store adds to the chart is not worth a wait. */
-const MARKS_WAIT_MS = 500;
+/** What the event store adds is not worth a wait, and the page has 300 ms in all (section 9.4). */
+const STORE_WAIT_MS = 200;
 
 /** `by`: also by group (EX-058). */
 export async function experimentResults(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, id: string, { run: number, by }: { run?: number | undefined; by?: ExperimentGroup | undefined } = {}): Promise<ExperimentResults> {
@@ -47,7 +48,8 @@ export async function experimentResults(ctx: AppContext, database: AnalyticsData
   const publications = await publicationsOf(ctx, state);
   const days = daysOf(state);
   const primary = run.frozen.metrics.find(({ role }) => role === 'primary')!;
-  const causes = judged.isUntrusted ? await causesOf(ctx, principal, state, judged, await segmentsOf(ctx, run, ['platform', 'appVersion'], [primary.key])) : [];
+  const { versions, late } = await fromEvents(ctx, principal, state, judged.isUntrusted && run.frozen.salt === null);
+  const causes = judged.isUntrusted ? causesOf(state, judged, await segmentsOf(ctx, run, ['platform', 'appVersion'], [primary.key]), late) : [];
   return {
     sentence: judged.sentence,
     cautions: [...causes, ...doubtsOf(state, judged, interruptions, publications.some((mark) => mark.kind === 'publication' && mark.effect === 'values'))],
@@ -62,7 +64,7 @@ export async function experimentResults(ctx: AppContext, database: AnalyticsData
       enrolledOn: (await groupsOf(ctx, run, 'enrolledOn', judged, [primary.key]))
         .toSorted((a, b) => (a.value < b.value ? -1 : 1))
         .map(({ value, metrics }) => ({ day: value, variants: metrics[0]!.variants })),
-      marks: [...publications, ...(await versionsOf(ctx, principal, state)), ...plannedOn(run, days)].toSorted((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)),
+      marks: [...publications, ...versions, ...plannedOn(run, days)].toSorted((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0)),
     },
     groups: by ? { by, note: GROUPS_NOTE, values: largest(await groupsOf(ctx, run, by, judged)) } : null,
     computedAt: run.readAt?.toISOString() ?? null,
@@ -106,23 +108,32 @@ async function publicationsOf(ctx: AppContext, { run, timezone }: RunState): Pro
   });
 }
 
-/** The app versions first seen during the run (UX Analytics AN-142), which the event store alone knows: away, they are not marked. */
-async function versionsOf(ctx: AppContext, principal: Principal, { run, timezone }: RunState): Promise<ChartMark[]> {
-  const params = { key: run.databaseKey, from: localDay(run.startedAt.getTime(), timezone), to: localDay((run.finishedAt ?? new Date(ctx.now())).getTime(), timezone), limit: VERSIONS_SHOWN };
-  const rows = await orNothing(besideTheSlots(run.analyticsDatabaseId)(
-    ctx,
-    principal,
-    'query',
-    (store, settings) =>
-      store.query<{ version: string; day: string }>(
-        `SELECT app_version AS version, toString(min(first)) AS day FROM version_first WHERE database_key = {key:UInt32} AND app_version != ''
-         GROUP BY app_version HAVING min(first) BETWEEN {from:Date} AND {to:Date} ORDER BY min(first), app_version LIMIT {limit:UInt32}`,
-        params,
-        settings,
-      ),
-    AbortSignal.timeout(MARKS_WAIT_MS),
-  ));
-  return (rows ?? []).map(({ version, day }) => ({ kind: 'appVersion', day, version }));
+/**
+ * All that the event store alone knows, asked at once and in one turn beside the slots, since a reader has one at a time. Of what it does
+ * not say in time there is nothing, and the rest is there.
+ */
+async function fromEvents(ctx: AppContext, principal: Principal, state: RunState, isLateAsked: boolean): Promise<{ versions: ChartMark[]; late: number | null }> {
+  const answers = await orNothing(
+    besideTheSlots(state.run.analyticsDatabaseId)(
+      ctx,
+      principal,
+      'query',
+      (store, settings) => Promise.all([orNothing(versionsOf(store, settings, state, ctx.now())), isLateAsked ? orNothing(lateCalls(ctx, store, settings, state)) : null]),
+      AbortSignal.timeout(STORE_WAIT_MS),
+    ),
+  );
+  return { versions: answers?.[0] ?? [], late: answers?.[1] ?? null };
+}
+
+/** The app versions first seen during the run (UX Analytics AN-142). */
+async function versionsOf(store: ReadStore, settings: QuerySettings, { run, timezone }: RunState, nowMs: number): Promise<ChartMark[]> {
+  const rows = await store.query<{ version: string; day: string }>(
+    `SELECT app_version AS version, toString(min(first)) AS day FROM version_first WHERE database_key = {key:UInt32} AND app_version != ''
+     GROUP BY app_version HAVING min(first) BETWEEN {from:Date} AND {to:Date} ORDER BY min(first), app_version LIMIT {limit:UInt32}`,
+    { key: run.databaseKey, from: localDay(run.startedAt.getTime(), timezone), to: localDay(run.finishedAt?.getTime() ?? nowMs, timezone), limit: VERSIONS_SHOWN },
+    settings,
+  );
+  return rows.map(({ version, day }) => ({ kind: 'appVersion', day, version }));
 }
 
 // --- By group (EX-058) ---------------------------------------------------------------------------------
@@ -142,10 +153,10 @@ async function segmentsOf(ctx: AppContext, run: RunRow, segments: Segment[], met
 
 type GroupValues = NonNullable<ExperimentResults['groups']>['values'];
 
-/** The values of each group, without a range or a verdict, and none for a metric that has none for everybody (EX-055). */
+/** The values of each group, without a range or a verdict, and none for a variant that has none for everybody (EX-055). */
 async function groupsOf(ctx: AppContext, run: RunRow, by: Segment, { metrics }: Judgement, keys = metrics.map(({ key }) => key)): Promise<GroupValues> {
   const rows = await segmentsOf(ctx, run, [by], keys);
-  const shown = new Set(metrics.filter((metric) => metric.variants.some(({ value }) => value !== null)).map(({ key }) => key));
+  const shown = new Set(metrics.flatMap(({ key, variants }) => variants.filter(({ value }) => value !== null).map(({ variant }) => `${key}\n${variant}`)));
   const held = new Map(rows.map((row) => [`${row.value}\n${row.metric}\n${row.variant}`, row]));
   return [...new Set(rows.map(({ value }) => value))].map((value) => ({
     value,
@@ -153,7 +164,7 @@ async function groupsOf(ctx: AppContext, run: RunRow, by: Segment, { metrics }: 
       key,
       variants: run.frozen.variants.map(({ key: variant }): GroupValue => {
         const row = held.get(`${value}\n${key}\n${variant}`);
-        return { variant, units: row?.units ?? 0, value: row?.units && shown.has(key) ? meanOf(row) : null };
+        return { variant, units: row?.units ?? 0, value: row?.units && shown.has(`${key}\n${variant}`) ? meanOf(row) : null };
       }),
     })),
   }));

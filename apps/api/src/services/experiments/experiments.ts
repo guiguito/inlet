@@ -6,6 +6,7 @@ import {
   newId,
   type ConfigSplitCondition,
   type ConfigTemplate,
+  type DecisionFigures,
   type ExperimentDefinition,
   type ExperimentDetail,
   type ExperimentMetric,
@@ -396,6 +397,9 @@ export function presentRun({ run, userName, keyLabel }: JoinedRun): ExperimentRu
   };
 }
 
+/** EX-060. The verdicts of that moment are with the decision. */
+export const decidedOn = ({ decisionFigures: kept }: Pick<RunRow, 'decisionFigures'>): DecisionFigures | null => kept && { variants: kept.variants, balance: kept.balance, metrics: kept.metrics };
+
 /** EX-062: what is over for as long is to be taken out of the config. */
 const CLEAN_UP_MS = 30 * 24 * HOUR_MS;
 
@@ -445,7 +449,7 @@ export async function getExperiment(ctx: AppContext, database: AnalyticsDatabase
   const drawn = (row.state === 'running' ? undefined : next) ?? runs[0]?.run.frozen;
   return {
     ...(await summariesOf(ctx, [row]))[0]!,
-    runs: runs.map(presentRun),
+    runs: runs.map((joined) => ({ ...presentRun(joined), decisionFigures: decidedOn(joined.run) })),
     key: drawn?.key ?? null,
     variants: drawn?.variants ?? [],
     split:

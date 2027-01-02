@@ -116,8 +116,10 @@ describe('the results of an experiment', () => {
     const answer = await results(one, '?by=platform');
     expect(answer.metrics.map((metric: Json) => metric.variants)).toEqual([
       [{ variant: C, units: 99, ...counts }, { variant: V, units: 4000, ...counts }],
-      [{ variant: C, units: 2000, ...counts }, { variant: V, units: 2000, ...counts, harmed: false }],
+      [{ variant: C, units: 2000, ...counts }, { variant: V, units: 2000, ...counts }],
     ]);
+    // "No harm seen" is said of a range.
+    expect(JSON.stringify(answer)).not.toContain('harmed');
     expect(answer.sentence).toMatch(/^No verdict yet\. /);
     expect(answer.chart.days[0].variants[1]).toEqual({ variant: V, units: 4000, difference: null, relative: null });
     expect([answer.chart.enrolledOn[0].variants, answer.groups.values[0].metrics[0].variants]).toEqual(Array(2).fill([{ variant: C, units: 99, value: null }, { variant: V, units: 4000, value: null }]));
@@ -212,12 +214,39 @@ describe('the results of an experiment', () => {
     }
   });
 
+  it('asks the event store for all it adds at the same time, and waits 200 ms for it in all', async () => {
+    const one = await fx.running({ source: fx.app('exp').source, control: 'a' });
+    const run = await runOf(one);
+    await h.ctx.db.insert(analyticsExperimentDays).values(['a', 'b'].map((variant, n) => ({ runId: run.id, variant, day: date(1), enrolled: n ? 100 : 500, probability: 1e-9 })));
+    at(2);
+    const store = h.ctx.eventStore!;
+    const asked: number[] = [];
+    const query = (_sql: string, _params: unknown, _settings: unknown, signal: AbortSignal) => {
+      asked.push(performance.now());
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
+    };
+    h.ctx.eventStore = Object.assign(Object.create(store) as typeof store, { query });
+    try {
+      const began = performance.now();
+      const answer = await results(one);
+      const over = performance.now() - asked[0]!;
+      expect(answer.sentence).toMatch(/^Do not read this result\./);
+      expect(answer.chart.marks).toEqual([]);
+      expect(asked).toHaveLength(2);
+      expect(asked[1]! - asked[0]!).toBeLessThan(100);
+      expect(over).toBeLessThan(400);
+      expect(performance.now() - began).toBeGreaterThan(150);
+    } finally {
+      h.ctx.eventStore = store;
+    }
+  });
+
   it('divides the 5% by the variants beside control for the primary metric and the guardrails, and not for the others', async () => {
     const one = await fx.running({ ...three, guardrails: [crashFree], secondary: [{ kind: 'did', event: 'project_created', direction: 'up' }] });
     const run = await runOf(one);
     const variants = ['a', 'b', 'c'];
-    // Between the two: with the whole 5% it would be a difference, and the secondary metric, which has the same figures, shows one.
-    const groups: [number, number][] = [[4000, 400], [4000, 496], [4000, 300]];
+    // 10% and 12.25%: a difference with the whole 5%, from 0.11 points up, and none with half of it, from 0.06 points below zero.
+    const groups: [number, number][] = [[4000, 400], [4000, 490], [4000, 300]];
     for (const role of ['primary', 'guardrail', 'secondary']) await figures(run, groups, { metric: keyOf(run, role), variants });
     await stands(run, [4000, 4000, 4000], { variants });
     at(20);
@@ -225,14 +254,33 @@ describe('the results of an experiment', () => {
     const [primary, guardrail, secondary] = answer.metrics;
     expect([primary.confidence, guardrail.confidence, secondary.confidence]).toEqual([0.975, 0.975, 0.95]);
     expect(guardrail.variants[1].difference).toEqual(primary.variants[1].difference);
-    expect(secondary.variants[1].difference.low).toBeGreaterThan(primary.variants[1].difference.low);
-    expect(answer.verdicts.map((one: Json) => [one.variant, one.verdict])).toEqual([['b', primary.variants[1].difference.low > 0 ? 'better' : 'tooEarly'], ['c', 'worse']]);
+    expect(secondary.variants[1].difference.low).toBeCloseTo(0.0011, 4);
+    expect(primary.variants[1].difference.low).toBeCloseTo(-0.0006, 4);
+    expect(answer.verdicts.map((one: Json) => [one.variant, one.verdict])).toEqual([['b', 'tooEarly'], ['c', 'worse']]);
     expect(answer.sentence).toBe(answer.verdicts.map((one: Json) => `\`${one.variant}\`: ${one.sentence}`).join(' '));
     expect(answer.verdicts[1].sentence).toMatch(/^Worse, but it harms crash-free use\./);
     await judged(run);
     await judged(run);
     const all = await told(one);
     expect(all.filter(({ kind }) => kind === 'guardrail_harmed')).toMatchObject([{ variant: 'c' }]);
+  });
+
+  it('gives a group no value of a variant below the minimums, beside two that are past them', async () => {
+    const one = await fx.running({ ...three, secondary: [{ kind: 'did', event: 'project_created', direction: 'up' }] });
+    const run = await runOf(one);
+    const variants = ['a', 'b', 'c'];
+    for (const segment of ['all', 'platform', 'enrolledOn'] as const) {
+      const value = { all: '', platform: 'ios', enrolledOn: date(3) }[segment];
+      await figures(run, [[4000, 400], [4000, 400], [99, 20]], { variants, segment, value });
+      await figures(run, [[4000, 400], [99, 20], [4000, 400]], { variants, segment, value, metric: keyOf(run, 'secondary') });
+    }
+    at(20);
+    const { metrics, groups, chart } = await results(one, '?by=platform');
+    const values = (all: Json[]) => all.map(({ value }) => value);
+    const [primary, secondary] = [[0.1, 0.1, null], [0.1, null, 0.1]];
+    expect(metrics.map((metric: Json) => values(metric.variants))).toEqual([primary, secondary]);
+    expect(groups.values[0].metrics.map((metric: Json) => values(metric.variants))).toEqual([primary, secondary]);
+    expect(values(chart.enrolledOn[0].variants)).toEqual(primary);
   });
 
   it('reads by group without a verdict or a range, the ten largest and the others together', async () => {
@@ -324,23 +372,50 @@ describe('the results of an experiment', () => {
     const run = await w.begin();
     await w.change(run, { endedAt: new Date(w.start + DAY) });
     await figures(run, [[4000, 200], [4000, 230]], { variants: ['a', 'b'] });
-    await w.pass(w.start + 2 * DAY);
+    // One a day: more than a day without is an interruption, and the end waits for what comes after it.
+    await w.daily(w.start + 0.9 * DAY, w.start + 2.9 * DAY);
     expect(await sent()).toEqual([]);
     const held = await h.handle.pool.connect();
     try {
       await held.query('begin');
       await held.query('select 1 from analytics_experiments where id = $1 for update', [run.experimentId]);
       // Nothing is waited for, nor lost: the pass writes nothing.
-      await runExperiments(h.ctx, () => w.start + 2.9 * DAY + 3 * HOUR);
+      await runExperiments(h.ctx, () => w.start + 3 * DAY + 3 * HOUR);
       expect((await w.runOf(run)).finishedAt).toBeNull();
     } finally {
       await held.query('rollback');
       held.release();
     }
-    await w.pass(w.start + 3 * DAY + 4 * HOUR);
+    // And the next one, a minute later, does it.
+    await w.pass(w.start + 3 * DAY + 3 * HOUR + 60_000);
     expect((await w.runOf(run)).finishedAt).not.toBeNull();
     expect(await told({ id: run.experimentId })).toMatchObject([{ kind: 'verdict', verdict: 'couldNotTell' }]);
     expect(await sent()).toEqual(['experiment_verdict']);
+  });
+
+  it('announces, once, the last verdict of a run that the deletion of an event finishes', async () => {
+    await slack();
+    const remove = (name: string) => fx.call('DELETE', `${fx.base}/events/${name}?confirm=${name}`);
+    const verdicts = async (one: Json) => (await told(one)).map(({ kind, verdict }: Json) => [kind, verdict]);
+    // One that runs, whose activation goes, and one that had ended and still followed some.
+    const one = await fx.running({ activation: { event: 'paywall_viewed' } });
+    const two = await fx.call('POST', fx.experiments, fx.app('checkout', { primary: { kind: 'did', event: 'project_created', direction: 'up', smallest: 0.4 } }), 201);
+    await fx.start(two);
+    await fx.call('POST', url(two, '/end'));
+    await figures(await runOf(one), better);
+    await figures(await runOf(two), [[4000, 200], [4000, 240]], { variants: ['a', 'b'] });
+    await remove('paywall_viewed');
+    expect((await runOf(one)).finishedAt).not.toBeNull();
+    expect(await verdicts(one)).toEqual([['verdict', 'better']]);
+    await remove('project_created');
+    expect((await runOf(two)).finishedAt).not.toBeNull();
+    expect(await verdicts(two)).toEqual([['verdict', 'couldNotTell']]);
+    expect(await sent()).toEqual(['experiment_verdict', 'experiment_verdict']);
+    // Neither another deletion nor a pass says it again.
+    await remove('subscription_started');
+    await runExperiments(h.ctx, h.ctx.now);
+    expect([await verdicts(one), await verdicts(two)]).toEqual([[['verdict', 'better']], [['verdict', 'couldNotTell']]]);
+    expect(await sent()).toHaveLength(2);
   });
 
   it('keeps what was decided with the verdict, the figures and the range of that moment, and marks what goes against it', async () => {
@@ -355,8 +430,20 @@ describe('the results of an experiment', () => {
     const after = await fx.read(one);
     expect(after.verdicts[0].verdict).toBe('better');
     expect(after.run.decision).toEqual(decided.run.decision);
-    expect((await runOf(one)).decisionFigures).toMatchObject({ metrics: before.metrics, variants: before.variants, balance: null });
-    await fx.start(one);
+    const kept = { metrics: before.metrics, variants: before.variants, balance: null };
+    expect(after.runs[0].decisionFigures).toEqual(kept);
+    expect(kept.metrics[0].variants[1].difference.low).toBeLessThan(0);
+    // In the exports too, beside the figures that moved since.
+    expect((await fx.call('GET', url(one, '/export?format=json'))).runs[0]).toMatchObject({ decisionFigures: kept, metrics: [{ variants: [{}, { units: 7000 }] }] });
+    expect((await fx.call('GET', `${fx.experiments}/export?format=json`)).experiments[0].run.decisionFigures).toEqual(kept);
+    const csv = (await fx.as(fx.secret)('GET', url(one, '/export?format=csv'))).body.trim().split('\r\n');
+    expect(csv[0]!.endsWith(',unitsAtDecision,valueAtDecision,differenceAtDecision,differenceLowAtDecision,differenceHighAtDecision,relativeAtDecision,relativeLowAtDecision,relativeHighAtDecision')).toBe(true);
+    const { value, low, high } = before.metrics[0].variants[1].difference;
+    const ofVariant = csv.filter((line) => line.includes(`,${V},${date(20)},`) || line.includes(`,${V},${date(21)},`));
+    expect(ofVariant).toHaveLength(2);
+    for (const line of ofVariant) expect(line.endsWith(`,1000,0.055,${value},${low},${high},,,`)).toBe(true);
+    expect((await fx.as(fx.secret)('GET', `${fx.experiments}/export?format=csv`)).body).toContain('""units"":1000');
+    expect((await fx.start(one)).runs.map(({ decisionFigures }: Json) => decisionFigures)).toEqual([null, kept]);
     await figures(await runOf(one), better);
     expect((await fx.call('POST', url(one, '/decide'), { decision: 'control' })).run.decision.mark).toBe('Decided against the verdict.');
     expect((await results(one, '?run=1')).run).toMatchObject({ number: 1, decision: decided.run.decision });
@@ -390,7 +477,8 @@ describe('the results of an experiment', () => {
     expect(lines).toHaveLength(3);
     expect(lines[1]).toContain(`${one.id},'=cmd(),'+1,`);
     expect(lines[1]).toContain(",'@nobody came,");
-    expect(lines[1]!.endsWith(`,a,${date(9)},1,0,0,0,0`)).toBe(true);
+    // Decided with one unit in it, and nothing to compare.
+    expect(lines[1]!.endsWith(`,a,${date(9)},1,0,0,0,0,1,,,,,,,`)).toBe(true);
     const [header, learnt, ...others] = (await file(`${fx.experiments}/export?format=csv`)).trim().split('\r\n');
     expect(others).toEqual([]);
     expect(header).toContain('hypothesis,state,archived');
