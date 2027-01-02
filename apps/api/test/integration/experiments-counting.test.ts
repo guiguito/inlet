@@ -191,7 +191,7 @@ describe('the counting of a run', () => {
 
   it('reads a crash by its session and at its own time, sent at the next launch before sign-in included, and takes only who reported crashes', async () => {
     const started = (unit: number, n: number, at: number, crashReporting = true): Sent => ({ at, unit, name: 'app_started', sessionId: session(n), params: { trigger: 'launch', crashReporting } });
-    const crash = (unit: number, n: number, at: number, crashedAt: number, more: object = {}): Sent => ({ at, unit, name: 'session_crashed', sessionId: session(n), params: { kind: 'native', crashedAt: new Date(crashedAt).toISOString() }, ...more });
+    const crash = (unit: number, n: number, at: number, crashedAt: number, { kind = 'native', ...more }: { kind?: string; user?: string } = {}): Sent => ({ at, unit, name: 'session_crashed', sessionId: session(n), params: { kind, crashedAt: new Date(crashedAt).toISOString() }, ...more });
     const seen = (unit: number, user: string, n: number, at: number, more: object = {}): Sent => ({ at, unit, user, sessionId: session(n), ...more });
     const experiments = (variant: string) => ({ experiments: { exp: variant, people: variant } });
     await w.send([started(999, 999, s - DAY), crash(999, 999, s - DAY, s - DAY)]);
@@ -202,7 +202,7 @@ describe('the counting of a run', () => {
       started(1, 1, s), seen(1, 'ann', 1, s + HOUR, experiments('a')), started(1, 11, s + 2 * DAY), seen(1, 'ann', 11, s + 2 * DAY + 1),
       started(1, 12, s + 8 * DAY), crash(1, 11, s + 8 * DAY + 1, s + 2 * DAY + HOUR),
       // bob: crashed before he enrolled, and after his window. cat: no crash.
-      started(2, 2, s), seen(2, 'bob', 2, s + 2 * HOUR, experiments('b')), crash(2, 2, s + 3 * HOUR, s + HOUR),
+      started(2, 2, s), seen(2, 'bob', 2, s + 2 * HOUR, experiments('b')), crash(2, 2, s + 3 * HOUR, s + HOUR, { kind: 'exception' }),
       started(2, 21, s + 7 * DAY), seen(2, 'bob', 21, s + 7 * DAY + 2 * HOUR), crash(2, 21, s + 7 * DAY + 4 * HOUR, s + 7 * DAY + 3 * HOUR),
       started(3, 3, s), seen(3, 'cat', 3, s + HOUR, experiments('b')),
       // dan: his application reports none. eve: nobody began her session.
@@ -216,6 +216,28 @@ describe('the counting of a run', () => {
     expect(await w.totals(installations, crashFree)).toEqual({ a: plain(3, 1), b: plain(2, 2) });
     expect(await w.totals(people, crashFree)).toEqual({ a: plain(3, 1), b: plain(2, 2) });
     expect(await w.standing(people)).toMatchObject({ a: { enrolled: 5, waiting: 0 }, b: { enrolled: 2, waiting: 0 } });
+  });
+
+  it('counts a crash that took the enrolling session, though its time is when the run was last seen, and no other of before (EX-023)', async () => {
+    const at = (unit: number) => s + HOUR + unit * MINUTE;
+    const started = (unit: number, n: number, when: number): Sent => ({ at: when, unit, name: 'app_started', sessionId: session(n), params: { trigger: 'launch', crashReporting: true } });
+    const crash = (unit: number, n: number, kind: string, seen: number): Sent => ({ at: at(unit) + 2 * HOUR, unit, name: 'session_crashed', sessionId: session(n), params: { kind, crashedAt: new Date(seen).toISOString() } });
+    await w.send([started(999, 999, s - DAY), { at: s - DAY, unit: 999, name: 'session_crashed', sessionId: session(999), params: { kind: 'native', crashedAt: new Date(s - DAY).toISOString() } }]);
+    const runs = [await w.begin({ metrics: [crashFree] }), await w.begin({ metrics: [crashFree], unit: 'user', key: 'people' })];
+    const units = Array.from({ length: 13 }, (_, n) => n + 1);
+    await w.send(units.flatMap((unit): Sent[] => {
+      const variant = unit <= 10 ? 'a' : 'b';
+      return [
+        // 12: an earlier session of theirs crashed before they enrolled.
+        ...(unit === 12 ? [started(unit, 112, at(unit) - MINUTE), { at: at(unit) - MINUTE + 1, unit, user: `u${unit}`, sessionId: session(112) }] : []),
+        started(unit, unit, at(unit)),
+        // Twenty seconds into their session.
+        { at: at(unit) + 20_000, unit, user: `u${unit}`, sessionId: session(unit), experiments: { exp: variant, people: variant } },
+        unit <= 10 ? crash(unit, unit, unit % 2 ? 'unclean-exit' : 'native', at(unit)) : unit === 11 ? crash(unit, unit, 'exception', at(unit)) : unit === 12 ? crash(unit, 112, 'native', at(unit) - MINUTE) : { at: at(unit) + HOUR, unit },
+      ];
+    }).toSorted((a, b) => a.at - b.at));
+    await w.daily(s + DAY, s + 11 * DAY);
+    for (const run of runs) expect(await w.totals(run, crashFree)).toMatchObject({ a: { units: 10, sum: 0 }, b: { units: 3, sum: 3 } });
   });
 
   // --- Once (Review Focus 1, 2 and 5) ---------------------------------------------------------------

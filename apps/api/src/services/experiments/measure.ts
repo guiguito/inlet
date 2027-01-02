@@ -125,7 +125,8 @@ export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: {
         WHERE ${rows(from, of.days.to)} AND ${eventIs(entry, 'app_started')} AND installation_kind = 'device' AND platform != 'server' AND session_id IN (SELECT session_id FROM (${units.sql}))
         GROUP BY session_id HAVING argMin(params['crashReporting'] = 'true', (received_time, effective_time))`;
       // Sent at a later start, so neither its own time nor the person it names says whose crash it is: the session does, and `crashedAt`.
-      const crashes = `SELECT assumeNotNull(session_id) AS sid, ifNull(parseDateTime64BestEffortOrNull(params['crashedAt'], 3, 'UTC'), effective_time) AS happened FROM events
+      // Of a run found dead (`last_seen`) that is when it was last seen alive, up to a minute before: where it is the session that enrolled, it died afterwards.
+      const crashes = `SELECT assumeNotNull(session_id) AS sid, ifNull(parseDateTime64BestEffortOrNull(params['crashedAt'], 3, 'UTC'), effective_time) AS happened, params['kind'] IN ('native', 'unclean-exit') AS last_seen FROM events
         WHERE ${rows(from, null)} AND event_name_id = ${crashed} AND installation_kind != 'test' AND session_id IS NOT NULL`;
       statements.push(`SELECT u.*, ${p.add(entry.key, 'String')} AS metric, toFloat64(u.unit NOT IN (
           SELECT who
@@ -133,7 +134,7 @@ export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: {
                 WHERE ${rows(from, of.days.to)} AND ${ofUnits} AND event_name_id != ${crashed} AND session_id IN (SELECT sid FROM (${crashes}))) AS e
           INNER JOIN (${crashes}) AS c ON e.seen = c.sid
           INNER JOIN (${units.sql}) AS v ON e.who = v.unit
-          WHERE happened >= at AND happened <= until AND t >= at - toIntervalMillisecond(${SESSION_DAYS * 24 * HOUR_MS}) AND t <= until)) AS value, value AS raw, toUInt8(0) AS capped
+          WHERE (happened >= at OR (e.seen = v.session_id AND last_seen)) AND happened <= until AND t >= at - toIntervalMillisecond(${SESSION_DAYS * 24 * HOUR_MS}) AND t <= until)) AS value, value AS raw, toUInt8(0) AS capped
         FROM (${units.sql}) AS u
         WHERE u.session_id IN (${reporting})`);
     }
