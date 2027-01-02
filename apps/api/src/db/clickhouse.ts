@@ -226,7 +226,8 @@ export class EventStore {
   /** A statement that returns nothing — DDL, `DELETE`, `ALTER`, `TRUNCATE` — as the writer. */
   async command(sql: string, params: QueryParams = {}, settings: ClickHouseSettings = {}): Promise<void> {
     try {
-      await this.writer.command({ query: sql, query_params: params, clickhouse_settings: settings });
+      // As for a read: past 4 KB the parameters go in the body.
+      await this.writer.command({ query: sql, query_params: params, use_multipart_params_auto: true, clickhouse_settings: settings });
     } catch (error) {
       throw mapEventStoreError(error);
     }
