@@ -137,6 +137,24 @@ What is known to be missing or weak, and is not planned in a release yet. What i
 | An event of somebody erased may come back to a linked analytics database | Only when ClickHouse hangs on a copy for longer than the erasure takes (DECISIONS 39.10). It has a user ID and no address; erasing the ID again removes it |
 | The check of a link domain does not notice that a proxy keeps `/n/` back | It asks for an address under `/e/`. The pages of newsletters then answer whatever the proxy says |
 
+## Experiments
+
+| Gap | What it means |
+| --- | --- |
+| A ClickHouse restored from a backup older than PostgreSQL counts units twice | Nothing notices it. Restore both from the same time ([DEPLOYMENT.md](DEPLOYMENT.md#backups)) |
+| Nothing was measured at 10 million events a day | The budgets were, on 8 million events in all, on one Mac |
+| "Less than a week of people" counts the days since the start | With a window of 7 days, a verdict on day 10 rests on the people of one or two days, and says nothing of it |
+| Deleting a whole project while one of its runs is being ended or decided, or its split published | One of the two may fail on a deadlock, and has to be done again |
+| An event named by a start before anybody sent it | The catalog shows a "first seen" for it, and no "last seen" until one comes |
+| A day of events refused for their rate is known once it has lasted a day | Whoever matured before that is counted |
+| A store away only during the two days that another interruption added | Adds no further wait |
+| An enrolment written as the connection to ClickHouse breaks may land some seconds later | An erasure running just then would miss it |
+| An erasure limited to one API key, as Email makes, also deletes the person's enrolments | Seen again, they count as new |
+| A plan on user IDs reads as much with its sample as without | On a large database it may pass its ten seconds: give the figures by hand |
+| The event store slow at the moment a result is read | The app versions on the chart, and the late `setExperiment` among the causes, are left out |
+
 ## Documents
 
 The Notion pages and `docs/prd` say the same since December 27, 2026. When a change reaches the mirror alone, its page and section are listed here until Notion has it.
+
+Not in Notion yet, from Release 15: Experiments (its status, EX-001, 002, 016, 020, 030, 032, 033, 041, 042, 053, 055, 073, 074, sections 9.3 and 12, B.3, B.5), Foundations (its status, 10.15, and the decision on added migrations), UX Analytics (AN-190), Remote Config (RC-130), In-App Messages (section 15 and Appendix C).

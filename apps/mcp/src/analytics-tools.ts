@@ -316,7 +316,7 @@ export function registerAnalyticsTools(server: McpServer, client: InletClient): 
     {
       title: 'Block or unblock an analytics event',
       description:
-        'AN-059. While blocked, events with this name are rejected with event_blocked and not stored, from the next batch on; the name keeps its catalog entry and its slot under the event-name limit, and what is already stored stays. How to stop a flood of an unwanted name without deleting its history. Standard events cannot be blocked (standard_event_undeletable). Needs a database or project Admin.',
+        'AN-059. While blocked, events with this name are rejected with event_blocked and not stored, from the next batch on; the name keeps its catalog entry and its slot under the event-name limit, and what is already stored stays. How to stop a flood of an unwanted name without deleting its history. A running experiment that reads it loses that metric, or ends: list_experiments with `event` names them first, and tell the user. Standard events cannot be blocked (standard_event_undeletable). Needs a database or project Admin.',
       inputSchema: { analyticsDatabaseId, name: eventName, blocked: z.boolean() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -329,7 +329,7 @@ export function registerAnalyticsTools(server: McpServer, client: InletClient): 
     {
       title: 'Delete an analytics event name and all its events',
       description:
-        'AN-056. Deletes the name’s catalog and Lexicon entries and every stored event of it: they are unreadable when this answers, and removed from the event store in the background. Frees its slot under the event-name limit. The name comes back as a new event if a client sends it again; saved funnels and cohorts naming it answer that step with event_deleted. Standard events cannot be deleted (standard_event_undeletable). Consider block_analytics_event or export first. Pass the exact event name as `confirm`. Needs a database or project Admin.',
+        'AN-056. Deletes the name’s catalog and Lexicon entries and every stored event of it: they are unreadable when this answers, and removed from the event store in the background. Frees its slot under the event-name limit. The name comes back as a new event if a client sends it again; saved funnels and cohorts naming it answer that step with event_deleted. Standard events cannot be deleted (standard_event_undeletable). A running experiment that reads it loses that metric, or ends (list_experiments with `event`). Consider block_analytics_event or export first. Pass the exact event name as `confirm`. Needs a database or project Admin.',
       inputSchema: { analyticsDatabaseId, name: eventName, confirm: z.string().describe('The exact event name, echoed.') },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },

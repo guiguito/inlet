@@ -281,7 +281,7 @@ What the SDK does to produce them is in section 6.17; this section is what they 
 - **AN-186:** The documentation and the Collect snippets shall put consent first: each snippet initialises the module disabled and enables it in the application's consent callback, and says that an installation ID stored on a device generally requires consent in the European Union and that the integrator decides the lawful basis of its collection.
 
 ### 6.14 Notifications
-- **AN-190:** An analytics database's notification settings shall announce the opening and the resolution of a data-health incident and, from Release 15, what Experiments EX-070 lists, and nothing else. There is no content level.
+- **AN-190:** An analytics database's notification settings shall announce the opening and the resolution of a data-health incident and, from Release 15, what Experiments EX-070 lists, and nothing else. Each kind is switched on its own (`analyticsKinds`), data health among them. There is no content level.
 - **AN-191:** The message shall name the database and the incident's kind in plain words, say when it opened and give the figures that opened it — events refused, weeks removed, the cap and the retained count — and link to the Storage panel. A resolution message says how long the incident lasted and how many events it affected.
 - **AN-192:** Deliveries shall use the shared queue with kind `analytics_data_health` and the incident as their source (Foundations FD-006), enqueued in the transaction that opens or resolves the incident, and rendered at send time from the incident as it stands then. Those of an experiment have the kinds and the source Experiments EX-070 names.
 

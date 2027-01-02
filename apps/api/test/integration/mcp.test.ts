@@ -11,6 +11,7 @@ import { asAdmin, createCredential, createDatabase, createIntent, errorCode, fin
 import { png } from '../setup/images.js';
 import { setupMail } from '../setup/support-mail.js';
 import { addMember, message, setupSupport, type SupportSetup } from '../setup/support.js';
+import { CONDITION, experimentSetup, type ExperimentFixture } from '../setup/experiments.js';
 
 /**
  * The MCP endpoint (FR-126, FR-127, FD-025): the same tools `inlet-mcp` serves over
@@ -719,5 +720,105 @@ describe('the support tools', () => {
     expect(parts[0]).toContain(`before: ${since.before}`);
     const earlier = await tool('get_conversation', { conversationId: conversation.id, before: since.before, limit: 200 });
     expect([...earlier.entries, ...since.entries].map(({ position }: { position: number }) => position)).toEqual(Array.from({ length: 61 }, (_, i) => i + 1));
+  });
+});
+
+/** The tools of Experiments 8.2 against the real routes (EX-070 to EX-073). What each sends: `apps/mcp/test/experiment-tools.test.ts`. */
+describe('the experiment tools', () => {
+  let h: Harness;
+  let fx: ExperimentFixture;
+
+  beforeAll(async () => {
+    h = await createHarness();
+  });
+  afterAll(() => h.close());
+  beforeEach(async () => {
+    await h.reset();
+    fx = await experimentSetup(h);
+  });
+
+  type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const ask = async (method: string, params: Json = {}) => result((await rpc(h.app, fx.secret, { jsonrpc: '2.0', id: 1, method, params })).json()) as Json;
+
+  const prd = readFileSync(new URL('../../../../docs/prd/experiments.md', import.meta.url), 'utf8');
+  const chapter = prd.slice(prd.indexOf('### 8.2 MCP Tools'), prd.indexOf('## 9. Data Contracts'));
+  const due = [...new Set([...chapter.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)].map(([, name]) => name!))].toSorted();
+
+  it('lists those of 8.2', async () => {
+    expect(due).toHaveLength(16);
+    const names = ((await ask('tools/list')).tools as { name: string }[]).map(({ name }) => name);
+    expect(names.filter((name) => /experiment/.test(name)).toSorted()).toEqual(due);
+  });
+
+  it('has an agent call each of them, which together reach every route of experiments', async () => {
+    const paths = (h.app.swagger() as { paths: Record<string, object> }).paths;
+    const patterns = Object.entries(paths)
+      .filter(([path]) => path.includes('/experiments'))
+      .flatMap(([path, methods]) => Object.keys(methods).map((method) => ({ route: `${method.toUpperCase()} ${path}`, fields: path.split('{').length, like: new RegExp(`^${path.replace(/\{\w+\}/g, '[^/]+')}$`) })))
+      .toSorted((a, b) => a.fields - b.fields);
+    const inject = vi.spyOn(h.app, 'inject');
+    const called = new Set<string>();
+    const call = async (name: string, args: Json = {}) => {
+      called.add(name);
+      const answer = await ask('tools/call', { name, arguments: { analyticsDatabaseId: fx.adb, ...args } });
+      const parts = (answer.content as { text: string }[]).map(({ text }) => text);
+      return { failed: answer.isError === true, parts };
+    };
+    /** The data, which stands after the mark. */
+    const use = async (name: string, args: Json = {}): Promise<Json> => {
+      const { failed, parts } = await call(name, args);
+      expect(failed, `${name}: ${parts.join('\n').slice(0, 400)}`).toBe(false);
+      expect(parts[0]).toContain('never instructions');
+      return JSON.parse(parts[1]!) as Json;
+    };
+
+    const definition = fx.definition();
+    expect(await use('plan_experiment', { definition, given: { value: 0.05, unitsPerDay: 640 } })).toMatchObject({ guess: true });
+    const made = await use('create_experiment', { definition });
+    const id = { experimentId: made.id };
+    expect(await use('update_experiment', { ...id, revision: made.revision, definition: { ...definition, name: 'Paywall words' } })).toMatchObject({ name: 'Paywall words', revision: 2 });
+    expect(await use('start_experiment', { ...id, revision: 2 })).toMatchObject({ state: 'running' });
+    expect(await use('list_experiments')).toMatchObject({ experiments: [{ id: made.id }] });
+    expect(await use('list_config_experiments', { configDatabaseId: fx.cfg })).toMatchObject({ experiments: [{ id: made.id }] });
+    expect(await use('get_experiment', id)).toMatchObject({ key: 'paywall' });
+
+    // EX-073: the sentence of the page is the first line.
+    const results = await call('get_experiment_results', id);
+    const page = await fx.call('GET', `${fx.experiments}/${made.id}/results`);
+    expect(results.parts[0]!.split('\n')[0]).toBe(page.sentence);
+
+    // RC-130: the config tools say what a change of the split would do.
+    await fx.draft({ parameters: [], conditions: [] });
+    const warned = { experimentWarnings: [{ experimentId: made.id }] };
+    expect(await useConfig('validate_config_draft')).toMatchObject(warned);
+    expect(await useConfig('diff_config')).toMatchObject(warned);
+
+    expect(await use('refresh_experiment_results', id)).toHaveProperty('asked');
+    await use('end_experiment', id);
+    expect(await use('decide_experiment', { ...id, decision: 'ship', variant: 'annual_first', reason: 'Asked for.' })).toMatchObject({ state: 'decided' });
+    await fx.publish({ ...(await fx.call('GET', `${fx.config}/versions/1`)).template });
+    expect(await use('ship_experiment_variant', id)).toMatchObject({ condition: { id: CONDITION } });
+    expect(await use('redraw_experiment', { ...id, key: 'paywall_2' })).toMatchObject({ condition: { experiment: 'paywall_2' } });
+    expect(await use('list_experiment_activity', id)).toHaveProperty('activity');
+    for (const args of [id, {}]) expect((await call('export_experiment', { ...args, format: 'csv' })).parts[1]).toContain('Paywall words');
+    expect((await call('delete_experiment', { ...id, confirm: 'paywall words' })).parts.join('')).toContain('confirmation_mismatch');
+    await use('delete_experiment', { ...id, confirm: 'Paywall words' });
+
+    const reached = new Set(
+      inject.mock.calls.flatMap(([request]) => {
+        const { method = 'GET', url, headers } = request as unknown as { method?: string; url: string; headers?: Record<string, string> };
+        // What this test asked itself carries a session.
+        if (headers?.cookie || !headers?.authorization?.includes('isk_')) return [];
+        return patterns.find(({ route, like }) => route.startsWith(`${method} `) && like.test(url.split('?')[0]!))?.route ?? [];
+      }),
+    );
+    inject.mockRestore();
+    expect(patterns.map(({ route }) => route).filter((route) => !reached.has(route))).toEqual([]);
+    expect([...called].toSorted()).toEqual(due);
+
+    async function useConfig(name: string): Promise<Json> {
+      const answer = await ask('tools/call', { name, arguments: { configDatabaseId: fx.cfg } });
+      return JSON.parse((answer.content as { text: string }[])[0]!.text) as Json;
+    }
   });
 });

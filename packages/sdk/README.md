@@ -915,6 +915,11 @@ Attribution and experiments are stored with the installation, so they survive a 
 `null` clears one. The server keeps an installation's first attribution as its install
 attribution, whatever you set later. A sixth experiment is refused with a `debug` message.
 
+The server can [say whether a variant is better](../../docs/USING-INLET.md#experiments). A split of
+Remote Config needs nothing more from your code. For a test your application assigns itself, call
+`setExperiment` as soon as the variant is chosen, before the events that follow: whoever leaves in
+between is missing from the result.
+
 ## Crash-free sessions
 
 With the crash module in the same application, analytics measures crash-free sessions per

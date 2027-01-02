@@ -40,8 +40,8 @@ const ROOM = 30_000;
 
 /** What some terminals take for the end of a line is escaped, as JSON escapes the others. */
 export const quoted = (value: unknown, replacer?: (key: string, one: unknown) => unknown): string => JSON.stringify(value, replacer, 2).replace(/[\u0085\u2028\u2029]/g, (line) => `\\u${line.charCodeAt(0).toString(16).padStart(4, '0')}`);
-/** The mark, then the data. `said` is Inlet's own, about the answer, and stands before the mark. */
-export const marked = (text: string, said = ''): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${NOTICE}` : NOTICE }, { type: 'text', text }] });
+/** The mark, then the data. `said` is Inlet's own, about the answer, and stands before the mark. `notice`: where others wrote the data. */
+export const marked = (text: string, said = '', notice = NOTICE): CallToolResult => ({ content: [{ type: 'text', text: said ? `${said}\n\n${notice}` : notice }, { type: 'text', text }] });
 
 /** Null when it is late: the answer does not wait for what it can do without. */
 async function inTime<T>(request: Promise<T>, ms: number): Promise<T | null> {

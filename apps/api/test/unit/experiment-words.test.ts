@@ -20,11 +20,19 @@ const say = (over: Partial<SentenceInput>) => sentenceOf({ ...base, ...over });
 const fewer = { low: -0.0425, high: -0.0025, relative: { low: -0.85, high: -0.05 } };
 
 describe('the sentence of a verdict (Experiments PRD EX-053)', () => {
+  it('stays one line whatever a funnel is called, with its name inside its backticks (EX-073)', () => {
+    const funnel = (funnelName: string) => ({ metric: { kind: 'funnel' as const, funnelId: 'afn_1', direction: 'up' as const }, funnelName });
+    const named = funnel('On`board`ing\r\n\u2028now\u0085\u2029');
+    expect(say({ metric: named })).toContain('more installations finished `Onboarding now` than');
+    expect(say({ harmed: [named] })).toMatch(/^Better, and it harms `Onboarding now`\. /);
+    expect(say({ metric: funnel('`\n`') })).toContain('finished the funnel than');
+  });
+
   it('better, for each kind of metric', () => {
     expect(say({})).toBe('Better. With `annual_first`, between 5% and 85% more installations did `subscription_started` than with `control`.');
     expect(say({ unit: 'user' })).toBe('Better. With `annual_first`, between 5% and 85% more people did `subscription_started` than with `control`.');
     expect(say({ metric: { metric: { kind: 'returned', event: 'app_started', filters: [], fromDay: 5, toDay: 7, direction: 'up' } } })).toBe('Better. With `annual_first`, between 5% and 85% more installations came back than with `control`.');
-    expect(say({ metric: { metric: { kind: 'funnel', funnelId: 'afn_1', direction: 'up' }, funnelName: 'Onboarding' } })).toBe('Better. With `annual_first`, between 5% and 85% more installations finished Onboarding than with `control`.');
+    expect(say({ metric: { metric: { kind: 'funnel', funnelId: 'afn_1', direction: 'up' }, funnelName: 'Onboarding' } })).toBe('Better. With `annual_first`, between 5% and 85% more installations finished `Onboarding` than with `control`.');
     expect(say({ metric: { metric: crashFree } })).toBe('Better. With `annual_first`, between 5% and 85% more installations had no crash than with `control`.');
     expect(say({ metric: { metric: created } })).toBe('Better. With `annual_first`, `project_created` happens between 5% and 85% more often than with `control`.');
     expect(say({ metric: { metric: amount } })).toBe('Better. With `annual_first`, the `amount` of `purchase_completed` is between 5% and 85% higher than with `control`.');
@@ -189,7 +197,7 @@ describe('the plan in words (EX-030 to EX-032)', () => {
   it('says why there is no plan', () => {
     const none = (value: number, over: Partial<PlanAnswer> = {}) => words({ chosen: null, measured: { ...plan.measured, value }, ...over });
     expect(none(0.95)).toBe('No plan: 95% of installations already did `subscription_started`, so a fifth more is not possible. Choose a smaller difference.');
-    expect(none(0.95, { unit: 'user', change: 0.1, metric: { metric: { kind: 'funnel', funnelId: 'afn_1', direction: 'up' }, funnelName: 'Onboarding' } })).toBe('No plan: 95% of people already finished Onboarding, so a tenth more is not possible. Choose a smaller difference.');
+    expect(none(0.95, { unit: 'user', change: 0.1, metric: { metric: { kind: 'funnel', funnelId: 'afn_1', direction: 'up' }, funnelName: 'Onboarding' } })).toBe('No plan: 95% of people already finished `Onboarding`, so a tenth more is not possible. Choose a smaller difference.');
     expect(none(0.8, { change: 0.4, metric: { metric: crashFree } })).toContain('80% of installations already had no crash, so two fifths more is not possible.');
     expect(none(0.8, { change: 0.3 })).toContain('so 30% more is not possible.');
     const nothing = 'No plan: nothing measured so far says how many installations it would take.';
@@ -243,6 +251,7 @@ describe('the definition (section 9.1)', () => {
     expect(refused({ source: { ...app, variants: [app.variants[0]] }, control: 'a' })).toEqual(['source.variants']);
     expect(refused({ source: { ...app, variants: [...app.variants, { key: 'a', weight: 1 }] }, control: 'a' })).toEqual(['source.variants.2.key']);
     expect(refused({ source: { ...app, variants: [app.variants[0], { key: 'b', weight: 0 }] }, control: 'a' })).toEqual(['source.variants.1.weight']);
+    for (const key of ['b`', 'b\n', 'b\u2028c', 'b\u2029c']) expect(refused({ source: { ...app, variants: [app.variants[0], { key, weight: 1 }] }, control: 'a' })).toEqual(['source.variants.1.key']);
     expect(refused({ source: { ...app, key: 'constructor' }, control: 'a' })).toEqual(['source.key']);
     for (const field of ['platform', 'platformVersion', 'appVersion', 'country', 'installAttribution']) expect(refused({ filters: [{ field, op: 'isSet' }] })).toEqual([]);
     for (const field of ['app', 'attribution', 'userId', 'locale']) expect(refused({ filters: [{ field, op: 'isSet' }] })).toEqual(['filters.0.field']);

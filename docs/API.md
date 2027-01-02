@@ -1186,7 +1186,7 @@ GET    /v1/projects/{projectId}/analytics-databases     the ones you can read
 POST   /v1/projects/{projectId}/analytics-databases     {name, timezone}
 GET    /v1/analytics-databases/{id}                     plus eventStore: available | unavailable
 PATCH  /v1/analytics-databases/{id}                     {name?, countryDerivation?}
-GET    /v1/analytics-databases/{id}/deletion-impact     → {events, installations, users, eventStore, funnels, cohorts, notice}
+GET    /v1/analytics-databases/{id}/deletion-impact     → {events, installations, users, eventStore, funnels, cohorts, experiments, runningExperiments, notice}
 DELETE /v1/analytics-databases/{id}
 GET|PUT|DELETE /v1/analytics-databases/{id}/members[/{userId}]
 GET|POST       /v1/analytics-databases/{id}/invitations, …/invitations/{invitationId}/revoke
@@ -1206,7 +1206,7 @@ GET|PATCH      /v1/analytics-databases/{id}/slack-notifications, POST …/slack-
 - **Renaming** needs Creator or Admin. **`countryDerivation`** needs a database or project
   Admin; it applies to events received afterwards and leaves stored countries as they are.
 - **Deletion** needs Admin. It answers as fast for millions of events as for none: the
-  database's row goes, with its funnels, cohorts, incidents, memberships, invitations,
+  database's row goes, with its funnels, cohorts, experiments, incidents, memberships, invitations,
   notification settings and queued deliveries, in one transaction, and its events become
   unreadable at once; a background worker then removes them from the event store.
   Deleting a project does the same for each of its analytics databases. The deletion impact
@@ -1215,8 +1215,12 @@ GET|PATCH      /v1/analytics-databases/{id}/slack-notifications, POST …/slack-
   prevents the deletion.
 - **Reads, renames and deletion work while the event store is down.** Only creation needs it.
 - **Slack settings** are the shared ones. An analytics database announces data-health
-  incidents only (AN-190), so `contentLevel` is accepted, stored and never read for it, as
-  for a crash database. Its test message is an example incident ("Checkout app is rate
+  incidents and, of its experiments, a verdict, a failed balance check, a harmed guardrail and a
+  run ended by a publication or by its longest duration (AN-190, Experiments EX-070). Each is
+  switched with `analyticsKinds`: `analytics_data_health`, `experiment_verdict`,
+  `experiment_untrusted`, `experiment_guardrail`, `experiment_ended`. A message names the
+  database and the experiment, never a variant, a key, an event name or a figure. `contentLevel`
+  is accepted, stored and never read, as for a crash database. Its test message is an example incident ("Checkout app is rate
   limited: 12,480 events are refused in the last hour."), not the feedback sample; see
   [Storage and data health](#storage-and-data-health) for the incidents.
 - **A publishable key reads and changes nothing here** (`403 insufficient_scope`); it only
@@ -2288,8 +2292,8 @@ The incidents (AN-169), opened and resolved by the server's worker, at most one 
 | `invalid_events` | more than 10% of an hour of at least 1,000 events are invalid (`invalid_event`, `unknown_field`, `missing_identity`, `event_too_large`) | after 24 hours without recurrence |
 
 An hour is one of the counters' UTC hours. With Slack notifications on, the opening and the
-resolution of each incident send one message each; nothing else about an analytics database
-is ever announced (see [Slack notifications](#slack-notifications)).
+resolution of each incident send one message each; of the rest of an analytics database only
+its [experiments](#experiments) are announced (see [Slack notifications](#slack-notifications)).
 
 ### The event export
 
@@ -2346,6 +2350,96 @@ time before it costs an answer (the time limit still applies; the funnel trend's
 a slot, and the rules are the same over MCP. A client that closes its connection before the
 answer — a chart replaced by the next one — leaves the queue at once, or has its running
 statement cancelled in the event store, and its slot is free for its next query.
+
+### Experiments
+
+An experiment (`aex_…`) measures a split of [Remote Config](#config-databases), or a test the
+application assigns itself and reports with `setExperiment`, and says whether the variant is
+better ([what it is for](USING-INLET.md#experiments)). A Viewer reads, a Creator or Admin does the
+rest, a secret key everything, a publishable key nothing. Under
+`/v1/analytics-databases/{id}`:
+
+```
+GET|POST          /experiments                              ?state&archived&query&event&cursor&limit
+POST              /experiments/plan                         {definition, given?}
+GET               /experiments/export                       ?format=json|csv
+GET|PATCH|DELETE  /experiments/{experimentId}               PATCH {revision?, definition?, archived?}; DELETE ?confirm=
+POST              /experiments/{experimentId}/start         {revision, given?}
+POST              /experiments/{experimentId}/end
+POST              /experiments/{experimentId}/decide        {decision: ship|control|none, variant?, reason?}
+POST              /experiments/{experimentId}/ship          → {configDatabaseId, revision, condition}
+POST              /experiments/{experimentId}/redraw        {key} → the same
+GET               /experiments/{experimentId}/results       ?run&by=platform|appVersion|country|installs
+POST              /experiments/{experimentId}/results/refresh → 202 {asked, computedAt}
+GET               /experiments/{experimentId}/activity      ?cursor&limit
+GET               /experiments/{experimentId}/export        ?format=json|csv
+```
+
+And for the pages of Remote Config, `GET /v1/config-databases/{id}/experiments`: the experiments
+that read its splits, those the caller may read.
+
+**A definition** says what assigns the variants, which is the control, what counts and what decides:
+
+```json
+{
+  "name": "Paywall copy",
+  "hypothesis": "Putting the annual plan first brings more subscriptions.",
+  "source": { "kind": "split", "configDatabase": "cfg_7hq3m2vx8ncd", "condition": "cnd_9r3v8w2n6h5j" },
+  "control": "control",
+  "unit": "installation",
+  "activation": { "event": "paywall_viewed" },
+  "window": { "value": 7, "unit": "day" },
+  "primary": { "kind": "did", "event": "subscription_started", "direction": "up", "smallest": 0.4 },
+  "guardrails": [ { "kind": "crashFree", "direction": "up" } ],
+  "longestDays": 60
+}
+```
+
+An application's own test has the source
+`{"kind": "app", "key": "checkout", "variants": [{"key": "a", "weight": 5000}, {"key": "b", "weight": 5000}]}`.
+A metric is `did`, `funnel` (`funnelId`), `returned` (`event`, `fromDay` from 2, `toDay`), `count`,
+`sum` (`param`, `cap?`) or `crashFree`; `smallest` belongs to the primary metric alone, is relative
+to control, and is under 1 where `direction` is `down`. Also `filters` (platform, platform and app
+version, country, and install attribution for installations), `newInstallations`, up to five
+`secondary` and five `guardrails`. The OpenAPI document has every field and bound.
+
+**The states** are `draft`, `running`, `ended` and `decided`. A start makes a run, which freezes
+what it reads: while it goes on, only the name, the hypothesis and the secondary metrics change.
+A change and a start name the `revision` they read. A start plans the run first, within ten
+seconds; past them it answers `query_limit_exceeded`, and `given` starts it without measuring:
+`{value, variance?, unitsPerDay}`, the present value of the primary metric and how many would be
+enrolled each day. The value of a share is between 0 and 1 (0.05 is 5%): one of 1 or more is
+refused with `experiment_invalid` at `given.value`. An event that was never received is accepted, and gets its entry in the catalog
+at the start, under the limit of event names.
+
+**The plan** measures the 28 days that end one window ago, on 50,000 of those who would be enrolled
+where there are more, drawn at random. `measured.from` says whose value it is: `variant` (a split
+live for a week, once 100 of its units were followed), `everybody` or `given`. `chosen` is null
+where no plan can be made, and `sentence` says why.
+
+**The results** answer first with `sentence`, the verdict in words, then `cautions`, the reasons to
+doubt it, then the figures of the latest run, or of `run`. Report the sentence: "Too early to tell"
+is an answer. `verdicts[].verdict` is `better`, `worse`, `noDifference`, `tooEarly`,
+`couldNotTell`, `untrusted` (the balance check failed) or `null` (too few units for any). Below 100
+followed units in a variant, or for a share below 10 that did and 10 that did not, there are counts
+and no values (EX-055). Results are computed each hour in the background and read from PostgreSQL,
+so that they answer while the event store is away, with `computedAt`.
+
+**A decision** keeps the verdicts, the figures and the ranges of its moment (`runs[].decision` and
+`runs[].decisionFigures`). It changes nothing that anybody receives: `ship` puts the decided
+variant at 100% in the *draft* of the config, and `redraw` gives the split a new salt and key
+there. Both need Creator or Admin of the config database too, and both publish nothing.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `experiment_not_found` | 404 | No such experiment, or run. |
+| `experiment_invalid` | 400 | A definition outside the rules; `details` has each path. |
+| `experiment_source_missing` | 409 | The split is not in the published config (or, for `ship`, in the draft). |
+| `experiment_key_in_use` | 409 | Another experiment runs on the key. |
+| `experiment_key_reused` | 409 | The key was drawn otherwise before: `redraw`, and publish. |
+| `experiment_state_conflict` | 409 | The state does not allow it, a fixed field during a run, or a stale revision. |
+| `experiment_limit_reached` | 409 | 500 experiments a database, 20 running, unless the operator changed them. |
+| `experiment_window_too_long` | 409 | Storage may not keep events for the window and two days more. |
 
 ## Config databases
 
@@ -2478,7 +2572,7 @@ PUT    /v1/config-databases/{id}/draft/conditions/{conditionId}     a condition:
 DELETE /v1/config-databases/{id}/draft/conditions/{conditionId}     → affectedParameters
 PUT    /v1/config-databases/{id}/draft/conditions/order             {order: [conditionId, …]}
 POST   /v1/config-databases/{id}/draft/conditions/{conditionId}/reshuffle
-POST   /v1/config-databases/{id}/draft/validate                     → {revision, problems, warnings}
+POST   /v1/config-databases/{id}/draft/validate                     → {revision, problems, warnings, experimentWarnings}
 POST   /v1/config-databases/{id}/draft/import                       an export: {format: 1, parameters, conditions}
 GET    /v1/config-databases/{id}/export?source=draft|active|{n}&format=json|ts|defaults
 ```
@@ -2575,14 +2669,14 @@ pass that, so every export imports as downloaded. Send a file of your own compac
 ### Publishing and history
 
 ```
-POST /v1/config-databases/{id}/publish        {revision, note?}      → 201 or 200 {version, created, warnings}
-POST /v1/config-databases/{id}/rollback       {version, note?}       → 201 or 200 {version, created, warnings}
-POST /v1/config-databases/{id}/unpublish      {confirm}              → {activeVersion: null, unpublishedVersion}
+POST /v1/config-databases/{id}/publish        {revision, note?}      → 201 or 200 {version, created, warnings, experimentWarnings}
+POST /v1/config-databases/{id}/rollback       {version, note?}       → 201 or 200 {version, created, warnings, experimentWarnings}
+POST /v1/config-databases/{id}/unpublish      {confirm}              → {activeVersion: null, unpublishedVersion, experimentWarnings}
 POST /v1/config-databases/{id}/draft/copy     {version}              → the draft
 GET  /v1/config-databases/{id}/activity       ?cursor&limit          → {activity, nextCursor}
 GET  /v1/config-databases/{id}/versions       ?cursor&limit          → {versions, nextCursor}
 GET  /v1/config-databases/{id}/versions/{number}                     → the version with its template
-GET  /v1/config-databases/{id}/diff           ?from&to               → the difference and its warnings
+GET  /v1/config-databases/{id}/diff           ?from&to               → the difference, its warnings and experimentWarnings
 GET  /v1/config-databases/{id}/export/history                        → one JSON document, streamed
 ```
 
@@ -2617,7 +2711,8 @@ Authorization: Bearer isk_…
     "active": true
   },
   "created": true,
-  "warnings": []
+  "warnings": [],
+  "experimentWarnings": []
 }
 ```
 
@@ -2637,6 +2732,12 @@ Authorization: Bearer isk_…
   undoes either.
 - A database holds at most 10,000 versions (RC-004): past them, publishing and rolling back
   are `409 config_version_limit`.
+
+**`experimentWarnings`** (RC-130) names each [experiment](#experiments) that the change ends
+(`effect: "ends"`: the variants, their order or weights, the unit, salt or key change, or the
+split goes) or marks (`"marks"`: what a variant gives, or who takes part, changes). Validating the
+draft and the difference from the active version tell it beforehand; nothing is refused for it.
+`experimentId` and `name` are null for a caller who may not read that experiment.
 
 **Rolling back** to a version publishes a *new* version whose template equals it, with
 `rolledBackFrom` and the note "Rolled back to version 12." followed by yours (RC-054). The
@@ -4075,6 +4176,7 @@ The codes you are most likely to handle:
 | `confirmation_mismatch` | 400 | A destructive action, or a storage change that lowers a limit, whose echoed name or ID does not match. |
 | `analytics_busy`, `query_limit_exceeded` | 503 | No analytics query slot within ten seconds, or a query over its time or memory limit. |
 | `invalid_query` | 400 | An analytics query definition outside the contract; `details` carries the path. |
+| `experiment_not_found` and the other `experiment_…` codes | 400 to 409 | See [Experiments](#experiments). |
 | `event_not_found`, `funnel_not_found`, `cohort_not_found`, `profile_not_found` | 404 | No such event name, funnel, cohort or profile in this analytics database. |
 | `standard_cohort_immutable`, `standard_event_undeletable` | 409 | The Retention cohort cannot be edited or deleted; a standard event cannot be deleted or blocked. |
 | `storage_setting_out_of_bounds` | 400 | A storage setting outside the deployment's bounds, which the message names. |
@@ -4124,6 +4226,7 @@ The codes you are most likely to handle:
 | Config template | 500 parameters, 100 conditions, 10 rules a condition, 5 splits of at most 5 variants, 2 MiB as stored |
 | Config fetch body | 16 KiB |
 | Config versions per database | 10,000 |
+| Experiment | 2 to 5 variants, 5 secondary metrics, 5 guardrails, a window of 1 hour to 28 days, at most 90 days, a hypothesis of 500 characters, a reason of 1,000 |
 
 These are product limits, not deployment settings: they are part of the contract.
 
@@ -4199,6 +4302,9 @@ cross-origin request are all refused.
 | Read the Overview, the event catalog, an event's detail, filter values | No | Yes | Viewer or above |
 | Run or export a trend, funnel or cohort | No | Yes | Viewer or above |
 | List and read funnels and cohorts | No | Yes | Viewer or above |
+| Read, plan, refresh and export experiments | No | Yes | Viewer or above |
+| Create, change, start, end, decide, archive, delete an experiment | No | Yes | Creator or Admin |
+| Write a decision or a new draw in the config draft | No | Yes | Creator or Admin of both databases |
 | Create, edit, delete a funnel or cohort | No | Yes | Creator or Admin |
 | Edit or delete the standard Retention cohort | No | No | Not supported |
 | Describe or hide an event or param (the Lexicon) | No | Yes | Creator or Admin |

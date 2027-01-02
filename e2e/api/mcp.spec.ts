@@ -264,6 +264,23 @@ test.describe('the MCP server', () => {
           // Preview and reach, piece 5.
           'preview_config',
           'get_config_reach',
+          // Experiments (Experiments PRD section 8.2).
+          'list_experiments',
+          'get_experiment',
+          'get_experiment_results',
+          'plan_experiment',
+          'list_experiment_activity',
+          'list_config_experiments',
+          'export_experiment',
+          'create_experiment',
+          'update_experiment',
+          'start_experiment',
+          'end_experiment',
+          'decide_experiment',
+          'ship_experiment_variant',
+          'redraw_experiment',
+          'refresh_experiment_results',
+          'delete_experiment',
         ].sort(),
       );
 

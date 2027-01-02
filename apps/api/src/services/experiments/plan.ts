@@ -77,6 +77,7 @@ export async function planOf(
 
   let found: Measured;
   if (given) {
+    if (!isMean && given.value >= 1) throw experimentInvalid([{ path: ['given', 'value'], message: 'This metric is a share, which is between 0 and 1: 0.05 is 5%.' }]);
     // A count is supposed to spread as what stops by chance does. What a sum does, nothing says.
     const variance = given.variance ?? (primary.metric.kind === 'count' ? given.value + given.value ** 2 : null);
     found = { measured: { value: given.value, variance: isMean && Number.isFinite(variance) ? variance : null, newUnitsByDay: [given.unitsPerDay], from: 'given' }, sums: [], knownBefore: null };
