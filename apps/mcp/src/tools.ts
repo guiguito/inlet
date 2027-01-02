@@ -7,6 +7,7 @@ import {
   NOTIFICATION_LIMITS,
   EMAIL_NOTIFICATION_KINDS,
   SUPPORT_NOTIFICATION_KINDS,
+  ANALYTICS_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   CORNER_RADII,
   EMBEDDING_MODES,
@@ -22,6 +23,7 @@ import { registerAnalyticsTools } from './analytics-tools.js';
 import { registerAnalyticsProfileTools } from './analytics-profile-tools.js';
 import { registerAnalyticsStorageTools } from './analytics-storage-tools.js';
 import { registerAnalyticsFunnelTools } from './analytics-funnel-tools.js';
+import { registerExperimentTools } from './experiment-tools.js';
 import { registerAnalyticsCohortTools } from './analytics-cohort-tools.js';
 import { registerAnalyticsErasureTools } from './analytics-erasure-tools.js';
 import { registerCrashTools } from './crash-tools.js';
@@ -127,6 +129,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
   registerAnalyticsFunnelTools(server, client);
   registerAnalyticsCohortTools(server, client);
   registerAnalyticsErasureTools(server, client);
+  registerExperimentTools(server, client);
   registerConfigTools(server, client);
   registerConfigDraftTools(server, client);
   registerConfigPublishTools(server, client);
@@ -345,7 +348,7 @@ export function registerTools(server: McpServer, client: InletClient): void {
     {
       title: 'Check what deleting a database would destroy',
       description:
-        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels and cohorts for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, the support databases that lose their email with it and their replies that wait to leave, and what stays at the mail provider, conversations, those that wait for the team, files and support addresses, to which mailboxes may go on forwarding, for a support database. Read this before any delete tool.',
+        'In the type’s own units: responses and screenshots for a feedback database, groups and reports for a crash database, events, installations, user IDs, funnels, cohorts and experiments, those running named, for an analytics database (null counts mean its event store is unreachable, which does not block deletion), versions and the parameters of the draft and of the active version for a config database, with the history export to offer first, contacts, subscribed contacts and messages for an email database, with the sendings in progress that would refuse its deletion, the day until which its unsubscribe links are still required, the support databases that lose their email with it and their replies that wait to leave, and what stays at the mail provider, conversations, those that wait for the team, files and support addresses, to which mailboxes may go on forwarding, for a support database. Read this before any delete tool.',
       inputSchema: { databaseId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -940,6 +943,10 @@ export function registerTools(server: McpServer, client: InletClient): void {
           .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
           .optional()
           .describe('For an email database only: which conditions it announces, each when it begins and when it ends. Those left out stay as they are.'),
+        analyticsKinds: z
+          .partialRecord(z.enum(ANALYTICS_NOTIFICATION_KINDS), z.boolean())
+          .optional()
+          .describe('For an analytics database only, in the same way: data health, and the four messages of experiments.'),
         supportKinds: z
           .partialRecord(z.enum(SUPPORT_NOTIFICATION_KINDS), z.boolean())
           .optional()

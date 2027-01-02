@@ -57,7 +57,7 @@ export function registerConfigPublishTools(server: McpServer, client: InletClien
     'publish_config',
     {
       title: 'Publish the config draft',
-      description: `Publishes the draft as the next version and makes it active; Slack announces it. Check it first with validate_config_draft and diff_config (from active to draft), and preview a context if the change targets one. Fails with config_template_invalid listing every problem with its path. The answer has the version, whether one was created, and the warnings (a parameter removed or changing type, whose readers will use their in-app default). ${PUBLISH} ${APPS}`,
+      description: `Publishes the draft as the next version and makes it active; Slack announces it. Check it first with validate_config_draft and diff_config (from active to draft), and preview a context if the change targets one. Fails with config_template_invalid listing every problem with its path. The answer has the version, whether one was created, and the warnings (a parameter removed or changing type, whose readers will use their in-app default), and \`experimentWarnings\`, the experiments it ended or marked: read them in validate_config_draft first. ${PUBLISH} ${APPS}`,
       inputSchema: { configDatabaseId, revision: z.int().min(0).describe('The draft revision you reviewed.'), note },
       annotations: { ...write, idempotentHint: true },
     },
@@ -68,7 +68,7 @@ export function registerConfigPublishTools(server: McpServer, client: InletClien
     'rollback_config',
     {
       title: 'Roll a config back to a version',
-      description: `Publishes a new version equal to the one named, noted "Rolled back to version N." plus your note; Slack announces it. Review it first with diff_config from active to that version. The draft is not changed and may still hold the change rolled back: copy_config_version_to_draft replaces it. A version equal to the active one creates nothing (created: false). ${APPS}`,
+      description: `Publishes a new version equal to the one named, noted "Rolled back to version N." plus your note; Slack announces it. Review it first with diff_config from active to that version. The draft is not changed and may still hold the change rolled back: copy_config_version_to_draft replaces it. A version equal to the active one creates nothing (created: false). \`experimentWarnings\` names the experiments it ended or marked; diff_config tells them beforehand. ${APPS}`,
       inputSchema: { configDatabaseId, version, note },
       annotations: write,
     },
@@ -136,7 +136,7 @@ export function registerConfigPublishTools(server: McpServer, client: InletClien
     {
       title: 'Compare two config templates',
       description:
-        'Each of from and to is draft, active or a version number. Per parameter and per condition, added, removed or changed with the values before and after, whether the conditions’ order changed, and the warnings of going from `from` to `to`. From active to draft is the publish review; from active to a version is the rollback review. Active with nothing published compares against an empty template.',
+        'Each of from and to is draft, active or a version number. Per parameter and per condition, added, removed or changed with the values before and after, whether the conditions’ order changed, and the warnings of going from `from` to `to`. From active to draft is the publish review; from active to a version is the rollback review. Active with nothing published compares against an empty template. From active, `experimentWarnings` names the experiments that publishing `to` would end or mark.',
       inputSchema: { configDatabaseId, from: source.default('active'), to: source.default('draft') },
       annotations: read,
     },

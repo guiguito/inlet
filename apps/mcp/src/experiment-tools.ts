@@ -1,0 +1,258 @@
+import { z } from 'zod';
+import {
+  CONFIG_EXPERIMENT_KEY_PATTERN,
+  EVENT_NAME_PATTERN,
+  EXPERIMENT_DECISIONS,
+  EXPERIMENT_GROUPS,
+  EXPERIMENT_LIMITS,
+  EXPERIMENT_STATES,
+  experimentDefinitionSchema,
+} from '@inlet/shared';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { InletClient, InletError } from './client.js';
+import { marked, quoted } from './support-tools.js';
+
+/**
+ * The experiment tools (Experiments 8.2, EX-070 to EX-073): each is one authenticated HTTP request (FD-021). Names, hypotheses and
+ * reasons are typed by people, so every answer that holds them stands behind the mark of data; of the results, the verdict's sentence,
+ * which is Inlet's, stands before it.
+ */
+
+const analyticsDatabaseId = z.string().describe('The analytics database identifier, like adb_9rdayr4rstbv.');
+const experimentId = z.string().regex(/^aex_[0-9a-z]+$/).describe('An experiment identifier, like aex_4k2m9x7qpz1c.');
+const revision = z.int().min(1).describe('The revision of the definition that you read.');
+const definition = experimentDefinitionSchema.describe('The definition of Experiments 9.1. The smallest difference is relative to control: 0.2 is a fifth.');
+/** EX-032. A made-up figure would make a plan, and a planned size that a run is then held to. */
+const given = z
+  .strictObject({ value: z.number().min(0), variance: z.number().min(0).optional(), unitsPerDay: z.number().positive() })
+  .optional()
+  .describe('Only figures the user gave you, never yours: the present value of the primary metric and how many would be enrolled each day. A sum also needs its variance to have a planned size.');
+const GIVEN = 'Where there is no past data to measure, pass `given`, only with figures the user gave you: never estimate or invent them. Without them, say that it cannot be planned.';
+
+/** EX-073. */
+const REPORT = 'Report the verdict as it is: "Too early to tell" is an answer. Do not judge from the difference alone, and do not call a variant better where the sentence does not.';
+
+const data = (value: unknown, said = ''): CallToolResult => marked(quoted(value), said);
+
+function describe(error: unknown): CallToolResult {
+  if (error instanceof InletError) {
+    const detail = error.details === undefined ? '' : `\n\n${quoted(error.details)}`;
+    const text = `${error.message}\n\ncode: ${error.code} (HTTP ${error.status})${detail}`;
+    // This refusal names the experiment that holds the key, as a person named it.
+    return { ...(error.code === 'experiment_key_in_use' ? marked(text) : { content: [{ type: 'text', text }] }), isError: true };
+  }
+  return { content: [{ type: 'text', text: error instanceof Error ? error.message : String(error) }], isError: true };
+}
+function guard(handler: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  return handler().catch(describe);
+}
+const query = (params: Record<string, string | number | boolean | undefined>) => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value !== undefined) search.set(key, String(value));
+  return search.size === 0 ? '' : `?${search}`;
+};
+
+const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
+const read = { readOnlyHint: true, openWorldHint: false } as const;
+
+export function registerExperimentTools(server: McpServer, client: InletClient): void {
+  const base = (id: string) => `/v1/analytics-databases/${id}/experiments`;
+  const one = { analyticsDatabaseId, experimentId };
+  const at = ({ analyticsDatabaseId: db, experimentId: id }: { analyticsDatabaseId: string; experimentId: string }) => `${base(db)}/${id}`;
+
+  server.registerTool(
+    'list_experiments',
+    {
+      title: 'List experiments',
+      description:
+        'Those that run first, then the newest, each with its state, its latest run and its verdicts in words; and `unmeasured`, the splits of published configs that no running experiment measures. `query` looks in names, hypotheses and reasons of decisions; `event` keeps the running ones that read that event, for before it is deleted or blocked; `archived: true` lists the archived ones instead. Pass `nextCursor` back as `cursor`.',
+      inputSchema: {
+        analyticsDatabaseId,
+        state: z.enum(EXPERIMENT_STATES).optional(),
+        archived: z.boolean().optional(),
+        query: z.string().max(200).optional(),
+        event: z.string().regex(EVENT_NAME_PATTERN).optional(),
+        cursor: z.string().max(500).optional(),
+        limit: z.int().min(1).max(200).optional(),
+      },
+      annotations: read,
+    },
+    async ({ analyticsDatabaseId: id, ...filters }) => guard(async () => data(await client.request('GET', `${base(id)}${query(filters)}`))),
+  );
+
+  server.registerTool(
+    'get_experiment',
+    {
+      title: 'Read an experiment',
+      description: 'Its definition, its `revision`, its runs with the decision of each and the figures of that moment, the experiment key and the variants. For the verdict of now, get_experiment_results.',
+      inputSchema: one,
+      annotations: read,
+    },
+    async (args) => guard(async () => data(await client.request('GET', at(args)))),
+  );
+
+  server.registerTool(
+    'get_experiment_results',
+    {
+      title: 'Read the results of an experiment',
+      description: `The first line is the verdict, the sentence the page shows; then, as data, the reasons to doubt it (\`cautions\`), and the figures of the latest run, or of \`run\`. ${REPORT} A guardrail without harm is "no harm seen", never "safe". "Do not read this result" means that the figures are not to be read. Secondary metrics are to understand, not to decide. \`by\` splits the values by group, without range or verdict: differences between groups are often chance.`,
+      inputSchema: { ...one, run: z.int().min(1).optional(), by: z.enum(EXPERIMENT_GROUPS).optional() },
+      annotations: read,
+    },
+    async ({ run, by, ...args }) =>
+      guard(async () => {
+        const results = await client.request<{ sentence: string }>('GET', `${at(args)}/results${query({ run, by })}`);
+        return data(results, results.sentence);
+      }),
+  );
+
+  server.registerTool(
+    'plan_experiment',
+    {
+      title: 'Plan an experiment',
+      description: `How many installations or people, and how many days, it takes to see the smallest difference that matters, measured on the last 28 days; beside what a tenth, a fifth and two fifths would take. Takes a definition, saved or not, and writes nothing. Past 90 days the question cannot be answered: say so, and what could. ${GIVEN} Holds an analytics query slot.`,
+      inputSchema: { analyticsDatabaseId, definition, given },
+      annotations: read,
+    },
+    async ({ analyticsDatabaseId: id, ...body }) => guard(async () => data(await client.request('POST', `${base(id)}/plan`, body))),
+  );
+
+  server.registerTool(
+    'list_experiment_activity',
+    {
+      title: 'List the activity of an experiment',
+      description: 'Every start, end, decision and change, newest first, with who did it, when and the run. Pass `nextCursor` back as `cursor`.',
+      inputSchema: { ...one, cursor: z.string().max(20).optional(), limit: z.int().min(1).max(200).optional() },
+      annotations: read,
+    },
+    async ({ cursor, limit, ...args }) => guard(async () => data(await client.request('GET', `${at(args)}/activity${query({ cursor, limit })}`))),
+  );
+
+  server.registerTool(
+    'list_config_experiments',
+    {
+      title: 'List the experiments that read a config database',
+      description: 'The experiments of any analytics database you may read that measure a split of this config database, with their verdicts. Look here before you change or remove a split.',
+      inputSchema: { configDatabaseId: z.string().describe('The config database identifier, like cfg_9rdayr4rstbv.') },
+      annotations: read,
+    },
+    async ({ configDatabaseId: id }) => guard(async () => data(await client.request('GET', `/v1/config-databases/${id}/experiments`))),
+  );
+
+  server.registerTool(
+    'export_experiment',
+    {
+      title: 'Export an experiment, or what was learnt',
+      description: 'With `experimentId`, its definition, runs, daily figures, verdicts and decision; without it, every experiment of the database with its hypothesis, verdict, decision and reason. json (the default) or csv. It names no installation and nobody.',
+      inputSchema: { analyticsDatabaseId, experimentId: experimentId.optional(), format: z.enum(['json', 'csv']).optional().describe('json by default.') },
+      annotations: read,
+    },
+    async ({ analyticsDatabaseId: db, experimentId: id, format }) =>
+      guard(async () => marked(await client.text(`${base(db)}${id ? `/${id}` : ''}/export?format=${format ?? 'json'}`))),
+  );
+
+  server.registerTool(
+    'create_experiment',
+    {
+      title: 'Create an experiment',
+      description: 'A draft that measures a split of a config database, or a test the application assigns with setExperiment. It changes nothing that anybody receives. Choose the primary metric and the smallest difference that matters with the user, before anything runs. Plan it first with plan_experiment. Needs Creator or Admin.',
+      inputSchema: { analyticsDatabaseId, definition },
+      annotations: write,
+    },
+    async ({ analyticsDatabaseId: id, definition: body }) => guard(async () => data(await client.request('POST', base(id), body))),
+  );
+
+  server.registerTool(
+    'update_experiment',
+    {
+      title: 'Change or archive an experiment',
+      description: 'Pass `definition` (replaced whole) with the `revision` you read, `archived`, or both. While a run goes on, only the name, the hypothesis and the secondary metrics change.',
+      inputSchema: { ...one, revision: revision.optional(), definition: definition.optional(), archived: z.boolean().optional() },
+      annotations: { ...write, idempotentHint: true },
+    },
+    async ({ analyticsDatabaseId: db, experimentId: id, ...body }) => guard(async () => data(await client.request('PATCH', `${base(db)}/${id}`, body))),
+  );
+
+  server.registerTool(
+    'start_experiment',
+    {
+      title: 'Start a run of an experiment',
+      description: `Plans the run, which fixes its planned size and its longest duration, and freezes what it reads. What decides cannot change during the run. ${GIVEN} experiment_source_missing: publish the split first. experiment_key_reused: redraw_experiment, and publish.`,
+      inputSchema: { ...one, revision, given },
+      annotations: write,
+    },
+    async ({ analyticsDatabaseId: db, experimentId: id, ...body }) => guard(async () => data(await client.request('POST', `${base(db)}/${id}/start`, body))),
+  );
+
+  server.registerTool(
+    'end_experiment',
+    {
+      title: 'End the run of an experiment',
+      description: 'Nobody more is enrolled; those who were are followed to the end of their window. It cannot be undone: a new start is a new run. Confirm with the user first.',
+      inputSchema: one,
+      annotations: write,
+    },
+    async (args) => guard(async () => data(await client.request('POST', `${at(args)}/end`))),
+  );
+
+  server.registerTool(
+    'decide_experiment',
+    {
+      title: 'Record the decision of an experiment',
+      description: `Ship a variant, keep control, or no conclusion, with a reason. A run that goes on is ended first. The decision keeps the verdict and the figures of the moment, and one against the verdict, or before one, is marked. It changes nothing that anybody receives: ship_experiment_variant writes it in the config draft. ${REPORT} The user decides, not you.`,
+      inputSchema: {
+        ...one,
+        decision: z.enum(EXPERIMENT_DECISIONS),
+        variant: z.string().max(200).optional().describe('With `ship`: the variant.'),
+        reason: z.string().max(EXPERIMENT_LIMITS.reasonMaxLength).optional(),
+      },
+      annotations: write,
+    },
+    async ({ analyticsDatabaseId: db, experimentId: id, ...body }) => guard(async () => data(await client.request('POST', `${base(db)}/${id}/decide`, body))),
+  );
+
+  server.registerTool(
+    'ship_experiment_variant',
+    {
+      title: 'Write the decided variant in the config draft',
+      description: 'Puts the decided variant, or control, at 100% of the split in the draft of the config database, and publishes nothing: review it with diff_config, then publish_config. Needs Creator or Admin of the config database too.',
+      inputSchema: one,
+      annotations: write,
+    },
+    async (args) => guard(async () => data(await client.request('POST', `${at(args)}/ship`))),
+  );
+
+  server.registerTool(
+    'redraw_experiment',
+    {
+      title: 'Draw everybody anew, in the config draft',
+      description: 'Gives the split a new salt and a new experiment key in the draft, so that everybody is drawn again: for a new run that should not show the same people the same chance. Publishes nothing; once published, a run under the old key ends. Confirm with the user first.',
+      inputSchema: { ...one, key: z.string().regex(CONFIG_EXPERIMENT_KEY_PATTERN).describe('The new experiment key, one no version, split or run has had.') },
+      annotations: write,
+    },
+    async ({ analyticsDatabaseId: db, experimentId: id, key }) => guard(async () => data(await client.request('POST', `${base(db)}/${id}/redraw`, { key }))),
+  );
+
+  server.registerTool(
+    'refresh_experiment_results',
+    {
+      title: 'Compute the results of an experiment sooner',
+      description: 'Results are computed each hour; this asks for a pass within the minute. `asked` false: they are less than five minutes old, asked for already, or final. Reading more often changes no verdict: the ranges hold however often you look.',
+      inputSchema: one,
+      annotations: { ...write, idempotentHint: true },
+    },
+    async (args) => guard(async () => data(await client.request('POST', `${at(args)}/results/refresh`))),
+  );
+
+  server.registerTool(
+    'delete_experiment',
+    {
+      title: 'Delete an experiment and its results',
+      description: 'Its runs and results go, with the record of what was decided; the events and the split stay. Refused while it runs. Read it first with get_experiment, then pass its exact name as `confirm`. Consider export_experiment first, or archive it with update_experiment.',
+      inputSchema: { ...one, confirm: z.string().describe('The experiment’s exact name.') },
+      annotations: { ...write, destructiveHint: true },
+    },
+    async ({ confirm, ...args }) => guard(async () => data(await client.request('DELETE', `${at(args)}${query({ confirm })}`))),
+  );
+}
