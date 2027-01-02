@@ -65,16 +65,17 @@ export async function world(h: Harness, timezone = 'UTC') {
   const row = async (): Promise<AnalyticsDatabaseRow> => (await h.ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.id, created.json().id as string)))[0]!;
   const database = await row();
 
-  /** One batch for each event, received when it happened unless told otherwise. */
+  /** Each event is received when it happened, or all of them at once. */
   const send = async (sent: Sent[], received?: number) => {
-    for (const { at, unit, user, name = 'screen_viewed', variant, key = 'exp', id, ...rest } of sent) {
-      const receivedMs = received ?? at;
+    const batches = received === undefined ? sent.map((one) => [one]) : Array.from({ length: Math.ceil(sent.length / 50) }, (_, n) => sent.slice(n * 50, (n + 1) * 50));
+    for (const batch of batches) {
+      const receivedMs = received ?? batch[0]!.at;
       const answer = await ingestAnalyticsBatch(h.ctx, {
         database: await row(), credentialId: 'crd_test', rateKey: 'test', sentAt: new Date(receivedMs).toISOString(), receivedMs, country: () => null,
-        events: [{
+        events: batch.map(({ at, unit, user, name = 'screen_viewed', variant, key = 'exp', id, ...rest }) => ({
           eventId: id ?? eventId((events += 1)), timestamp: new Date(at).toISOString(), name, platform: 'ios', app: { version: '1.0.0' }, sdk: { name: 'inlet-sdk', version: '0.6.0' },
           ...(unit === undefined ? {} : { installationId: installation(unit) }), ...(user === undefined ? {} : { userId: user }), ...(variant === undefined ? {} : { experiments: { [key]: variant } }), ...rest,
-        }],
+        })),
       });
       expect(answer.rejected).toEqual([]);
     }
