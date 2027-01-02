@@ -344,7 +344,7 @@ function movement({ unit, variant, control, metric: named, interval }: SentenceI
 
 /** "960 of 3,800 installations with `annual_first` have been followed for 7 days." */
 function followed({ matured, planned, unit, variant, window, daysLeft }: SentenceInput): string {
-  const of = planned !== null && matured < planned ? `${whole(matured)} of ${whole(planned)}` : whole(matured);
+  const of = planned !== null && matured < planned ? `${whole(matured)} of ${hundreds(planned)}` : whole(matured);
   const back = daysLeft === null ? '' : ` Come back in ${counted(Math.max(1, Math.ceil(daysLeft)), 'day')}.`;
   return `${of} ${unitWord(unit)} with ${tick(variant)} have been followed for ${counted(window.value, window.unit)}.${back}`;
 }
