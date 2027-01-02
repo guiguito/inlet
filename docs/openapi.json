@@ -4336,6 +4336,13 @@
                       ]
                     },
                     "description": "As they were at that moment."
+                  },
+                  "mark": {
+                    "description": "EX-060: that it went against the verdict, or came before one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -4344,7 +4351,8 @@
                   "reason",
                   "decidedAt",
                   "decidedBy",
-                  "verdicts"
+                  "verdicts",
+                  "mark"
                 ]
               },
               {
@@ -4456,7 +4464,12 @@
                 "sentence",
                 "cautions"
               ]
-            }
+            },
+            "description": "Of the latest run, as they are now. Empty before the first."
+          },
+          "cleanUp": {
+            "type": "boolean",
+            "description": "EX-062: decided more than 30 days ago, and its split is still published."
           }
         },
         "required": [
@@ -4469,7 +4482,8 @@
           "createdAt",
           "updatedAt",
           "run",
-          "verdicts"
+          "verdicts",
+          "cleanUp"
         ]
       },
       "ExperimentDetailInput": {
@@ -4561,7 +4575,12 @@
                 "sentence",
                 "cautions"
               ]
-            }
+            },
+            "description": "Of the latest run, as they are now. Empty before the first."
+          },
+          "cleanUp": {
+            "type": "boolean",
+            "description": "EX-062: decided more than 30 days ago, and its split is still published."
           },
           "runs": {
             "type": "array",
@@ -4686,10 +4705,917 @@
           "updatedAt",
           "run",
           "verdicts",
+          "cleanUp",
           "runs",
           "key",
           "variants",
           "split"
+        ]
+      },
+      "ExperimentResultsInput": {
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "type": "string",
+            "description": "The verdict. Read this first, and report it."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasons to doubt it. Where the balance check failed, its causes: those Inlet found, then those to look for."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "variant": {
+                  "type": "string"
+                },
+                "verdict": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "better",
+                        "worse",
+                        "noDifference",
+                        "tooEarly",
+                        "couldNotTell",
+                        "untrusted"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sentence": {
+                  "type": "string"
+                },
+                "cautions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "variant",
+                "verdict",
+                "sentence",
+                "cautions"
+              ]
+            }
+          },
+          "run": {
+            "$ref": "#/components/schemas/ExperimentRunInput"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "enrolled": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "expected": {
+                  "type": "number",
+                  "description": "Of all those enrolled, this variant’s by its weight."
+                },
+                "matured": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Followed for the whole window, and in the figures of the primary metric."
+                },
+                "waiting": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "planned": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "leftOut": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "otherVariant": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Seen with another variant too (EX-012)."
+                },
+                "knownBefore": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Had their variant before the run (EX-014)."
+                }
+              },
+              "required": [
+                "key",
+                "weight",
+                "enrolled",
+                "expected",
+                "matured",
+                "waiting",
+                "planned",
+                "leftOut",
+                "otherVariant",
+                "knownBefore"
+              ]
+            }
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD, in the reporting timezone."
+                  },
+                  "probability": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "day",
+                  "probability"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EX-040: the latest daily check. Below 0.001 the result is not to be read. Null: too few units."
+          },
+          "interruptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "store_away",
+                    "events_refused",
+                    "retention"
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "reason"
+              ]
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "guardrail",
+                    "secondary"
+                  ],
+                  "description": "A secondary metric is there to understand, not to decide."
+                },
+                "metric": {
+                  "description": "As in the definition."
+                },
+                "funnelName": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": "number"
+                },
+                "addedAt": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": "string"
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "variant": {
+                        "type": "string"
+                      },
+                      "units": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "value": {
+                        "description": "Null, with what follows, below 100 units in a variant, or for a share below 10 that did and 10 that did not (EX-055).",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "number"
+                              },
+                              "low": {
+                                "type": "number"
+                              },
+                              "high": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "low",
+                              "high"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Against control, with a range that holds however often you look."
+                      },
+                      "relative": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "number"
+                              },
+                              "low": {
+                                "type": "number"
+                              },
+                              "high": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "low",
+                              "high"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The same, relative to control."
+                      },
+                      "capped": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "uncapped": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "harmed": {
+                        "description": "A guardrail only. False is no harm seen, which is not safe.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "units",
+                      "value",
+                      "difference",
+                      "relative"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "role",
+                "metric",
+                "confidence",
+                "variants"
+              ]
+            }
+          },
+          "chart": {
+            "type": "object",
+            "properties": {
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "YYYY-MM-DD, in the reporting timezone."
+                    },
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variant": {
+                            "type": "string"
+                          },
+                          "units": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "difference": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "number"
+                                  },
+                                  "low": {
+                                    "type": "number"
+                                  },
+                                  "high": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "low",
+                                  "high"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "relative": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "number"
+                                  },
+                                  "low": {
+                                    "type": "number"
+                                  },
+                                  "high": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "low",
+                                  "high"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "units",
+                          "difference",
+                          "relative"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "variants"
+                  ]
+                },
+                "description": "As it was known each day."
+              },
+              "enrolledOn": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "YYYY-MM-DD, in the reporting timezone."
+                    },
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variant": {
+                            "type": "string"
+                          },
+                          "units": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "value": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "units",
+                          "value"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "variants"
+                  ]
+                },
+                "description": "By day of enrolment."
+              },
+              "marks": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "appVersion"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day",
+                        "version"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "publication"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        },
+                        "version": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "effect": {
+                          "type": "string",
+                          "enum": [
+                            "values",
+                            "population",
+                            "ends"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day",
+                        "version",
+                        "effect"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "planned"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "days",
+              "enrolledOn",
+              "marks"
+            ],
+            "description": "EX-057, of the primary metric."
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "enum": [
+                      "platform",
+                      "appVersion",
+                      "country",
+                      "installs"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "metrics": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "variants": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "variant": {
+                                      "type": "string"
+                                    },
+                                    "units": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "value": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "variant",
+                                    "units",
+                                    "value"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "variants"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "metrics"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "by",
+                  "note",
+                  "values"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EX-058, with `by`: the ten largest, and the others together under `*`. Without a range or a verdict."
+          },
+          "computedAt": {
+            "description": "The last pass. Older than an hour: the event store is away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sentence",
+          "cautions",
+          "verdicts",
+          "run",
+          "variants",
+          "balance",
+          "interruptions",
+          "metrics",
+          "chart",
+          "groups",
+          "computedAt"
+        ]
+      },
+      "ExperimentPlanInput": {
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "installation",
+              "user"
+            ]
+          },
+          "metric": {
+            "type": "object",
+            "properties": {
+              "metric": {
+                "description": "As in the definition."
+              },
+              "funnelName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "metric"
+            ]
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "key",
+                "weight"
+              ]
+            }
+          },
+          "control": {
+            "type": "string"
+          },
+          "measured": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "variance": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "newUnitsByDay": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "from": {
+                "type": "string",
+                "enum": [
+                  "variant",
+                  "everybody",
+                  "given"
+                ],
+                "description": "Who was measured: those who carry the experiment key, where it has been live for a week, or everybody the filters let through, or nobody: the figures you gave."
+              }
+            },
+            "required": [
+              "value",
+              "variance",
+              "newUnitsByDay",
+              "from"
+            ]
+          },
+          "guess": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "number"
+          },
+          "chosen": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "change": {
+                    "type": "number"
+                  },
+                  "total": {
+                    "type": "number"
+                  },
+                  "perVariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "days": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Null: never at that pace."
+                  }
+                },
+                "required": [
+                  "change",
+                  "total",
+                  "perVariant",
+                  "days"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For the smallest difference of the definition. Null: no plan can be made, and the sentence says why."
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "change": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "perVariant": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "days": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Null: never at that pace."
+                }
+              },
+              "required": [
+                "change",
+                "total",
+                "perVariant",
+                "days"
+              ]
+            },
+            "description": "A tenth, a fifth and two fifths."
+          },
+          "longestDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "cap": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "notNumbers": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "cap",
+                "notNumbers"
+              ]
+            },
+            "description": "EX-024: of each sum, the cap to propose, and the share of its events whose param is no number."
+          },
+          "knownBefore": {
+            "description": "EX-014: the share of units that had their variant already.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sentence",
+          "unit",
+          "metric",
+          "variants",
+          "control",
+          "measured",
+          "guess",
+          "change",
+          "chosen",
+          "choices",
+          "longestDays",
+          "sums",
+          "knownBefore",
+          "cautions"
         ]
       },
       "ConfigDraftInput": {
@@ -10438,6 +11364,13 @@
                       "additionalProperties": false
                     },
                     "description": "As they were at that moment."
+                  },
+                  "mark": {
+                    "description": "EX-060: that it went against the verdict, or came before one.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -10446,7 +11379,8 @@
                   "reason",
                   "decidedAt",
                   "decidedBy",
-                  "verdicts"
+                  "verdicts",
+                  "mark"
                 ],
                 "additionalProperties": false
               },
@@ -10561,7 +11495,12 @@
                 "cautions"
               ],
               "additionalProperties": false
-            }
+            },
+            "description": "Of the latest run, as they are now. Empty before the first."
+          },
+          "cleanUp": {
+            "type": "boolean",
+            "description": "EX-062: decided more than 30 days ago, and its split is still published."
           }
         },
         "required": [
@@ -10574,7 +11513,8 @@
           "createdAt",
           "updatedAt",
           "run",
-          "verdicts"
+          "verdicts",
+          "cleanUp"
         ],
         "additionalProperties": false
       },
@@ -10668,7 +11608,12 @@
                 "cautions"
               ],
               "additionalProperties": false
-            }
+            },
+            "description": "Of the latest run, as they are now. Empty before the first."
+          },
+          "cleanUp": {
+            "type": "boolean",
+            "description": "EX-062: decided more than 30 days ago, and its split is still published."
           },
           "runs": {
             "type": "array",
@@ -10796,10 +11741,947 @@
           "updatedAt",
           "run",
           "verdicts",
+          "cleanUp",
           "runs",
           "key",
           "variants",
           "split"
+        ],
+        "additionalProperties": false
+      },
+      "ExperimentResults": {
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "type": "string",
+            "description": "The verdict. Read this first, and report it."
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The reasons to doubt it. Where the balance check failed, its causes: those Inlet found, then those to look for."
+          },
+          "verdicts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "variant": {
+                  "type": "string"
+                },
+                "verdict": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "better",
+                        "worse",
+                        "noDifference",
+                        "tooEarly",
+                        "couldNotTell",
+                        "untrusted"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sentence": {
+                  "type": "string"
+                },
+                "cautions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "variant",
+                "verdict",
+                "sentence",
+                "cautions"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "run": {
+            "$ref": "#/components/schemas/ExperimentRun"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "enrolled": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "expected": {
+                  "type": "number",
+                  "description": "Of all those enrolled, this variant’s by its weight."
+                },
+                "matured": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Followed for the whole window, and in the figures of the primary metric."
+                },
+                "waiting": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "planned": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "leftOut": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "otherVariant": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Seen with another variant too (EX-012)."
+                },
+                "knownBefore": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "Had their variant before the run (EX-014)."
+                }
+              },
+              "required": [
+                "key",
+                "weight",
+                "enrolled",
+                "expected",
+                "matured",
+                "waiting",
+                "planned",
+                "leftOut",
+                "otherVariant",
+                "knownBefore"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "balance": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "day": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD, in the reporting timezone."
+                  },
+                  "probability": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "day",
+                  "probability"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EX-040: the latest daily check. Below 0.001 the result is not to be read. Null: too few units."
+          },
+          "interruptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "store_away",
+                    "events_refused",
+                    "retention"
+                  ]
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "primary",
+                    "guardrail",
+                    "secondary"
+                  ],
+                  "description": "A secondary metric is there to understand, not to decide."
+                },
+                "metric": {
+                  "description": "As in the definition."
+                },
+                "funnelName": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": "number"
+                },
+                "addedAt": {
+                  "type": "string"
+                },
+                "endedAt": {
+                  "type": "string"
+                },
+                "variants": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "variant": {
+                        "type": "string"
+                      },
+                      "units": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "value": {
+                        "description": "Null, with what follows, below 100 units in a variant, or for a share below 10 that did and 10 that did not (EX-055).",
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "difference": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "number"
+                              },
+                              "low": {
+                                "type": "number"
+                              },
+                              "high": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "low",
+                              "high"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Against control, with a range that holds however often you look."
+                      },
+                      "relative": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "value": {
+                                "type": "number"
+                              },
+                              "low": {
+                                "type": "number"
+                              },
+                              "high": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "value",
+                              "low",
+                              "high"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "The same, relative to control."
+                      },
+                      "capped": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      "uncapped": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "harmed": {
+                        "description": "A guardrail only. False is no harm seen, which is not safe.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "units",
+                      "value",
+                      "difference",
+                      "relative"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "role",
+                "metric",
+                "confidence",
+                "variants"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chart": {
+            "type": "object",
+            "properties": {
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "YYYY-MM-DD, in the reporting timezone."
+                    },
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variant": {
+                            "type": "string"
+                          },
+                          "units": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "difference": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "number"
+                                  },
+                                  "low": {
+                                    "type": "number"
+                                  },
+                                  "high": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "low",
+                                  "high"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "relative": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "value": {
+                                    "type": "number"
+                                  },
+                                  "low": {
+                                    "type": "number"
+                                  },
+                                  "high": {
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "value",
+                                  "low",
+                                  "high"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "units",
+                          "difference",
+                          "relative"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "variants"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "As it was known each day."
+              },
+              "enrolledOn": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "string",
+                      "description": "YYYY-MM-DD, in the reporting timezone."
+                    },
+                    "variants": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "variant": {
+                            "type": "string"
+                          },
+                          "units": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          "value": {
+                            "type": [
+                              "number",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "variant",
+                          "units",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "variants"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "By day of enrolment."
+              },
+              "marks": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "appVersion"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day",
+                        "version"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "publication"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        },
+                        "version": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "effect": {
+                          "type": "string",
+                          "enum": [
+                            "values",
+                            "population",
+                            "ends"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day",
+                        "version",
+                        "effect"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "planned"
+                        },
+                        "day": {
+                          "type": "string",
+                          "description": "YYYY-MM-DD, in the reporting timezone."
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "day"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "days",
+              "enrolledOn",
+              "marks"
+            ],
+            "additionalProperties": false,
+            "description": "EX-057, of the primary metric."
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "type": "string",
+                    "enum": [
+                      "platform",
+                      "appVersion",
+                      "country",
+                      "installs"
+                    ]
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "values": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        },
+                        "metrics": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "variants": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "variant": {
+                                      "type": "string"
+                                    },
+                                    "units": {
+                                      "type": "integer",
+                                      "minimum": -9007199254740991,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "value": {
+                                      "type": [
+                                        "number",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "variant",
+                                    "units",
+                                    "value"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "variants"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "value",
+                        "metrics"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "by",
+                  "note",
+                  "values"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "EX-058, with `by`: the ten largest, and the others together under `*`. Without a range or a verdict."
+          },
+          "computedAt": {
+            "description": "The last pass. Older than an hour: the event store is away.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sentence",
+          "cautions",
+          "verdicts",
+          "run",
+          "variants",
+          "balance",
+          "interruptions",
+          "metrics",
+          "chart",
+          "groups",
+          "computedAt"
+        ],
+        "additionalProperties": false
+      },
+      "ExperimentPlan": {
+        "type": "object",
+        "properties": {
+          "sentence": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "installation",
+              "user"
+            ]
+          },
+          "metric": {
+            "type": "object",
+            "properties": {
+              "metric": {
+                "description": "As in the definition."
+              },
+              "funnelName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "metric"
+            ],
+            "additionalProperties": false
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "weight": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "key",
+                "weight"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "control": {
+            "type": "string"
+          },
+          "measured": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "variance": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "newUnitsByDay": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "from": {
+                "type": "string",
+                "enum": [
+                  "variant",
+                  "everybody",
+                  "given"
+                ],
+                "description": "Who was measured: those who carry the experiment key, where it has been live for a week, or everybody the filters let through, or nobody: the figures you gave."
+              }
+            },
+            "required": [
+              "value",
+              "variance",
+              "newUnitsByDay",
+              "from"
+            ],
+            "additionalProperties": false
+          },
+          "guess": {
+            "type": "boolean"
+          },
+          "change": {
+            "type": "number"
+          },
+          "chosen": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "change": {
+                    "type": "number"
+                  },
+                  "total": {
+                    "type": "number"
+                  },
+                  "perVariant": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "days": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Null: never at that pace."
+                  }
+                },
+                "required": [
+                  "change",
+                  "total",
+                  "perVariant",
+                  "days"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For the smallest difference of the definition. Null: no plan can be made, and the sentence says why."
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "change": {
+                  "type": "number"
+                },
+                "total": {
+                  "type": "number"
+                },
+                "perVariant": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                },
+                "days": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Null: never at that pace."
+                }
+              },
+              "required": [
+                "change",
+                "total",
+                "perVariant",
+                "days"
+              ],
+              "additionalProperties": false
+            },
+            "description": "A tenth, a fifth and two fifths."
+          },
+          "longestDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "sums": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "cap": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "notNumbers": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "cap",
+                "notNumbers"
+              ],
+              "additionalProperties": false
+            },
+            "description": "EX-024: of each sum, the cap to propose, and the share of its events whose param is no number."
+          },
+          "knownBefore": {
+            "description": "EX-014: the share of units that had their variant already.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cautions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "sentence",
+          "unit",
+          "metric",
+          "variants",
+          "control",
+          "measured",
+          "guess",
+          "change",
+          "chosen",
+          "choices",
+          "longestDays",
+          "sums",
+          "knownBefore",
+          "cautions"
         ],
         "additionalProperties": false
       },
@@ -41433,6 +43315,213 @@
         }
       }
     },
+    "/v1/analytics-databases/{databaseId}/experiments/plan": {
+      "post": {
+        "summary": "Plan an experiment",
+        "tags": [
+          "Experiments"
+        ],
+        "description": "EX-030 to EX-033. Viewer or above; a query slot. Takes a definition, saved or not, and writes nothing. Measures the people of the last 28 days that could be followed for the whole window, and answers how many units and days it takes to see the smallest difference that matters, four times in five, beside what a tenth, a fifth and two fifths would take. Past 90 days it says that the question cannot be answered, and refuses nothing. `cautions` names a live parameter of the split, people who had their variant already, and values that are no number.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "definition": {
+                    "$ref": "#/components/schemas/ExperimentDefinitionInput"
+                  },
+                  "given": {
+                    "description": "EX-032: without past data, the present value of the primary metric and how many would be enrolled each day. The plan is then a guess. A sum needs its variance to have a planned size.",
+                    "type": "object",
+                    "properties": {
+                      "value": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "variance": {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      "unitsPerDay": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "value",
+                      "unitsPerDay"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "definition"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/analytics-databases/{databaseId}/experiments/export": {
+      "get": {
+        "summary": "Export what was learnt",
+        "tags": [
+          "Experiments"
+        ],
+        "description": "EX-063. Viewer or above. Every experiment, those archived included, with its hypothesis, its verdict, its decision and the reason, as JSON or CSV.",
+        "parameters": [
+          {
+            "schema": {
+              "default": "json",
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ]
+            },
+            "in": "query",
+            "name": "format",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/analytics-databases/{databaseId}/experiments/{experimentId}": {
       "get": {
         "summary": "Read an experiment",
@@ -41746,7 +43835,7 @@
         "tags": [
           "Experiments"
         ],
-        "description": "EX-002, EX-010, EX-012. Creator or Admin. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event that is blocked. An event that was never received is accepted: it gets its entry in the catalog, which its first event takes, and a slot under the event-name limit but not of the hourly allowance. Where no slot is left, `experiment_invalid` says so at its path.",
+        "description": "EX-002, EX-010, EX-012. Creator or Admin. Plans the run first (`/plan`), which fixes its planned size and, without `longestDays`, its longest duration; one that cannot be planned for want of past data starts without a size. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event that is blocked. An event that was never received is accepted: it gets its entry in the catalog, which its first event takes, and a slot under the event-name limit but not of the hourly allowance. Where no slot is left, `experiment_invalid` says so at its path.",
         "requestBody": {
           "required": true,
           "content": {
@@ -41761,7 +43850,7 @@
                     "description": "The revision of the definition that you read."
                   },
                   "given": {
-                    "description": "EX-032: without past data, the present value of the primary metric and how many would be enrolled each day. The plan is then a guess.",
+                    "description": "EX-032: without past data, the present value of the primary metric and how many would be enrolled each day. The plan is then a guess. A sum needs its variance to have a planned size.",
                     "type": "object",
                     "properties": {
                       "value": {
@@ -42510,6 +44599,310 @@
             }
           },
           "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/analytics-databases/{databaseId}/experiments/{experimentId}/results": {
+      "get": {
+        "summary": "Read the results of an experiment",
+        "tags": [
+          "Experiments"
+        ],
+        "description": "EX-050 to EX-058, EX-073. Viewer or above. The verdict as a sentence, then the reasons to doubt it, then the figures of the latest run, or of `run`. Report the verdict: \"Too early to tell\" is an answer, and a difference alone is none. Only units followed for the whole window count. Below 100 of them in a variant there are counts alone. Computed each hour; while the event store is away, the last result with its time.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "in": "query",
+            "name": "run",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "platform",
+                "appVersion",
+                "country",
+                "installs"
+              ]
+            },
+            "in": "query",
+            "name": "by",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^aex_[0-9a-z]+$"
+            },
+            "in": "path",
+            "name": "experimentId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExperimentResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/analytics-databases/{databaseId}/experiments/{experimentId}/results/refresh": {
+      "post": {
+        "summary": "Compute the results sooner",
+        "tags": [
+          "Experiments"
+        ],
+        "description": "EX-074. Viewer or above. Asks for a pass within the minute, in the background. `asked` is false, and nothing is done, where the results are less than five minutes old, were asked for in that time, or cannot change any more.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^aex_[0-9a-z]+$"
+            },
+            "in": "path",
+            "name": "experimentId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "asked": {
+                      "type": "boolean"
+                    },
+                    "computedAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "asked",
+                    "computedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/analytics-databases/{databaseId}/experiments/{experimentId}/export": {
+      "get": {
+        "summary": "Export an experiment",
+        "tags": [
+          "Experiments"
+        ],
+        "description": "EX-077. Viewer or above. Its definition, its runs with their daily figures, their verdicts and their decision, as JSON, or as CSV with a line for each run, metric, variant and day. It names no installation and nobody.",
+        "parameters": [
+          {
+            "schema": {
+              "default": "json",
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ]
+            },
+            "in": "query",
+            "name": "format",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^aex_[0-9a-z]+$"
+            },
+            "in": "path",
+            "name": "experimentId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Default Response",
             "content": {
               "application/json": {
@@ -44378,6 +46771,198 @@
                   },
                   "required": [
                     "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/config-databases/{databaseId}/experiments": {
+      "get": {
+        "summary": "List the experiments that read its splits",
+        "tags": [
+          "Config databases"
+        ],
+        "description": "Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "in": "path",
+            "name": "databaseId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "experiments": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "draft",
+                              "running",
+                              "ended",
+                              "decided"
+                            ]
+                          },
+                          "archived": {
+                            "type": "boolean"
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991,
+                            "description": "Grows with each change of the definition. A change and a start name the one they were read at."
+                          },
+                          "definition": {
+                            "description": "The definition of section 9.1, with its defaults applied."
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "run": {
+                            "anyOf": [
+                              {
+                                "$ref": "#/components/schemas/ExperimentRun"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The latest."
+                          },
+                          "verdicts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "variant": {
+                                  "type": "string"
+                                },
+                                "verdict": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "better",
+                                        "worse",
+                                        "noDifference",
+                                        "tooEarly",
+                                        "couldNotTell",
+                                        "untrusted"
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "sentence": {
+                                  "type": "string"
+                                },
+                                "cautions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "variant",
+                                "verdict",
+                                "sentence",
+                                "cautions"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "description": "Of the latest run, as they are now. Empty before the first."
+                          },
+                          "cleanUp": {
+                            "type": "boolean",
+                            "description": "EX-062: decided more than 30 days ago, and its split is still published."
+                          },
+                          "analyticsDatabaseId": {
+                            "type": "string"
+                          },
+                          "analyticsDatabaseName": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "state",
+                          "archived",
+                          "revision",
+                          "definition",
+                          "createdAt",
+                          "updatedAt",
+                          "run",
+                          "verdicts",
+                          "cleanUp",
+                          "analyticsDatabaseId",
+                          "analyticsDatabaseName"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "experiments"
                   ],
                   "additionalProperties": false
                 }
