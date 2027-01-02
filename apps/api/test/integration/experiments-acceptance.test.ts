@@ -293,7 +293,7 @@ describe('the acceptance of experiments', () => {
   const acts: Record<string, { warned: () => Promise<Json>; act: () => Promise<unknown> }> = {
     '60/40 over 50/50': { warned: () => drafted(template({ variants: [{ key: 'control', weight: 6000 }, { key: 'annual_first', weight: 4000 }] })), act: () => publishDraft() },
     'the split removed': { warned: () => drafted({ parameters: [], conditions: [] }), act: () => publishDraft() },
-    'the config unpublished': { warned: () => tool('get_deletion_impact', { databaseId: fx.cfg }), act: () => fx.call('POST', `${fx.config}/unpublish`, { confirm: 'Mobile app' }) },
+    'the config unpublished': { warned: async () => ({ experimentWarnings: (await use('list_config_experiments', { configDatabaseId: fx.cfg })).ifUnpublished }), act: () => fx.call('POST', `${fx.config}/unpublish`, { confirm: 'Mobile app' }) },
     'the config database deleted': { warned: () => tool('get_deletion_impact', { databaseId: fx.cfg }), act: () => fx.call('DELETE', fx.config) },
   };
   const tool = async (name: string, args: Json): Promise<Json> => JSON.parse((await call(name, args)).parts.at(-1)!) as Json;
