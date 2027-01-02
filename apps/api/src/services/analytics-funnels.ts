@@ -518,7 +518,7 @@ export type FunnelTrendAnswer = AnswerBase & {
   groups: FunnelGroup[]; splits: (SplitGroup & { groups: FunnelGroup[] })[] | null };
 export type FunnelAnswer = FunnelStepsAnswer | FunnelTrendAnswer;
 
-export const EXPERIMENT_SPLIT_NOTE = 'Descriptive: conversion per variant as recorded, with no significance test.';
+export const EXPERIMENT_SPLIT_NOTE = 'Descriptive: everyone in the range counts, with no verdict. An experiment counts only whoever was followed for its whole window, so its figures differ.';
 
 function nextPeriodStart(start: string, interval: 'day' | 'week' | 'month'): string {
   if (interval === 'day') return addDays(start, 1);

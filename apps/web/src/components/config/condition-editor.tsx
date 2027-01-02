@@ -19,6 +19,7 @@ import {
 import { api, ApiError, type ConfigConditionBody, type ConfigDraft } from '@/lib/api';
 import { toLocalInput } from '@/lib/format';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { SplitExperiment } from './split-experiment';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -311,6 +312,7 @@ export function ConditionEditor({
                 <h3 id="split-heading" className="text-sm font-medium">
                   Split
                 </h3>
+                {original?.kind === 'split' ? <SplitExperiment databaseId={databaseId} condition={original.id} canEdit={!readOnly} /> : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Experiment key" htmlFor="condition-experiment" problems={at('experiment')}>
                     <Input id="condition-experiment" className="font-mono" value={form.experiment} autoComplete="off" onChange={(event) => set({ experiment: event.target.value })} />

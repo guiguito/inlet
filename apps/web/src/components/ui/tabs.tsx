@@ -37,7 +37,7 @@ const LIST: Record<TabsLook, string> = {
 
 const TRIGGER: Record<TabsLook, string> = {
   line: 'relative h-10 text-sm font-medium after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-transparent data-[state=active]:after:bg-primary focus-visible:-outline-offset-2',
-  segmented: 'h-7 rounded-md px-3 text-[13px] font-medium data-[state=active]:bg-card data-[state=active]:shadow-xs',
+  segmented: 'h-7 rounded-md px-2 sm:px-3 text-[13px] font-medium data-[state=active]:bg-card data-[state=active]:shadow-xs',
   side: 'h-8 rounded-md px-3 text-sm font-medium hover:bg-accent/60 data-[state=active]:bg-accent lg:justify-start',
 };
 

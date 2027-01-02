@@ -81,8 +81,13 @@ export function FunnelsPanel({ databaseId, role, unreachable }: { databaseId: st
   const open = params.get('funnel');
   const go = (funnel: string | null) => setParams({ tab: 'insights', panel: 'funnels', ...(funnel ? { funnel } : {}) });
   const canSave = role === 'creator' || role === 'admin';
-  if (open === 'new') return <FunnelEditor key="new" databaseId={databaseId} saved={null} canSave={canSave} unreachable={unreachable} onBack={() => go(null)} onSaved={(id) => go(id)} />;
-  if (open) return <SavedFunnelEditor key={open} databaseId={databaseId} funnelId={open} canSave={canSave} unreachable={unreachable} onBack={() => go(null)} />;
+  // Experiments EX-059: the page of an experiment opens a funnel split by its key, and of a new one with its steps.
+  const key = params.get('split');
+  const split = key ? ({ field: 'experiment', key } as const) : undefined;
+  const steps = params.get('steps')?.split(',');
+  const preset: Partial<AnalyticsFunnelDefinition> = { ...(split ? { split } : {}), ...(steps ? { steps: steps.map((event) => ({ event, filters: [] })) } : {}) };
+  if (open === 'new') return <FunnelEditor key="new" databaseId={databaseId} saved={null} preset={preset} canSave={canSave} unreachable={unreachable} onBack={() => go(null)} onSaved={(id) => go(id)} />;
+  if (open) return <SavedFunnelEditor key={open} databaseId={databaseId} funnelId={open} preset={preset} canSave={canSave} unreachable={unreachable} onBack={() => go(null)} />;
   return <FunnelList databaseId={databaseId} canSave={canSave} onOpen={go} />;
 }
 
@@ -143,7 +148,7 @@ function FunnelList({ databaseId, canSave, onOpen }: { databaseId: string; canSa
   );
 }
 
-function SavedFunnelEditor(props: { databaseId: string; funnelId: string; canSave: boolean; unreachable: string; onBack: () => void }) {
+function SavedFunnelEditor(props: { databaseId: string; funnelId: string; preset: Partial<AnalyticsFunnelDefinition>; canSave: boolean; unreachable: string; onBack: () => void }) {
   const saved = useQuery({ queryKey: ['analytics-funnel', props.databaseId, props.funnelId], queryFn: () => funnelsApi.get(props.databaseId, props.funnelId) });
   if (saved.isLoading) return <Skeleton className="h-64" />;
   if (saved.error || !saved.data) {
@@ -175,6 +180,7 @@ function runnable(definition: AnalyticsFunnelDefinition): AnalyticsFunnelDefinit
 function FunnelEditor({
   databaseId,
   saved,
+  preset,
   canSave,
   unreachable,
   onBack,
@@ -182,6 +188,7 @@ function FunnelEditor({
 }: {
   databaseId: string;
   saved: SavedFunnel | null;
+  preset: Partial<AnalyticsFunnelDefinition>;
   canSave: boolean;
   unreachable: string;
   onBack: () => void;
@@ -189,7 +196,7 @@ function FunnelEditor({
 }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(saved?.name ?? '');
-  const [draft, setDraft] = useState<AnalyticsFunnelDefinition>(saved?.definition ?? DEFAULT_DEFINITION);
+  const [draft, setDraft] = useState<AnalyticsFunnelDefinition>({ ...(saved?.definition ?? DEFAULT_DEFINITION), ...preset });
   const [range, setRange] = useState<AnalyticsRange>(saved?.definition.defaultRange ?? { preset: 'last30Days' });
   const today = useDatabaseToday(databaseId);
   const [view, setView] = useState<AnalyticsFunnelRun['view']>(saved?.definition.defaultView ?? { kind: 'steps' });

@@ -22,6 +22,7 @@ import { api, ApiError, type AnalyticsCatalogEntry, type AnalyticsTrendDefinitio
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { experimentsApi } from '@/lib/experiments';
 import { EmptyState } from '@/components/empty-state';
 import { CountryAttribution } from '@/components/country-attribution';
 import { TrendChart } from '@/components/trend-chart';
@@ -508,6 +509,11 @@ function ChartBuilder({
           </p>
         ) : trend.data ? (
           <>
+            {chart.split?.field === 'experiment' ? (
+              <p className="text-[13px]" data-testid="split-descriptive">
+                Descriptive: everyone in the range counts, so these figures differ from those of an experiment, which counts only whoever was followed for its whole window.
+              </p>
+            ) : null}
             <TrendChart answer={trend.data} />
             {chart.split?.field === 'country' ? <CountryAttribution /> : null}
           </>
@@ -751,10 +757,21 @@ function EventDrawer({ databaseId, name, role, onClose, unreachable }: { databas
     },
     onError: failed,
   });
+  // Experiments EX-025: whoever deletes or blocks an event is told which running experiments read it.
+  const [blocking, setBlocking] = useState(false);
+  const readers = useQuery({ queryKey: ['experiments', databaseId, { event: name }], queryFn: () => experimentsApi.list(databaseId, { event: name }), enabled: canEdit });
+  const reading = readers.data?.experiments ?? [];
+  const readersNote =
+    reading.length > 0 ? (
+      <p data-testid="event-experiments">
+        Running experiments read it: {reading.map((one) => one.name).join(', ')}. A metric that reads it ends; where it is the primary metric or the activation event, the run ends.
+      </p>
+    ) : null;
   const block = useMutation({
     mutationFn: (blocked: boolean) => api.blockAnalyticsEvent(databaseId, name, blocked),
     onSuccess: async (_, blocked) => {
       await refresh();
+      setBlocking(false);
       toast.success(blocked ? 'Event blocked: new events with this name are refused.' : 'Event unblocked.');
     },
     onError: failed,
@@ -853,7 +870,7 @@ function EventDrawer({ databaseId, name, role, onClose, unreachable }: { databas
               ) : null}
               {isAdmin && !event.standard ? (
                 <>
-                  <Button variant="outline" size="sm" disabled={block.isPending} onClick={() => block.mutate(!event.blocked)}>
+                  <Button variant="outline" size="sm" disabled={block.isPending || readers.isLoading} onClick={() => (!event.blocked && reading.length > 0 ? setBlocking(true) : block.mutate(!event.blocked))}>
                     {event.blocked ? 'Unblock' : 'Block'}
                   </Button>
                   <Button variant="destructive" size="sm" onClick={() => setDeleting(true)}>
@@ -867,6 +884,21 @@ function EventDrawer({ databaseId, name, role, onClose, unreachable }: { databas
           </div>
         )}
         <ConfirmDialog
+          open={blocking}
+          onOpenChange={setBlocking}
+          title={`Block ${name}?`}
+          confirmLabel="Block"
+          pending={block.isPending}
+          pendingLabel="Blocking…"
+          onConfirm={() => block.mutate(true)}
+          description={
+            <>
+              <p>New events with this name are refused.</p>
+              {readersNote}
+            </>
+          }
+        />
+        <ConfirmDialog
           open={deleting}
           onOpenChange={setDeleting}
           title={`Delete ${name}?`}
@@ -876,6 +908,7 @@ function EventDrawer({ databaseId, name, role, onClose, unreachable }: { databas
           description={
             <>
               <p>Every stored event with this name is deleted, and the name leaves the catalog with its descriptions.</p>
+              {readersNote}
               <p>If an application sends it again, it comes back as a new event. To stop it arriving, block it instead.</p>
             </>
           }

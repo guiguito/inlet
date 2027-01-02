@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2Icon, ExternalLinkIcon, SendIcon, TriangleAlertIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { EMAIL_NOTIFICATION_KINDS, NOTIFICATION_LIMITS, SUPPORT_NOTIFICATION_KINDS, type EmailNotificationKind, type SlackContentLevel, type SupportNotificationKind } from '@inlet/shared';
+import { ANALYTICS_NOTIFICATION_KINDS, EMAIL_NOTIFICATION_KINDS, NOTIFICATION_LIMITS, SUPPORT_NOTIFICATION_KINDS, type AnalyticsNotificationKind, type EmailNotificationKind, type SlackContentLevel, type SupportNotificationKind } from '@inlet/shared';
 import {
   api,
   ApiError,
@@ -257,7 +257,9 @@ export function NotifyPanel({
               </span>
               <span className="block text-xs text-muted-foreground">
                 {saved.webhookConfigured
-                  ? saved.emailKinds
+                  ? saved.analyticsKinds
+                    ? 'What is chosen below posts a message.'
+                    : saved.emailKinds
                     ? 'Each problem chosen below posts a message, and another when it is over.'
                     : isSupport
                       ? 'What is chosen below posts a message.'
@@ -302,6 +304,20 @@ export function NotifyPanel({
       </Card>
       )}
 
+      {saved.analyticsKinds ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>What is announced</CardTitle>
+            <CardDescription>The database, the name of what it is about and what to do, with a link. Never a variant, a key, an event name or a figure.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {ANALYTICS_NOTIFICATION_KINDS.map((kind) => (
+              <KindSwitch key={kind} kind={kind} {...ANALYTICS_KINDS[kind]} checked={saved.analyticsKinds![kind]} disabled={save.isPending} onChange={(on) => save.mutate({ analyticsKinds: { [kind]: on } })} />
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
       {saved.emailKinds ? (
         <Card>
           <CardHeader>
@@ -344,7 +360,7 @@ export function NotifyPanel({
             <Input
               id="slack-title"
               maxLength={NOTIFICATION_LIMITS.messageTitleMaxLength}
-              placeholder={saved.emailKinds ? 'Mail connection, or what the message is about' : isSupport ? 'New conversation, or what the message is about' : 'New response in this feedback database'}
+              placeholder={saved.analyticsKinds ? 'Analytics data health, or what the message is about' : saved.emailKinds ? 'Mail connection, or what the message is about' : isSupport ? 'New conversation, or what the message is about' : 'New response in this feedback database'}
               value={draft.messageTitle ?? ''}
               onChange={(event) =>
                 set('messageTitle', event.target.value === '' ? null : event.target.value)
@@ -353,7 +369,7 @@ export function NotifyPanel({
             <p className="text-xs text-muted-foreground">
               Slack mention syntax works here, so <code>&lt;!here&gt;</code> notifies the
               channel.
-              {saved.emailKinds ? '' : ` ${isSupport ? 'What people write is' : 'Answers a respondent typed are'} always escaped and can never mention anyone.`}
+              {saved.emailKinds || saved.analyticsKinds ? '' : ` ${isSupport ? 'What people write is' : 'Answers a respondent typed are'} always escaped and can never mention anyone.`}
             </p>
           </div>
 
@@ -436,6 +452,15 @@ function KindSwitch({ kind, label, note, checked, disabled, onChange }: { kind: 
     </div>
   );
 }
+
+/** UX Analytics AN-190, Experiments EX-070. */
+const ANALYTICS_KINDS: Record<AnalyticsNotificationKind, { label: string; note: string }> = {
+  analytics_data_health: { label: 'Data health', note: 'Events are refused or lost, and again when that ends.' },
+  experiment_verdict: { label: 'An experiment has a verdict', note: 'Once for each run, when it says more than that it is too early to tell.' },
+  experiment_untrusted: { label: 'An experiment is not to be read', note: 'Its variants did not receive the shares their weights say.' },
+  experiment_guardrail: { label: 'A guardrail is harmed', note: 'Something that must not get worse did.' },
+  experiment_ended: { label: 'A run ends by itself', note: 'By a publication, or at its longest duration.' },
+};
 
 /** Customer Support SU-130, SU-132. */
 const SUPPORT_KINDS: Record<SupportNotificationKind, { label: string; note: string }> = {

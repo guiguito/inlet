@@ -11,6 +11,7 @@ import { AccessPanel } from '@/components/access-panel';
 import { EventsPanel } from '@/components/analytics-events';
 import { FunnelsPanel } from '@/components/analytics-funnels';
 import { CohortsPanel } from '@/components/analytics-cohorts';
+import { ExperimentsPanel } from '@/components/experiments/panel';
 import { OverviewPanel } from '@/components/analytics-overview';
 import { EventNameNotice, StoragePanel } from '@/components/analytics-storage';
 import { UsersPanel } from '@/components/analytics-users';
@@ -36,7 +37,7 @@ import { pluralize } from '@/lib/format';
 
 /**
  * One analytics database (UX Analytics PRD section 8.1): Insights (Overview, Events,
- * Funnels, Cohorts), Users, Collect and Settings (General, Storage, Notifications, Access).
+ * Funnels, Cohorts, Experiments), Users, Collect and Settings (General, Storage, Notifications, Access).
  * It opens on Insights → Overview. Piece 2 builds the shell and Settings, piece 3 Collect, piece
  * 4 Events, piece 5 Overview, piece 6 Users, piece 7 Funnels, piece 8 Cohorts, piece 9 Storage.
  */
@@ -49,6 +50,7 @@ const TABS = [
       { value: 'events', label: 'Events' },
       { value: 'funnels', label: 'Funnels' },
       { value: 'cohorts', label: 'Cohorts' },
+      { value: 'experiments', label: 'Experiments' },
     ],
   },
   { value: 'users', label: 'Users', panels: [] },
@@ -167,6 +169,8 @@ export function AnalyticsDatabasePage({ user }: { user: CurrentUser }) {
                           <FunnelsPanel databaseId={databaseId} role={role} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'cohorts' ? (
                           <CohortsPanel databaseId={databaseId} role={role} unreachable={EVENT_STORE_UNREACHABLE} />
+                        ) : sub.value === 'experiments' ? (
+                          <ExperimentsPanel databaseId={databaseId} projectId={database.data.projectId} role={role} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'storage' ? (
                           <StoragePanel databaseId={databaseId} databaseName={database.data.name} unreachable={EVENT_STORE_UNREACHABLE} />
                         ) : sub.value === 'general' ? (
@@ -319,9 +323,11 @@ function GeneralSettings({
                 <strong className="text-foreground numeric">{count(impact.data.events, 'event')}</strong>,{' '}
                 <strong className="text-foreground numeric">{count(impact.data.installations, 'installation')}</strong>,{' '}
                 <strong className="text-foreground numeric">{count(impact.data.users, 'user ID')}</strong>,{' '}
-                <strong className="text-foreground numeric">{pluralize(impact.data.funnels, 'funnel')}</strong> and{' '}
-                <strong className="text-foreground numeric">{pluralize(impact.data.cohorts, 'cohort')}</strong>.
+                <strong className="text-foreground numeric">{pluralize(impact.data.funnels, 'funnel')}</strong>,{' '}
+                <strong className="text-foreground numeric">{pluralize(impact.data.cohorts, 'cohort')}</strong> and{' '}
+                <strong className="text-foreground numeric">{pluralize(impact.data.experiments, 'experiment')}</strong>.
               </p>
+              {impact.data.runningExperiments.length > 0 ? <p data-testid="running-experiments">Running now: {impact.data.runningExperiments.join(', ')}.</p> : null}
               {impact.data.eventStore === 'unavailable' ? <p>{EVENT_STORE_UNREACHABLE}</p> : null}
               <p>{impact.data.notice}</p>
               {/* AN-212, FR-025: the export offered before deletion is the streaming event export. */}

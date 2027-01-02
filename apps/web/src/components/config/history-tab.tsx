@@ -306,7 +306,7 @@ function DiffBody({ databaseId, from, to }: { databaseId: string; from: ConfigSo
   if (diff.isLoading) return <Skeleton className="h-40" />;
   if (diff.error || !diff.data) return <p className="text-sm text-destructive">{failureMessage(diff.error)}</p>;
   const { answer, names } = diff.data;
-  const same = answer.parameters.length === 0 && answer.conditions.length === 0 && !answer.conditionsReordered;
+  const same = answer.parameters.length === 0 && answer.conditions.length === 0 && !answer.conditionsReordered && answer.experimentWarnings.length === 0;
   return (
     <div className="space-y-5" data-testid="config-diff">
       {same ? <p className="text-sm text-muted-foreground">No difference.</p> : <ConfigDiffView diff={answer} names={names} />}

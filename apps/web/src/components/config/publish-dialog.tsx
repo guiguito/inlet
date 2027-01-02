@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangleIcon } from 'lucide-react';
+import { AlertTriangleIcon, FlaskConicalIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { CONFIG_LIMITS, type ConfigCondition, type ConfigParameter } from '@inlet/shared';
 import { api, ApiError, type ConfigDatabase, type ConfigDiff } from '@/lib/api';
@@ -134,6 +134,17 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
 export function ConfigDiffView({ diff, names }: { diff: ConfigDiff; names: Map<string, string> }) {
   return (
     <>
+      {/* RC-130: which experiment publishing this ends or marks, before anything is published. */}
+      {diff.experimentWarnings.length > 0 ? (
+        <ul className="space-y-1.5" aria-label="Experiments" data-testid="experiment-warnings">
+          {diff.experimentWarnings.map((warning, index) => (
+            <li key={warning.experimentId ?? index} className="flex items-start gap-2 rounded-md border border-warning/50 bg-warning/8 px-3 py-2 text-[13px]">
+              <FlaskConicalIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              {warning.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {diff.parameters.length > 0 ? (
         <section className="space-y-2" aria-labelledby="review-parameters">
           <h3 id="review-parameters" className="text-sm font-medium">

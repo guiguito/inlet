@@ -13,6 +13,8 @@ import type {
   ConfigParameter,
   ConfigProblem,
   ConfigPublishWarning,
+  ExperimentWarning,
+  AnalyticsNotificationKind,
   ConfigTemplate,
   ConfigTemplateDiff,
   ConfigChangeSummary,
@@ -379,6 +381,8 @@ export type SlackNotifications = {
   lastErrorAt: string | null;
   lastError: string | null;
   failedCount: number;
+  /** An analytics database only (UX Analytics AN-190, Experiments EX-070): what it announces. */
+  analyticsKinds?: Record<AnalyticsNotificationKind, boolean>;
   /** An email database only (EM-121): what it announces, each switched by itself. */
   emailKinds?: Record<EmailNotificationKind, boolean>;
   /** A support database only (Customer Support SU-130), in the same way. */
@@ -387,6 +391,7 @@ export type SlackNotifications = {
 };
 
 export type SlackNotificationsPatch = {
+  analyticsKinds?: Partial<Record<AnalyticsNotificationKind, boolean>>;
   emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
   supportKinds?: Partial<Record<SupportNotificationKind, boolean>>;
   enabled?: boolean;
@@ -572,7 +577,7 @@ export type ConfigVersion = {
 export type ConfigActivity = { id: number; kind: 'publish' | 'rollback' | 'unpublish'; actor: ConfigActor; at: string; note: string | null; version: number | null };
 export type ConfigLifecycle = { version: ConfigVersion; created: boolean; warnings: ConfigPublishWarning[] };
 /** RC-057: the difference between two of the draft, the active version and a version. */
-export type ConfigDiff = ConfigTemplateDiff & { fromVersion: number | null; toVersion: number | null; warnings: ConfigPublishWarning[] };
+export type ConfigDiff = ConfigTemplateDiff & { fromVersion: number | null; toVersion: number | null; warnings: ConfigPublishWarning[]; experimentWarnings: ExperimentWarning[] };
 export type ConfigSource = 'draft' | 'active' | number;
 /** RC-061, RC-063: what the export route downloads; `defaults` is the defaults as JSON. */
 export const configExportPath = (databaseId: string, source: ConfigSource, format: 'json' | 'ts' | 'defaults' = 'json') =>
@@ -643,6 +648,8 @@ export type AnalyticsDeletionImpact = {
   eventStore: 'available' | 'unavailable';
   funnels: number;
   cohorts: number;
+  experiments: number;
+  runningExperiments: string[];
   notice: string;
 };
 
