@@ -1084,6 +1084,11 @@ store). Neither changes a row that is there, and there is nothing to set.
 The previous version runs on the migrated databases and ignores what is new: it counts nobody, and
 does not know that an experiment reads a split or an event.
 
+This was tried with the version before on databases that held a draft, running and ended
+experiments and an announcement not yet sent: it takes events, shows its charts, publishes, erases and
+deletes, and back on the new version every figure was the same. An analytics database that is deleted
+there takes its experiments with it, and the new version removes their enrolments at its next pass.
+
 **Before you go back, end every running experiment, and wait until each run has finished.** An ended
 run still follows its people for the length of its window and two days more. This lists the runs that
 have not finished, and answers no row once you can go back (`finishedAt` in the API):
