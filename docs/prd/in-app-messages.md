@@ -471,7 +471,7 @@ The fetches add to those of the config module. An application that uses both mak
 ## 15. Release Plan
 **Release 14 — In-App Messages.** In-app databases, messages, editions, audiences with signal rules, triggers, frequency, pacing, question prompts, the feed, test devices, publication and versions, counters, goals and holdouts, the fetch and report routes, MCP, and `inlet-sdk/inapp` with its adapters. *A team can speak to its users where they are.*
 
-It needs Releases 7 to 10, and the intervals of Experiments (its Appendix B), whose code it brings if Release 15 is not built. It does not need Release 13; the action `support` is offered once a support database exists.
+It needs Releases 7 to 10, and the intervals of Experiments (its Appendix B), which Release 15 has built (`packages/shared/src/experiment-stats.ts`). It does not need Release 13; the action `support` is offered once a support database exists.
 
 ## Appendix A — Landscape
 Research performed December 24, 2026, from the vendors' documentation where it could be read.
@@ -517,6 +517,6 @@ For the technical specification; paths as of commit `87c2e79`.
 - Signals: crash groups' users from `crash_group_users`; submissions by user and installation ID; product events from the event store, in a background worker.
 - Content: the Markdown subset of the email content contract in `packages/shared`, reduced to IM-011.
 - Images: the media path of Email.
-- Statistics: the module of `packages/shared` that Experiments describes in its Appendix C.
+- Statistics: `packages/shared/src/experiment-stats.ts`, which Experiments built.
 - Interface: `apps/web/src/lib/modules.ts`; the rule editor of the config pages.
 - SDK: `packages/sdk/src/inapp/`; the analytics client gains a local listener for `track`, which the module reads through the shared application object.

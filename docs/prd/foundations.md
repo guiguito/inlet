@@ -1,7 +1,7 @@
 # Inlet — Foundations PRD
 
 ## Document Status
-**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is shipped, with the changes it needed here, FD-034, FD-035 and the amendments that name it; its second, newsletters and campaigns, is built and not released yet. The first two stages of Customer Support are built, with user tokens, FD-036, and are not released yet. In-App Messages, Experiments, the Godot SDK and the Flutter SDK are specified, not released, with the amendments that name them (section 28).
+**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is shipped, with the changes it needed here, FD-034, FD-035 and the amendments that name it; its second, newsletters and campaigns, is built and not released yet. The first two stages of Customer Support are built, with user tokens, FD-036, and are not released yet. Experiments is built, not released yet; In-App Messages, the Godot SDK and the Flutter SDK are specified, not released, with the amendments that name them (section 28).
 **Product:** Inlet, the self-hosted place your applications report to
 **Language:** English
 **Notion page:** https://app.notion.com/p/3ddd33dfffca813c87daf018eec9aeb4
@@ -466,6 +466,7 @@ This is an addition to how feedback is read, not a change to how it is collected
 - Enabled
 - Webhook URL (write-only)
 - Content level
+- For a database type whose messages are of several kinds, which of them are on. An analytics database switches each of its own (`analyticsKinds`): data-health incidents, and the four of Experiments EX-070
 - Message heading, channel, posting name, icon
 - Last delivery time, last error time, last error
 - Created at, updated at
