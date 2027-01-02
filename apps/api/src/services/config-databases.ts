@@ -147,10 +147,10 @@ export async function configDeletionImpact(ctx: AppContext, database: ConfigData
  * draft is held first, as by a publication, and the experiments that read its splits end
  * (Experiments EX-041).
  */
-export async function deleteConfigDatabase(ctx: AppContext, database: ConfigDatabaseRow): Promise<void> {
+export async function deleteConfigDatabase(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal): Promise<void> {
   await ctx.db.transaction(async (tx) => {
     await tx.select({ id: configDrafts.configDatabaseId }).from(configDrafts).where(eq(configDrafts.configDatabaseId, database.id)).for('update');
-    await sourceChanged(tx, { configDatabaseId: database.id, version: null, previous: (await publishedVersion(tx, database.id))?.template ?? null, next: null, at: await transactionTime(tx), deleted: true });
+    await sourceChanged(tx, { configDatabaseId: database.id, version: null, previous: (await publishedVersion(tx, database.id))?.template ?? null, next: null, at: await transactionTime(tx), actor: principal, deleted: true });
     await deleteNotificationRows(tx, sql`select ${database.id}`);
     await tx.delete(configDatabases).where(eq(configDatabases.id, database.id));
   });

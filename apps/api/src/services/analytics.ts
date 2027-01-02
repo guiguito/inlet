@@ -157,11 +157,15 @@ export async function createAnalyticsDatabase(
  * notification settings and queued deliveries, and the key is recorded for the removal
  * worker, all in one transaction. Nothing touches the event store or the key-scoped
  * tables here, so deleting a database of millions of events takes as long as an empty one.
+ * Its experiments are held before the cascade, which takes their runs first: whoever ends or
+ * decides one holds it, then its run.
  */
 export async function deleteAnalyticsDatabase(ctx: AppContext, database: AnalyticsDatabaseRow): Promise<void> {
   await ctx.db.transaction(async (tx) => {
     await deleteNotificationRows(tx, sql`select ${database.id}`);
     await tx.insert(analyticsDatabaseRemovals).values({ databaseKey: database.key }).onConflictDoNothing();
+    await tx.select({ id: analyticsDatabases.id }).from(analyticsDatabases).where(eq(analyticsDatabases.id, database.id)).for('update');
+    await tx.select({ id: analyticsExperiments.id }).from(analyticsExperiments).where(eq(analyticsExperiments.analyticsDatabaseId, database.id)).orderBy(analyticsExperiments.id).for('update');
     await tx.delete(analyticsDatabases).where(eq(analyticsDatabases.id, database.id));
   });
 }

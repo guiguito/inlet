@@ -146,7 +146,7 @@ async function createVersion(
   await tx.update(configDatabases).set({ activeVersionNumber: number }).where(eq(configDatabases.id, databaseId));
   await recordActivity(tx, databaseId, principal, input.rolledBackFrom === null ? 'publish' : 'rollback', number, input.note);
   // Experiments EX-041: a run ends at the instant of the version that draws its split otherwise.
-  await sourceChanged(tx, { configDatabaseId: databaseId, version: number, previous, next: input.template, at: await transactionTime(tx) });
+  await sourceChanged(tx, { configDatabaseId: databaseId, version: number, previous, next: input.template, at: await transactionTime(tx), actor: principal });
   return number;
 }
 
@@ -212,7 +212,7 @@ export async function unpublish(ctx: AppContext, database: ConfigDatabaseRow, pr
     const touched = await experimentWarnings({ db: locked.tx }, principal, database.id, previous, CONFIG_EMPTY_TEMPLATE);
     await locked.tx.update(configDatabases).set({ activeVersionNumber: null }).where(eq(configDatabases.id, database.id));
     await recordActivity(locked.tx, database.id, principal, 'unpublish', null, null);
-    await sourceChanged(locked.tx, { configDatabaseId: database.id, version: null, previous, next: null, at: await transactionTime(locked.tx) });
+    await sourceChanged(locked.tx, { configDatabaseId: database.id, version: null, previous, next: null, at: await transactionTime(locked.tx), actor: principal });
     return { version: locked.active, touched };
   });
   configChanged(ctx, database.id);

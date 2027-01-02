@@ -9,7 +9,7 @@ import { readStorage } from '../analytics-storage.js';
 import { effectiveStorage } from '../analytics.js';
 import { actorOf } from '../config-databases.js';
 import { recordExperimentActivity } from './activity.js';
-import { activeSplit, experimentInvalid, experimentRow, freezeMetrics, getExperiment, lockCatalog, lockExperiment, lockLatestRun, metricsOf, splitIssues, staleRevision, stateConflict, type ActiveSplit } from './experiments.js';
+import { activeSplit, experimentInvalid, experimentRow, freezeMetrics, getExperiment, holdDatabase, lockCatalog, lockExperiment, lockLatestRun, metricsOf, splitIssues, staleRevision, stateConflict, type ActiveSplit } from './experiments.js';
 
 /** The runs of an experiment (Experiments PRD EX-002, EX-033, EX-060): one period of measure under one draw, and the decision that closes it. */
 
@@ -22,8 +22,12 @@ export type GivenFigures = { value: number; variance?: number | undefined; units
 
 type Draw = Pick<FrozenRun, 'key' | 'unit' | 'variants' | 'salt'>;
 
-/** EX-012: what decides the variant of a unit. In a draw that Inlet does not make, the order says nothing. */
-const drawText = ({ unit, variants, salt }: Draw) => canonicalJson({ unit, salt, variants: salt === null ? variants.toSorted((a, b) => (a.key < b.key ? -1 : 1)) : variants });
+/** EX-012: what decides the variant of a unit. In a draw that Inlet does not make, the order says nothing, and the weights are shares. */
+function drawText({ unit, variants, salt }: Draw): string {
+  if (salt !== null) return canonicalJson({ unit, salt, variants });
+  const total = variants.reduce((sum, { weight }) => sum + weight, 0);
+  return canonicalJson({ unit, salt, variants: variants.toSorted((a, b) => (a.key < b.key ? -1 : 1)).map(({ key, weight }) => ({ key, share: weight / total })) });
+}
 
 const keyReused = (key: string) =>
   apiError(
@@ -81,6 +85,7 @@ export async function startExperiment(
   await assertWindowKept(ctx, database, definition, body.given !== undefined, nowMs ?? ctx.now());
 
   await ctx.db.transaction(async (tx) => {
+    await holdDatabase(tx, database);
     let active: ActiveSplit | null = null;
     if (source.kind === 'split') {
       await tx.select({ id: configDrafts.configDatabaseId }).from(configDrafts).where(eq(configDrafts.configDatabaseId, source.configDatabase)).for('share');
@@ -118,7 +123,7 @@ export async function startExperiment(
       throw apiError('experiment_limit_reached', `${limit} experiments run in this analytics database, the most that can at once. End one, or ask the operator to raise INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX.`);
     }
 
-    const frozen: FrozenRun = { definition, ...draw, control: definition.control, ...(await freezeMetrics(tx, database, definition, metricsOf(definition))) };
+    const frozen: FrozenRun = { definition, ...draw, control: definition.control, ...(await freezeMetrics(ctx, tx, database, definition, metricsOf(definition))) };
     const [last] = await tx.select({ number: max(analyticsExperimentRuns.number) }).from(analyticsExperimentRuns).where(eq(analyticsExperimentRuns.experimentId, id));
     // Read once the locks are held: a run never begins before the version it reads.
     const startedAt = new Date(nowMs ?? ctx.now());
@@ -151,9 +156,10 @@ export async function startExperiment(
 /**
  * EX-002, EX-041: enrolment stops, and who was enrolled is followed on, but for a `cutoff`, after which only a window already closed counts.
  * When the events went too, nobody more can be counted. The caller holds the experiment. Never before the run's start, since the clock of
- * a publication is that of its beginning, nor after its longest duration, which Inlet may not have come to yet.
+ * a publication is that of its beginning, nor after its longest duration, which Inlet may not have come to yet. Without an `actor`, by its
+ * duration. `event`: the one that was deleted or blocked.
  */
-export async function endRun(tx: Db, run: RunRow, end: { reason: EndReason; at: Date; cutoff?: boolean; version?: number | null; actor?: Principal }): Promise<void> {
+export async function endRun(tx: Db, run: RunRow, end: { reason: EndReason; at: Date; cutoff?: boolean; version?: number | null; actor?: Principal; event?: string }): Promise<void> {
   const at = new Date(Math.max(end.at.getTime(), run.startedAt.getTime()));
   const endedAt = at < run.longestEndsAt ? at : run.longestEndsAt;
   await tx
@@ -161,7 +167,7 @@ export async function endRun(tx: Db, run: RunRow, end: { reason: EndReason; at: 
     .set({ endedAt, endReason: end.reason, endedByVersion: end.version ?? null, ...(end.cutoff ? { cutoffAt: at } : {}), ...(end.reason === 'event_deleted' ? { finishedAt: at } : {}) })
     .where(eq(analyticsExperimentRuns.id, run.id));
   await tx.update(analyticsExperiments).set({ state: 'ended', updatedAt: new Date() }).where(eq(analyticsExperiments.id, run.experimentId));
-  await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'ended', { reason: end.reason, ...(end.version ? { version: end.version } : {}) }, end.actor);
+  await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'ended', { reason: end.reason, ...(end.version ? { version: end.version } : {}), ...(end.event ? { event: end.event } : {}) }, end.actor);
 }
 
 export async function endExperiment(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, id: string): Promise<ExperimentDetail> {

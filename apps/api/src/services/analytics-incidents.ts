@@ -25,8 +25,8 @@ export type IncidentRow = typeof analyticsIncidents.$inferSelect;
 
 /**
  * AN-192: one delivery per opening and one per resolution, queued only while the database's
- * Slack notifications are on (the shared enqueue's rule, Foundations §23): switching them on
- * later does not announce incidents already open.
+ * Slack notifications are on, and this kind with them (the shared enqueue's rule, Foundations
+ * §23): switching them on later does not announce incidents already open.
  */
 async function enqueueIncidentNotification(tx: Tx, databaseId: string, incidentId: number, resolution: boolean): Promise<void> {
   await tx.execute(sql`
@@ -37,6 +37,7 @@ async function enqueueIncidentNotification(tx: Tx, databaseId: string, incidentI
       where feedback_database_id = ${databaseId}
         and enabled
         and webhook_url is not null
+        and not 'analytics_data_health' = any(muted_kinds)
     )
   `);
 }

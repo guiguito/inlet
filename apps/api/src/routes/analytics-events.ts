@@ -207,7 +207,7 @@ export function analyticsEventRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireAnalyticsDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        return setBlocked(ctx, database, request.params.name, request.body.blocked);
+        return setBlocked(ctx, database, request.params.name, request.body.blocked, principal);
       },
     );
 
@@ -227,7 +227,7 @@ export function analyticsEventRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireAnalyticsDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        await deleteEventName(ctx, database, request.params.name, request.query.confirm);
+        await deleteEventName(ctx, database, request.params.name, request.query.confirm, principal);
         return { deleted: true as const };
       },
     );

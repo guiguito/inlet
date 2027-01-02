@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
-import { analyticsExperimentRuns, configDatabases, configVersions, notificationDeliveries } from '../../src/db/schema.js';
+import { analyticsExperimentRuns, analyticsExperiments, configDatabases, configVersions, notificationDeliveries } from '../../src/db/schema.js';
 import { endOverdueRuns } from '../../src/services/experiments/runs.js';
 import { runNotificationBatch } from '../../src/services/notifications.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -112,8 +112,8 @@ describe('the source of a run', () => {
     await fx.call('POST', at(two, '/end'));
     const variants = [{ key: 'b', weight: 5000 }, { key: 'a', weight: 5000 }];
     const next = async (revision: number, source: Json) => fx.call('PATCH', at(two, ''), { revision, definition: { ...two.definition, source: { ...two.definition.source, ...source } } });
-    // The order says nothing of a draw that Inlet does not make.
-    await fx.start(await next(1, { variants }));
+    // The order says nothing of a draw that Inlet does not make, and its weights are shares.
+    await fx.start(await next(1, { variants: variants.map(({ key }) => ({ key, weight: 1 })) }));
     await fx.call('POST', at(two, '/end'));
     expect(await start(await next(2, { variants: [{ key: 'a', weight: 9000 }, { key: 'b', weight: 1000 }] }))).toMatchObject(reused);
     await fx.start(await next(3, { key: 'checkout_2', variants: [{ key: 'a', weight: 9000 }, { key: 'b', weight: 1000 }] }));
@@ -138,7 +138,7 @@ describe('the source of a run', () => {
     expect(ended.cutoffAt).toEqual(ended.endedAt);
     if (version) expect(ended.endedAt).toEqual(await publishedAt(version));
     expect(await fx.read(one)).toMatchObject({ state: 'ended' });
-    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'ended', actor: null, details: { reason, ...(version ? { version } : {}) } });
+    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'ended', actor: { kind: 'user', name: expect.any(String) }, details: { reason, ...(version ? { version } : {}) } });
   });
 
   it('ends the run at the instant of a rollback, and not by one that changes nothing of it', async () => {
@@ -148,6 +148,13 @@ describe('the source of a run', () => {
     expect(await kinds(one)).toEqual(['started', 'created']);
     await fx.call('POST', `${fx.config}/rollback`, { version: 1 }, 201);
     expect(await run(one)).toMatchObject({ endReason: 'split_changed', endedByVersion: 4, endedAt: await publishedAt(4) });
+    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'ended', actor: { kind: 'user' } });
+
+    // By a key, which is named.
+    await fx.start(one);
+    const byKey = await fx.as(fx.secret)('POST', `${fx.config}/rollback`, { version: 2 });
+    expect(byKey.statusCode, byKey.body).toBe(201);
+    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'ended', actor: { kind: 'key', name: 'secret' }, details: { version: 5 } });
   });
 
   it('leaves no publication without its effect: a start waits for the one that is under way, and the next one for the start', async () => {
@@ -196,7 +203,7 @@ describe('the source of a run', () => {
     const answer = await fx.publish(template(WEIGHTS));
     expect(answer.experimentWarnings).toEqual([{ experimentId: one.id, name: 'Paywall copy', effect: 'ends', message: expect.stringContaining('left out') }]);
     expect(await run(one)).toMatchObject({ endReason: 'hand', endedAt: byHand.endedAt, endedByVersion: null, cutoffAt: await publishedAt(2), finishedAt: null });
-    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'cut_off', details: { version: 2 } });
+    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'cut_off', actor: { kind: 'user' }, details: { version: 2 } });
     // Once is enough.
     expect((await fx.publish(template({ experiment: 'paywall_3' }))).experimentWarnings).toEqual([]);
     expect((await run(one)).cutoffAt).toEqual(await publishedAt(2));
@@ -222,9 +229,17 @@ describe('the source of a run', () => {
     for (const [index, [next, change]] of marks.entries()) {
       const { experimentWarnings } = await fx.publish(next);
       expect(experimentWarnings, change).toEqual([{ experimentId: one.id, name: 'Paywall copy', effect: 'marks', message: expect.any(String) }]);
-      expect((await fx.activity(one))[0]).toMatchObject({ kind: 'source_changed', actor: null, run: 1, details: { change, version: index + 2 } });
+      expect((await fx.activity(one))[0]).toMatchObject({ kind: 'source_changed', actor: { kind: 'user' }, run: 1, details: { change, version: index + 2 } });
     }
     expect(await run(one)).toMatchObject({ endedAt: null, cutoffAt: null });
+
+    // Of one that has ended and still follows some, nothing says that it measures on.
+    await fx.call('POST', at(one, '/end'));
+    for (const next of [template({ rules: [] }), template()]) {
+      const { experimentWarnings } = await fx.publish(next);
+      expect(experimentWarnings).toEqual([{ experimentId: one.id, name: 'Paywall copy', effect: 'marks', message: expect.stringContaining('has ended') }]);
+      expect(experimentWarnings[0].message).not.toMatch(/goes on|measures/);
+    }
   });
 
   it('warns of each before, in the validation, the difference and the answer, without the name to who may not read the experiment', async () => {
@@ -271,7 +286,7 @@ describe('the source of a run', () => {
     await block('purchase_completed');
     const ended = (await run(one)).frozen.metrics.map(({ role, endedAt }) => [role, endedAt !== undefined]);
     expect(ended).toEqual([['primary', false], ['guardrail', true], ['secondary', true]]);
-    expect((await fx.activity(one)).slice(0, 2)).toMatchObject([{ kind: 'metric_ended', details: { event: 'b', how: 'deleted' } }, { kind: 'metric_ended', details: { event: 'a', how: 'blocked' } }]);
+    expect((await fx.activity(one)).slice(0, 2)).toMatchObject([{ kind: 'metric_ended', actor: { kind: 'user' }, details: { event: 'b', how: 'deleted' } }, { kind: 'metric_ended', actor: { kind: 'user' }, details: { event: 'a', how: 'blocked' } }]);
     expect(await run(one)).toMatchObject({ endedAt: null });
 
     // The activation: who was followed to the end by then still counts, since the events are there.
@@ -279,6 +294,7 @@ describe('the source of a run', () => {
     const blocked = await run(one);
     expect(blocked).toMatchObject({ endReason: 'event_blocked', finishedAt: null });
     expect(blocked.cutoffAt).toEqual(blocked.endedAt);
+    expect((await fx.activity(one))[0]).toMatchObject({ kind: 'ended', actor: { kind: 'user' }, details: { reason: 'event_blocked', event: 'paywall_viewed' } });
 
     // The primary metric, deleted with its data: nobody more.
     const two = await fx.call('POST', fx.experiments, fx.app(), 201);
@@ -287,6 +303,7 @@ describe('the source of a run', () => {
     const deleted = await run(two);
     expect(deleted).toMatchObject({ endReason: 'event_deleted', cutoffAt: deleted.endedAt, finishedAt: deleted.endedAt });
     expect((await fx.read(two)).state).toBe('ended');
+    expect((await fx.activity(two))[0]).toMatchObject({ kind: 'ended', actor: { kind: 'user' }, details: { reason: 'event_deleted', event: 'subscription_started' } });
 
     // Of a run that had ended and still followed some.
     const three = await fx.call('POST', fx.experiments, fx.app('third', { primary: { ...metric('project_created'), smallest: 0.2 } }), 201);
@@ -295,7 +312,7 @@ describe('the source of a run', () => {
     await remove('project_created');
     const waited = await run(three);
     expect(waited).toMatchObject({ endReason: 'hand', cutoffAt: waited.finishedAt, finishedAt: expect.any(Date) });
-    expect((await fx.activity(three))[0]).toMatchObject({ kind: 'cut_off', details: { event: 'project_created', how: 'deleted' } });
+    expect((await fx.activity(three))[0]).toMatchObject({ kind: 'cut_off', actor: { kind: 'user' }, details: { event: 'project_created', how: 'deleted' } });
   });
 
   it('ships a variant into the draft at 100% with the others at 0, population, values and salt kept, and publishes nothing', async () => {
@@ -325,6 +342,34 @@ describe('the source of a run', () => {
     await fx.start(two);
     await fx.call('POST', at(two, '/decide'), { decision: 'ship', variant: 'b', reason: '' });
     expect(await fx.refused('POST', at(two, '/ship'))).toMatchObject({ code: 'experiment_source_missing' });
+  });
+
+  it('looks at the experiment again once it holds the draft, before it ships or redraws', async () => {
+    const meanwhile = async (act: () => Promise<unknown>, url: string, body?: Json) => {
+      let asked!: Promise<{ statusCode: number; json: () => Json }>;
+      await h.ctx.db.transaction(async (tx) => {
+        await tx.execute(sql`select 1 from config_drafts where config_database_id = ${fx.cfg} for update`);
+        asked = asAdmin(h, 'POST', url, body);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await act();
+      });
+      const answer = await asked;
+      return [answer.statusCode, answer.json().error?.code];
+    };
+    const decided = async () => {
+      const one = await fx.running();
+      await fx.call('POST', at(one, '/decide'), { decision: 'ship', variant: 'annual_first', reason: '' });
+      return one;
+    };
+    const { revision } = await fx.call('GET', `${fx.config}/draft`);
+    const remove = (one: Json) => fx.call('DELETE', `${at(one, '')}?confirm=Paywall%20copy`);
+    const one = await decided();
+    expect(await meanwhile(() => h.ctx.db.update(analyticsExperiments).set({ state: 'running' }).where(eq(analyticsExperiments.id, one.id)), at(one, '/ship'))).toEqual([409, 'experiment_state_conflict']);
+    await h.ctx.db.update(analyticsExperiments).set({ state: 'decided' }).where(eq(analyticsExperiments.id, one.id));
+    expect(await meanwhile(() => remove(one), at(one, '/ship'))).toEqual([404, 'experiment_not_found']);
+    const two = await fx.create();
+    expect(await meanwhile(() => remove(two), at(two, '/redraw'), { key: 'paywall_b' })).toEqual([404, 'experiment_not_found']);
+    expect((await fx.call('GET', `${fx.config}/draft`)).revision).toBe(revision);
   });
 
   it('redraws with a new salt and a new key, which is refused when a version or another split has it', async () => {

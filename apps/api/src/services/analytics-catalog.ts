@@ -308,12 +308,12 @@ function refuseStandard(event: NameRow, action: 'blocked' | 'deleted'): void {
  * since ingest's cached entry is dropped here; the name keeps its entry and its slot. What a
  * running experiment reads of it ends (Experiments EX-025), under the lock a start takes too.
  */
-export async function setBlocked(ctx: AppContext, database: AnalyticsDatabaseRow, name: string, blocked: boolean): Promise<CatalogEntry> {
+export async function setBlocked(ctx: AppContext, database: AnalyticsDatabaseRow, name: string, blocked: boolean, principal: Principal): Promise<CatalogEntry> {
   const event = await findName(ctx, database, name);
   refuseStandard(event, 'blocked');
   const [row] = await ctx.db.transaction(async (tx) => {
     await lockCatalog(tx, database.key);
-    if (blocked) await eventGone(tx, database.key, name, 'blocked', await transactionTime(tx));
+    if (blocked) await eventGone(tx, database.key, name, 'blocked', await transactionTime(tx), principal);
     return tx.update(analyticsEventNames).set({ blocked }).where(eq(analyticsEventNames.id, event.id)).returning();
   });
   // Deleted by somebody else meanwhile.
@@ -329,7 +329,7 @@ export async function setBlocked(ctx: AppContext, database: AnalyticsDatabaseRow
  * the limit, and a name sent again gets a new ID. The event-store rows go afterwards, in the
  * worker (`runEventNameDeletions`), which the request does not wait for.
  */
-export async function deleteEventName(ctx: AppContext, database: AnalyticsDatabaseRow, name: string, confirm: string | undefined): Promise<void> {
+export async function deleteEventName(ctx: AppContext, database: AnalyticsDatabaseRow, name: string, confirm: string | undefined, principal: Principal): Promise<void> {
   const event = await findName(ctx, database, name);
   refuseStandard(event, 'deleted');
   if (confirm !== name) {
@@ -338,7 +338,7 @@ export async function deleteEventName(ctx: AppContext, database: AnalyticsDataba
   await ctx.db.transaction(async (tx) => {
     // Under ingest's catalog lock, so no batch decides against the name while it goes.
     await lockCatalog(tx, database.key);
-    await eventGone(tx, database.key, name, 'deleted', await transactionTime(tx));
+    await eventGone(tx, database.key, name, 'deleted', await transactionTime(tx), principal);
     await tx.insert(analyticsEventNameDeletions).values({ eventNameId: event.id, databaseKey: database.key, name: event.name }).onConflictDoNothing();
     await tx.delete(analyticsEventParams).where(and(eq(analyticsEventParams.databaseKey, database.key), eq(analyticsEventParams.eventNameId, event.id)));
     await tx.delete(analyticsEventCategories).where(and(eq(analyticsEventCategories.databaseKey, database.key), eq(analyticsEventCategories.eventNameId, event.id)));

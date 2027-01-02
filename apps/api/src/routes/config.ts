@@ -189,7 +189,7 @@ export function configRoutes(ctx: AppContext): FastifyPluginAsyncZod {
       async (request) => {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'admin');
-        await deleteConfigDatabase(ctx, database);
+        await deleteConfigDatabase(ctx, database, principal);
         return { deleted: true as const };
       },
     );

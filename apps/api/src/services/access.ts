@@ -305,7 +305,7 @@ export async function listAccessibleCrashDatabaseIds(db: Db, principal: Principa
 
 export type AnalyticsDatabaseAccess = { database: AnalyticsDatabaseRow; project: ProjectRow; role: Role };
 
-const analyticsDatabaseNotFound = () => apiError('analytics_database_not_found', 'That analytics database does not exist.');
+export const analyticsDatabaseNotFound = () => apiError('analytics_database_not_found', 'That analytics database does not exist.');
 
 /** FD-007: project Admin wins, then the analytics-database assignment, then the project role. */
 export async function analyticsDatabaseRoleOf(db: Db, principal: Principal, database: AnalyticsDatabaseRow): Promise<Role | null> {

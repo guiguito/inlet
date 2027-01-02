@@ -192,7 +192,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Change or archive an experiment',
           description:
-            'EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on. Archiving hides it from the list, and is refused while it runs.',
+            'EX-002, EX-003. Creator or Admin. While a run goes on, what was chosen before it is fixed: `experiment_state_conflict` names each field. A secondary metric added then is measured on the people followed to the end from then on; its event is held to the same as at a start. Archiving hides it from the list, and is refused while it runs.',
           params: experimentParam,
           body: updateSchema,
           response: { 200: detailSchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -233,7 +233,7 @@ export function experimentRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags,
           summary: 'Start a run',
           description:
-            'EX-002, EX-010, EX-012. Creator or Admin. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event never received or blocked.',
+            'EX-002, EX-010, EX-012. Creator or Admin. Freezes what the run reads: the split of the active version with its weights and its salt, the metrics, and the funnels as they are. Refused with `experiment_source_missing` where the split is not published, `experiment_key_in_use` where another experiment runs on the key, `experiment_key_reused` where the key was drawn otherwise before (redraw, and publish), `experiment_window_too_long` where storage may not keep the events long enough, `experiment_limit_reached` past 20 running (EX-004), and `experiment_invalid` for an event that is blocked. An event that was never received is accepted: it gets its entry in the catalog, which its first event takes, and a slot under the event-name limit but not of the hourly allowance. Where no slot is left, `experiment_invalid` says so at its path.',
           params: experimentParam,
           body: z.strictObject({
             revision: z.int().min(1).describe('The revision of the definition that you read.'),

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { analyticsDatabases, analyticsExperimentRuns, analyticsExperiments } from '../../src/db/schema.js';
+import { eq, sql } from 'drizzle-orm';
+import { analyticsDatabases, analyticsEventNames, analyticsExperimentRuns, analyticsExperiments } from '../../src/db/schema.js';
 import { endOverdueRuns } from '../../src/services/experiments/runs.js';
 import { createHarness, type Harness } from '../setup/harness.js';
 import { asAdmin } from '../setup/api.js';
@@ -98,6 +98,7 @@ describe('experiments', () => {
       [{ source: { kind: 'app', key: 'checkout', variants: [{ key: 'a', weight: 1 }] }, control: 'a' }, 'source.variants'],
       [{ secondary: Array.from({ length: 6 }, (_, n) => ({ kind: 'count', event: `event_${n}`, direction: 'up' })) }, 'secondary'],
       [{ longestDays: 91 }, 'longestDays'],
+      [{ source: { kind: 'split', configDatabase: fx.cfg, condition: 'cnd_nowhere' } }, 'source.condition'],
     ];
     for (const [fields, path] of wrong) {
       const refusal = await fx.refused('POST', fx.experiments, fx.definition(fields));
@@ -116,7 +117,7 @@ describe('experiments', () => {
     expect(await fx.refused('PATCH', at(one, ''), { definition: fx.definition() })).toMatchObject({ status: 400 });
   });
 
-  it('freezes what it reads at the start, and asks that each event be known and not blocked', async () => {
+  it('freezes what it reads at the start, and asks that no event be blocked', async () => {
     const funnelId = await fx.funnel();
     const one = await fx.create({
       activation: { event: 'paywall_viewed' },
@@ -124,8 +125,6 @@ describe('experiments', () => {
       guardrails: [{ kind: 'crashFree', direction: 'up' }],
       secondary: [{ kind: 'sum', event: 'purchase_completd', param: 'amount', direction: 'up' }],
     });
-    // A name nobody ever sent is a mistake, or too early.
-    expect(await fx.refused('POST', at(one, '/start'), { revision: 1 })).toMatchObject({ status: 400, code: 'experiment_invalid', paths: ['secondary.0.event'] });
     const fixed = await fx.call('PATCH', at(one, ''), { revision: 1, definition: { ...one.definition, secondary: [{ kind: 'sum', event: 'purchase_completed', param: 'amount', direction: 'up' }] } });
     expect(fixed.revision).toBe(2);
     await fx.call('PUT', `${fx.base}/events/purchase_completed/blocked`, { blocked: true });
@@ -142,13 +141,53 @@ describe('experiments', () => {
     expect(run!.frozen).toMatchObject({ key: 'paywall', unit: 'installation', control: 'control', variants: split().variants, salt: expect.stringMatching(/^\w{16}$/), activation: { name: 'paywall_viewed', id: expect.any(Number) } });
     expect(run!.frozen.metrics.map(({ role, metric, events, funnelName }) => [role, metric.kind, events.map(({ name }) => name), funnelName])).toEqual([
       ['primary', 'funnel', ['paywall_viewed', 'subscription_started'], 'Onboarding'],
-      // Never received here, and known to the platform: its ID is taken now, and is the one that its first event will have.
       ['guardrail', 'crashFree', ['session_crashed', 'app_started'], undefined],
       ['secondary', 'sum', ['purchase_completed'], undefined],
     ]);
     expect(run!.frozen.metrics.flatMap(({ events }) => events).every(({ id }) => id > 0)).toBe(true);
     // A funnel that is gone stops nobody from changing the name.
     await fx.call('PATCH', at(one, ''), { revision: 2, definition: { ...fixed.definition, name: 'Paywall, renamed' } });
+  });
+
+  it('gives an event that nobody has sent its row in the catalog at the start, which its first event takes (EX-032)', async () => {
+    const limits = h.ctx.env.limits;
+    const before = { ...limits };
+    const did = (event: string) => ({ kind: 'did', event, filters: [], direction: 'up' });
+    const names = async () => new Map((await h.ctx.db.select().from(analyticsEventNames).where(eq(analyticsEventNames.databaseKey, fx.key))).map((row) => [row.name, row]));
+    const send = async (...sent: string[]) => {
+      const events = sent.map((name) => ({ eventId: randomUUID(), timestamp: new Date().toISOString(), name, installationId: randomUUID(), platform: 'ios', app: { version: '1.0.0' }, sdk: { name: 'inlet-sdk', version: '0.6.0' } }));
+      return (await fx.as(fx.publishable)('POST', `${fx.base}/batch`, { sentAt: new Date().toISOString(), events })).json() as Json;
+    };
+    try {
+      const one = await fx.create({ primary: { ...did('annual_chosen'), smallest: 0.2 }, activation: { event: 'paywall_opened' }, guardrails: [{ kind: 'crashFree', direction: 'up' }] });
+      const count = (await names()).size;
+      // Three are new, and there is room for two: each that finds none is named, and nothing is written.
+      limits.analyticsEventNamesMax = count + 2;
+      const full = await fx.refused('POST', at(one, '/start'), { revision: 1 });
+      expect(full).toMatchObject({ status: 400, code: 'experiment_invalid', paths: ['guardrails.0'], message: expect.stringContaining(`${count + 2} event names`) });
+      expect((await names()).size).toBe(count);
+
+      limits.analyticsEventNamesMax = count + 5;
+      // The names of the fixture are of this hour, and those of the start are not of its allowance.
+      limits.analyticsNewEventNamesPerHour = count + 1;
+      await fx.start(one, { given: { value: 0.03, unitsPerDay: 120 } });
+      const added = await names();
+      expect(['annual_chosen', 'paywall_opened', 'session_crashed'].map((name) => added.get(name)?.standard)).toEqual([false, false, true]);
+      const frozen = (await fx.runs(one))[0]!.frozen;
+      expect([frozen.activation!.id, frozen.metrics[0]!.events[0]!.id]).toEqual([added.get('paywall_opened')!.id, added.get('annual_chosen')!.id]);
+      expect(await send('annual_chosen', 'other_one', 'other_two')).toMatchObject({ accepted: 2, rejected: [{ index: 2, code: 'event_name_rate' }] });
+      const after = await names();
+      expect([after.size, after.get('annual_chosen')!.id]).toEqual([count + 4, added.get('annual_chosen')!.id]);
+
+      // So does a secondary metric added during the run, which takes the last slot.
+      const secondary = [did('not_yet_sent')];
+      await fx.call('PATCH', at(one, ''), { revision: 1, definition: { ...one.definition, secondary } });
+      expect((await names()).has('not_yet_sent')).toBe(true);
+      expect((await fx.refused('PATCH', at(one, ''), { revision: 2, definition: { ...one.definition, secondary: [...secondary, did('one_too_many')] } })).paths).toEqual(['secondary.1.event']);
+      expect(await send('not_yet_sent', 'one_too_many')).toMatchObject({ accepted: 1, rejected: [{ index: 1, code: 'event_name_limit' }] });
+    } finally {
+      Object.assign(limits, before);
+    }
   });
 
   it('fixes what EX-003 names while a run goes on, by every route, and lets the name, the hypothesis and the secondary metrics change', async () => {
@@ -187,7 +226,6 @@ describe('experiments', () => {
     const save = async (revision: number, secondary: Json[]) => fx.call('PATCH', at(one, ''), { revision, definition: { ...one.definition, secondary } });
     const primary = ['primary', 'subscription_started', 'up', false, false];
 
-    expect((await fx.refused('PATCH', at(one, ''), { revision: 1, definition: { ...one.definition, secondary: [projects, { ...viewed, event: 'never_sent' }] } })).paths).toEqual(['secondary.1.event']);
     await save(1, [{ ...projects, direction: 'down' }, viewed]);
     expect(await metrics()).toEqual([primary, ['secondary', 'project_created', 'down', false, false], ['secondary', 'paywall_viewed', 'up', true, false]]);
     // One that is taken out ends, and keeps what it has; put back, it goes on from then.
@@ -207,6 +245,52 @@ describe('experiments', () => {
     // A key is used in one analytics database; another one has its own.
     await fx.call('POST', at(won!.json(), '/end'));
     await fx.start(answers[0] === won ? two : one);
+  });
+
+  it('lets a start and the deletion of its analytics database follow one another, with a proper answer to each', async () => {
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+    const gate = async (take: ReturnType<typeof sql>) => {
+      let open!: () => void;
+      const opened = new Promise<void>((resolve) => (open = resolve));
+      let taken!: () => void;
+      const ready = new Promise<void>((resolve) => (taken = resolve));
+      const done = h.ctx.db.transaction(async (tx) => (await tx.execute(take), taken(), await opened));
+      await ready;
+      return async () => (open(), await done);
+    };
+    // A start that holds its experiment and has not written its run.
+    const one = await fx.create();
+    let release = await gate(sql`lock table analytics_event_names in access exclusive mode`);
+    const starting = asAdmin(h, 'POST', at(one, '/start'), { revision: 1 });
+    await wait();
+    const deleting = asAdmin(h, 'DELETE', fx.base);
+    await wait();
+    await release();
+    const [started, deleted] = await Promise.all([starting, deleting]);
+    expect(deleted.statusCode, deleted.body).toBe(200);
+    // Started, and perhaps gone by the time it is read again.
+    expect([200, 404], started.body).toContain(started.statusCode);
+
+    // An end holds its experiment and then wants its run: the deletion takes them in that order too.
+    fx = await experimentSetup(h);
+    const two = await fx.running();
+    release = await gate(sql`select id from analytics_experiment_runs where experiment_id = ${two.id} for update`);
+    const ending = asAdmin(h, 'POST', at(two, '/end'));
+    await wait();
+    const again = asAdmin(h, 'DELETE', fx.base);
+    await wait();
+    await release();
+    expect((await again).statusCode, (await again).body).toBe(200);
+    expect([200, 404], (await ending).body).toContain((await ending).statusCode);
+
+    // A deletion that came first.
+    fx = await experimentSetup(h);
+    const three = await fx.create();
+    release = await gate(sql`delete from analytics_databases where id = ${fx.adb}`);
+    const late = [asAdmin(h, 'POST', at(three, '/start'), { revision: 1 }), asAdmin(h, 'POST', fx.experiments, fx.app())];
+    await wait();
+    await release();
+    for (const answer of await Promise.all(late)) expect([answer.statusCode, answer.json().error.code]).toEqual([404, 'analytics_database_not_found']);
   });
 
   it('holds the limits of EX-004, and those the operator sets', async () => {
@@ -257,7 +341,10 @@ describe('experiments', () => {
     const first = await list('?limit=2');
     expect(await names(`?limit=2&cursor=${first.nextCursor}`)).toEqual([two.id]);
     expect((await list(`?limit=2&cursor=${first.nextCursor}`)).nextCursor).toBeNull();
-    expect((await fx.refused('GET', `${fx.experiments}?cursor=abc`)).status).toBe(400);
+    const at_ = (...place: unknown[]) => Buffer.from(JSON.stringify(place)).toString('base64url');
+    for (const cursor of ['abc', at_(false, '2026-02-30 10:00:00+00', two.id), at_(false, '9'.repeat(40), two.id), at_(false, '1', 'aex_\u0000')]) {
+      expect(await fx.refused('GET', `${fx.experiments}?cursor=${cursor}`), cursor).toMatchObject({ status: 400, code: 'validation_failed', paths: ['cursor'] });
+    }
     expect(await names('?state=running')).toEqual([one.id]);
     expect(await names('?query=steps')).toEqual([two.id]);
     expect(await names('?query=0%25_s')).toEqual([three.id]);

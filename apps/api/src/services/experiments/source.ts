@@ -31,18 +31,18 @@ async function unfinishedRuns(tx: Db, where: ReturnType<typeof eq>): Promise<Run
 const conditionOf = ({ definition: { source } }: FrozenRun) => (source.kind === 'split' ? source.condition : '');
 
 /** EX-041: of a run that had ended, and still followed some. */
-async function cutOff(tx: Db, run: RunRow, at: Date, details: Record<string, unknown>, finished = false): Promise<void> {
+async function cutOff(tx: Db, run: RunRow, at: Date, actor: Principal, details: Record<string, unknown>, finished = false): Promise<void> {
   const when = new Date(Math.max(at.getTime(), run.endedAt!.getTime()));
   await tx.update(r).set({ cutoffAt: run.cutoffAt ?? when, ...(finished ? { finishedAt: when } : {}) }).where(eq(r.id, run.id));
-  await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'cut_off', details);
+  await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'cut_off', details, actor);
 }
 
 /**
  * EX-041: after the version is written, in its transaction, under the lock of the draft that a start takes too. `next` null: nothing is
  * published any more, or the config database goes (`deleted`).
  */
-export async function sourceChanged(tx: Db, change: { configDatabaseId: string; version: number | null; previous: ConfigTemplate | null; next: ConfigTemplate | null; at: Date; deleted?: boolean }): Promise<void> {
-  const { version, previous, next, at } = change;
+export async function sourceChanged(tx: Db, change: { configDatabaseId: string; version: number | null; previous: ConfigTemplate | null; next: ConfigTemplate | null; at: Date; actor: Principal; deleted?: boolean }): Promise<void> {
+  const { version, previous, next, at, actor } = change;
   const named = version === null ? {} : { version };
   for (const run of await unfinishedRuns(tx, eq(r.configDatabaseId, change.configDatabaseId))) {
     // After a cutoff, nobody is counted who lives with what comes.
@@ -50,11 +50,11 @@ export async function sourceChanged(tx: Db, change: { configDatabaseId: string; 
     const what = splitChange(previous, next, conditionOf(run.frozen));
     if (what === 'none') continue;
     if (what === 'values' || what === 'population') {
-      await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'source_changed', { change: what, ...named });
+      await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'source_changed', { change: what, ...named }, actor);
     } else if (run.endedAt === null) {
-      await endRun(tx, run, { reason: next ? 'split_changed' : change.deleted ? 'config_deleted' : 'config_unpublished', at, cutoff: true, version });
+      await endRun(tx, run, { reason: next ? 'split_changed' : change.deleted ? 'config_deleted' : 'config_unpublished', at, cutoff: true, version, actor });
     } else {
-      await cutOff(tx, run, at, named);
+      await cutOff(tx, run, at, actor, named);
     }
   }
 }
@@ -74,13 +74,22 @@ export async function experimentWarnings({ db }: { db: Db }, principal: Principa
     const isReadable = readable.has(analyticsDatabaseId);
     const who = isReadable ? `"${name}"` : 'an experiment that you may not open';
     const ends = what === 'draw' || what === 'removed';
-    const message = !ends
-      ? what === 'values'
-        ? `This changes what a variant gives while ${who} measures it. It goes on, and a new run is the way to measure the new value.`
-        : `This changes who takes part in the split that ${who} measures. It goes on, and its page shows the day.`
-      : endedAt
+    let message: string;
+    if (ends) {
+      message = endedAt
         ? `Enrolment has ended for ${who}, and the people it still follows will be left out of its result.`
         : `This ends ${who}: its split ${what === 'removed' ? 'goes' : 'is drawn otherwise'}, so the people who come after cannot be compared. Only those already followed to the end count.`;
+    } else if (endedAt) {
+      message =
+        what === 'values'
+          ? `Enrolment has ended for ${who}, and this changes what a variant gives to the people it still follows. They still count in its result.`
+          : `Enrolment has ended for ${who}, and this changes who takes part in its split. The people it still follows count in its result, and its page shows the day.`;
+    } else {
+      message =
+        what === 'values'
+          ? `This changes what a variant gives while ${who} measures it. It goes on, and a new run is the way to measure the new value.`
+          : `This changes who takes part in the split that ${who} measures. It goes on, and its page shows the day.`;
+    }
     return { experimentId: isReadable ? experimentId : null, name: isReadable ? name : null, effect: ends ? 'ends' : 'marks', message };
   });
 }
@@ -89,18 +98,18 @@ export async function experimentWarnings({ db }: { db: Db }, principal: Principa
  * EX-025: in the transaction that deletes or blocks the event, under the lock of the catalog that a start takes too. The metric ends where
  * it stands; the run does when its primary metric or its activation read the event, and where the events went nobody more is counted.
  */
-export async function eventGone(tx: Db, databaseKey: number, name: string, how: 'deleted' | 'blocked', at: Date): Promise<void> {
+export async function eventGone(tx: Db, databaseKey: number, name: string, how: 'deleted' | 'blocked', at: Date, actor: Principal): Promise<void> {
   const details = { event: name, how };
   for (const run of await unfinishedRuns(tx, eq(r.databaseKey, databaseKey))) {
     const { frozen } = run;
     const reads = (metric: FrozenRun['metrics'][number]) => !metric.endedAt && metric.events.some((event) => event.name === name);
     const read = frozen.metrics.filter(reads);
     if (frozen.activation?.name === name || read.some(({ role }) => role === 'primary')) {
-      if (run.endedAt === null) await endRun(tx, run, { reason: how === 'deleted' ? 'event_deleted' : 'event_blocked', at, cutoff: true });
-      else if (how === 'deleted' || !run.cutoffAt) await cutOff(tx, run, at, details, how === 'deleted');
+      if (run.endedAt === null) await endRun(tx, run, { reason: how === 'deleted' ? 'event_deleted' : 'event_blocked', at, cutoff: true, actor, event: name });
+      else if (how === 'deleted' || !run.cutoffAt) await cutOff(tx, run, at, actor, details, how === 'deleted');
     } else if (read.length > 0) {
       await tx.update(r).set({ frozen: { ...frozen, metrics: frozen.metrics.map((metric) => (reads(metric) ? { ...metric, endedAt: at.toISOString() } : metric)) } }).where(eq(r.id, run.id));
-      for (const { key } of read) await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'metric_ended', { metric: key, ...details });
+      for (const { key } of read) await recordExperimentActivity(tx, { experimentId: run.experimentId, runId: run.id }, 'metric_ended', { metric: key, ...details }, actor);
     }
   }
 }

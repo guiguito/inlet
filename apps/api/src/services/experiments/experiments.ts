@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   canonicalJson,
   metricKey,
@@ -14,14 +14,16 @@ import {
   type FrozenRun,
   type UnmeasuredSplit,
 } from '@inlet/shared';
-import { STANDARD_EVENTS } from '@inlet/shared/analytics-core';
+import { STANDARD_EVENTS, TEST_EVENT_NAME } from '@inlet/shared/analytics-core';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import {
+  analyticsDatabases,
   analyticsEventNames,
   analyticsExperimentRuns,
   analyticsExperiments,
   analyticsFunnels,
+  configDrafts,
   projectCredentials,
   users,
   type AnalyticsDatabaseRow,
@@ -30,7 +32,7 @@ import {
   type RunRow,
 } from '../../db/schema.js';
 import { ApiError, apiError } from '../../lib/errors.js';
-import { listAccessibleConfigDatabaseIds, requireConfigDatabase, type Principal } from '../access.js';
+import { analyticsDatabaseNotFound, listAccessibleConfigDatabaseIds, requireConfigDatabase, type Principal } from '../access.js';
 import { compileFilters, ReadSkip, resolveEventNames, SqlParams } from '../analytics-query.js';
 import { actorOf, publishedVersion } from '../config-databases.js';
 import { namedActor, recordExperimentActivity } from './activity.js';
@@ -39,9 +41,9 @@ import { namedActor, recordExperimentActivity } from './activity.js';
  * Experiments (Experiments PRD 6.1, 6.3, 7): what is asked, kept in PostgreSQL. Their runs are `runs.ts`, and what a change of their
  * split or of an event does to one is `source.ts`.
  *
- * Locks, always in this order: the draft of the config database, which a publication holds too; the catalog of the analytics database,
- * which ingest, a deletion and a block of an event hold, and under which two starts and two creations follow one another; the experiment;
- * its run.
+ * Locks, always in this order: the analytics database, shared, for who adds an experiment or a run to it; the draft of the config database,
+ * which a publication holds too; the catalog of the analytics database, which ingest, a deletion and a block of an event hold, and under
+ * which two starts and two creations follow one another; the experiment; its run.
  */
 
 type Path = (string | number)[];
@@ -78,6 +80,12 @@ export async function lockLatestRun(tx: Db, experimentId: string): Promise<RunRo
   return run;
 }
 
+/** The analytics database stays until the transaction ends: its deletion takes its row, then its experiments, as the order above asks. */
+export async function holdDatabase(tx: Db, database: AnalyticsDatabaseRow): Promise<void> {
+  const [row] = await tx.select({ id: analyticsDatabases.id }).from(analyticsDatabases).where(eq(analyticsDatabases.id, database.id)).for('key share');
+  if (!row) throw analyticsDatabaseNotFound();
+}
+
 /** Ingest's lock of the catalog: an event that a start reads is neither deleted nor blocked before the run is there to be told. */
 export const lockCatalog = (tx: Db, databaseKey: number) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('inlet.analytics_catalog'), ${databaseKey})`);
 
@@ -90,6 +98,11 @@ export async function activeSplit(db: Db, configDatabaseId: string, conditionId:
   const row = await publishedVersion(db, configDatabaseId);
   const split = row?.template.conditions.find((condition): condition is ConfigSplitCondition => condition.id === conditionId && condition.kind === 'split');
   return split ? { ...row!, split } : null;
+}
+
+async function isDrafted(db: Db, configDatabaseId: string, conditionId: string): Promise<boolean> {
+  const [draft] = await db.select({ template: configDrafts.template }).from(configDrafts).where(eq(configDrafts.configDatabaseId, configDatabaseId));
+  return draft?.template.conditions.some(({ id, kind }) => id === conditionId && kind === 'split') ?? false;
 }
 
 /** What a split does not allow of the definition that reads it. */
@@ -160,29 +173,40 @@ async function resolveMetrics(db: Db, database: AnalyticsDatabaseRow, unit: Expe
   return { metrics, issues };
 }
 
+const HOUR_MS = 3_600_000;
+
 /**
- * The IDs of the events a run reads, under the lock of the catalog. A name that nobody ever sent is a mistake or too early, but for the
- * platform's own, which is accepted: its ID is taken here, and is the one its first event will have.
+ * The IDs of the events a run reads, under the lock of the catalog. A name that nobody has sent yet (EX-032) gets its row here, which its
+ * first event takes. It has a slot under the event-name limit (UX Analytics AN-021) like any other.
  */
-async function eventIds(tx: Db, database: AnalyticsDatabaseRow, wanted: { path: Path; names: string[] }[]): Promise<Map<string, number>> {
+async function eventIds(ctx: AppContext, tx: Db, database: AnalyticsDatabaseRow, wanted: { path: Path; names: string[] }[]): Promise<Map<string, number>> {
   const found = await resolveEventNames(tx, database.key, wanted.flatMap(({ names }) => names));
   const ids = new Map<string, number>();
-  const taken: string[] = [];
+  const taken = new Map<string, Path>();
   const issues: Issue[] = [];
   for (const { path, names } of wanted) {
     for (const name of names) {
       const status = found.get(name)!;
       if (status.status === 'current' && !status.blocked) ids.set(name, status.id);
       else if (status.status === 'current') issues.push({ path, message: `"${name}" is blocked, so it would not be counted.` });
-      else if (Object.hasOwn(STANDARD_EVENTS, name)) taken.push(name);
-      else issues.push({ path, message: `No event named "${name}" has been received. Correct the name, or send it once before the start.` });
+      else if (!taken.has(name)) taken.set(name, path);
+    }
+  }
+  if (taken.size > 0) {
+    const limit = ctx.env.limits.analyticsEventNamesMax;
+    const held = await tx.$count(analyticsEventNames, and(eq(analyticsEventNames.databaseKey, database.key), ne(analyticsEventNames.name, TEST_EVENT_NAME)));
+    // AN-025: the test event takes no slot.
+    for (const [name, path] of [...taken].filter(([name]) => name !== TEST_EVENT_NAME).slice(Math.max(0, limit - held))) {
+      issues.push({ path, message: `"${name}" has not been received yet, and there is no room for it: this analytics database holds ${limit.toLocaleString('en-US')} event names, the most it can. Correct the name, or delete an event that is no longer sent.` });
     }
   }
   if (issues.length > 0) throw experimentInvalid(issues);
-  if (taken.length > 0) {
+  if (taken.size > 0) {
+    // An hour old, so that ingest does not take it off the new names it allows in an hour.
+    const firstSeenAt = new Date(Date.now() - HOUR_MS);
     const rows = await tx
       .insert(analyticsEventNames)
-      .values([...new Set(taken)].map((name) => ({ databaseKey: database.key, name, standard: true })))
+      .values([...taken.keys()].map((name) => ({ databaseKey: database.key, name, standard: Object.hasOwn(STANDARD_EVENTS, name), firstSeenAt })))
       .returning({ id: analyticsEventNames.id, name: analyticsEventNames.name });
     for (const { id, name } of rows) ids.set(name, Number(id));
   }
@@ -190,11 +214,11 @@ async function eventIds(tx: Db, database: AnalyticsDatabaseRow, wanted: { path: 
 }
 
 /** EX-025: what a run reads from now on, whatever becomes of the funnels. The caller holds the lock of the catalog. */
-export async function freezeMetrics(tx: Db, database: AnalyticsDatabaseRow, definition: ExperimentDefinition, placed: Placed[]): Promise<Pick<FrozenRun, 'metrics' | 'activation'>> {
+export async function freezeMetrics(ctx: AppContext, tx: Db, database: AnalyticsDatabaseRow, definition: ExperimentDefinition, placed: Placed[]): Promise<Pick<FrozenRun, 'metrics' | 'activation'>> {
   const { metrics, issues } = await resolveMetrics(tx, database, definition.unit, placed);
   if (issues.length > 0) throw experimentInvalid(issues);
   const activation = definition.activation?.event;
-  const ids = await eventIds(tx, database, [...(activation ? [{ path: ['activation', 'event'], names: [activation] }] : []), ...metrics]);
+  const ids = await eventIds(ctx, tx, database, [...(activation ? [{ path: ['activation', 'event'], names: [activation] }] : []), ...metrics]);
   return {
     activation: activation ? { name: activation, id: ids.get(activation)! } : null,
     metrics: metrics.map(({ role, metric, names, funnel, funnelName }) => ({
@@ -220,6 +244,9 @@ async function checkDefinition(tx: Db, database: AnalyticsDatabaseRow, principal
     }
     const active = await activeSplit(tx, source.configDatabase, source.condition);
     if (active) issues.push(...splitIssues(definition, active));
+    else if (!same('source') && !(await isDrafted(tx, source.configDatabase, source.condition))) {
+      issues.push({ path: ['source', 'condition'], message: 'Neither the draft nor the published version of this config database has a split of that ID.' });
+    }
   }
   issues.push(...filterIssues(definition.filters, database.key, 'filters'));
   const known = new Set(same('unit') ? metricsOf(before!).map(({ metric }) => metricKey(metric)) : []);
@@ -231,6 +258,7 @@ async function checkDefinition(tx: Db, database: AnalyticsDatabaseRow, principal
 export async function createExperiment(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, definition: ExperimentDefinition): Promise<ExperimentDetail> {
   const id = newId('analyticsExperiment');
   await ctx.db.transaction(async (tx) => {
+    await holdDatabase(tx, database);
     await lockCatalog(tx, database.key);
     const limit = ctx.env.limits.analyticsExperimentsMax;
     if ((await tx.$count(analyticsExperiments, eq(analyticsExperiments.analyticsDatabaseId, database.id))) >= limit) {
@@ -276,7 +304,7 @@ export async function updateExperiment(
     }
     await checkDefinition(tx, database, principal, definition, before);
     const run = isRunning ? await lockLatestRun(tx, id) : undefined;
-    if (run && fields.includes('secondary')) await changeSecondary(tx, database, run, before, definition, new Date(ctx.now()).toISOString());
+    if (run && fields.includes('secondary')) await changeSecondary(ctx, tx, database, run, before, definition, new Date(ctx.now()).toISOString());
     await tx.update(analyticsExperiments).set({ name: definition.name, definition, revision: row.revision + 1, updatedAt: new Date() }).where(experiment);
     await recordExperimentActivity(tx, { experimentId: id, runId: run?.id ?? null }, 'changed', { fields }, principal);
   });
@@ -289,10 +317,10 @@ export const staleRevision = (row: ExperimentRow) => stateConflict(`This experim
  * EX-003: a secondary metric added during a run is measured on the units that mature afterwards. One that is taken out ends and keeps its
  * figures, and goes on adding to them if it is put back: whoever matured between the two is missing alike in every variant.
  */
-async function changeSecondary(tx: Db, database: AnalyticsDatabaseRow, run: RunRow, before: ExperimentDefinition, definition: ExperimentDefinition, now: string): Promise<void> {
+async function changeSecondary(ctx: AppContext, tx: Db, database: AnalyticsDatabaseRow, run: RunRow, before: ExperimentDefinition, definition: ExperimentDefinition, now: string): Promise<void> {
   const had = new Set(before.secondary.map((metric) => metricKey(metric)));
   const has = new Map(definition.secondary.map((metric) => [metricKey(metric), metric]));
-  const { metrics: added } = await freezeMetrics(tx, database, { ...definition, activation: undefined }, metricsOf(definition).filter(({ role, metric }) => role === 'secondary' && !had.has(metricKey(metric))));
+  const { metrics: added } = await freezeMetrics(ctx, tx, database, { ...definition, activation: undefined }, metricsOf(definition).filter(({ role, metric }) => role === 'secondary' && !had.has(metricKey(metric))));
   const metrics = run.frozen.metrics
     .filter((entry) => entry.role !== 'secondary' || !added.some(({ key }) => key === entry.key))
     .map((entry) => {
@@ -388,13 +416,13 @@ export async function getExperiment(ctx: AppContext, database: AnalyticsDatabase
 
 export type ExperimentFilters = { state?: ExperimentState | undefined; archived?: boolean | undefined; query?: string | undefined; event?: string | undefined; cursor?: string | undefined; limit: number };
 
-/** The place of an experiment in the list: whether it runs, when it was created, its ID. */
+/** The place of an experiment in the list: whether it runs, the microsecond it was created at, its ID. */
 function placeOf(cursor: string | undefined): [boolean, string, string] | null {
   if (!cursor) return null;
   try {
     const place = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown[];
     const [runs, created, id] = place;
-    if (typeof runs === 'boolean' && typeof created === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[.\d]*[+-][\d:]+$/.test(created) && typeof id === 'string') return [runs, created, id];
+    if (typeof runs === 'boolean' && typeof created === 'string' && /^\d{1,16}$/.test(created) && typeof id === 'string' && /^aex_[0-9a-z]+$/.test(id)) return [runs, created, id];
   } catch {
     // fall through
   }
@@ -408,7 +436,7 @@ export async function listExperiments(ctx: AppContext, database: AnalyticsDataba
   const words = filters.query?.trim();
   const has = (text: unknown) => sql`strpos(lower(${text}), lower(${words})) > 0`;
   const rows = await ctx.db
-    .select({ row: e, created: sql<string>`${e.createdAt}::text` })
+    .select({ row: e, created: sql<string>`(extract(epoch from ${e.createdAt}) * 1000000)::bigint::text` })
     .from(e)
     .where(
       and(
@@ -421,7 +449,7 @@ export async function listExperiments(ctx: AppContext, database: AnalyticsDataba
           : sql`exists (select 1 from analytics_experiment_runs r where r.experiment_id = ${e.id} and r.ended_at is null and (
               r.frozen #>> '{activation,name}' = ${filters.event}
               or exists (select 1 from jsonb_array_elements(r.frozen -> 'metrics') m where m ->> 'endedAt' is null and m -> 'events' @> ${JSON.stringify([{ name: filters.event }])}::jsonb)))`,
-        place ? sql`(${e.state} = 'running', ${e.createdAt}, ${e.id}) < (${place[0]}::boolean, ${place[1]}::timestamptz, ${place[2]}::text)` : undefined,
+        place ? sql`(${e.state} = 'running', ${e.createdAt}, ${e.id}) < (${place[0]}::boolean, 'epoch'::timestamptz + ${place[1]}::bigint * interval '1 microsecond', ${place[2]}::text)` : undefined,
       ),
     )
     .orderBy(sql`${e.state} = 'running' desc`, desc(e.createdAt), desc(e.id))
