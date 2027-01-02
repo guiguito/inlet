@@ -1,5 +1,5 @@
 import { and, eq, isNull, lte, max, sql } from 'drizzle-orm';
-import { canonicalJson, EXPERIMENT_LIMITS, type EndReason, type ExperimentDecision, type ExperimentDefinition, type ExperimentDetail, type FrozenRun, type PlanAnswer } from '@inlet/shared';
+import { canonicalJson, decisionMark, EXPERIMENT_LIMITS, type EndReason, type ExperimentDecision, type ExperimentDefinition, type ExperimentDetail, type FrozenRun } from '@inlet/shared';
 import type { AppContext } from '../../context.js';
 import type { Db } from '../../db/index.js';
 import { analyticsExperimentRuns, analyticsExperiments, configDrafts, type AnalyticsDatabaseRow, type ExperimentRow, type RunRow } from '../../db/schema.js';
@@ -9,18 +9,15 @@ import { readStorage } from '../analytics-storage.js';
 import { effectiveStorage } from '../analytics.js';
 import { actorOf } from '../config-databases.js';
 import { recordExperimentActivity } from './activity.js';
-import { activeSplit, experimentInvalid, experimentRow, freezeMetrics, getExperiment, holdDatabase, lockCatalog, lockExperiment, lockLatestRun, metricsOf, splitIssues, staleRevision, stateConflict, type ActiveSplit } from './experiments.js';
+import { activeSplit, experimentInvalid, experimentRow, freezeMetrics, getExperiment, holdDatabase, lockCatalog, lockExperiment, lockLatestRun, metricsOf, resolveMetrics, runnableIssues, staleRevision, stateConflict, type ActiveSplit } from './experiments.js';
+import { judgementOf, readStates } from './judge.js';
+import { planOf, type Draw, type GivenFigures } from './plan.js';
 
 /** The runs of an experiment (Experiments PRD EX-002, EX-033, EX-060): one period of measure under one draw, and the decision that closes it. */
 
 const DAY_MS = 86_400_000;
 
 // --- Start -------------------------------------------------------------------------------------------
-
-/** What a plan is made from where nothing was measured (EX-032). */
-export type GivenFigures = { value: number; variance?: number | undefined; unitsPerDay: number };
-
-type Draw = Pick<FrozenRun, 'key' | 'unit' | 'variants' | 'salt'>;
 
 /** EX-012: what decides the variant of a unit. In a draw that Inlet does not make, the order says nothing, and the weights are shares. */
 function drawText({ unit, variants, salt }: Draw): string {
@@ -34,6 +31,12 @@ const keyReused = (key: string) =>
     'experiment_key_reused',
     `The key "${key}" was drawn otherwise before. Under it, devices that still live on their last answer would be enrolled sooner in one variant than in another. Draw everybody anew with a new key.`,
   );
+
+/** Null: the split is not published. */
+function drawOf({ source, unit }: ExperimentDefinition, active: ActiveSplit | null): Draw | null {
+  if (source.kind === 'app') return { key: source.key, unit, variants: source.variants, salt: null };
+  return active && { key: active.split.experiment, unit: active.split.unit, variants: active.split.variants, salt: active.split.salt };
+}
 
 function assertStartable(row: ExperimentRow, revision: number): void {
   if (row.state === 'running') throw stateConflict('This experiment runs already.');
@@ -84,6 +87,11 @@ export async function startExperiment(
   const { source } = definition;
   await assertWindowKept(ctx, database, definition, body.given !== undefined, nowMs ?? ctx.now());
 
+  // EX-033, before any lock. What keeps a run from starting is said below, and not by the plan.
+  const before = source.kind === 'split' ? await activeSplit(ctx.db, source.configDatabase, source.condition) : null;
+  const drawn = before && runnableIssues(definition, before).length > 0 ? null : drawOf(definition, before);
+  const plan = drawn && (await resolveMetrics(ctx.db, database, definition.unit, metricsOf(definition))).issues.length === 0 ? await planOf(ctx, database, principal, definition, drawn, { given: body.given }) : null;
+
   await ctx.db.transaction(async (tx) => {
     await holdDatabase(tx, database);
     let active: ActiveSplit | null = null;
@@ -91,21 +99,13 @@ export async function startExperiment(
       await tx.select({ id: configDrafts.configDatabaseId }).from(configDrafts).where(eq(configDrafts.configDatabaseId, source.configDatabase)).for('share');
       active = await activeSplit(tx, source.configDatabase, source.condition);
       if (!active) throw apiError('experiment_source_missing', 'The split of this experiment is not in the published config. Publish it first.');
-      const count = active.split.variants.length;
-      const unheld = active.split.variants.filter(({ weight }) => weight === 0).map(({ key }) => key);
-      const message =
-        count < EXPERIMENT_LIMITS.variantsMin || count > EXPERIMENT_LIMITS.variantsMax
-          ? `An experiment compares ${EXPERIMENT_LIMITS.variantsMin} to ${EXPERIMENT_LIMITS.variantsMax} variants, and this split has ${count}.`
-          : unheld.length > 0
-            ? `Nobody would receive ${unheld.join(', ')}, whose weight is 0.`
-            : null;
-      const issues = [...(message ? [{ path: ['source'], message }] : []), ...splitIssues(definition, active)];
+      const issues = runnableIssues(definition, active);
       if (issues.length > 0) throw experimentInvalid(issues);
       await assertKeyIsOfThisDraw(tx, source.configDatabase, active);
     }
-    const draw: Draw = active
-      ? { key: active.split.experiment, unit: active.split.unit, variants: active.split.variants, salt: active.split.salt }
-      : { key: (source as Extract<typeof source, { kind: 'app' }>).key, unit: definition.unit, variants: (source as Extract<typeof source, { kind: 'app' }>).variants, salt: null };
+    const draw = drawOf(definition, active)!;
+    // Published between the two: the plan was of another draw.
+    if (drawn && plan && drawText(drawn) !== drawText(draw)) throw stateConflict('The split was published anew while this experiment was being planned. Start it again.');
 
     await lockCatalog(tx, database.key);
     assertStartable(await lockExperiment(tx, database, id), body.revision);
@@ -138,11 +138,12 @@ export async function startExperiment(
         frozen,
         configDatabaseId: source.kind === 'split' ? source.configDatabase : null,
         configVersion: active?.version ?? null,
-        // The figures given, until the plan is made from them.
-        plan: body.given ? ({ given: body.given } as unknown as PlanAnswer) : null,
+        // B.3 has a size for a run without a plan.
+        plannedUnits: plan?.chosen?.total ?? null,
+        plan,
         planGuess: body.given !== undefined,
         startedAt,
-        longestEndsAt: new Date(startedAt.getTime() + (definition.longestDays ?? EXPERIMENT_LIMITS.longestDaysMax) * DAY_MS),
+        longestEndsAt: new Date(startedAt.getTime() + (plan?.longestDays ?? definition.longestDays ?? EXPERIMENT_LIMITS.longestDaysMax) * DAY_MS),
       })
       .returning({ id: analyticsExperimentRuns.id, number: analyticsExperimentRuns.number });
     await tx.update(analyticsExperiments).set({ state: 'running', updatedAt: new Date() }).where(eq(analyticsExperiments.id, id));
@@ -216,11 +217,14 @@ export async function decideExperiment(
       throw experimentInvalid([{ path: ['variant'], message: body.decision === 'ship' ? `Name the variant to ship: ${others.join(', ')}.` : 'A variant is named only to ship it.' }]);
     }
     const at = new Date(ctx.now());
+    // As they are before the end that this decision is.
+    const { verdicts, metrics, variants, balance } = judgementOf((await readStates(tx, [run])).get(run.id)!, at.getTime());
+    const decisionFigures = { verdicts, mark: decisionMark(body.decision, body.variant ?? null, verdicts), metrics, variants, balance };
     if (row.state === 'running') await endRun(tx, run, { reason: 'decided', at, actor: principal });
     const by = actorOf(principal);
     await tx
       .update(analyticsExperimentRuns)
-      .set({ decision: body.decision, decidedVariant: body.variant ?? null, decisionReason: body.reason, decidedAt: at, decidedByUserId: by.userId, decidedByCredentialId: by.credentialId })
+      .set({ decision: body.decision, decidedVariant: body.variant ?? null, decisionReason: body.reason, decidedAt: at, decidedByUserId: by.userId, decidedByCredentialId: by.credentialId, decisionFigures })
       .where(eq(analyticsExperimentRuns.id, run.id));
     await tx.update(analyticsExperiments).set({ state: 'decided', updatedAt: new Date() }).where(eq(analyticsExperiments.id, id));
     await recordExperimentActivity(tx, { experimentId: id, runId: run.id }, 'decided', { decision: body.decision, ...(body.variant ? { variant: body.variant } : {}) }, principal);

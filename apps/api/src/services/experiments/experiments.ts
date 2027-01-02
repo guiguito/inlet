@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import {
   canonicalJson,
+  EXPERIMENT_LIMITS,
   metricKey,
   newId,
   type ConfigSplitCondition,
@@ -36,6 +37,7 @@ import { analyticsDatabaseNotFound, listAccessibleConfigDatabaseIds, requireConf
 import { compileFilters, ReadSkip, resolveEventNames, SqlParams } from '../analytics-query.js';
 import { actorOf, publishedVersion } from '../config-databases.js';
 import { namedActor, recordExperimentActivity } from './activity.js';
+import { verdictsOf } from './judge.js';
 
 /**
  * Experiments (Experiments PRD 6.1, 6.3, 7): what is asked, kept in PostgreSQL. Their runs are `runs.ts`, and what a change of their
@@ -96,23 +98,40 @@ export type ActiveSplit = { version: number; template: ConfigTemplate; split: Co
 /** The split as the active version has it. Null: nothing is published, or not this split. */
 export async function activeSplit(db: Db, configDatabaseId: string, conditionId: string): Promise<ActiveSplit | null> {
   const row = await publishedVersion(db, configDatabaseId);
-  const split = row?.template.conditions.find((condition): condition is ConfigSplitCondition => condition.id === conditionId && condition.kind === 'split');
+  const split = splitOf(row?.template, conditionId);
   return split ? { ...row!, split } : null;
 }
 
-async function isDrafted(db: Db, configDatabaseId: string, conditionId: string): Promise<boolean> {
+const splitOf = (template: ConfigTemplate | undefined, conditionId: string) => template?.conditions.find((condition): condition is ConfigSplitCondition => condition.id === conditionId && condition.kind === 'split');
+
+/** The split as the draft has it. */
+export async function draftedSplit(db: Db, configDatabaseId: string, conditionId: string): Promise<Omit<ActiveSplit, 'version'> | null> {
   const [draft] = await db.select({ template: configDrafts.template }).from(configDrafts).where(eq(configDrafts.configDatabaseId, configDatabaseId));
-  return draft?.template.conditions.some(({ id, kind }) => id === conditionId && kind === 'split') ?? false;
+  const split = splitOf(draft?.template, conditionId);
+  return split ? { template: draft!.template, split } : null;
 }
 
 /** What a split does not allow of the definition that reads it. */
-export const splitIssues = (definition: ExperimentDefinition, { split }: ActiveSplit): Issue[] => [
+export const splitIssues = (definition: ExperimentDefinition, { split }: Pick<ActiveSplit, 'split'>): Issue[] => [
   ...(split.variants.some(({ key }) => key === definition.control) ? [] : [{ path: ['control'], message: `The control is one of the variants: ${split.variants.map(({ key }) => key).join(', ')}.` }]),
   ...(split.unit === definition.unit ? [] : [{ path: ['unit'], message: `The split assigns by ${split.unit}, and the experiment counts the same.` }]),
 ];
 
+/** EX-010: the same, with what no run can be made of. */
+export function runnableIssues(definition: ExperimentDefinition, { split }: Pick<ActiveSplit, 'split'>): Issue[] {
+  const count = split.variants.length;
+  const unheld = split.variants.filter(({ weight }) => weight === 0).map(({ key }) => key);
+  const message =
+    count < EXPERIMENT_LIMITS.variantsMin || count > EXPERIMENT_LIMITS.variantsMax
+      ? `An experiment compares ${EXPERIMENT_LIMITS.variantsMin} to ${EXPERIMENT_LIMITS.variantsMax} variants, and this split has ${count}.`
+      : unheld.length > 0
+        ? `Nobody would receive ${unheld.join(', ')}, whose weight is 0.`
+        : null;
+  return [...(message ? [{ path: ['source'], message }] : []), ...splitIssues(definition, { split })];
+}
+
 /** The config database, when it is of the project and the principal may read it. */
-async function readableConfig(db: Db, principal: Principal, database: AnalyticsDatabaseRow, id: string): Promise<ConfigDatabaseRow | null> {
+export async function readableConfig(db: Db, principal: Principal, database: AnalyticsDatabaseRow, id: string): Promise<ConfigDatabaseRow | null> {
   try {
     const { database: config } = await requireConfigDatabase(db, principal, id, 'viewer');
     return config.projectId === database.projectId ? config : null;
@@ -146,7 +165,7 @@ function filterIssues(filters: ExperimentDefinition['filters'], databaseKey: num
 }
 
 /** Each metric with what it reads, the funnel as it is now. Without event IDs, which a start alone needs. */
-async function resolveMetrics(db: Db, database: AnalyticsDatabaseRow, unit: ExperimentDefinition['unit'], placed: Placed[]) {
+export async function resolveMetrics(db: Db, database: AnalyticsDatabaseRow, unit: ExperimentDefinition['unit'], placed: Placed[]) {
   const funnelIds = placed.flatMap(({ metric }) => (metric.kind === 'funnel' ? [metric.funnelId] : []));
   const rows = funnelIds.length === 0 ? [] : await db.select().from(analyticsFunnels).where(and(eq(analyticsFunnels.analyticsDatabaseId, database.id), inArray(analyticsFunnels.id, funnelIds)));
   const issues: Issue[] = [];
@@ -233,18 +252,18 @@ export async function freezeMetrics(ctx: AppContext, tx: Db, database: Analytics
 
 // --- Writing ---------------------------------------------------------------------------------------
 
-/** A definition against what it names. Of an edit, only what it changes: a funnel that is gone does not stop a new name. */
-async function checkDefinition(tx: Db, database: AnalyticsDatabaseRow, principal: Principal, definition: ExperimentDefinition, before: ExperimentDefinition | null): Promise<void> {
+/** A definition against what it names. Of an edit, only what it changes: a funnel that is gone does not stop a new name. `held`: an experiment reads its source already. */
+export async function checkDefinition(tx: Db, database: AnalyticsDatabaseRow, principal: Principal, definition: ExperimentDefinition, before: ExperimentDefinition | null, held = false): Promise<void> {
   const same = (...fields: (keyof ExperimentDefinition)[]) => before !== null && fields.every((field) => canonicalJson(before[field]) === canonicalJson(definition[field]));
   const { source } = definition;
   const issues: Issue[] = [];
   if (source.kind === 'split' && !same('source', 'control', 'unit')) {
-    if (!same('source') && !(await readableConfig(tx, principal, database, source.configDatabase))) {
+    if (!same('source') && !held && !(await readableConfig(tx, principal, database, source.configDatabase))) {
       throw experimentInvalid([{ path: ['source', 'configDatabase'], message: 'No config database of this project that you can read has this ID.' }]);
     }
     const active = await activeSplit(tx, source.configDatabase, source.condition);
     if (active) issues.push(...splitIssues(definition, active));
-    else if (!same('source') && !(await isDrafted(tx, source.configDatabase, source.condition))) {
+    else if (!same('source') && !(await draftedSplit(tx, source.configDatabase, source.condition))) {
       issues.push({ path: ['source', 'condition'], message: 'Neither the draft nor the published version of this config database has a split of that ID.' });
     }
   }
@@ -346,14 +365,14 @@ export async function deleteExperiment(ctx: AppContext, database: AnalyticsDatab
 
 type JoinedRun = { run: RunRow; userName: string | null; keyLabel: string | null };
 
-const runsQuery = (db: Db) =>
+export const runsQuery = (db: Db) =>
   db
     .select({ run: analyticsExperimentRuns, userName: users.displayName, keyLabel: projectCredentials.label })
     .from(analyticsExperimentRuns)
     .leftJoin(users, eq(users.id, analyticsExperimentRuns.decidedByUserId))
     .leftJoin(projectCredentials, eq(projectCredentials.id, analyticsExperimentRuns.decidedByCredentialId));
 
-function presentRun({ run, userName, keyLabel }: JoinedRun): ExperimentRunSummary {
+export function presentRun({ run, userName, keyLabel }: JoinedRun): ExperimentRunSummary {
   return {
     number: run.number,
     startedAt: run.startedAt.toISOString(),
@@ -372,11 +391,39 @@ function presentRun({ run, userName, keyLabel }: JoinedRun): ExperimentRunSummar
       decidedAt: run.decidedAt!.toISOString(),
       decidedBy: namedActor(run.decidedByUserId, run.decidedByCredentialId, userName, keyLabel),
       verdicts: run.decisionFigures?.verdicts ?? [],
+      mark: run.decisionFigures?.mark ?? null,
     },
   };
 }
 
-const present = (row: ExperimentRow, latest: JoinedRun | undefined): ExperimentSummary => ({
+/** EX-062: what is over for as long is to be taken out of the config. */
+const CLEAN_UP_MS = 30 * 24 * HOUR_MS;
+
+/** Experiments with their latest run and what it says now, in the order given. */
+export async function summariesOf(ctx: AppContext, rows: ExperimentRow[]): Promise<ExperimentSummary[]> {
+  if (rows.length === 0) return [];
+  const latest = new Map(
+    (
+      await runsQuery(ctx.db).where(
+        and(inArray(analyticsExperimentRuns.experimentId, rows.map(({ id }) => id)), sql`${analyticsExperimentRuns.number} = (select max(r.number) from analytics_experiment_runs r where r.experiment_id = ${analyticsExperimentRuns.experimentId})`),
+      )
+    ).map((joined) => [joined.run.experimentId, joined]),
+  );
+  const nowMs = ctx.now();
+  const verdicts = await verdictsOf(ctx, [...latest.values()].map(({ run }) => run), nowMs);
+  const sources = rows.flatMap(({ id, state, definition: { source } }) => (state === 'decided' && source.kind === 'split' && latest.get(id)!.run.decidedAt!.getTime() < nowMs - CLEAN_UP_MS ? [source] : []));
+  const published = new Set<string>();
+  for (const config of new Set(sources.map(({ configDatabase }) => configDatabase))) {
+    for (const { id } of (await publishedVersion(ctx.db, config))?.template.conditions ?? []) published.add(`${config} ${id}`);
+  }
+  return rows.map((row) => {
+    const { source } = row.definition;
+    const run = latest.get(row.id);
+    return { ...present(row, run), verdicts: (run && verdicts.get(run.run.id)) ?? [], cleanUp: source.kind === 'split' && sources.includes(source) && published.has(`${source.configDatabase} ${source.condition}`) };
+  });
+}
+
+const present = (row: ExperimentRow, latest: JoinedRun | undefined): Omit<ExperimentSummary, 'verdicts' | 'cleanUp'> => ({
   id: row.id,
   name: row.name,
   state: row.state,
@@ -386,7 +433,6 @@ const present = (row: ExperimentRow, latest: JoinedRun | undefined): ExperimentS
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
   run: latest ? presentRun(latest) : null,
-  verdicts: [],
 });
 
 export async function getExperiment(ctx: AppContext, database: AnalyticsDatabaseRow, principal: Principal, id: string): Promise<ExperimentDetail> {
@@ -398,7 +444,7 @@ export async function getExperiment(ctx: AppContext, database: AnalyticsDatabase
   const next = source.kind === 'app' ? source : active && { key: active.split.experiment, variants: active.split.variants };
   const drawn = (row.state === 'running' ? undefined : next) ?? runs[0]?.run.frozen;
   return {
-    ...present(row, runs[0]),
+    ...(await summariesOf(ctx, [row]))[0]!,
     runs: runs.map(presentRun),
     key: drawn?.key ?? null,
     variants: drawn?.variants ?? [],
@@ -455,12 +501,9 @@ export async function listExperiments(ctx: AppContext, database: AnalyticsDataba
     .orderBy(sql`${e.state} = 'running' desc`, desc(e.createdAt), desc(e.id))
     .limit(filters.limit + 1);
   const page = rows.slice(0, filters.limit);
-  const ids = page.map(({ row }) => row.id);
-  const runs = ids.length === 0 ? [] : await runsQuery(ctx.db).where(and(inArray(analyticsExperimentRuns.experimentId, ids), sql`${analyticsExperimentRuns.number} = (select max(r.number) from analytics_experiment_runs r where r.experiment_id = ${analyticsExperimentRuns.experimentId})`));
-  const latest = new Map(runs.map((joined) => [joined.run.experimentId, joined]));
   const last = page.at(-1);
   return {
-    experiments: page.map(({ row }) => present(row, latest.get(row.id))),
+    experiments: await summariesOf(ctx, page.map(({ row }) => row)),
     nextCursor: rows.length > filters.limit && last ? Buffer.from(JSON.stringify([last.row.state === 'running', last.created, last.row.id])).toString('base64url') : null,
     unmeasured: await unmeasuredSplits(ctx.db, principal, database.projectId),
   };

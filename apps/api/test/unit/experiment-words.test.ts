@@ -1,5 +1,5 @@
 import {
-  experimentDefinitionSchema, isHarmed, metricKey, planSentence, sentenceOf, splitChange, verdictOf,
+  decisionMark, experimentDefinitionSchema, isHarmed, metricKey, planSentence, sentenceOf, splitChange, verdictOf,
   type ConfigParameter, type ConfigRule, type ConfigSplitCondition, type ConfigTemplate, type ExperimentMetric, type PlanAnswer, type SentenceInput, type VerdictInput,
 } from '@inlet/shared';
 import { describe, expect, it } from 'vitest';
@@ -116,6 +116,18 @@ describe('the sentence of a verdict (Experiments PRD EX-053)', () => {
   });
 });
 
+describe('the mark of a decision (Experiments PRD EX-060)', () => {
+  const mark = (decision: 'ship' | 'control' | 'none', ...verdicts: VerdictOrNone[]) => decisionMark(decision, decision === 'ship' ? 'v0' : null, verdicts.map((verdict, at) => ({ variant: `v${at}`, verdict })));
+  type VerdictOrNone = ReturnType<typeof verdictOf>;
+  it('says what went against the verdict, or came before one', () => {
+    const [early, against, before, unread] = ['Decided while it was too early to tell.', 'Decided against the verdict.', 'Decided before there was a verdict.', 'Decided on a result that is not to be read.'];
+    expect([mark('ship', 'better'), mark('control', 'worse'), mark('ship', 'noDifference'), mark('none', 'couldNotTell'), mark('none', 'untrusted')]).toEqual([null, null, null, null, null]);
+    expect([mark('ship', 'tooEarly'), mark('ship', 'worse'), mark('control', 'better'), mark('none', 'better'), mark('ship', null), mark('control', 'untrusted')]).toEqual([early, against, against, against, before, unread]);
+    // Of several, the one that is shipped; for control, any.
+    expect([mark('ship', 'better', 'worse'), mark('control', 'worse', 'tooEarly'), mark('control', 'tooEarly', 'better')]).toEqual([null, early, against]);
+  });
+});
+
 describe('the verdict (B.6)', () => {
   const of = (over: Partial<VerdictInput>) => verdictOf({ balance: 0.5, interval: { low: -0.005, high: 0.02 }, control: 0.05, smallest: 0.2, direction: 'up', maturing: true, ...over });
 
@@ -156,7 +168,7 @@ describe('the plan in words (EX-030 to EX-032)', () => {
   const plan: PlanAnswer = {
     unit: 'installation', metric: { metric: subscribed }, change: 0.2, variants: [{ key: 'control', weight: 5000 }, { key: 'annual_first', weight: 5000 }], control: 'control',
     measured: { value: 0.05, variance: null, newUnitsByDay: [900, 380], from: 'variant' }, guess: false,
-    chosen: { change: 0.2, total: 27_696, perVariant: [13_848, 13_848], days: 53 }, choices: [], longestDays: 80, cap: null, notNumbers: null, knownBefore: null, cautions: [],
+    chosen: { change: 0.2, total: 27_696, perVariant: [13_848, 13_848], days: 53 }, choices: [], longestDays: 80, sums: [], knownBefore: null, cautions: [],
   };
   const words = (over: Partial<PlanAnswer>) => planSentence({ ...plan, ...over });
 

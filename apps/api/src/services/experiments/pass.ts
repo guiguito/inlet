@@ -10,6 +10,7 @@ import { inBackground, invalidateReadSkip, mondayOf, oldestKeptDay, readSkip, re
 import { errorName } from '../email/provider-clients.js';
 import { activateSql, assignSql, batchSql, DAY_MS, eachWeek, HOUR_MS, knownBeforeSql, LATE_MS, lockEnrolments, markDueSql, markLostSql, standingSql, type Days, type RunRead, type Statement } from './enrol.js';
 import { findInterruptions, recordInterruption } from './interruptions.js';
+import { judge } from './judge.js';
 import { unitValuesSql, withEventIds } from './measure.js';
 
 /**
@@ -174,6 +175,8 @@ async function countRun(ctx: AppContext, pass: Pass, run: RunRow): Promise<numbe
     // What people being erased have sent since they asked is read again once their rows are gone, and their new enrolments with them.
     const through = scope.skip.erasingSince === null ? nowMs : Math.min(nowMs, Date.parse(`${scope.skip.erasingSince.replace(' ', 'T')}Z`));
     await tx.update(runs).set({ countedBatch: number, readThrough: new Date(through), readAt: new Date(nowMs), ...(over ? { finishedAt: new Date(nowMs) } : {}) }).where(eq(runs.id, run.id));
+    // Last, since a run that has just finished is judged as one.
+    await judge(tx, run, nowMs);
   });
   return batch.units;
 }

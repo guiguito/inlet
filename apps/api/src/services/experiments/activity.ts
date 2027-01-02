@@ -11,10 +11,11 @@ import { actorOf } from '../config-databases.js';
 /** EX-070: a run that ends otherwise was ended by somebody, who knows. */
 const ANNOUNCED_ENDS: readonly unknown[] = ['longest', 'split_changed', 'config_unpublished', 'config_deleted'] satisfies EndReason[];
 
-function announcedAs(kind: ExperimentActivityKind, details: { reason?: unknown }): AnalyticsNotificationKind | null {
+function announcedAs(kind: ExperimentActivityKind, details: { reason?: unknown; again?: unknown }): AnalyticsNotificationKind | null {
   switch (kind) {
     case 'verdict':
-      return 'experiment_verdict';
+      // Once a run: what it says next is kept, and not announced.
+      return details.again ? null : 'experiment_verdict';
     case 'untrusted':
       return 'experiment_untrusted';
     case 'guardrail_harmed':

@@ -137,7 +137,7 @@ describe('experiments', () => {
     await fx.call('PATCH', `${fx.base}/funnels/${funnelId}`, { name: 'Renamed', definition: { steps: [{ event: 'app_started' }, { event: 'project_created' }] } });
     await fx.call('DELETE', `${fx.base}/funnels/${funnelId}`);
     const [run] = await fx.runs(one);
-    expect(run).toMatchObject({ experimentKey: 'paywall', databaseKey: fx.key, configDatabaseId: fx.cfg, configVersion: 1, planGuess: true, plan: { given: { value: 0.03, unitsPerDay: 120 } }, plannedUnits: null });
+    expect(run).toMatchObject({ experimentKey: 'paywall', databaseKey: fx.key, configDatabaseId: fx.cfg, configVersion: 1, planGuess: true, plan: { guess: true, measured: { value: 0.03, newUnitsByDay: [120], from: 'given' } }, plannedUnits: 47_244 });
     expect(run!.frozen).toMatchObject({ key: 'paywall', unit: 'installation', control: 'control', variants: split().variants, salt: expect.stringMatching(/^\w{16}$/), activation: { name: 'paywall_viewed', id: expect.any(Number) } });
     expect(run!.frozen.metrics.map(({ role, metric, events, funnelName }) => [role, metric.kind, events.map(({ name }) => name), funnelName])).toEqual([
       ['primary', 'funnel', ['paywall_viewed', 'subscription_started'], 'Onboarding'],
@@ -324,7 +324,7 @@ describe('experiments', () => {
     await fx.start(one);
     const { run, runs } = await fx.read(one);
     expect(run).toMatchObject({ number: 2, decision: null });
-    expect(runs).toMatchObject([{ number: 2 }, { number: 1, decision: { decision: 'ship', variant: 'annual_first', reason, decidedAt: expect.any(String), decidedBy: { kind: 'user' }, verdicts: [] } }]);
+    expect(runs).toMatchObject([{ number: 2 }, { number: 1, decision: { decision: 'ship', variant: 'annual_first', reason, decidedAt: expect.any(String), decidedBy: { kind: 'user' }, verdicts: [{ verdict: null }], mark: 'Decided before there was a verdict.' } }]);
   });
 
   it('lists the running first, a page at a time, by state, by words and by what they read, with the splits that nobody measures', async () => {

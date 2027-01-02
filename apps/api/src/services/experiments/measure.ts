@@ -2,7 +2,7 @@ import type { FrozenRun } from '@inlet/shared';
 import type { Db } from '../../db/index.js';
 import { windowMinutes } from '../analytics-funnels.js';
 import { addDays, compileFilters, COUNTED_USER, DEVICE_INSTALLATION, namedEventRows, resolveEventNames, type FilterScope, type SqlParams } from '../analytics-query.js';
-import { HOUR_MS, unitColumn, type Days } from './enrol.js';
+import { HOUR_MS, unitColumn, type Days, type Only } from './enrol.js';
 
 /**
  * What a unit's value is for each kind of metric (Experiments EX-020 to EX-024), for the units somebody gives: the next batch of a run,
@@ -36,7 +36,7 @@ export async function withEventIds(db: Db, databaseKey: number, metrics: FrozenR
   return metrics.map((metric) => ({ ...metric, events: [...frozen(metric), ...present.filter(({ name }) => namesOf(metric).includes(name) && !frozen(metric).some((event) => event.name === name))] }));
 }
 
-export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: { unit: 'installation' | 'user'; scope: FilterScope; skipFirst: boolean; days: Days }): string[] {
+export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: { unit: 'installation' | 'user'; scope: FilterScope; skipFirst: boolean; days: Days; only?: Only }): string[] {
   const p = units.params;
   const column = unitColumn(of.unit);
   // EX-021: a background event counts when it names the unit, so nothing is asked of the platform.
@@ -45,6 +45,8 @@ export function unitValuesSql(units: Units, metrics: FrozenRun['metrics'], of: {
       `database_key = ${p.add(of.scope.databaseKey, 'UInt32')}`,
       to === null ? `local_day >= ${p.add(from, 'Date')}` : `local_day BETWEEN ${p.add(from, 'Date')} AND ${p.add(to, 'Date')}`,
       of.scope.skip.events(p),
+      // Units that are some of many are found sooner.
+      ...(of.only ? [of.only(p)] : []),
     ].join(' AND ');
   const ofUnits = of.unit === 'user' ? COUNTED_USER : DEVICE_INSTALLATION;
   const idOf = (metric: Metric, name: string) => metric.events.find((event) => event.name === name)?.id ?? null;

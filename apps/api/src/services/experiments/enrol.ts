@@ -157,6 +157,47 @@ export function activateSql(read: RunRead, days: Days, activationId: number): St
   return { sql: insertRows(read, params, from, { enrolled: 'en' }), params };
 }
 
+/** Some of the units, as a condition on their events. */
+export type Only = (p: SqlParams) => string;
+
+/**
+ * For the plan (EX-030): the units that `run`, which never was, would have enrolled over its days, as `batchSql` gives those of a batch.
+ * `carried`: by the events that carry its key with a variant of theirs. Otherwise by any, or by those of its activation event.
+ */
+export function pastUnitsSql(read: RunRead, days: Days, params: SqlParams, { carried, activationId, only }: { carried: boolean; activationId: number | null; only: Only }): string {
+  const { run } = read;
+  const { value, unit } = run.frozen.definition.window;
+  const key = params.add(run.experimentKey, 'String');
+  const which = [...(carried ? [`has(experiment_keys, ${key})`] : []), ...(activationId === null ? [] : [`event_name_id = ${params.add(activationId, 'UInt32')}`])].map((one) => ` AND ${one}`).join('');
+  return `SELECT unit, '' AS variant, en.1 AS at, en.2 AS event, en.1 + toIntervalHour(${params.add(value * (unit === 'day' ? 24 : 1), 'UInt32')}) AS until, en.9 AS session_id, en.4 AS enrolled_on
+    FROM (SELECT unit, min(entry) AS en
+      FROM (SELECT ${unitColumn(run.frozen.unit)} AS unit, ${carried ? variantOn(key) : `''`} AS variant, min(${enrolledBy(read, params)}) AS entry
+            FROM events WHERE ${rowsOf(read, days, params)} AND ${only(params)} AND ${duringRun(run, params)}${which} GROUP BY unit, variant)
+      ${carried ? `WHERE ${validVariant(run, params)}` : ''}
+      GROUP BY unit)
+    WHERE en.3 = 1`;
+}
+
+/** EX-014: when a unit carried the key with a variant of theirs, first and last. */
+export function carriersSql(read: RunRead, days: Days, params: SqlParams, only: Only): string {
+  const { run } = read;
+  const key = params.add(run.experimentKey, 'String');
+  return `SELECT unit, min(earliest) AS first, max(latest) AS last
+    FROM (SELECT ${unitColumn(run.frozen.unit)} AS unit, ${variantOn(key)} AS variant, min(effective_time) AS earliest, max(effective_time) AS latest
+          FROM events WHERE ${rowsOf(read, days, params)} AND ${only(params)} AND has(experiment_keys, ${key}) GROUP BY unit, variant)
+    WHERE ${validVariant(run, params)} GROUP BY unit`;
+}
+
+/** EX-040, for a test the application assigns: of the units assigned on a day, those that had sent an event that day at least so many seconds before one with the key. */
+export function lateCallsSql(read: RunRead, day: string, seconds: number, p: SqlParams): string {
+  const { run } = read;
+  const unit = unitColumn(run.frozen.unit);
+  const assigned = `SELECT unit FROM (${enrolmentsSql(read, p)}) WHERE a.1 < ${NEVER} AND toDate(a.1, ${p.add(read.timezone, 'String')}) = ${p.add(day, 'Date')}`;
+  return `SELECT count() AS n, countIf(began + toIntervalSecond(${p.add(seconds, 'UInt32')}) <= carried) AS late
+    FROM (SELECT min(effective_time) AS began, minIf(effective_time, has(experiment_keys, ${p.add(run.experimentKey, 'String')})) AS carried
+          FROM events WHERE ${rowsOf(read, { from: day, to: day }, p)} AND ${duringRun(run, p)} AND ${unit} IN (${assigned}) GROUP BY ${unit})`;
+}
+
 // --- Who counts -----------------------------------------------------------------------------------
 
 /**

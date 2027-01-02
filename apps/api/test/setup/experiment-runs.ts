@@ -57,12 +57,14 @@ export type Begin = {
   id?: number;
 };
 
-export async function world(h: Harness, timezone = 'UTC') {
+/** `databaseId`: of an analytics database that is there already. */
+export async function world(h: Harness, timezone = 'UTC', databaseId?: string) {
   const start = (base += 210 * DAY);
-  const projectId = await createProject(h);
-  const created = await asAdmin(h, 'POST', `/v1/projects/${projectId}/analytics-databases`, { name: 'App', timezone });
-  expect(created.statusCode, created.body).toBe(201);
-  const row = async (): Promise<AnalyticsDatabaseRow> => (await h.ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.id, created.json().id as string)))[0]!;
+  const projectId = databaseId ? '' : await createProject(h);
+  const created = databaseId ? null : await asAdmin(h, 'POST', `/v1/projects/${projectId}/analytics-databases`, { name: 'App', timezone });
+  if (created) expect(created.statusCode, created.body).toBe(201);
+  const id = databaseId ?? (created!.json().id as string);
+  const row = async (): Promise<AnalyticsDatabaseRow> => (await h.ctx.db.select().from(analyticsDatabases).where(eq(analyticsDatabases.id, id)))[0]!;
   const database = await row();
 
   /** Each event is received when it happened, or all of them at once. */

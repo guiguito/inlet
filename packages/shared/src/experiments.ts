@@ -380,6 +380,16 @@ export function sentenceOf(input: SentenceInput): string {
   }
 }
 
+/** EX-060: a decision against the verdict, or before one, is allowed and marked. `verdicts` are those of that moment. */
+export function decisionMark(decision: ExperimentDecision, variant: string | null, verdicts: readonly Pick<VariantVerdict, 'variant' | 'verdict'>[]): string | null {
+  const said = verdicts.filter((one) => decision !== 'ship' || one.variant === variant).map((one) => one.verdict);
+  const against = { ship: ['worse'], control: ['better'], none: ['better', 'worse'] }[decision];
+  if (said.includes('untrusted')) return decision === 'none' ? null : 'Decided on a result that is not to be read.';
+  if (said.some((verdict) => verdict !== null && against.includes(verdict))) return 'Decided against the verdict.';
+  if (said.includes('tooEarly')) return 'Decided while it was too early to tell.';
+  return said.includes(null) ? 'Decided before there was a verdict.' : null;
+}
+
 // --- The plan (EX-030 to EX-033) -----------------------------------------------------------
 
 /** What one smallest difference takes. `days` is until each variant has its number, its window and the two days of B.1 included; null is never. */
@@ -408,10 +418,8 @@ export type PlanAnswer = {
   /** A tenth, a fifth and two fifths, but for those that have no plan. */
   choices: PlanChoice[];
   longestDays: number;
-  /** EX-024: proposed for a sum. */
-  cap: number | null;
-  /** The share of the events to sum whose param is no number. */
-  notNumbers: number | null;
+  /** Of each sum, by its `metricKey`: the cap to propose (EX-024), and the share of its events whose param is no number. Null: no such event. */
+  sums: { key: string; cap: number | null; notNumbers: number | null }[];
   /** EX-014: the share of units that had their variant already. */
   knownBefore: number | null;
   cautions: string[];
@@ -468,8 +476,8 @@ export type ExperimentRunSummary = {
   configVersion: number | null;
   plannedUnits: number | null;
   planGuess: boolean;
-  /** EX-060, with the verdicts of that moment. */
-  decision: { decision: ExperimentDecision; variant: string | null; reason: string; decidedAt: string; decidedBy: ExperimentActor; verdicts: VariantVerdict[] } | null;
+  /** EX-060, with the verdicts of that moment. `mark`: it went against them, or came before. */
+  decision: { decision: ExperimentDecision; variant: string | null; reason: string; decidedAt: string; decidedBy: ExperimentActor; verdicts: VariantVerdict[]; mark: string | null } | null;
 };
 
 /** Who did it, with a name to show that is null once the account or the key is gone. Null: Inlet itself. */
@@ -486,7 +494,10 @@ export type ExperimentSummary = {
   updatedAt: string;
   /** The latest. */
   run: ExperimentRunSummary | null;
+  /** Of the latest run, as they are now. Empty before the first. */
   verdicts: VariantVerdict[];
+  /** EX-062: decided for more than 30 days, and its split is still published. */
+  cleanUp: boolean;
 };
 
 /** One experiment, as its page reads it. */
@@ -521,19 +532,42 @@ export type VariantResult = {
   harmed?: boolean;
 };
 
+/** What a result may be read by (EX-058). */
+export const EXPERIMENT_GROUPS = ['platform', 'appVersion', 'country', 'installs'] as const satisfies readonly ExperimentSegment[];
+export type ExperimentGroup = (typeof EXPERIMENT_GROUPS)[number];
+
+/** Something to mark on the chart (EX-057): an app version first seen, a publication that touched the split, the day every variant had its planned number. */
+export type ChartMark =
+  | { kind: 'appVersion'; day: string; version: string }
+  | { kind: 'publication'; day: string; version: number | null; effect: 'values' | 'population' | 'ends' }
+  | { kind: 'planned'; day: string };
+
 /** Section 9.2. The sentence, then the reasons for doubt, then the figures (EX-073). */
 export type ExperimentResults = {
   sentence: string;
   cautions: string[];
   verdicts: VariantVerdict[];
   run: ExperimentRunSummary;
-  variants: { key: string; weight: number; enrolled: number; matured: number; waiting: number; planned: number | null; leftOut: number; otherVariant: number; knownBefore: number }[];
-  balance: { chiSquared: number; probability: number } | null;
+  /** `matured`: in the figures of the primary metric. `expected`: of all those enrolled, this variant's by its weight (EX-040). */
+  variants: { key: string; weight: number; enrolled: number; expected: number; matured: number; waiting: number; planned: number | null; leftOut: number; otherVariant: number; knownBefore: number }[];
+  /** The latest check, which is made once a day. Null: too few units so far. */
+  balance: { day: string; probability: number } | null;
   interruptions: { from: string; to: string; reason: InterruptionReason }[];
   /** `confidence` is 0.95, or nearer to 1 with several variants (EX-052). */
   metrics: { key: string; role: 'primary' | 'guardrail' | 'secondary'; metric: ExperimentMetric; funnelName?: string; confidence: number; addedAt?: string; endedAt?: string; variants: VariantResult[] }[];
+  /** EX-057, of the primary metric. `days`: each as it was known that day. `enrolledOn`: what each variant's people of a day did. */
+  chart: {
+    days: { day: string; variants: { variant: string; units: number; difference: ResultRange | null; relative: ResultRange | null }[] }[];
+    enrolledOn: { day: string; variants: GroupValue[] }[];
+    marks: ChartMark[];
+  };
+  /** EX-058: when a group was asked for. The ten largest, and the others together under `*`. */
+  groups: { by: ExperimentGroup; note: string; values: { value: string; metrics: { key: string; variants: GroupValue[] }[] }[] } | null;
+  /** The last pass. */
   computedAt: string | null;
 };
+/** Without a range or a verdict. The value is null while the metric has none for everybody. */
+export type GroupValue = { variant: string; units: number; value: number | null };
 
 // --- The split a run reads (EX-041) -------------------------------------------------------------
 

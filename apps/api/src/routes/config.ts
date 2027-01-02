@@ -12,7 +12,9 @@ import {
   refreshIntervalBounds,
   updateConfigDatabase,
 } from '../services/config-databases.js';
+import { configExperiments } from '../services/experiments/results.js';
 import { requireManagementPrincipal } from '../services/principal.js';
+import { experimentSummarySchema } from './experiments.js';
 import { createDatabaseBodySchema, databaseIdParam, errorsFor, experimentWarningsSchema, projectIdParam } from './schemas.js';
 
 /**
@@ -132,6 +134,24 @@ export function configRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         const principal = await requireManagementPrincipal(ctx, request);
         const { database } = await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
         return present(database);
+      },
+    );
+
+    app.get(
+      '/config-databases/:databaseId/experiments',
+      {
+        schema: {
+          tags: ['Config databases'],
+          summary: 'List the experiments that read its splits',
+          description: 'Experiments section 7. Viewer or above. Those of the analytics databases the caller may read, each with the split it measures (`definition.source.condition`), its latest run and what it says now. Those that run first, then the newest, 200 at most, and none that is archived.',
+          params: databaseIdParam,
+          response: { 200: z.object({ experiments: z.array(experimentSummarySchema.extend({ analyticsDatabaseId: z.string(), analyticsDatabaseName: z.string() })) }), ...errorsFor(401, 403, 404) },
+        },
+      },
+      async (request) => {
+        const principal = await requireManagementPrincipal(ctx, request);
+        const { database } = await requireConfigDatabase(ctx.db, principal, request.params.databaseId, 'viewer');
+        return { experiments: await configExperiments(ctx, database, principal) };
       },
     );
 

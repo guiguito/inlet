@@ -89,7 +89,7 @@ export const analyticsExperimentRuns = pgTable(
     decidedByUserId: text('decided_by_user_id'),
     decidedByCredentialId: text('decided_by_credential_id'),
     /** The verdicts, the figures and the ranges of that moment. */
-    decisionFigures: jsonb('decision_figures').$type<{ verdicts: VariantVerdict[] } & Record<string, unknown>>(),
+    decisionFigures: jsonb('decision_figures').$type<{ verdicts: VariantVerdict[]; mark: string | null } & Record<string, unknown>>(),
   },
   (table) => [
     uniqueIndex('analytics_experiment_runs_number_idx').on(table.experimentId, table.number),
