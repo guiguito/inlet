@@ -601,6 +601,7 @@ describe('Release 8 acceptance', () => {
 
   it('pins the PostgreSQL tables keyed by the database key, so that removal and the orphan sweep cover a new one (AN-004)', async () => {
     const rows = (await h.ctx.db.execute(sql`select table_name from information_schema.columns where table_schema = 'public' and column_name = 'database_key' order by table_name`)) as unknown as { rows: { table_name: string }[] };
-    expect(rows.rows.map((row) => row.table_name).sort()).toEqual([...KEYED_PG_TABLES, 'analytics_database_removals'].sort());
+    // The runs of experiments have the key for the event store, and go with their database by cascade.
+    expect(rows.rows.map((row) => row.table_name).sort()).toEqual([...KEYED_PG_TABLES, 'analytics_database_removals', 'analytics_experiment_runs'].sort());
   });
 });
