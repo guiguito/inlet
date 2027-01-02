@@ -39,6 +39,7 @@ places where the PRD deliberately left the decision to technical design.
 27. [Remote MCP](#27-remote-mcp)
 37. [Release 10: Email](#37-release-10-email)
 38. [Release 13: Customer Support](#38-release-13-customer-support)
+42. [Release 15: Experiments](#42-release-15-experiments)
 
 ---
 
@@ -9772,3 +9773,26 @@ What the [requirements](prd/flutter-sdk.md) decide is not repeated: their sectio
 **An answer is Inlet's when it says so.** A 4xx without the body of an Inlet error comes from a proxy and is no answer: what waits stays. Found by starting an application with everything waiting behind a proxy that said "404 page not found"; the other two SDKs had the same fault, and follow the same rule since.
 
 **Tested on three versions of Flutter at each push**, in browsers and beside a real Inlet; and before a release, by hand, on an Android emulator, an iPhone simulator, macOS and three browsers. What only a device shows is on [a list](flutter-release-checklist.md).
+
+## 42. Release 15: Experiments
+
+What the [requirements](prd/experiments.md) decide is not repeated. Their section 14 says why there is one method that holds however often it is looked at, why only units followed to the end count, and why a failed balance check hides the verdict. These are the choices that cost thought in building it.
+
+**Two databases, and each unit counted once.** Who is enrolled is in ClickHouse, the figures are in PostgreSQL, and no transaction covers both. So the units that are due are first marked with the number of the next batch in ClickHouse; every unit with that number is measured; and one PostgreSQL transaction adds the figures and makes the number the last one counted. A stop before it repeats the same batch, and after it there is nothing to repeat. The transaction reads the run again first, and adds nothing if a publication, retention or a deleted event changed it while it was measured. *Rejected*: a marker for each unit in PostgreSQL, which would put unit IDs there; and counting everything anew each hour, which an erasure or retention would change. *The price*: a ClickHouse restored from a backup older than PostgreSQL has forgotten the marks, and counts those units again. It is a line of [DEPLOYMENT](DEPLOYMENT.md#backups) and no guard.
+
+**The pass and erasure take one advisory lock for a database.** An erasure deletes a person's enrolments. A pass that had read their events a moment before could write a new one just after, and nothing would delete it. The two take `pg_try_advisory_xact_lock` on the same key, and whoever does not get it comes back later. With an erasure pending, the pass lets go between runs, so that it never keeps one waiting for long.
+
+**The draw is computed in the event store.** A unit is assigned by its first event that carries the variant its draw gives it (EX-012), so the draw is asked of every event that carries the key. It is written in SQL, `SHA256` of the salt and the ID as Remote Config does it, and a test holds the two together. *Rejected*: reading the units out to draw them in the API, a round trip of millions of IDs an hour.
+
+**A start and a publication are ordered, and an end is written with the publication.** A start takes a share lock on the config's draft, a publication an update lock, so one waits for the other. A run that a publication ends is ended in the publication's own transaction: ended a minute later by a worker, it would have counted that minute's people, who were drawn otherwise, and a restart in between could leave it running for good.
+
+**The plan measures a sample of those who would be enrolled.** A plan has ten seconds, and measuring everybody took nearly all of them on 8 million events. It ranks who may be enrolled (who did the activation, carries the key, passes the filters) by their ID and measures the first 50,000. The installation ID is random and is what ClickHouse sorts by, so the sample is a random one that reads only its own events; a user ID is the application's, and is ranked by a hash. *Rejected*: sampling everybody and filtering after, which was built first and left a handful of people for a rare activation.
+
+**The larger of two standard errors.** The usual one uses each group's own variance, and a small group that has seen almost no conversion has a variance near zero, and so a range that is falsely narrow. The one of the two groups together does not. Simulated at 90/10 with a 1% share, the first alone was wrong in 18.6% of experiments without a difference, and the larger of the two in 0.2% (PRD B.4).
+
+**A verdict is words from `packages/shared`.** The page, the API, the tools and the exports call the same function, so that none of them can say it differently, and "significant", "confident" and "winner" are said nowhere.
+
+**An event nobody has sent gets its catalog row at a start.** A run freezes the IDs of the events it reads, and an experiment often measures an event that ships with the variant. The row takes a slot under the event-name limit, as its first event would have.
+
+**For agents, the sentence comes first.** `get_experiment_results` begins with the verdict, and everything a person typed stands after the notice that it is data. No tool makes up the figures of a plan: a made-up present value would give a planned size that a run is then held to.
+

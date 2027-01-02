@@ -96,7 +96,7 @@ The same loop, asked in plain words to an agent connected to Inlet:
 | --- | --- | --- |
 | **Feedback** | Versioned forms, collected from your own interface in four calls or from a branded link Inlet hosts, with screenshots. An old answer keeps the labels its respondent saw. | PostgreSQL, S3 |
 | **Crash reports** | Content-free reports grouped by fingerprint, so a crash loop is one line. Regressions per release, and one Slack message per new bug, not a thousand. | PostgreSQL |
-| **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
+| **Analytics** | The events your code names: active users, trends split by version or experiment, closed and open funnels with their trend, cohort retention, per-person profiles, crash-free sessions per version. Experiments say whether a variant is better, or that nobody can tell yet. The charts are exact, never sampled. | ClickHouse, shipped in the same compose file and off until you enable it |
 | **Remote config** | Typed flags, limits and JSON, with conditions, stable percentage rollouts and splits, published as reviewed, numbered versions you can roll back. The rules stay on your server. | PostgreSQL |
 | **Email** | The people your product writes to and the lists they agreed to be on. Receipts and alerts from your backend, newsletters with their public pages, and campaigns that leave in waves and stop when something is wrong, through your own Amazon SES or Resend account. Automatic series come with a later release. | PostgreSQL, S3, and an account at Amazon SES or Resend to deliver. A new email database starts on a test connection that delivers nothing |
 | **Support** | People write to your team from inside your application or by email. One inbox, with an assignee, notes, tags and saved replies, and beside each conversation the crashes and the usage of the person. An agent proposes, a member sends. Reports, a reply target, ratings and webhooks. | PostgreSQL, S3; Amazon SES or Resend for email |
@@ -205,15 +205,15 @@ runtime, and [docs/API.md](docs/API.md) to call the HTTP API directly instead.
 | Runs on | Your server | Google's cloud | PostHog Cloud; self-hosting is discouraged | Mostly SaaS |
 | Feedback forms | Versioned, in-app or hosted, with screenshots | — | Surveys | Canny, Userback |
 | Crash reports | Grouped, with regressions per release | Crashlytics | Error tracking | Sentry |
-| Product analytics | Trends, funnels, cohorts, profiles | Yes | Yes, and deeper | Amplitude, Mixpanel |
+| Product analytics | Trends, funnels, cohorts, profiles, experiments | Yes | Yes, and deeper | Amplitude, Mixpanel |
 | Remote config and flags | Reviewed versions, rollouts, splits | Yes | Feature flags | LaunchDarkly, Unleash |
 | One identity across all of it | Yes | Partly | Yes | No |
 | Electron and Node | Yes | No | Node | Varies |
-| An agent that reads and acts | MCP, 277 tools | — | MCP | Varies |
+| An agent that reads and acts | MCP, 293 tools | — | MCP | Varies |
 | What you run | One container, PostgreSQL, S3; ClickHouse for analytics | Nothing | Nothing, or ClickHouse, Kafka, Redis and PostgreSQL | Several products |
 | Price | Free, MIT | Free | Free tier, then usage | Several bills |
 
-Choose PostHog or Amplitude if you need session replay, paths and statistical tests;
+Choose PostHog or Amplitude if you need session replay, paths or a choice of statistical methods;
 Sentry if crashes are your main problem and you need symbolication; LaunchDarkly if you need
 approvals and streaming flags. Choose Inlet when you want them joined, on your own server,
 and operable by an agent.
@@ -239,7 +239,8 @@ and operable by an agent.
 
 ## What it is not
 
-- **Not Amplitude:** no session replay, heatmaps, paths, formulas or significance tests.
+- **Not Amplitude:** no session replay, heatmaps, paths or formulas. An experiment has one method
+  and no setting that changes its answer.
 - **Not Sentry:** no memory dumps and no symbolication; a report holds only what your code put in it.
 - **Not LaunchDarkly:** apps poll for config rather than stream it, there are no approval
   workflows, and targeting is not access control. Anyone with your publishable key can ask for
@@ -333,7 +334,7 @@ repeat the exact name of what it is about to delete. See [docs/MCP.md](docs/MCP.
 | [Flutter package](packages/inlet_flutter/README.md) | [`inlet_flutter`](https://pub.dev/packages/inlet_flutter) for Flutter developers: install, the five modules, identity and consent, the web, phones and computers. |
 | [API.md](docs/API.md) | The HTTP integration guide, with the retry contract in full. The interactive reference is at `/docs` on a running instance, and the OpenAPI document in [docs/openapi.json](docs/openapi.json). |
 | [MCP.md](docs/MCP.md) | Every MCP tool and what it may do. |
-| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), the [Godot SDK](docs/prd/godot-sdk.md), the [Flutter SDK](docs/prd/flutter-sdk.md), and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md) and [Experiments](docs/prd/experiments.md); cited by ID throughout the source. |
+| [PRD.md](docs/PRD.md) | The product requirements, split into [Foundations](docs/prd/foundations.md), [Feedback Collection](docs/prd/feedback-collection.md), [Crash Reports](docs/prd/crash-reports.md), [UX Analytics](docs/prd/ux-analytics.md), [Remote Config](docs/prd/remote-config.md), [Email](docs/prd/email.md), [Customer Support](docs/prd/customer-support.md), the [Godot SDK](docs/prd/godot-sdk.md), the [Flutter SDK](docs/prd/flutter-sdk.md), [Experiments](docs/prd/experiments.md), and, specified and not built yet, [In-App Messages](docs/prd/in-app-messages.md); cited by ID throughout the source. |
 | [ROADMAP.md](docs/ROADMAP.md) | What is built, what is being built, what comes next. |
 | [GAPS.md](docs/GAPS.md) | What is known to be missing or weak, and is in no release yet. |
 | [DECISIONS.md](docs/DECISIONS.md) | Every technical choice, its reasoning, and the rejected alternatives. |

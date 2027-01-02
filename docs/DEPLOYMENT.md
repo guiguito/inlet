@@ -848,6 +848,31 @@ missing from the ClickHouse backup are simply gone from the charts. The daily or
 knows, and moves PostgreSQL's key sequences past them, so a database created afterwards never
 inherits an old key's events.
 
+**With experiments, restore both from the same time.** What Inlet has counted of an experiment is
+in PostgreSQL, and which units are already counted is in ClickHouse. A ClickHouse restored from a
+backup **older** than the PostgreSQL one has forgotten that, and the next hourly pass counts those
+units a second time: the results are then wrong, and nothing says so. The other way round is safe.
+
+### Experiments
+
+[Experiments](USING-INLET.md#experiments) need nothing to be turned on beyond analytics. An hourly
+pass, inside the Inlet process, finds who is in each run, and adds each installation or person to
+the figures once, when their window has closed. It runs one statement at a time, each of 25 seconds
+at most, and takes a [query slot](API.md#query-slots-and-limits) only while more than one is free,
+so that no person's chart waits for it; an API key, which has fewer slots, may wait for one
+statement. A database with no run left to count costs the pass nothing.
+
+What it was measured at, on one Mac, with 8 million events and 20 runs of 100,000
+units each with seven metrics: a pass that counted everybody took under 4 minutes (the budget is
+5), its longest statement 5 seconds; a plan under 6 seconds; a results page 23 ms at the 95th
+percentile, from PostgreSQL. An ordinary pass counts only those whose window closed since the last one, and has
+less to do. This was not measured at 10 million events a day.
+
+In the event store, one table (`experiment_enrolments`) holds one small row per unit of a run, and
+Inlet drops a run's rows 30 days after it finished. `INLET_ANALYTICS_EXPERIMENTS_MAX` and
+`INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX` ([operator limits](#operator-limits)) bound how many a
+database holds and runs.
+
 ### Email events in the event store
 
 Email works without ClickHouse. When it runs, the events of every email database are also copied there, into the table `email_events`, for the
@@ -1045,6 +1070,19 @@ docker compose --profile analytics up -d --build
 ```
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
+
+### To the release with Experiments
+
+It upgrades itself when the new version starts, by one added PostgreSQL migration (`0006`) and one
+added ClickHouse migration (`0002_experiments.sql`, one table, applied when Inlet reaches the event
+store). Neither changes a row that is there, and there is nothing to set.
+
+#### Going back from it
+
+The previous version runs on the migrated databases and ignores what is new. **End every running
+experiment before you go back**: the previous version does not know them, so a split it publishes
+anew ends no run, an event it deletes ends no metric, and nothing is counted. Its erasures do not
+know the enrolments, so **erase again, when the new version is back, whoever was erased meanwhile.**
 
 ### To the release with newsletters and campaigns
 
