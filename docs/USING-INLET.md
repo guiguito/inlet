@@ -924,7 +924,7 @@ count. Read the sentence at the top:
 | **Worse** | It does harm, by somewhere within the range | Decide: keep control |
 | **No difference that matters** | If there is a difference, it is smaller than what you said would matter | Decide: keep the cheaper or simpler one |
 | **Too early to tell** | Nobody can say yet. This is an answer | Wait, and come back when it says. Past the planned number with nothing showing, half as many people again usually settle it |
-| **Could not tell** | Everybody was followed and it is still open | Keep what you have, or run again asking for a larger difference |
+| **Could not tell** | Nobody is followed any more, and it is still open | Keep what you have, or run again asking for a larger difference |
 | **No verdict** | Fewer than 100 followed in a variant, or too few who did and did not | Wait; there are only counts |
 | **Do not read this result** | The variants did not receive the shares their weights say, so people are missing from one | Read the causes listed, fix, and start a new run |
 

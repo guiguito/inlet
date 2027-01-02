@@ -77,7 +77,7 @@ describe('the sentence of a verdict (Experiments PRD EX-053)', () => {
     // Nobody more is enrolled: what is left is to wait for the last of them.
     expect(say({ verdict: 'tooEarly', matured: 3900, daysLeft: 4, enrolling: false })).toBe('Too early to tell. 3,900 installations with `annual_first` have been followed for 7 days. Come back in 4 days.');
     expect(say({ verdict: 'tooEarly', matured: 960, daysLeft: 4, enrolling: false })).toBe('Too early to tell. 960 of 3,800 installations with `annual_first` have been followed for 7 days. Come back in 4 days.');
-    expect(say({ verdict: 'couldNotTell' })).toBe('Could not tell. Everybody was followed, and the range still holds zero.');
+    expect(say({ verdict: 'couldNotTell' })).toBe('Could not tell. Nobody is followed any more, and the range still holds zero.');
   });
 
   it('do not read this result, with what was received and expected', () => {
@@ -102,7 +102,7 @@ describe('the sentence of a verdict (Experiments PRD EX-053)', () => {
     expect(say({ harmed, verdict: 'worse', interval: fewer })).toMatch(/^Worse, but it harms crash-free use\. With/);
     expect(say({ harmed, verdict: 'noDifference' })).toMatch(/^No difference that matters, but it harms crash-free use\. If/);
     expect(say({ harmed, verdict: 'tooEarly', matured: 1 })).toMatch(/^Too early to tell, but it harms crash-free use\. 1 of/);
-    expect(say({ harmed, verdict: 'couldNotTell' })).toMatch(/^Could not tell, but it harms crash-free use\. Everybody/);
+    expect(say({ harmed, verdict: 'couldNotTell' })).toMatch(/^Could not tell, but it harms crash-free use\. Nobody/);
     expect(say({ harmed, verdict: null, matured: 200 })).toMatch(/^No verdict yet, but it harms crash-free use\. 200 of/);
     expect(say({ harmed: [...harmed, { metric: amount }, { metric: subscribed }] })).toMatch(/^Better, and it harms crash-free use, the `amount` of `purchase_completed` and `subscription_started`\./);
     // Nothing is read in data that is not to be read.

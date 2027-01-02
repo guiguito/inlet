@@ -16,6 +16,8 @@ export const EXPERIMENT_LIMITS = {
   variantsMax: 5,
   secondaryMax: 5,
   guardrailsMax: 5,
+  /** EX-003: that one run measures, with the secondary metrics taken out of it that have figures. */
+  runMetricsMax: 20,
   /** EX-022. */
   windowHoursMax: 28 * 24,
   longestDaysMax: 90,
@@ -381,7 +383,7 @@ export function sentenceOf(input: SentenceInput): string {
       if (input.enrolling && planned !== null && matured >= planned) return `Too early to tell${harm}. The planned number is reached and nothing shows. If there is no difference, half as many people again will usually say it.${week}`;
       return `Too early to tell${harm}. ${followed(input)}${week}`;
     case 'couldNotTell':
-      return `Could not tell${harm}. Everybody was followed, and the range still holds zero.${week}`;
+      return `Could not tell${harm}. Nobody is followed any more, and the range still holds zero.${week}`;
   }
 }
 

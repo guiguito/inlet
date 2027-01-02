@@ -80,7 +80,7 @@ export function daysToEnrol(newUnitsByDay: readonly number[], needed: number): n
 | noDifference | No difference that matters. If there is one, it is smaller than the 20% you said would matter. |
 | tooEarly | Too early to tell. 960 of 3,800 {units} with \`annual_first\` have been followed for 7 days. Come back in 9 days. |
 | tooEarly past the planned size | Too early to tell. The planned number is reached and nothing shows. If there is no difference, half as many people again will usually say it. |
-| couldNotTell | Could not tell. Everybody was followed, and the range still holds zero. |
+| couldNotTell | Could not tell. Nobody is followed any more, and the range still holds zero. |
 | untrusted | Do not read this result. \`annual_first\` received 4,120 {units} and \`control\` 4,890, and equal shares were expected. |
 | a harmed guardrail | ", and it harms crash-free use" after better; ", but it harms crash-free use" after the others, inside the first sentence. |
 | under seven days of enrolment | "Less than a week of people." after the verdict (EX-043). |
