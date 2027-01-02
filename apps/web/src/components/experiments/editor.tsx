@@ -279,7 +279,8 @@ function Editor({ databaseId, projectId, userId, go, saved, initial, canEdit }: 
   /** What the page fills in by itself is nothing that somebody typed, and would lose. */
   const fill = (change: (current: Draft) => Draft) => {
     setDraft(change);
-    setRead((current) => ({ ...current, draft: change(current.draft) }));
+    // Of a saved experiment it is a change like another, which is said before it is lost.
+    if (!saved) setRead((current) => ({ ...current, draft: change(current.draft) }));
   };
   const load = (latest: ExperimentDetail, next: Draft) => {
     setRead({ revision: latest.revision, draft: draftOf(latest) });

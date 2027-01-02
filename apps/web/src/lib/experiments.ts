@@ -12,7 +12,7 @@ import type {
   PlanAnswer,
   UnmeasuredSplit,
 } from '@inlet/shared';
-import { api, query, request } from '@/lib/api';
+import { api, ApiError, query, request } from '@/lib/api';
 
 /** Experiments (Experiments PRD 7), as the API answers them. */
 
@@ -125,6 +125,6 @@ export function useConfigRole(configDatabase: string | null, userId: string) {
     enabled: configDatabase !== null,
     staleTime: 60_000,
   });
-  const role = configDatabase === null || members.isError ? null : members.data ? (members.data.find((member) => member.userId === userId)?.effectiveRole ?? null) : undefined;
+  const role = configDatabase === null || (members.error instanceof ApiError && [403, 404].includes(members.error.status)) ? null : members.data ? (members.data.find((member) => member.userId === userId)?.effectiveRole ?? null) : undefined;
   return { canRead: role === undefined ? undefined : role !== null, canWrite: role === 'creator' || role === 'admin' };
 }

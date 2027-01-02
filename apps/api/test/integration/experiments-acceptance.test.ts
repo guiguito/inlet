@@ -118,7 +118,7 @@ describe('the acceptance of experiments', () => {
     for (let day = 0; day <= 11; day += 1) await live(day);
 
     // 5.2 and 5.4: the page and the agent say the same, asked once or twice.
-    const early = /^Too early to tell\. [\d,]+ of 3,7\d\d installations with `annual_first` have been followed for 7 days\. Come back in \d+ days\.$/;
+    const early = /^Too early to tell\. [\d,]+ of 3,800 installations with `annual_first` have been followed for 7 days\. Come back in \d+ days\.$/;
     const first = await results(made);
     expect(first.sentence).toMatch(early);
     for (let look = 0; look < 2; look += 1) expect(await said(made)).toBe(first.sentence);
