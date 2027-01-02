@@ -64,6 +64,82 @@ test('a run that somebody started meanwhile fixes what was typed: it is said, an
   expect(await read(one)).toMatchObject({ name: 'Paywall words', state: 'running', definition: { primary: { smallest: 0.4 } } });
 });
 
+test('what nobody touched is saved as it was read: a third, which the form shows as 33.33, neither stops an edit nor changes by one', async ({ page, request }) => {
+  const { adb, create, start, read, definition } = await setup(request, 20);
+  const fields = {
+    window: { value: 36, unit: 'hour' },
+    filters: [{ field: 'country', op: 'is', values: ['FR', 'BE'] }],
+    primary: { kind: 'sum', event: 'subscription_started', param: 'amount', cap: 0.1 + 0.2, direction: 'up', smallest: 1 / 3 },
+    source: { kind: 'app', key: 'thirds', variants: [{ key: 'a', weight: 3333 }, { key: 'b', weight: 6667 }] },
+    control: 'b',
+    longestDays: 30,
+  };
+  const [one, two] = [await create(fields), await create({ ...fields, name: 'Draft' })];
+  await start(one);
+  await signIn(page);
+  await page.goto(`${address(adb, one.id)}&edit=1`);
+  await page.getByLabel('Name', { exact: true }).fill('Renamed');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Renamed' })).toBeVisible();
+  expect((await read(one)).definition).toEqual({ ...one.definition, name: 'Renamed' });
+
+  // Beside an answer of the same question that did change too.
+  await page.goto(`${address(adb, two.id)}&edit=1`);
+  await expect(page.getByLabel('The smallest difference that matters, relative to b (%)')).toHaveValue('33.33');
+  await page.getByLabel('Event of the primary metric').fill('paywall_viewed');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Definition' })).toBeVisible();
+  expect((await read(two)).definition).toEqual({ ...two.definition, primary: { ...two.definition.primary, event: 'paywall_viewed' } });
+  expect(definition().primary.smallest).toBe(0.4);
+});
+
+test('a decision and an end are of the run on the screen, and never of one that somebody has started since', async ({ page, request }) => {
+  const { adb, running, start, end, read } = await setup(request, 20);
+  const one = await running();
+  await seed(one.id, { matured: [3900, 3900], converted: [200, 300] });
+  await signIn(page);
+  await page.goto(address(adb, one.id));
+  const again = async () => {
+    await end(one);
+    await start(await read(one));
+  };
+  await page.getByRole('button', { name: 'Decide' }).click();
+  const decide = page.getByRole('dialog', { name: 'Decide' });
+  await decide.getByRole('radio', { name: 'Ship annual_first' }).click();
+  await again();
+  await readAgainBehind(page);
+  await expect(decide).toContainText('Better.');
+  await decide.getByRole('button', { name: 'Keep this decision' }).click();
+  await expect(decide).toContainText('the latest of this experiment is run 2');
+  expect(await read(one)).toMatchObject({ state: 'running', run: { number: 2, decision: null } });
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: 'End', exact: true }).click();
+  const ending = page.getByRole('dialog', { name: 'End Paywall copy?' });
+  await expect(ending).toContainText('This ends run 2.');
+  await again();
+  await ending.getByRole('button', { name: 'End', exact: true }).click();
+  await expect(page.getByText('the latest of this experiment is run 3')).toBeVisible();
+  expect(await read(one)).toMatchObject({ state: 'running', run: { number: 3 } });
+});
+
+test('a publication that ends an experiment started during its review says so once it is done', async ({ page, request }) => {
+  const { cfg, create, start } = await setup(request, 20);
+  const one = await create();
+  await ok(await request.put(`/v1/config-databases/${cfg}/draft`, { data: { template: template([6000, 4000]) } }));
+  await signIn(page);
+  await page.goto(`/config-databases/${cfg}`);
+  await page.getByRole('button', { name: 'Publish', exact: false }).first().click();
+  await expect(page.getByTestId('publish-review')).toBeVisible();
+  await expect(page.getByTestId('experiment-warnings')).toHaveCount(0);
+  await start(one);
+  await page.getByRole('button', { name: 'Publish version 2' }).click();
+  const done = page.getByRole('dialog', { name: 'Version 2 is published' });
+  await expect(done.getByTestId('experiment-warnings')).toContainText('This ends "Paywall copy"');
+  await done.getByRole('button', { name: 'Close' }).first().click();
+  await expect(done).toBeHidden();
+});
+
 test('an ended run is shown, decided and shipped with the variants it measured, whatever was published or edited since', async ({ page, request }) => {
   const { adb, cfg, running, end, edit, publish } = await setup(request, 20);
   const one = await running();

@@ -100,14 +100,20 @@ function Experiment({ databaseId, userId, canEdit, go, experiment }: Props & { e
     placeholderData: keepPreviousData,
   });
   const refresh = useExperimentRefresh(databaseId, experiment.id);
+  // The run that was on the screen when the dialog opened.
+  const [ending, setEnding] = useState(0);
   const end = useMutation({
-    mutationFn: () => experimentsApi.end(databaseId, experiment.id),
+    mutationFn: () => experimentsApi.end(databaseId, experiment.id, ending),
     onSuccess: async () => {
       await refresh();
       setDialog(null);
       toast.success('Enrolment has stopped. Those enrolled already are still followed.');
     },
-    onError: failed,
+    onError: async (error) => {
+      failed(error);
+      setDialog(null);
+      await refresh();
+    },
   });
   const archive = useMutation({
     mutationFn: () => experimentsApi.update(databaseId, experiment.id, { archived: !experiment.archived }),
@@ -190,7 +196,7 @@ function Experiment({ databaseId, userId, canEdit, go, experiment }: Props & { e
                   </Button>
                 ) : null}
                 {state === 'running' ? (
-                  <Button variant="outline" size="sm" onClick={() => setDialog('end')}>
+                  <Button variant="outline" size="sm" onClick={() => (setEnding(run!.number), setDialog('end'))}>
                     End
                   </Button>
                 ) : null}
@@ -272,7 +278,7 @@ function Experiment({ databaseId, userId, canEdit, go, experiment }: Props & { e
         pending={end.isPending}
         pendingLabel="Ending…"
         onConfirm={() => end.mutate()}
-        description={<p>Nobody new is enrolled. Those enrolled already are followed until their window closes, and the results go on until then. The split goes on too: everybody keeps the variant they have.</p>}
+        description={<p>{ending > 1 ? `This ends run ${ending}. ` : ''}Nobody new is enrolled. Those enrolled already are followed until their window closes, and the results go on until then. The split goes on too: everybody keeps the variant they have.</p>}
       />
       <ConfirmDialog
         open={dialog === 'delete'}

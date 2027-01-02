@@ -94,8 +94,8 @@ export async function setup(request: APIRequestContext, people = 600, split = te
   });
   const create = async (fields: Json = {}) => ok(await request.post(base, { data: definition(fields) }));
   const start = async (one: Json) => ok(await request.post(`${base}/${one.id}/start`, { data: { revision: one.revision } }));
-  const end = async (one: Json) => ok(await request.post(`${base}/${one.id}/end`));
   const read = async (one: Json) => ok(await request.get(`${base}/${one.id}`));
+  const end = async (one: Json) => ok(await request.post(`${base}/${one.id}/end`, { data: { run: (await read(one)).run.number } }));
   const edit = async (one: Json, fields: Json) => ok(await request.patch(`${base}/${one.id}`, { data: { revision: (await read(one)).revision, definition: definition(fields) } }));
   return { projectId, adb, cfg, publish, base, definition, create, start, end, read, edit, running: async (fields: Json = {}) => start(await create(fields)) };
 }

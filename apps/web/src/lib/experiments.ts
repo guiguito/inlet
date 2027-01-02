@@ -39,8 +39,9 @@ export const experimentsApi = {
   plan: (databaseId: string, definition: ExperimentDefinition, given: Given | undefined, signal?: AbortSignal) =>
     request<Plan>(`${base(databaseId)}/plan`, { method: 'POST', body: { definition, ...(given ? { given } : {}) }, ...(signal ? { signal } : {}) }),
   start: (databaseId: string, id: string, revision: number, given?: Given) => request<ExperimentDetail>(`${one(databaseId, id)}/start`, { method: 'POST', body: { revision, ...(given ? { given } : {}) } }),
-  end: (databaseId: string, id: string) => request<ExperimentDetail>(`${one(databaseId, id)}/end`, { method: 'POST' }),
-  decide: (databaseId: string, id: string, body: { decision: 'ship' | 'control' | 'none'; variant?: string; reason: string }) => request<ExperimentDetail>(`${one(databaseId, id)}/decide`, { method: 'POST', body }),
+  /** `run`: the one on the screen, here and in a decision. Another that was started since is refused. */
+  end: (databaseId: string, id: string, run: number) => request<ExperimentDetail>(`${one(databaseId, id)}/end`, { method: 'POST', body: { run } }),
+  decide: (databaseId: string, id: string, body: { run: number; decision: 'ship' | 'control' | 'none'; variant?: string; reason: string }) => request<ExperimentDetail>(`${one(databaseId, id)}/decide`, { method: 'POST', body }),
   ship: (databaseId: string, id: string) => request<Drafted>(`${one(databaseId, id)}/ship`, { method: 'POST' }),
   redraw: (databaseId: string, id: string, key: string) => request<Drafted>(`${one(databaseId, id)}/redraw`, { method: 'POST', body: { key } }),
   results: (databaseId: string, id: string, params: { run?: number; by?: ExperimentGroup } = {}) => request<ExperimentResults>(`${one(databaseId, id)}/results${search(params)}`),

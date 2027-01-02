@@ -158,15 +158,20 @@ export function ReshuffleDialog({ databaseId, experiment, onClose }: { databaseI
   );
 }
 
-/** EX-060: ship a variant, keep control, or no conclusion, with why. `results`: of the latest run, whose variants these are, whatever is published now. */
-export function DecideDialog({ databaseId, experiment, results, onClose }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults; onClose: () => void }) {
+/**
+ * EX-060: ship a variant, keep control, or no conclusion, with why. `results`: of the latest run, whose variants these are, whatever is
+ * published now. Kept as they were when the dialog opened: what is read again behind it may be of a run that somebody has just started.
+ */
+export function DecideDialog({ databaseId, experiment, results: latest, onClose }: { databaseId: string; experiment: ExperimentDetail; results: ExperimentResults; onClose: () => void }) {
   const refresh = useExperimentRefresh(databaseId, experiment.id);
+  const [results] = useState(latest);
   const others = results.variants.map(({ key }) => key).filter((key) => key !== results.control);
   const [choice, setChoice] = useState('');
   const [reason, setReason] = useState('');
   const decide = useMutation({
     mutationFn: () =>
       experimentsApi.decide(databaseId, experiment.id, {
+        run: results.run.number,
         ...(choice.startsWith('ship:') ? { decision: 'ship' as const, variant: choice.slice(5) } : { decision: choice as 'control' | 'none' }),
         reason: reason.trim(),
       }),
@@ -175,6 +180,8 @@ export function DecideDialog({ databaseId, experiment, results, onClose }: { dat
       toast.success('Decision kept.');
       onClose();
     },
+    // Of another run by now: the page behind shows it.
+    onError: refresh,
   });
   return (
     <Shell

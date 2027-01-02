@@ -577,7 +577,7 @@ export type ConfigVersion = {
 };
 /** RC-058: a publish, rollback or unpublish; `version` is what it made active, null for an unpublish. */
 export type ConfigActivity = { id: number; kind: 'publish' | 'rollback' | 'unpublish'; actor: ConfigActor; at: string; note: string | null; version: number | null };
-export type ConfigLifecycle = { version: ConfigVersion; created: boolean; warnings: ConfigPublishWarning[] };
+export type ConfigLifecycle = { version: ConfigVersion; created: boolean; warnings: ConfigPublishWarning[]; experimentWarnings: ExperimentWarning[] };
 /** RC-057: the difference between two of the draft, the active version and a version. */
 export type ConfigDiff = ConfigTemplateDiff & { fromVersion: number | null; toVersion: number | null; warnings: ConfigPublishWarning[]; experimentWarnings: ExperimentWarning[] };
 export type ConfigSource = 'draft' | 'active' | number;

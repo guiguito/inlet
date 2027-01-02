@@ -192,6 +192,24 @@ const ANSWERS: [fields: (keyof ExperimentDefinition)[], keys: (keyof Draft)[]][]
 const EDITABLE: readonly string[] = ['name', 'hypothesis', 'secondary'];
 
 const same = (a: Draft, b: Draft, keys: (keyof Draft)[]) => keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
+/** What was read, as the form has it and as it was: the form shows a third as 33.33%. */
+type Read = { draft: Draft; definition: ExperimentDefinition | undefined };
+
+/** What the form says, and where nobody touched an answer, that answer exactly as it was read. */
+function definitionOf(draft: Draft, { draft: was, definition }: Read): Record<string, unknown> {
+  const said: Record<string, unknown> = candidateOf(draft);
+  if (!definition) return said;
+  if (draft.smallest === was.smallest) said.primary = { ...(said.primary as object), smallest: definition.primary.smallest };
+  for (const [fields, keys] of ANSWERS) {
+    if (!same(draft, was, keys)) continue;
+    for (const field of fields) {
+      if (definition[field] === undefined) delete said[field];
+      else said[field] = definition[field];
+    }
+  }
+  return said;
+}
+
 type Note = { field: keyof ExperimentDefinition; text: string };
 type Merged = { draft: Draft; theirs: Note[]; dropped: Note[] };
 
@@ -199,9 +217,10 @@ type Merged = { draft: Draft; theirs: Note[]; dropped: Note[] };
  * What somebody else saved meanwhile, with what was typed here over it. `theirs`: what both changed, as it is saved now. `dropped`: what
  * was typed here and a run that has begun since fixes.
  */
-function merge(read: Draft, mine: Draft, latest: ExperimentDetail): Merged {
+function merge(before: Read, mine: Draft, latest: ExperimentDetail): Merged {
+  const read = before.draft;
   const now = draftOf(latest);
-  const texts = { now: definitionTexts(latest.definition), mine: definitionTexts(candidateOf(mine) as unknown as ExperimentDefinition) };
+  const texts = { now: definitionTexts(latest.definition), mine: definitionTexts(definitionOf(mine, before) as unknown as ExperimentDefinition) };
   const merged: Merged = { draft: { ...now }, theirs: [], dropped: [] };
   for (const [fields, keys] of ANSWERS) {
     if (same(read, mine, keys) || same(mine, now, keys)) continue;
@@ -261,7 +280,7 @@ function Editor({ databaseId, projectId, userId, go, saved, initial, canEdit }: 
   const form = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(initial);
   // What was read, with the revision it was read at: a save names that one, whatever is read again behind the page meanwhile.
-  const [read, setRead] = useState({ revision: saved?.revision, draft: initial });
+  const [read, setRead] = useState({ revision: saved?.revision, draft: initial, definition: saved?.definition });
   const [given, setGiven] = useState({ value: '', unitsPerDay: '', variance: '' });
   // `tried`: a save was refused, and what is wrong is said as it is corrected. `refused`: what only the server knows.
   const [tried, setTried] = useState(0);
@@ -283,7 +302,7 @@ function Editor({ databaseId, projectId, userId, go, saved, initial, canEdit }: 
     if (!saved) setRead((current) => ({ ...current, draft: change(current.draft) }));
   };
   const load = (latest: ExperimentDetail, next: Draft) => {
-    setRead({ revision: latest.revision, draft: draftOf(latest) });
+    setRead({ revision: latest.revision, draft: draftOf(latest), definition: latest.definition });
     setDraft(next);
   };
   // Read again behind the page before anything was typed: the page follows.
@@ -338,11 +357,11 @@ function Editor({ databaseId, projectId, userId, go, saved, initial, canEdit }: 
     fill((current) => (current.guardrails.some((one) => one.kind === 'crashFree') ? current : { ...current, guardrails: [metric('crashFree'), ...current.guardrails] }));
   }, [appStarted.data]);
 
-  const parsed = useMemo(() => experimentDefinitionSchema.safeParse(candidateOf(draft)), [draft]);
+  const parsed = useMemo(() => experimentDefinitionSchema.safeParse(definitionOf(draft, read)), [draft, read]);
   const planned = useMemo(() => {
-    const result = experimentDefinitionSchema.safeParse({ ...candidateOf(draft), name: 'Experiment' });
+    const result = experimentDefinitionSchema.safeParse({ ...definitionOf(draft, read), name: 'Experiment' });
     return result.success ? result.data : null;
-  }, [draft]);
+  }, [draft, read]);
   const byHand = givenOf(planned, given);
   const plan = usePlan(databaseId, planned, byHand);
 
@@ -377,7 +396,7 @@ function Editor({ databaseId, projectId, userId, go, saved, initial, canEdit }: 
   const readAgain = useMutation({
     mutationFn: () => experimentsApi.get(databaseId, saved!.id),
     onSuccess: (latest) => {
-      const next = merge(read.draft, draft, latest);
+      const next = merge(read, draft, latest);
       queryClient.setQueryData(['experiment', databaseId, latest.id], latest);
       load(latest, next.draft);
       setMerged(next);

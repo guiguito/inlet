@@ -26,6 +26,8 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
   const queryClient = useQueryClient();
   const [note, setNote] = useState('');
   const [stale, setStale] = useState(false);
+  // Published, and what it did to experiments that the review did not say: one was started, or changed, since.
+  const [unsaid, setUnsaid] = useState<{ version: number; warnings: ConfigDiff['experimentWarnings'] } | null>(null);
   const review = useQuery({
     queryKey: ['config-publish-review', database.id],
     gcTime: 0,
@@ -38,8 +40,8 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
   });
 
   const publish = useMutation({
-    mutationFn: (revision: number) => api.publishConfig(database.id, revision, note.trim() || undefined),
-    onSuccess: async (answer) => {
+    mutationFn: ({ revision }: { revision: number; said: ConfigDiff['experimentWarnings'] }) => api.publishConfig(database.id, revision, note.trim() || undefined),
+    onSuccess: async (answer, { said }) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: draftKey(database.id) }),
         queryClient.invalidateQueries({ queryKey: ['config-database', database.id] }),
@@ -47,7 +49,9 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
         queryClient.invalidateQueries({ queryKey: ['config-experiments', database.id] }),
       ]);
       toast.success(answer.created ? `Version ${answer.version.number} published.` : `Nothing was published: the draft equals version ${answer.version.number}, which is active.`);
-      onClose();
+      const warnings = answer.experimentWarnings.filter((warning) => !said.some((one) => one.experimentId === warning.experimentId && one.message === warning.message));
+      if (warnings.length > 0) setUnsaid({ version: answer.version.number, warnings });
+      else onClose();
     },
     onError: async (error) => {
       if (error instanceof ApiError && (error.code === 'stale_draft_revision' || error.code === 'config_template_invalid')) {
@@ -64,6 +68,23 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
     for (const condition of data.draft.template.conditions) names.set(condition.id, condition.name);
   }
   const blocked = !data || data.draft.problems.length > 0;
+
+  if (unsaid) {
+    return (
+      <Dialog open onOpenChange={(open) => !open && onClose()}>
+        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Version {unsaid.version} is published</DialogTitle>
+            <DialogDescription>It did this too, which the review did not say: experiments have changed since you opened it.</DialogDescription>
+          </DialogHeader>
+          <ExperimentWarnings warnings={unsaid.warnings} />
+          <DialogFooter>
+            <Button onClick={onClose}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -118,7 +139,7 @@ export function PublishDialog({ database, onClose }: { database: ConfigDatabase;
           <Button variant="outline" onClick={onClose} disabled={publish.isPending}>
             Cancel
           </Button>
-          <Button disabled={blocked || publish.isPending || review.isFetching} onClick={() => data && publish.mutate(data.draft.revision)}>
+          <Button disabled={blocked || publish.isPending || review.isFetching} onClick={() => data && publish.mutate({ revision: data.draft.revision, said: data.diff.experimentWarnings })}>
             {publish.isPending ? 'Publishing…' : data ? `Publish version ${data.next}` : 'Publish'}
           </Button>
         </DialogFooter>

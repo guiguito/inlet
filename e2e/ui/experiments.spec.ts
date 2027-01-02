@@ -186,7 +186,7 @@ test('an event that a running experiment reads says so; a Viewer reads all and c
   await page.goto(`/analytics-databases/${adb}?tab=insights&panel=events`);
   await page.getByRole('button', { name: 'Details of subscription_started' }).click();
   await page.getByRole('button', { name: 'Block' }).click();
-  await expect(page.getByRole('dialog', { name: 'Block subscription_started?' }).getByTestId('event-experiments')).toContainText('Paywall copy');
+  await expect(page.getByRole('dialog', { name: 'Block subscription_started?' }).getByTestId('event-experiments')).toContainText('Experiments that still read it: Paywall copy.');
   await page.getByRole('dialog', { name: 'Block subscription_started?' }).getByRole('button', { name: 'Cancel' }).click();
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByTestId('event-experiments')).toContainText('Paywall copy');

@@ -757,14 +757,14 @@ function EventDrawer({ databaseId, name, role, onClose, unreachable }: { databas
     },
     onError: failed,
   });
-  // Experiments EX-025: whoever deletes or blocks an event is told which running experiments read it.
+  // Experiments EX-025: whoever deletes or blocks an event is told which experiments still read it: those that run, and those that still follow somebody.
   const [blocking, setBlocking] = useState(false);
   const readers = useQuery({ queryKey: ['experiments', databaseId, { event: name }], queryFn: () => experimentsApi.list(databaseId, { event: name }), enabled: canEdit });
   const reading = readers.data?.experiments ?? [];
   const readersNote =
     reading.length > 0 ? (
       <p data-testid="event-experiments">
-        Running experiments read it: {reading.map((one) => one.name).join(', ')}. A metric that reads it ends; where it is the primary metric or the activation event, the run ends.
+        Experiments that still read it: {reading.map((one) => one.name).join(', ')}. A metric that reads it ends. Where it is the primary metric or the activation event, the run ends, and one that has ended already leaves out whoever it still follows.
       </p>
     ) : null;
   const block = useMutation({
