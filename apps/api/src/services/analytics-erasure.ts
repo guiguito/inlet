@@ -53,7 +53,7 @@ import type { Owner } from './support/live.js';
  * with every table of the event store holding one of the two columns. The two internal rollups
  * (AN-035) are erased with the installation records they summarise.
  */
-export const ERASED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'installation_index', 'session_rollup'] as const;
+export const ERASED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'installation_index', 'session_rollup', 'experiment_enrolments'] as const;
 
 const DAY_MS = 86_400_000;
 /** Submitted, never awaited (DECISIONS 33.1). */
@@ -429,6 +429,8 @@ function stateConditions(ids: readonly number[], hasUser: boolean): [string, (p:
     ['session_rollup', (p) => target.rederived(p, ids)],
     ['installation_users', (p) => `(${target.erased(p, ids)} OR ${target.user(p, ids)})`],
     ['installation_first', (p) => target.rederived(p, ids)],
+    // Experiments EX-076. An installation the erased user shared keeps its own enrolments: no event is replayed into them.
+    ['experiment_enrolments', (p) => `(${target.erased(p, ids)} OR ${target.user(p, ids)})`],
     ...(hasUser ? [['user_first', (p: SqlParams) => target.user(p, ids)] as [string, (p: SqlParams) => string]] : []),
   ];
 }

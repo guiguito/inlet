@@ -49,6 +49,10 @@ export type EmailNotificationKind = (typeof EMAIL_NOTIFICATION_KINDS)[number];
 export const SUPPORT_NOTIFICATION_KINDS = ['support_conversation_opened', 'support_person_replied', 'support_assigned', 'support_unassigned', 'support_proposals_waiting', 'support_held', 'support_channel_problem', 'support_webhook_disabled', 'support_late'] as const;
 export type SupportNotificationKind = (typeof SUPPORT_NOTIFICATION_KINDS)[number];
 
+/** What an analytics database announces: its data health (AN-190), and its experiments (Experiments EX-070). */
+export const ANALYTICS_NOTIFICATION_KINDS = ['analytics_data_health', 'experiment_verdict', 'experiment_untrusted', 'experiment_guardrail', 'experiment_ended'] as const;
+export type AnalyticsNotificationKind = (typeof ANALYTICS_NOTIFICATION_KINDS)[number];
+
 export const NOTIFICATION_LIMITS = {
   /** A custom heading. May contain Slack mention syntax, since an operator owns it. */
   messageTitleMaxLength: 120,

@@ -41,6 +41,12 @@ export type Harness = {
 
 const TABLES = [
   'notification_deliveries',
+  'analytics_experiment_activity',
+  'analytics_experiment_interruptions',
+  'analytics_experiment_days',
+  'analytics_experiment_figures',
+  'analytics_experiment_runs',
+  'analytics_experiments',
   'email_page_counters',
   'email_event_names',
   'email_custom_events',
@@ -176,7 +182,7 @@ const TABLES = [
  * Every event-store table that holds data (UX Analytics 11: the harness resets the tables
  * of a real ClickHouse). `events_ingest` stores nothing and the views hold no rows.
  */
-const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup', 'email_events'];
+const EVENT_STORE_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'analytics_erasure_targets', 'installation_index', 'session_rollup', 'email_events', 'experiment_enrolments'];
 
 /**
  * `overrides` replaces TEST_ENV's values. `{ INLET_CLICKHOUSE_URL: '' }` builds an app with

@@ -43,6 +43,13 @@
       "when": 1798474784146,
       "tag": "0005_support_figures",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798874544511,
+      "tag": "0006_experiments",
+      "breakpoints": true
     }
   ]
 }

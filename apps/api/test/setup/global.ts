@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { Client } from 'pg';
@@ -47,8 +47,11 @@ export default async function setup(): Promise<void> {
     log: pino({ level: 'silent' }),
   });
   await eventStore.connect();
-  // Its baseline is edited in place too, and the store records its version alone: the hash of the text is kept beside it.
-  const hash = createHash('sha256').update(await readFile(new URL('../../clickhouse/0001_events.sql', import.meta.url))).digest('hex');
+  // A file of it not yet deployed is edited in place too, and the store records its version alone: the hash of their text is kept beside it.
+  const folder = new URL('../../clickhouse/', import.meta.url);
+  const text = createHash('sha256');
+  for (const name of (await readdir(folder)).filter((one) => one.endsWith('.sql')).sort()) text.update(await readFile(new URL(name, folder)));
+  const hash = text.digest('hex');
   await eventStore.command('CREATE TABLE IF NOT EXISTS test_baseline (hash String) ENGINE = TinyLog');
   if (!(await eventStore.query<{ hash: string }>('SELECT hash FROM test_baseline')).some((row) => row.hash === hash)) {
     await eventStore.command('DROP DATABASE {database:Identifier} SYNC', { database: TEST_CLICKHOUSE_DATABASE });

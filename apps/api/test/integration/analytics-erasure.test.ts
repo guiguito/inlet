@@ -439,6 +439,18 @@ describe('the project erasure (FD-033)', () => {
     expect(rows.map((row) => row.table).sort()).toEqual([...ERASED_TABLES].sort());
   });
 
+  it('deletes the enrolments of who is erased, and no others (Experiments EX-076)', async () => {
+    await send(h, db, db.a.id, [event({ installationId: INST1, userId: U }), event({ installationId: INST2, userId: V })]);
+    const store = h.ctx.eventStore!;
+    const nobody = '00000000-0000-0000-0000-000000000000';
+    for (const [installation, user] of [[INST1, ''], [INST2, ''], [nobody, U], [nobody, V]]) {
+      await store.command(`INSERT INTO experiment_enrolments (database_key, run, installation_id, user_id) SELECT any(database_key), 1, {installation:UUID}, {user:String} FROM events`, { installation, user });
+    }
+    expect((await erase(h, db, { kind: 'user', id: U, confirm: U, databases: [db.a.id] })).statusCode).toBe(200);
+    await complete(h);
+    expect(await store.query('SELECT toString(installation_id) AS installation, user_id FROM experiment_enrolments ORDER BY user_id')).toEqual([{ installation: INST2, user_id: '' }, { installation: nobody, user_id: V }]);
+  });
+
   it('batches the erasures pending in one database into one delete per table', async () => {
     await send(h, db, db.a.id, [event({ installationId: INST1, userId: U }), event({ installationId: INST2, userId: V })]);
     for (const id of [U, V]) expect((await erase(h, db, { kind: 'user', id, confirm: id, databases: [db.a.id] })).statusCode).toBe(200);

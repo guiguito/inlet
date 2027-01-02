@@ -297,6 +297,8 @@ in memory on the API process (see Health and observability).
 | `INLET_ANALYTICS_QUERY_MEMORY_BYTES` | `805306368` (768 MiB) | 64 MiB to 1 TiB | Memory limit of an analytics query. Sized for the Small host, whose ClickHouse is capped at about 3 GB: three slots use 2.25 GiB and leave the rest to inserts and merges. The Overview runs seven statements at once in its slot and gives each a seventh of this limit, past half of which it spills to the temporary disk (below). Raise it to about 8 GB on the reference host |
 | `INLET_ANALYTICS_QUERY_THREADS` | `0` | 0 to 256 | Threads per analytics query; the Overview divides them among the seven statements it runs at once, at least one each, so below 7 its slot uses 7. `0` means half of what the event store reports as its own `max_threads`, its cores by default |
 | `INLET_ANALYTICS_ERASURE_BOUND_DAYS` | `30` | 1 to 30 | Days within which erased analytics events leave the event store's files ([Erasure on disk](#erasure-on-disk)). The worker forces the rewrite of the partitions still carrying them once half of it has passed. You may only shorten it |
+| `INLET_ANALYTICS_EXPERIMENTS_MAX` | `500` | 1 to 10,000 | Experiments in one analytics database |
+| `INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX` | `20` | 1 to 200 | Experiments running at once in one analytics database. Each costs the hourly pass its queries |
 | `INLET_CONFIG_REFRESH_MINUTES_MIN` | `5` | 1 to 10,080 | Shortest refresh interval a team may set on a config database, in minutes |
 | `INLET_CONFIG_REFRESH_MINUTES_MAX` | `1440` | 1 to 10,080 | Longest refresh interval a team may set, in minutes (10,080 is a week) |
 | `INLET_CONFIG_REFRESH_MINUTES_DEFAULT` | `60` | 1 to 10,080 | Refresh interval of a new config database |

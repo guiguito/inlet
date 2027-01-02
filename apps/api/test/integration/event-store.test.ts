@@ -108,15 +108,69 @@ describe('the event store, configured and ready', () => {
       await scratch.connect();
       await scratch.connect();
       const recorded = await scratch.query<{ version: number; name: string }>('SELECT version, name FROM inlet_migrations ORDER BY version');
-      expect(recorded).toEqual([{ version: 1, name: '0001_events' }]);
+      expect(recorded).toEqual([{ version: 1, name: '0001_events' }, { version: 2, name: '0002_experiments' }]);
       const tables = await scratch.query<{ name: string }>('SELECT name FROM system.tables WHERE database = {database:String} ORDER BY name', { database });
       expect(tables.map((t) => t.name)).toEqual([
-        'analytics_erasure_targets', 'email_events', 'events', 'events_ingest', 'events_mv', 'inlet_migrations', 'installation_first', 'installation_first_mv',
+        'analytics_erasure_targets', 'email_events', 'events', 'events_ingest', 'events_mv', 'experiment_enrolments', 'inlet_migrations', 'installation_first', 'installation_first_mv',
         'installation_index', 'installation_index_mv', 'installation_users', 'installation_users_mv', 'installations', 'installations_mv',
         'session_rollup', 'session_rollup_mv', 'user_first', 'user_first_mv', 'version_first', 'version_first_mv',
       ]);
     } finally {
       await store.command('DROP DATABASE IF EXISTS {database:Identifier}', { database });
+      await scratch.close();
+    }
+  });
+
+  it('gives a store that has recorded the baseline the table of experiments, and touches no other', async () => {
+    const database = `${TEST_CLICKHOUSE_DATABASE}_experiments`;
+    const scratch = new EventStore({ url: TEST_ENV.INLET_CLICKHOUSE_URL, database, migrate: true, log: pino({ level: 'silent' }) });
+    const tables = () => scratch.query('SELECT name, create_table_query, toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} ORDER BY name', { database });
+    await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+    try {
+      await scratch.connect();
+      const fresh = await tables();
+      await scratch.command('DROP TABLE experiment_enrolments SYNC');
+      await scratch.command('DELETE FROM inlet_migrations WHERE version = 2');
+      await scratch.connect();
+      const plain = (rows: unknown[]) => (rows as { name: string; uuid: string }[]).map((row) => (row.name === 'experiment_enrolments' ? { ...row, uuid: '' } : row));
+      expect(plain(await tables())).toEqual(plain(fresh));
+      expect(await scratch.query('SELECT DISTINCT version FROM inlet_migrations ORDER BY version')).toEqual([{ version: 1 }, { version: 2 }]);
+    } finally {
+      await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+      await scratch.close();
+    }
+  });
+
+  it('keeps one row of a unit enrolled in a run, whatever each write knew of it', async () => {
+    const database = `${TEST_CLICKHOUSE_DATABASE}_enrolments`;
+    const scratch = new EventStore({ url: TEST_ENV.INLET_CLICKHOUSE_URL, database, migrate: true, log: pino({ level: 'silent' }) });
+    await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
+    const unit = '0192f5a0-0000-7000-8000-000000000001';
+    const at = (time: string) => `toDateTime64('${time}', 3, 'UTC')`;
+    const never = "toDateTime64('2299-12-31 23:59:59.999', 3, 'UTC')";
+    const assigned = (time: string, variant: string) => `tuple(${time}, toFixedString('', 16), '${variant}')`;
+    const enrolled = (time: string, platform: string) => `tuple(${time}, toFixedString('', 16), 1, toDate('2027-01-02'), '${platform}', '1.0', 'FR', 1, toUUID('${unit}'))`;
+    const write = (first: string, entry: string, other: string, known: number, batch: number) =>
+      scratch.command(`INSERT INTO experiment_enrolments SELECT 1, 7, toUUID('${unit}'), '', ${first}, ${entry}, ${other}, ${known}, ${batch}`);
+    const none = 4_294_967_295;
+    try {
+      await scratch.connect();
+      await write(assigned(at('2027-01-02 10:00:00'), 'b'), enrolled(never, ''), "toDateTime64(0, 3, 'UTC')", 0, none);
+      await write(assigned(never, ''), enrolled(at('2027-01-02 12:00:00'), 'web'), "toDateTime64(0, 3, 'UTC')", 1, none);
+      // An event that arrived late, and another variant seen since.
+      await write(assigned(at('2027-01-02 09:00:00'), 'a'), enrolled(at('2027-01-02 11:00:00'), 'ios'), at('2027-01-03 00:00:00'), 0, none);
+      const merged = (columns: string) => scratch.query(`SELECT ${columns} FROM experiment_enrolments WHERE database_key = 1 AND run = 7 GROUP BY installation_id, user_id`);
+      expect(await merged('min(counted_in) AS batch')).toEqual([{ batch: none }]);
+      await write(assigned(never, ''), enrolled(never, ''), "toDateTime64(0, 3, 'UTC')", 0, 3);
+      const read = "min(assigned).3 AS variant, toString(min(enrolled).1) AS time, min(enrolled).5 AS platform, toString(max(other_variant_at)) AS other, max(known_before) AS known, min(counted_in) AS batch";
+      const row = { variant: 'a', time: '2027-01-02 11:00:00.000', platform: 'ios', other: '2027-01-03 00:00:00.000', known: 1, batch: 3 };
+      expect(await merged(read)).toEqual([row]);
+      await scratch.command('OPTIMIZE TABLE experiment_enrolments FINAL');
+      expect(await scratch.query('SELECT count() AS n FROM experiment_enrolments')).toEqual([{ n: '1' }]);
+      expect(await merged(read)).toEqual([row]);
+      expect(await scratch.query("SELECT DISTINCT partition_id AS id FROM system.parts WHERE database = {database:String} AND table = 'experiment_enrolments' AND active", { database })).toEqual([{ id: '1-7' }]);
+    } finally {
+      await store.command('DROP DATABASE IF EXISTS {database:Identifier} SYNC', { database });
       await scratch.close();
     }
   });
@@ -205,7 +259,7 @@ describe('the event store, configured and ready', () => {
     await store.command('CREATE DATABASE IF NOT EXISTS {database:Identifier}', { database });
     const scratch = new EventStore({ url: TEST_ENV.INLET_CLICKHOUSE_URL, database, migrate: false, log: pino({ level: 'silent' }) });
     try {
-      await expect(scratch.connect()).rejects.toThrow(/0001_events are not applied/);
+      await expect(scratch.connect()).rejects.toThrow(/0001_events, 0002_experiments are not applied/);
       expect(scratch.state).toBe('pending');
     } finally {
       await store.command('DROP DATABASE IF EXISTS {database:Identifier}', { database });
