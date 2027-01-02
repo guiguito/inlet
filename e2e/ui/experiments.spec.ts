@@ -354,6 +354,11 @@ test('an event that a running experiment reads says so; a Viewer reads all and c
   await page.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByTestId('event-experiments')).toContainText('Paywall copy');
 
+  await page.goto(`/analytics-databases/${adb}?tab=settings&panel=general`);
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByTestId('deleted-experiments')).toContainText('Running now: Paywall copy.');
+  await page.keyboard.press('Escape');
+
   await page.goto(`/analytics-databases/${adb}?tab=settings&panel=notifications`);
   await expect(page.getByRole('switch', { name: 'An experiment has a verdict' })).toBeChecked();
   await page.getByRole('switch', { name: 'A guardrail is harmed' }).click();

@@ -364,7 +364,7 @@ describe('funnels', () => {
       ]);
       const answer = await steps(h, db, inline({ steps: [ONBOARDING.steps[0]!, ONBOARDING.steps[1]!], split: { field: 'experiment', key: 'onboarding' } }));
       expect(answer.split).toMatchObject({ field: 'experiment', key: 'onboarding', descriptive: true });
-      expect(answer.split!.note).toContain('no significance test');
+      expect(answer.split!.note).toContain('its figures differ');
       expect(answer.entered).toBe(4);
       expect(answer.splits!.map((split) => [split.label, split.group, split.entered, split.conversion])).toEqual([
         ['A', 'value', 2, 0.5],

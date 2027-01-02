@@ -323,11 +323,15 @@ function GeneralSettings({
                 <strong className="text-foreground numeric">{count(impact.data.events, 'event')}</strong>,{' '}
                 <strong className="text-foreground numeric">{count(impact.data.installations, 'installation')}</strong>,{' '}
                 <strong className="text-foreground numeric">{count(impact.data.users, 'user ID')}</strong>,{' '}
-                <strong className="text-foreground numeric">{pluralize(impact.data.funnels, 'funnel')}</strong>,{' '}
-                <strong className="text-foreground numeric">{pluralize(impact.data.cohorts, 'cohort')}</strong> and{' '}
-                <strong className="text-foreground numeric">{pluralize(impact.data.experiments, 'experiment')}</strong>.
+                <strong className="text-foreground numeric">{pluralize(impact.data.funnels, 'funnel')}</strong> and{' '}
+                <strong className="text-foreground numeric">{pluralize(impact.data.cohorts, 'cohort')}</strong>.
               </p>
-              {impact.data.runningExperiments.length > 0 ? <p data-testid="running-experiments">Running now: {impact.data.runningExperiments.join(', ')}.</p> : null}
+              {impact.data.experiments > 0 ? (
+                <p data-testid="deleted-experiments">
+                  <strong className="text-foreground numeric">{pluralize(impact.data.experiments, 'experiment')}</strong> {impact.data.experiments === 1 ? 'goes' : 'go'} with it, results and decisions included.
+                  {impact.data.runningExperiments.length > 0 ? ` Running now: ${impact.data.runningExperiments.join(', ')}.` : ''}
+                </p>
+              ) : null}
               {impact.data.eventStore === 'unavailable' ? <p>{EVENT_STORE_UNREACHABLE}</p> : null}
               <p>{impact.data.notice}</p>
               {/* AN-212, FR-025: the export offered before deletion is the streaming event export. */}
