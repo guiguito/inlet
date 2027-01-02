@@ -8,7 +8,7 @@ import { requireConfigDatabase } from '../services/access.js';
 import { diffSources, getVersion, historyDocument, listActivity, listVersions, publishDraft, rollbackTo, unpublish } from '../services/config-publish.js';
 import type { TemplateSource } from '../services/config-draft.js';
 import { requireManagementPrincipal } from '../services/principal.js';
-import { databaseIdParam, errorsFor } from './schemas.js';
+import { databaseIdParam, errorsFor, experimentWarningsSchema } from './schemas.js';
 
 /**
  * Publishing and history of a config database (Remote Config RC-052 to RC-058, RC-064, PRD
@@ -55,6 +55,7 @@ const lifecycleSchema = z.object({
   version: versionSchema,
   created: z.boolean().describe('False when nothing was published because the template equals the active version’s (RC-052, RC-054): a retry is harmless.'),
   warnings: z.array(warningSchema).describe('RC-017 against the version active before; never a refusal.'),
+  experimentWarnings: experimentWarningsSchema,
 });
 
 const activitySchema = z.object({
@@ -73,6 +74,7 @@ const diffSchema = z.object({
   parameters: z.array(z.object({ key: z.string(), change, before: parameterSchema.optional(), after: parameterSchema.optional() })),
   conditions: z.array(z.object({ id: z.string(), change, before: conditionSchema.optional(), after: conditionSchema.optional() })),
   conditionsReordered: z.boolean().describe('The relative order of the conditions both hold changed.'),
+  experimentWarnings: experimentWarningsSchema.describe('RC-130: what it would do to the experiments that read the splits. Empty unless `from` is the active version.'),
   warnings: z.array(warningSchema).describe('RC-017: what going from `from` to `to` does to apps reading a parameter removed or changing type.'),
 });
 
@@ -147,10 +149,10 @@ export function configPublishRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Config publishing'],
           summary: 'Unpublish: no active version',
           description:
-            'RC-056, FD-022. Creator or Admin. `confirm` is the database’s exact name (`confirmation_mismatch` otherwise). Every application falls back to its in-app defaults at its next fetch; every version is kept, and publishing or rolling back undoes it. Recorded as activity and announced in Slack. `config_not_published` when nothing is active.',
+            'RC-056, FD-022. Creator or Admin. `confirm` is the database’s exact name (`confirmation_mismatch` otherwise). Every application falls back to its in-app defaults at its next fetch; every version is kept, and publishing or rolling back undoes it. Recorded as activity and announced in Slack. The experiments that read its splits end, and are named in `experimentWarnings`. `config_not_published` when nothing is active.',
           params: databaseIdParam,
           body: z.object({ confirm: z.string() }),
-          response: { 200: z.object({ activeVersion: z.null(), unpublishedVersion: z.int() }), ...errorsFor(400, 401, 403, 404, 409) },
+          response: { 200: z.object({ activeVersion: z.null(), unpublishedVersion: z.int(), experimentWarnings: experimentWarningsSchema }), ...errorsFor(400, 401, 403, 404, 409) },
         },
       },
       async (request) => {
@@ -230,8 +232,8 @@ export function configPublishRoutes(ctx: AppContext): FastifyPluginAsyncZod {
         },
       },
       async (request) => {
-        const { database } = await access(request, 'viewer');
-        return diffSources(ctx, database, request.query.from, request.query.to);
+        const { principal, database } = await access(request, 'viewer');
+        return diffSources(ctx, database, principal, request.query.from, request.query.to);
       },
     );
 

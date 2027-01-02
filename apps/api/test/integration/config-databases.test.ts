@@ -330,6 +330,7 @@ describe('config databases', () => {
         draftParameters: 0,
         activeParameters: null,
         exportPath: `/v1/config-databases/${id}/export/history`,
+        experimentWarnings: [],
         notice: expect.stringContaining('not the reach counts, the memberships or the notification settings'),
       });
 

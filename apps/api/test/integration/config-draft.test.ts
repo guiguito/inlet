@@ -260,7 +260,7 @@ describe('config draft', () => {
     );
     expect(draft).toMatchObject({ differsFromActive: true });
     const validated = await ok('POST', `${base}/validate`);
-    expect(validated).toEqual({ revision: draft.revision, problems: draft.problems, warnings: draft.warnings });
+    expect(validated).toEqual({ revision: draft.revision, problems: draft.problems, warnings: draft.warnings, experimentWarnings: [] });
 
     // A draft equal to the active version does not differ.
     await ok('PUT', base, { template: { parameters: [{ key: 'limit', type: 'number', default: 1 }, flag({ key: 'gone' })], conditions: [] } });
@@ -516,7 +516,7 @@ describe('config draft', () => {
     expect(set).toMatchObject({ revision: 2, parameter: { key: 'new_checkout' }, updatedBy: { kind: 'key' } });
     expect(await call('set_config_parameter', { configDatabaseId: id, key: '1st', type: 'boolean', default: false })).toContain('config_template_invalid');
     expect(JSON.parse(await call('get_config_draft', { configDatabaseId: id })).template.parameters).toHaveLength(1);
-    expect(JSON.parse(await call('validate_config_draft', { configDatabaseId: id }))).toEqual({ revision: 2, problems: [], warnings: [] });
+    expect(JSON.parse(await call('validate_config_draft', { configDatabaseId: id }))).toEqual({ revision: 2, problems: [], warnings: [], experimentWarnings: [] });
     expect(await call('export_config_defaults', { configDatabaseId: id })).toContain('new_checkout: false,');
     const exported = JSON.parse(await call('export_config_template', { configDatabaseId: id }));
     expect(exported.format).toBe(1);

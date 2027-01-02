@@ -198,7 +198,7 @@ export function analyticsEventRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Analytics catalog'],
           summary: 'Block or unblock an event',
           description:
-            'AN-059. Database or project Admin. A blocked name’s events are rejected with `event_blocked` from the next batch on and not stored; the name keeps its entry and its slot under the event-name limit. Standard events cannot be blocked (`409 standard_event_undeletable`).',
+            'AN-059. Database or project Admin. A blocked name’s events are rejected with `event_blocked` from the next batch on and not stored; the name keeps its entry and its slot under the event-name limit. A metric of a running experiment that reads the event ends, and the run with its primary metric or activation (Experiments EX-025): `GET …/experiments?event=` names them. Standard events cannot be blocked (`409 standard_event_undeletable`).',
           params: nameParam,
           body: z.object({ blocked: z.boolean() }),
           response: { 200: catalogEntrySchema, ...errorsFor(400, 401, 403, 404, 409) },
@@ -218,7 +218,7 @@ export function analyticsEventRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Analytics catalog'],
           summary: 'Delete an event name and its data',
           description:
-            'AN-056. Database or project Admin, with `confirm` set to the exact name (`400 confirmation_mismatch` otherwise). Its catalog and Lexicon entries go at once and its events become unreadable when this answers; it frees its slot under the event-name limit, and the background worker removes its rows from the event store. The name may come back if a client sends it again, as a new event. Standard events cannot be deleted (`409 standard_event_undeletable`).',
+            'AN-056. Database or project Admin, with `confirm` set to the exact name (`400 confirmation_mismatch` otherwise). Its catalog and Lexicon entries go at once and its events become unreadable when this answers; it frees its slot under the event-name limit, and the background worker removes its rows from the event store. The name may come back if a client sends it again, as a new event. A metric of a running experiment that reads the event ends, and the run with its primary metric or activation (Experiments EX-025): `GET …/experiments?event=` names them. Standard events cannot be deleted (`409 standard_event_undeletable`).',
           params: nameParam,
           querystring: z.object({ confirm: z.string().max(200).optional().describe('The event’s exact name.') }),
           response: { 200: z.object({ deleted: z.literal(true) }), ...errorsFor(400, 401, 403, 404, 409) },

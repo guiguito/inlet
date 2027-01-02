@@ -105,7 +105,7 @@ test('an MCP client with the project’s secret key reads, edits per parameter, 
 
     // Validate, publish, publish again (harmless), change, publish, roll back.
     const validated = JSON.parse(await call('validate_config_draft', { configDatabaseId: fx.id }));
-    expect(validated).toEqual({ revision: 3, problems: [], warnings: [] });
+    expect(validated).toEqual({ revision: 3, problems: [], warnings: [], experimentWarnings: [] });
     expect(JSON.parse(await call('publish_config', { configDatabaseId: fx.id, revision: 3, note: 'Beta first.' }))).toMatchObject({ created: true, version: { number: 1, note: 'Beta first.', publishedBy: { kind: 'key' } } });
     expect(JSON.parse(await call('publish_config', { configDatabaseId: fx.id, revision: 3 }))).toMatchObject({ created: false, version: { number: 1 } });
     // A stale revision is refused with its code.

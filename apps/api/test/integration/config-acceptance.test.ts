@@ -561,7 +561,7 @@ describe('Release 9 acceptance', () => {
       // Settings, then the destructive tools with a wrong then the right name.
       expect(await tool('update_config_database', { ...C, name: 'Mobile app', refreshIntervalMinutes: 5, deriveCountry: false })).toMatchObject({ refreshIntervalMinutes: 5, deriveCountry: false });
       expect(await text('unpublish_config', { ...C, confirm: 'mobile app' }, true)).toContain('confirmation_mismatch');
-      expect(await tool('unpublish_config', { ...C, confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 3 });
+      expect(await tool('unpublish_config', { ...C, confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 3, experimentWarnings: [] });
       const made = await tool('create_config_database', { projectId: fx.projectId, name: 'Throwaway' });
       expect(made.id).toMatch(/^cfg_/);
       await tool('save_config_draft', { configDatabaseId: made.id, template: { parameters: [{ key: 'limit', type: 'number', default: 5 }], conditions: [] } });

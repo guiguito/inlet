@@ -1,4 +1,4 @@
-import { escapeSlackText, truncateByCodePoint } from '@inlet/shared';
+import { escapeSlackText, truncateByCodePoint, type AnalyticsNotificationKind } from '@inlet/shared';
 import type { SlackMessage } from './slack-message.js';
 
 /**
@@ -8,7 +8,7 @@ import type { SlackMessage } from './slack-message.js';
  *
  * AN-182: a message never carries an installation ID, a user ID, a session ID, a param
  * value, an attribution, an experiment variant or an event name. Nothing here reads one:
- * the input is the database's name, the incident's kind and its figures, which are counts,
+ * the input of an incident is the database's name, the incident's kind and its figures, which are counts,
  * dates and the settings, and the link to the Storage panel. There is no content level.
  */
 
@@ -123,13 +123,39 @@ export function buildAnalyticsSlackMessage(input: AnalyticsSlackMessageInput): S
     lines.push(incidentSentence(name, incident.kind, incident.figures), opened);
   }
   lines.push(`<${input.storageUrl}|Open in Inlet>`);
+  return messageOf(heading, lines, input.settings);
+}
 
+function messageOf(heading: string, lines: string[], settings: AnalyticsSlackMessageInput['settings']): SlackMessage {
   const message: SlackMessage = {
     text: heading,
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }],
   };
-  if (input.settings.channel) message.channel = input.settings.channel;
-  if (input.settings.username) message.username = input.settings.username;
-  if (input.settings.iconEmoji) message.icon_emoji = input.settings.iconEmoji;
+  if (settings.channel) message.channel = settings.channel;
+  if (settings.username) message.username = settings.username;
+  if (settings.iconEmoji) message.icon_emoji = settings.iconEmoji;
   return message;
+}
+
+export type ExperimentSlackMessageInput = {
+  kind: Exclude<AnalyticsNotificationKind, 'analytics_data_health'>;
+  databaseName: string;
+  experimentName: string;
+  /** Of an end: by its longest duration, and not by a change of its config. */
+  isOverdue: boolean;
+  url: string;
+  settings: AnalyticsSlackMessageInput['settings'];
+};
+
+/** Experiments EX-070, AN-182: the database, the experiment's name and what to do. No variant, no key, no event name, no figure. */
+export function buildExperimentSlackMessage({ kind, databaseName, experimentName, isOverdue, url, settings }: ExperimentSlackMessageInput): SlackMessage {
+  const heading = settings.messageTitle?.trim() || 'Experiments';
+  const [database, name] = [databaseName, experimentName].map((text) => escapeSlackText(truncateByCodePoint(text, 120)));
+  const news = {
+    experiment_verdict: `${name} has a verdict. Read it, then decide.`,
+    experiment_untrusted: `The result of ${name} cannot be read: its groups did not receive the shares they should have. Look for the cause.`,
+    experiment_guardrail: `${name} harms something it must not. See what, and whether to end it.`,
+    experiment_ended: isOverdue ? `${name} has ended: it reached its longest duration. Read what it found, then decide.` : `${name} has ended, because the config it reads was changed. Read what it found, then decide or start a new run.`,
+  }[kind];
+  return messageOf(heading, [`*${heading}*`, `${database}: ${news}`, `<${url}|Open in Inlet>`], settings);
 }

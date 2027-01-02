@@ -78,6 +78,8 @@ const deletionImpactSchema = z.object({
   eventStore: z.enum(['available', 'unavailable']),
   funnels: z.int(),
   cohorts: z.int(),
+  experiments: z.int(),
+  runningExperiments: z.array(z.string()).describe('Experiments EX-006: the names of those that run.'),
   notice: z.string(),
 });
 

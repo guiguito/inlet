@@ -3,6 +3,7 @@ import { refreshAnalyticsCatalog, runEventNameDeletions } from './analytics-cata
 import { runAnalyticsErasures } from './analytics-erasure.js';
 import { runAnalyticsIncidents } from './analytics-incidents.js';
 import { flushAnalyticsCounters } from './analytics-ingest.js';
+import { endOverdueRuns } from './experiments/runs.js';
 import { newMaintenanceState, runAnalyticsMaintenance, runAnalyticsRetention, runDatabaseRemovals } from './analytics-retention.js';
 
 /**
@@ -34,6 +35,8 @@ export type AnalyticsWorkerOptions = {
   maintenanceIntervalMs?: number;
   /** AN-184: how often pending erasures are worked on (deletes submitted, completion read, files checked). */
   erasuresIntervalMs?: number;
+  /** Experiments EX-033: how often a run past its longest duration is looked for. */
+  overdueRunsIntervalMs?: number;
 };
 
 type Pass = { name: string; intervalMs: number; run: (ctx: AppContext) => Promise<unknown> };
@@ -57,6 +60,8 @@ export function startAnalyticsWorker(ctx: AppContext, options: AnalyticsWorkerOp
     { name: 'maintenance', intervalMs: options.maintenanceIntervalMs ?? 10 * 60_000, run: (context) => runAnalyticsMaintenance(context, maintenance) },
     // AN-184: pending erasures deleted from every table, then kept until no file carries their rows.
     { name: 'erasures', intervalMs: options.erasuresIntervalMs ?? 30_000, run: (context) => runAnalyticsErasures(context) },
+    // Experiments EX-033: in PostgreSQL alone, so a run ends on its day while the event store is away.
+    { name: 'overdue experiments', intervalMs: options.overdueRunsIntervalMs ?? 60_000, run: (context) => endOverdueRuns(context) },
   ];
 
   const timers: NodeJS.Timeout[] = [];

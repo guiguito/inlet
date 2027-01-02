@@ -6,6 +6,7 @@ import {
   analyticsCohorts,
   analyticsDatabaseRemovals,
   analyticsDatabases,
+  analyticsExperiments,
   analyticsFunnels,
   type AnalyticsDatabaseRow,
 } from '../db/schema.js';
@@ -166,7 +167,7 @@ export async function deleteAnalyticsDatabase(ctx: AppContext, database: Analyti
 }
 
 export const ANALYTICS_DELETION_NOTICE =
-  'Deleting removes every event, installation record, identity link and first occurrence, the catalog and its descriptions, every funnel and cohort, and the memberships, invitations and notification settings. The export offered before deletion contains the stored events only, not the installation records and first occurrences derived from them.';
+  'Deleting removes every event, installation record, identity link and first occurrence, the catalog and its descriptions, every funnel, cohort and experiment with its results, and the memberships, invitations and notification settings. The export offered before deletion contains the stored events only, not the installation records and first occurrences derived from them.';
 
 /**
  * FD-008, AN-004: in the type's own units. The event store's counts are null while it
@@ -177,6 +178,8 @@ export const ANALYTICS_DELETION_NOTICE =
 export async function analyticsDeletionImpact(ctx: AppContext, database: AnalyticsDatabaseRow) {
   const [funnels] = await ctx.db.select({ n: count() }).from(analyticsFunnels).where(eq(analyticsFunnels.analyticsDatabaseId, database.id));
   const [cohorts] = await ctx.db.select({ n: count() }).from(analyticsCohorts).where(eq(analyticsCohorts.analyticsDatabaseId, database.id));
+  // Experiments EX-006: those running are named.
+  const experiments = await ctx.db.select({ name: analyticsExperiments.name, state: analyticsExperiments.state }).from(analyticsExperiments).where(eq(analyticsExperiments.analyticsDatabaseId, database.id)).orderBy(analyticsExperiments.name);
   const stored = await eventStoreCounts(ctx, database.key);
   return {
     events: stored?.events ?? null,
@@ -185,6 +188,8 @@ export async function analyticsDeletionImpact(ctx: AppContext, database: Analyti
     eventStore: stored ? ('available' as const) : ('unavailable' as const),
     funnels: funnels?.n ?? 0,
     cohorts: cohorts?.n ?? 0,
+    experiments: experiments.length,
+    runningExperiments: experiments.filter(({ state }) => state === 'running').map(({ name }) => name),
     notice: ANALYTICS_DELETION_NOTICE,
   };
 }

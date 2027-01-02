@@ -6,6 +6,7 @@ import type { AppContext } from '../context.js';
 import type { ConfigDatabaseRow, ConfigDraftRow } from '../db/schema.js';
 import { requireConfigDatabase } from '../services/access.js';
 import {
+  activeTemplate,
   copyVersionToDraft,
   deleteCondition,
   deleteParameter,
@@ -20,8 +21,9 @@ import {
   setParameter,
   templateOf,
 } from '../services/config-draft.js';
+import { experimentWarnings } from '../services/experiments/source.js';
 import { requireManagementPrincipal } from '../services/principal.js';
-import { databaseIdParam, errorsFor } from './schemas.js';
+import { databaseIdParam, errorsFor, experimentWarningsSchema } from './schemas.js';
 
 /**
  * The draft of a config database (Remote Config RC-050, RC-051, RC-061 to RC-063, PRD 7.2).
@@ -268,16 +270,16 @@ export function configDraftRoutes(ctx: AppContext): FastifyPluginAsyncZod {
           tags: ['Config draft'],
           summary: 'Check the draft as publishing would',
           description:
-            'Viewer or above. The problems publishing the current revision would refuse (RC-052: everything a save checks, conditional values naming no condition or variant, weights not summing to 100%, a value failing its schema, the 512 KiB answer bound) and the warnings of RC-017 against the active version. Publishes nothing.',
+            'Viewer or above. The problems publishing the current revision would refuse (RC-052: everything a save checks, conditional values naming no condition or variant, weights not summing to 100%, a value failing its schema, the 512 KiB answer bound) and the warnings of RC-017 against the active version, with the experiments that publishing would end or mark (RC-130). Publishes nothing.',
           params: databaseIdParam,
-          response: { 200: z.object({ revision: z.int(), problems: stateSchema.shape.problems, warnings: stateSchema.shape.warnings }), ...errorsFor(401, 403, 404) },
+          response: { 200: z.object({ revision: z.int(), problems: stateSchema.shape.problems, warnings: stateSchema.shape.warnings, experimentWarnings: experimentWarningsSchema }), ...errorsFor(401, 403, 404) },
         },
       },
       async (request) => {
-        const { database } = await access(request, 'viewer');
+        const { principal, database } = await access(request, 'viewer');
         const draft = await readDraft(ctx, database.id);
         const { problems, warnings } = await draftState(ctx, database, draft);
-        return { revision: draft.revision, problems, warnings };
+        return { revision: draft.revision, problems, warnings, experimentWarnings: await experimentWarnings(ctx, principal, database.id, await activeTemplate(ctx, database), draft.template) };
       },
     );
 

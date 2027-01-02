@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ANALYTICS_LIMITS, analyticsFilterSchema, analyticsFunnelStepSchema, EXPERIMENT_KEY_PATTERN, isReservedObjectKey, PARAM_KEY_PATTERN, sha256Hex, type AnalyticsFilterField, type AnalyticsFunnelDefinition } from './analytics.js';
-import { canonicalJson, CONFIG_CONDITION_ID_PATTERN, type ConfigSplitCondition, type ConfigTemplate } from './config.js';
+import { canonicalJson, CONFIG_CONDITION_ID_PATTERN, type ConfigRule, type ConfigSplitCondition, type ConfigTemplate } from './config.js';
 import type { MetricShape } from './experiment-stats.js';
 
 /**
@@ -469,8 +469,11 @@ export type ExperimentRunSummary = {
   plannedUnits: number | null;
   planGuess: boolean;
   /** EX-060, with the verdicts of that moment. */
-  decision: { decision: ExperimentDecision; variant: string | null; reason: string; decidedAt: string; verdicts: VariantVerdict[] } | null;
+  decision: { decision: ExperimentDecision; variant: string | null; reason: string; decidedAt: string; decidedBy: ExperimentActor; verdicts: VariantVerdict[] } | null;
 };
+
+/** Who did it, with a name to show that is null once the account or the key is gone. Null: Inlet itself. */
+export type ExperimentActor = { kind: 'user' | 'key'; id: string; name: string | null } | null;
 
 export type ExperimentSummary = {
   id: string;
@@ -485,6 +488,23 @@ export type ExperimentSummary = {
   run: ExperimentRunSummary | null;
   verdicts: VariantVerdict[];
 };
+
+/** One experiment, as its page reads it. */
+export type ExperimentDetail = ExperimentSummary & {
+  /** Newest first. */
+  runs: ExperimentRunSummary[];
+  /** Of the run while there is one, else of the split that is published. Null, and no variants, where it is not. */
+  key: string | null;
+  variants: { key: string; weight: number }[];
+  /** EX-078: null to who may not read the config database, and where the split is not published. */
+  split: { configDatabaseName: string; name: string; rules: ConfigRule[]; values: { parameter: string; live: boolean; variant: string; value: unknown }[] } | null;
+};
+
+/** EX-062: a split of an active version that no running experiment measures. */
+export type UnmeasuredSplit = { configDatabase: string; configDatabaseName: string; condition: string; name: string; key: string };
+
+/** Remote Config RC-130: what a publication would do to an experiment. Without its name to who may not read it. */
+export type ExperimentWarning = { experimentId: string | null; name: string | null; effect: 'ends' | 'marks'; message: string };
 
 export type ResultRange = { value: number; low: number; high: number };
 export type VariantResult = {

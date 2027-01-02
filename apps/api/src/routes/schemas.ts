@@ -8,12 +8,14 @@ import {
   LIMITS,
   NOTIFICATION_LIMITS,
   ROLES,
+  ANALYTICS_NOTIFICATION_KINDS,
   EMAIL_NOTIFICATION_KINDS,
   SUPPORT_NOTIFICATION_KINDS,
   SLACK_CONTENT_LEVELS,
   TYPEFACES,
   answersInputSchema,
   configTemplateSchema,
+  experimentDefinitionSchema,
   identityUuidSchema,
   formDefinitionSchema,
   hexColorSchema,
@@ -51,6 +53,7 @@ function register<T extends z.ZodType>(schema: T, id: string): T {
 register(formDefinitionSchema, 'FormDefinition');
 register(answersInputSchema, 'Answers');
 register(configTemplateSchema, 'ConfigTemplate');
+register(experimentDefinitionSchema, 'ExperimentDefinition');
 
 /**
  * The acknowledgement body for operations with nothing to return.
@@ -116,6 +119,18 @@ export function errorsFor<K extends keyof typeof errorResponses>(
 }
 
 const nameSchema = z.string().trim().min(1).max(LIMITS.nameMaxLength);
+
+/** Remote Config RC-130: what a publication does to the experiments that read its splits. */
+export const experimentWarningsSchema = z
+  .array(
+    z.object({
+      experimentId: z.string().nullable().describe('Null, with the name, where the caller may not read that experiment.'),
+      name: z.string().nullable(),
+      effect: z.enum(['ends', 'marks']).describe('`ends`: the run ends, or whoever one that has ended still follows is left out. `marks`: it goes on, and its page shows the day.'),
+      message: z.string(),
+    }),
+  )
+  .describe('RC-130, Experiments EX-041: the experiments touched. Never a refusal.');
 
 export const projectIdParam = z.object({ projectId: z.string().min(1) });
 export const databaseIdParam = z.object({ databaseId: z.string().min(1) });
@@ -447,6 +462,10 @@ export const slackNotificationsSchema = z.object({
   channel: z.string().nullable(),
   username: z.string().nullable(),
   iconEmoji: z.string().nullable(),
+  analyticsKinds: z
+    .record(z.enum(ANALYTICS_NOTIFICATION_KINDS), z.boolean())
+    .optional()
+    .describe('Of an analytics database only: what it announces, its data health (UX Analytics AN-190) and its experiments (Experiments EX-070).'),
   emailKinds: z
     .record(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
     .optional()
@@ -490,6 +509,10 @@ export const updateSlackNotificationsBodySchema = z
       .describe('Legacy custom integration webhooks only; Slack app webhooks ignore it.'),
     username: slackUsernameSchema.nullable().optional(),
     iconEmoji: slackIconEmojiSchema.nullable().optional(),
+    analyticsKinds: z
+      .partialRecord(z.enum(ANALYTICS_NOTIFICATION_KINDS), z.boolean())
+      .optional()
+      .describe('For an analytics database only: false switches one announcement off. Those left out stay as they are.'),
     emailKinds: z
       .partialRecord(z.enum(EMAIL_NOTIFICATION_KINDS), z.boolean())
       .optional()
