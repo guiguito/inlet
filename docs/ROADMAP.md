@@ -36,7 +36,7 @@ Nothing.
 | 1 | The Godot addon public on the asset store, then its link in the README | [packages/godot](../packages/godot/addons/inlet/README.md) | |
 | Not decided | Release 12: automated email flows, signals from crashes and feedback, the question block, replies to newsletters and campaigns | [Email Campaigns and Flows](prd/email-campaigns.md) | Not written |
 | Not decided | Release 14: In-App Messages | [In-App Messages](prd/in-app-messages.md) | Not written |
-| Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | Not written |
+| Not decided | Release 15: Experiments | [Experiments](prd/experiments.md) | [Written](plans/experiments-release-15.md), being built |
 
 ## Moved from one release to another
 
