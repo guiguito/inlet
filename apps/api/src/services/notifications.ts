@@ -1,11 +1,13 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
+  ANALYTICS_NOTIFICATION_KINDS,
   EMAIL_NOTIFICATION_KINDS,
   NOTIFICATION_LIMITS,
   SUPPORT_NOTIFICATION_KINDS,
   escapeSlackText,
   isAllowedWebhookOrigin,
   sanitizeText,
+  type AnalyticsNotificationKind,
   type ConfigChangeSummary,
   type EmailNotificationKind,
   type SlackContentLevel,
@@ -15,6 +17,9 @@ import type { AppContext } from '../context.js';
 import type { Db } from '../db/index.js';
 import {
   analyticsDatabases,
+  analyticsExperimentActivity,
+  analyticsExperimentRuns,
+  analyticsExperiments,
   analyticsIncidents,
   configActivity,
   configDatabases,
@@ -39,7 +44,7 @@ import {
 import { apiError, errors } from '../lib/errors.js';
 import { submissionUrl } from './export.js';
 import { buildCrashSlackMessage, buildSlackMessage, type SlackMessage } from './slack-message.js';
-import { buildAnalyticsSlackMessage, type IncidentFigures } from './analytics-slack-message.js';
+import { buildAnalyticsSlackMessage, buildExperimentSlackMessage, type IncidentFigures } from './analytics-slack-message.js';
 import { buildConfigSlackMessage } from './config-slack-message.js';
 import { countsOf } from './email/reports.js';
 import { buildEmailSlackMessage, buildSendingEndedMessage } from './email-slack-message.js';
@@ -94,12 +99,13 @@ const PERMANENT_SLACK_ERRORS = new Set([
 
 /** The types that announce several things, each of which can be switched off, and the field of the settings that says which. */
 const SWITCHABLE = {
+  analyticsKinds: { prefix: 'adb_', type: 'an analytics database', kinds: ANALYTICS_NOTIFICATION_KINDS },
   emailKinds: { prefix: 'eml_', type: 'an email database', kinds: EMAIL_NOTIFICATION_KINDS },
   supportKinds: { prefix: 'sup_', type: 'a support database', kinds: SUPPORT_NOTIFICATION_KINDS },
 } as const;
 
 /** What a database announces of what it could, for the answers. Nothing for the types that are switched as a whole. */
-export function announcedKinds({ feedbackDatabaseId, mutedKinds }: SlackNotificationRow): { emailKinds?: Record<EmailNotificationKind, boolean>; supportKinds?: Record<SupportNotificationKind, boolean> } {
+export function announcedKinds({ feedbackDatabaseId, mutedKinds }: SlackNotificationRow): { analyticsKinds?: Record<AnalyticsNotificationKind, boolean>; emailKinds?: Record<EmailNotificationKind, boolean>; supportKinds?: Record<SupportNotificationKind, boolean> } {
   const own = Object.entries(SWITCHABLE).find(([, { prefix }]) => feedbackDatabaseId.startsWith(prefix));
   return own ? { [own[0]]: Object.fromEntries(own[1].kinds.map((kind) => [kind, !mutedKinds.includes(kind)])) } : {};
 }
@@ -142,6 +148,8 @@ export type SlackNotificationPatch = {
   channel?: string | null;
   username?: string | null;
   iconEmoji?: string | null;
+  /** UX Analytics AN-190, Experiments EX-070. */
+  analyticsKinds?: Partial<Record<AnalyticsNotificationKind, boolean>>;
   /** Email EM-121. */
   emailKinds?: Partial<Record<EmailNotificationKind, boolean>>;
   /** Customer Support SU-130. */
@@ -151,10 +159,10 @@ export type SlackNotificationPatch = {
 export async function updateSlackNotifications(
   ctx: AppContext,
   databaseId: string,
-  { emailKinds, supportKinds, ...patch }: SlackNotificationPatch,
+  { analyticsKinds, emailKinds, supportKinds, ...patch }: SlackNotificationPatch,
   principal: Principal,
 ): Promise<SlackNotificationRow> {
-  for (const [path, sent] of Object.entries({ emailKinds, supportKinds })) {
+  for (const [path, sent] of Object.entries({ analyticsKinds, emailKinds, supportKinds })) {
     const { prefix, type } = SWITCHABLE[path as keyof typeof SWITCHABLE];
     if (sent && !databaseId.startsWith(prefix)) throw apiError('validation_failed', `Only ${type} has these announcements to switch off.`, [{ path, code: 'not_applicable', message: 'Leave it out.' }]);
   }
@@ -162,7 +170,7 @@ export async function updateSlackNotifications(
   if (patch.contentLevel === 'answers_with_email' && databaseId.startsWith('sup_')) {
     throw apiError('validation_failed', 'A message about a conversation never carries an address.', [{ path: 'contentLevel', code: 'not_applicable', message: 'Choose link_only or answers.' }]);
   }
-  const switched: Partial<Record<string, boolean>> | undefined = emailKinds ?? supportKinds;
+  const switched: Partial<Record<string, boolean>> | undefined = analyticsKinds ?? emailKinds ?? supportKinds;
   if (typeof patch.webhookUrl === 'string') {
     assertWebhookAllowed(ctx, patch.webhookUrl);
   }
@@ -195,7 +203,7 @@ export async function updateSlackNotifications(
       .set({
         ...patch,
         ...(clearing ? { webhookUrl: null, enabled: false } : {}),
-        ...(switched ? { mutedKinds: SWITCHABLE[emailKinds ? 'emailKinds' : 'supportKinds'].kinds.filter((kind) => !(switched[kind] ?? !current.mutedKinds.includes(kind))) } : {}),
+        ...(switched ? { mutedKinds: SWITCHABLE[analyticsKinds ? 'analyticsKinds' : emailKinds ? 'emailKinds' : 'supportKinds'].kinds.filter((kind) => !(switched[kind] ?? !current.mutedKinds.includes(kind))) } : {}),
         enabled,
         updatedAt: new Date(),
       })
@@ -410,7 +418,7 @@ export async function runNotificationBatch(
         limit ${BATCH_SIZE}
         for update skip locked
      )
-    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, email_activity_id, analytics_resolution as resolution, config_activity_id, support_conversation_id, support_activity_id, support_assignee_id, feedback_database_id, attempts
+    returning id, kind, submission_id, crash_group_id, analytics_incident_id, email_incident_id, email_activity_id, experiment_activity_id, analytics_resolution as resolution, config_activity_id, support_conversation_id, support_activity_id, support_assignee_id, feedback_database_id, attempts
   `);
 
   // `returning` promises no order, and an incident is announced before its end.
@@ -432,7 +440,7 @@ type DeliveryClaim = {
     | 'submission_received'
     | 'crash_group_opened'
     | 'crash_group_regressed'
-    | 'analytics_data_health'
+    | AnalyticsNotificationKind
     | 'config_published'
     | 'config_rolled_back'
     | 'config_unpublished'
@@ -443,6 +451,7 @@ type DeliveryClaim = {
   analytics_incident_id: number | null;
   email_incident_id: string | null;
   email_activity_id: number | null;
+  experiment_activity_id: number | null;
   resolution: boolean;
   config_activity_id: number | null;
   support_conversation_id: string | null;
@@ -537,6 +546,7 @@ async function render(
   }
   if (claim.kind === 'analytics_data_health') return renderAnalytics(ctx, claim);
   if (claim.kind === 'config_published' || claim.kind === 'config_rolled_back' || claim.kind === 'config_unpublished') return renderConfig(ctx, claim);
+  if (claim.experiment_activity_id !== null) return renderExperiment(ctx, claim.kind as ExperimentNotificationKind, claim.experiment_activity_id);
   if (claim.email_incident_id !== null) return renderEmail(ctx, claim.kind as EmailNotificationKind, claim.email_incident_id, claim.resolution);
   if (claim.email_activity_id !== null) return renderSendingEnd(ctx, claim.kind as EmailNotificationKind, claim.email_activity_id);
   if (claim.support_conversation_id !== null) return renderConversation(ctx, claim.kind as ConversationKind, claim.support_conversation_id, claim.support_assignee_id, claim.feedback_database_id);
@@ -656,7 +666,7 @@ async function renderAnalytics(ctx: AppContext, claim: DeliveryClaim): Promise<'
     .limit(1);
   const found = rows[0];
   if (!found) return 'nothing';
-  if (!found.settings.enabled || !found.settings.webhookUrl) return 'nothing';
+  if (!found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes('analytics_data_health')) return 'nothing';
   return {
     url: found.settings.webhookUrl,
     message: buildAnalyticsSlackMessage({
@@ -667,6 +677,24 @@ async function renderAnalytics(ctx: AppContext, claim: DeliveryClaim): Promise<'
       settings: found.settings,
     }),
   };
+}
+
+type ExperimentNotificationKind = Exclude<AnalyticsNotificationKind, 'analytics_data_health'>;
+
+/** Experiments EX-070: from the activity, with the name the experiment has now. One deleted since took it along. */
+async function renderExperiment(ctx: AppContext, kind: ExperimentNotificationKind, activityId: number): Promise<'nothing' | { url: string; message: SlackMessage }> {
+  const [found] = await ctx.db
+    .select({ id: analyticsExperiments.id, name: analyticsExperiments.name, details: analyticsExperimentActivity.details, endedAt: analyticsExperimentRuns.endedAt, databaseId: analyticsDatabases.id, databaseName: analyticsDatabases.name, settings: slackNotifications })
+    .from(analyticsExperimentActivity)
+    .innerJoin(analyticsExperiments, eq(analyticsExperiments.id, analyticsExperimentActivity.experimentId))
+    .leftJoin(analyticsExperimentRuns, eq(analyticsExperimentRuns.id, analyticsExperimentActivity.runId))
+    .innerJoin(analyticsDatabases, eq(analyticsDatabases.id, analyticsExperiments.analyticsDatabaseId))
+    .innerJoin(slackNotifications, eq(slackNotifications.feedbackDatabaseId, analyticsDatabases.id))
+    .where(eq(analyticsExperimentActivity.id, activityId));
+  if (!found || !found.settings.enabled || !found.settings.webhookUrl || found.settings.mutedKinds.includes(kind)) return 'nothing';
+  const { id, name, details, endedAt, databaseId, databaseName, settings } = found;
+  const url = `${ctx.env.INLET_PUBLIC_URL.replace(/\/$/, '')}/analytics-databases/${databaseId}?tab=insights&panel=experiments&experiment=${id}`;
+  return { url: settings.webhookUrl!, message: buildExperimentSlackMessage({ kind, databaseName, experimentName: name, isOverdue: details.reason === 'longest', isOver: endedAt !== null, url, settings }) };
 }
 
 /** RC-081, PRD 8.2: the History tab of a config database, the URL shape its page reads. */

@@ -463,6 +463,16 @@ describe('storage and data health', () => {
       expect(shown.incidents[0].resolvedAt).not.toBeNull();
     });
 
+    it('queues nothing of an incident while its kind is switched off', async () => {
+      const db = await setup(h);
+      await asAdmin(h, 'PATCH', `/v1/analytics-databases/${db.id}/slack-notifications`, { webhookUrl: slack.webhookUrl, enabled: true, analyticsKinds: { analytics_data_health: false } });
+      countRefusedBatch(db.key, 1_480, NOW);
+      await flushAnalyticsCounters(h.ctx.db);
+      expect(await runAnalyticsIncidents(h.ctx, NOW)).toEqual({ opened: 1, resolved: 0 });
+      expect(await runAnalyticsIncidents(h.ctx, NOW + 27 * HOUR)).toEqual({ opened: 0, resolved: 1 });
+      expect(await h.ctx.db.select().from(notificationDeliveries)).toEqual([]);
+    });
+
     it('opens one invalid_events for an hour of 2,000 events with 300 invalid, through ingest', async () => {
       const db = await setup(h);
       for (let batch = 0; batch < 20; batch += 1) {

@@ -51,6 +51,7 @@ import { analyticsFunnelRoutes } from './routes/analytics-funnels.js';
 import { analyticsCohortRoutes } from './routes/analytics-cohorts.js';
 import { analyticsExportRoutes } from './routes/analytics-export.js';
 import { configRoutes } from './routes/config.js';
+import { experimentRoutes } from './routes/experiments.js';
 import { configDraftRoutes } from './routes/config-draft.js';
 import { configPublishRoutes } from './routes/config-publish.js';
 import { configFetchRoutes } from './routes/config-fetch.js';
@@ -219,11 +220,13 @@ export async function buildApp(ctx: AppContext): Promise<FastifyInstance> {
       await v1.register(analyticsFunnelRoutes(ctx));
       // Saved cohorts and runs (AN-100 to AN-109).
       await v1.register(analyticsCohortRoutes(ctx));
+      // Experiments (Release 15): EX-001 to EX-006, EX-060 to EX-063, EX-071.
+      await v1.register(experimentRoutes(ctx));
       // The event export (AN-210) and the project's erasure of an installation or user ID (FD-033, AN-183 to AN-185).
       await v1.register(analyticsExportRoutes(ctx));
       await v1.register(erasureRoutes(ctx));
       // And a third time for analytics databases (AN-190). Their messages announce data-health
-      // incidents only, so `contentLevel` is stored like any database's and never read for them.
+      // incidents and experiments, and carry no content, so `contentLevel` is stored like any database's and never read for them.
       await v1.register(
         slackNotificationRoutes(ctx, async (principal, databaseId) => {
           const { database } = await requireAnalyticsDatabase(ctx.db, principal, databaseId, 'creator');

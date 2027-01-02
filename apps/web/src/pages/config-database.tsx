@@ -9,6 +9,7 @@ import { AccessPanel } from '@/components/access-panel';
 import { AppShell, BLEED, PageHeader } from '@/components/app-shell';
 import { SETTINGS_LAYOUT } from '@/components/page-parts';
 import { HistoryTab } from '@/components/config/history-tab';
+import { ExperimentWarnings } from '@/components/config/publish-dialog';
 import { IntegrateTab } from '@/components/config/integrate-tab';
 import { ParametersTab } from '@/components/config/parameters-tab';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -254,6 +255,7 @@ function GeneralSettings({ database, role }: { database: ConfigDatabase; role: R
                   </>
                 )}
               </p>
+              <ExperimentWarnings warnings={impact.data.experimentWarnings} />
               <p>{impact.data.notice}</p>
               {/* RC-003, RC-064: the export offered before deletion is the history export. */}
               <p data-testid="config-export-offer">

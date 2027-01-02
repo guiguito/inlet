@@ -48,7 +48,7 @@ describe('analytics funnel tools', () => {
     const run = configs.get('run_analytics_funnel')!.description!;
     expect(run).toContain('last instant plus the window is later than now');
     expect(run).toContain('a unit may count in several groups');
-    expect(run).toContain('no significance test');
+    expect(run).toContain('everyone in the range counts, with no verdict');
     expect(configs.get('list_analytics_funnel_units')!.description).toContain('1,000 per call');
   });
 

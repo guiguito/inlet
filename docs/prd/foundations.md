@@ -1,7 +1,7 @@
 # Inlet — Foundations PRD
 
 ## Document Status
-**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is shipped, with the changes it needed here, FD-034, FD-035 and the amendments that name it; its second, newsletters and campaigns, is built and not released yet. The first two stages of Customer Support are built, with user tokens, FD-036, and are not released yet. In-App Messages, Experiments, the Godot SDK and the Flutter SDK are specified, not released, with the amendments that name them (section 28).
+**Status:** Shipped: the platform every capability builds on, with Feedback Collection, Crash Reports, UX Analytics and Remote Config. The first release of Email is shipped, with the changes it needed here, FD-034, FD-035 and the amendments that name it; its second, newsletters and campaigns, is built and not released yet. The first two stages of Customer Support are built, with user tokens, FD-036, and are not released yet. Experiments is built, not released yet; In-App Messages, the Godot SDK and the Flutter SDK are specified, not released, with the amendments that name them (section 28).
 **Product:** Inlet, the self-hosted place your applications report to
 **Language:** English
 **Notion page:** https://app.notion.com/p/3ddd33dfffca813c87daf018eec9aeb4
@@ -346,7 +346,7 @@ Inlet is successful as a platform when a second capability ships without a new c
 - `/v1/health` lists `analytics` only once its event store is configured and ready (FD-015).
 - The operator sets the defaults as well as the bounds of the analytics storage settings, to size a deployment to its machine (FD-032).
 - Erasure by installation or user ID is a project-level action, so that a deployment without the event store can still honour an erasure request for its crash reports and submissions (FD-033).
-- From Release 13, PostgreSQL changes by added migrations applied at start, which only add, so a deployment keeps its data and can go back to the release before. ClickHouse keeps one baseline migration until the first external installation. The SDK matches the server of its release, with no compatibility path for older servers or modules.
+- From Release 13, PostgreSQL changes by added migrations applied at start, which only add, so a deployment keeps its data and can go back to the release before. ClickHouse does the same from Release 15. The SDK matches the server of its release, with no compatibility path for older servers or modules.
 
 **Decisions on configuration and environments**
 - A config database is a fourth database type. A publishable key may fetch the values its active version resolves to for a context, and nothing else; the template, the draft and the versions stay behind a secret key or a signed-in role (FR-082).
@@ -466,6 +466,7 @@ This is an addition to how feedback is read, not a change to how it is collected
 - Enabled
 - Webhook URL (write-only)
 - Content level
+- For a database type whose messages are of several kinds, which of them are on. An analytics database switches each of its own (`analyticsKinds`): data-health incidents, and the four of Experiments EX-070
 - Message heading, channel, posting name, icon
 - Last delivery time, last error time, last error
 - Created at, updated at

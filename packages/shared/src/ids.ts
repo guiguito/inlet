@@ -25,6 +25,7 @@ export const ID_PREFIXES = {
   analyticsDatabase: 'adb',
   analyticsFunnel: 'afn',
   analyticsCohort: 'aco',
+  analyticsExperiment: 'aex',
   configDatabase: 'cfg',
   configCondition: 'cnd',
   // --- Email (Email PRD section 9.1) ---

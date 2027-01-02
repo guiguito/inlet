@@ -3,7 +3,9 @@ import { refreshAnalyticsCatalog, runEventNameDeletions } from './analytics-cata
 import { runAnalyticsErasures } from './analytics-erasure.js';
 import { runAnalyticsIncidents } from './analytics-incidents.js';
 import { flushAnalyticsCounters } from './analytics-ingest.js';
+import { endOverdueRuns } from './experiments/runs.js';
 import { newMaintenanceState, runAnalyticsMaintenance, runAnalyticsRetention, runDatabaseRemovals } from './analytics-retention.js';
+import { runExperiments } from './experiments/pass.js';
 
 /**
  * The analytics worker (UX Analytics 11 "Reliability", Foundations §12.3): passes that run in
@@ -34,6 +36,10 @@ export type AnalyticsWorkerOptions = {
   maintenanceIntervalMs?: number;
   /** AN-184: how often pending erasures are worked on (deletes submitted, completion read, files checked). */
   erasuresIntervalMs?: number;
+  /** Experiments EX-033: how often a run past its longest duration is looked for. */
+  overdueRunsIntervalMs?: number;
+  /** Experiments EX-074: how often one is looked for whose hour has passed, or whose results somebody asked for. */
+  experimentsIntervalMs?: number;
 };
 
 type Pass = { name: string; intervalMs: number; run: (ctx: AppContext) => Promise<unknown> };
@@ -57,8 +63,13 @@ export function startAnalyticsWorker(ctx: AppContext, options: AnalyticsWorkerOp
     { name: 'maintenance', intervalMs: options.maintenanceIntervalMs ?? 10 * 60_000, run: (context) => runAnalyticsMaintenance(context, maintenance) },
     // AN-184: pending erasures deleted from every table, then kept until no file carries their rows.
     { name: 'erasures', intervalMs: options.erasuresIntervalMs ?? 30_000, run: (context) => runAnalyticsErasures(context) },
+    // Experiments EX-033: in PostgreSQL alone, so a run ends on its day while the event store is away.
+    { name: 'overdue experiments', intervalMs: options.overdueRunsIntervalMs ?? 60_000, run: (context) => endOverdueRuns(context) },
+    // Experiments EX-074: the units of each run found, and added to its figures once their window has closed.
+    { name: 'experiments', intervalMs: options.experimentsIntervalMs ?? 30_000, run: (context) => runExperiments(context, Date.now, () => stopping) },
   ];
 
+  let stopping = false;
   const timers: NodeJS.Timeout[] = [];
   const running = new Map<string, Promise<void>>();
   const tick = (pass: Pass): void => {
@@ -79,6 +90,7 @@ export function startAnalyticsWorker(ctx: AppContext, options: AnalyticsWorkerOp
   // On shutdown the counters are written one last time, so a deploy loses nothing; a crash
   // may still lose the last interval, which AN-006 accepts.
   return async () => {
+    stopping = true;
     for (const timer of timers) clearInterval(timer);
     await Promise.all(running.values());
     await flushAnalyticsCounters(ctx.db).catch((error: unknown) => ctx.log.error({ err: error }, 'analytics counters could not be written at shutdown'));

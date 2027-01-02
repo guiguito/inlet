@@ -28,12 +28,12 @@ const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
 /**
- * Every event-store table keyed by the database key (0001_events.sql). `events` and `session_rollup` are partitioned by
- * key and ISO week (the projections live in the events' parts), the others by key alone, so
+ * Every event-store table keyed by the database key (0001_events.sql, 0002_experiments.sql). `events` and `session_rollup` are partitioned by
+ * key and ISO week (the projections live in the events' parts), `experiment_enrolments` by key and run, the others by key alone, so
  * removing a database drops every partition of the key in each. A test checks this list against
  * every table of the event store that has a `database_key` column.
  */
-export const KEYED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'installation_index', 'session_rollup'] as const;
+export const KEYED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'version_first', 'installation_index', 'session_rollup', 'experiment_enrolments'] as const;
 
 /**
  * The tables partitioned by database key and ISO week, with the same partition IDs, whose weeks

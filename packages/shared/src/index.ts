@@ -13,3 +13,5 @@ export * from './analytics.js';
 export * from './config.js';
 export * from './config-evaluate.js';
 export * from './config-template.js';
+export * from './experiment-stats.js';
+export * from './experiments.js';

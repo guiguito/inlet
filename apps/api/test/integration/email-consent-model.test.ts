@@ -431,7 +431,7 @@ describe('consent, against a model of its rules', () => {
           coalesce((select jsonb_object_agg(s.list_id, s.state) from email_subscriptions s where s.contact_id = c.id), '{}') as subs,
           (select array_agg(u.reason::text order by u.reason) from email_suppressions u where u.email_database_id = c.email_database_id and u.address_normalized = c.address_normalized and u.lifted_at is null) as reasons,
           coalesce((select jsonb_object_agg(r.list_id, r.state) from (select distinct on (list_id) list_id, state from email_consent_records where contact_id = c.id and list_id in (select id from email_lists) order by list_id, id desc) r where r.state <> 'removed'), '{}') as proven
-        from email_contacts c where c.email_database_id = ${databaseId} order by c.address_hash`)).rows;
+        from email_contacts c where c.email_database_id = ${databaseId} order by c.address_hash collate "C"`)).rows;
       const expected = [...model.people].sort((a, b) => (hashes[a.at]! < hashes[b.at]! ? -1 : 1));
       expect(contacts.map(({ hash, user_id, subs, paused }) => ({ hash, user_id, subs, paused })), where()).toEqual(expected.map((one) => ({ hash: hashes[one.at], user_id: one.userId, subs: one.subs, paused: one.paused })));
       for (const [index, one] of expected.entries()) {

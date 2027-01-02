@@ -174,14 +174,14 @@ changed; drop your development database yourself (below). The upgrade in place f
 `apps/api/src/db/upgrade-to-email.ts` ([DECISIONS.md](docs/DECISIONS.md) §37.20), still runs first, to the first migration;
 the others follow. The rule is in §38.1.
 
-**The ClickHouse baseline is written by hand, and edited in place** (§35.2). Drizzle manages
-PostgreSQL only. The event store's schema is `apps/api/clickhouse/0001_events.sql`, applied at
-start and recorded in its `inlet_migrations` table. It holds several statements separated by
-`;`; each must be idempotent (`IF NOT EXISTS`), because a file interrupted part-way is applied
+**The ClickHouse migrations are written by hand, and a deployed one is frozen**
+([DECISIONS.md](docs/DECISIONS.md) §42). Drizzle manages PostgreSQL only. The event store's schema is the files of
+`apps/api/clickhouse/`, applied in order at start and recorded in its `inlet_migrations` table. A
+file holds several statements separated by `;`; each must be idempotent (`IF NOT EXISTS`), because a file interrupted part-way is applied
 again from the start. Every value in a query is a bound parameter (`{name:Type}`), never text
 pasted into the SQL.
 
-After a change to the ClickHouse baseline, or a regenerated PostgreSQL migration, drop the local
+After a change to a migration that is not deployed yet, drop the local
 databases and let the API and the test suites recreate them: the PostgreSQL databases `inlet`,
 `inlet_test*` and `inlet_e2e*` on port 5433 (recreate an empty `inlet` for `npm run dev`), and
 the ClickHouse databases of the same names (`.dev/bin/clickhouse client --port 9124 --user inlet

@@ -54,7 +54,7 @@ test('a secret key and an agent publish, roll back, export and unpublish a confi
 
     const wrong = await asKey.post(`${base}/unpublish`, { data: { confirm: 'mobile app' } });
     expect([wrong.status(), (await wrong.json()).error.code]).toEqual([400, 'confirmation_mismatch']);
-    expect(await (await asKey.post(`${base}/unpublish`, { data: { confirm: 'Mobile app' } })).json()).toEqual({ activeVersion: null, unpublishedVersion: 3 });
+    expect(await (await asKey.post(`${base}/unpublish`, { data: { confirm: 'Mobile app' } })).json()).toEqual({ activeVersion: null, unpublishedVersion: 3, experimentWarnings: [] });
     expect((await (await asKey.get(base)).json()).activeVersion).toBeNull();
   } finally {
     await asKey.dispose();
@@ -78,7 +78,7 @@ test('a secret key and an agent publish, roll back, export and unpublish a confi
     expect(JSON.parse(await call('list_config_activity', { configDatabaseId: id })).activity[0]).toMatchObject({ kind: 'rollback', version: 5 });
     expect(JSON.parse(await call('export_config_history', { configDatabaseId: id })).versions).toHaveLength(5);
     expect(await call('unpublish_config', { configDatabaseId: id, confirm: 'Mobile' }, false)).toContain('confirmation_mismatch');
-    expect(JSON.parse(await call('unpublish_config', { configDatabaseId: id, confirm: 'Mobile app' }))).toEqual({ activeVersion: null, unpublishedVersion: 5 });
+    expect(JSON.parse(await call('unpublish_config', { configDatabaseId: id, confirm: 'Mobile app' }))).toEqual({ activeVersion: null, unpublishedVersion: 5, experimentWarnings: [] });
   } finally {
     await client.close();
   }

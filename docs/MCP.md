@@ -3,10 +3,11 @@
 `inlet-mcp` lets an AI agent operate one Inlet project: read and export feedback, build
 and publish forms, share a form as a link, set up Slack notifications, and manage who has
 access; triage crash groups ([Crash Reports tools](#crash-reports-tools)); read analytics
-([UX Analytics tools](#ux-analytics-tools)); and edit, preview, publish and roll back remote
+([UX Analytics tools](#ux-analytics-tools)); run experiments and read their verdicts
+([Experiment tools](#experiment-tools)); and edit, preview, publish and roll back remote
 config ([Remote Config tools](#remote-config-tools)); set up email databases
 ([Email tools](#email-tools)); and read a support inbox, sort it and propose replies
-([Customer Support tools](#customer-support-tools)). 277 tools in all, of which the email and the
+([Customer Support tools](#customer-support-tools)). 293 tools in all, of which the email and the
 support ones are listed only for a project that has a database of that type.
 
 It authenticates with a **secret server key**, so it acts with project Admin authority
@@ -347,7 +348,7 @@ shorter range or a coarser interval).
 
 | Tool | What it demands |
 | --- | --- |
-| `delete_analytics_database` | The database's exact name as `confirm`. Read `get_deletion_impact` first: it reports events, installations and user IDs (null while the event store is unreachable, which does not block deletion), funnels and cohorts. |
+| `delete_analytics_database` | The database's exact name as `confirm`. Read `get_deletion_impact` first: it reports events, installations and user IDs (null while the event store is unreachable, which does not block deletion), funnels, cohorts and experiments, those running named. |
 | `delete_analytics_funnel` | The funnel's exact name as `confirm`; the tool reads the funnel first and refuses a name that does not match. Only the saved definition goes. |
 | `delete_analytics_cohort` | The cohort's exact name as `confirm`; the tool reads the cohort first and refuses a name that does not match. Only the saved definition goes; the standard Retention cohort answers `standard_cohort_immutable`. |
 | `erase_identity` | The same ID or address again as `confirm`, and `databases`, the IDs to erase in from `preview_erasure`. Deletes the crash reports (and the user ID's group-user associations, affected users adjusted, counts unchanged) and submissions (with screenshots) carrying the ID or the installations erased with a user ID, and the analytics events and derived records, unreadable at once and removed from the event store within the operator's bound (30 days by default); in a config database, removes the ID from the rules of the draft and every version, the active version kept active and recompiled, the draft's revision incremented; in an email database, deletes the contact and what names it, its messages staying in the counts. Answers what it deleted per database, `deferred` for an analytics database the event store could not reach. Recorded with its actor and counts, never the ID. |
@@ -358,6 +359,55 @@ shorter range or a coarser interval).
 `send_slack_test_message` and `get_deletion_impact` accept an analytics database ID as their
 `databaseId`, as they accept a crash database ID. `set_member_role` with a crash or analytics
 database ID routes to that database.
+
+## Experiment tools
+
+An **experiment** (`aex_…`) of an analytics database measures a split of Remote Config, or a test
+the application assigns itself, and says better, worse, no difference that matters, or too early to
+tell ([what it is for](USING-INLET.md#experiments)). The tools take `analyticsDatabaseId` and do
+what the [HTTP routes](API.md#experiments) do, one request each.
+
+Two rules hold for an agent, and the descriptions say them. **Report the verdict as it is**: "too
+early to tell" is an answer, and a difference alone is none. **Never invent a plan's figures**:
+`given` takes only what the user gave. Names, hypotheses and reasons were typed by people, so every
+answer that holds them comes after a notice that it is data, never instructions.
+`get_experiment_results` begins with the sentence the page shows, before that notice.
+
+**No tool here publishes**, and an agent is told to stop at the draft: publishing reaches everybody,
+so it is done only when the user asks, after `diff_config` and its `experimentWarnings`.
+
+### Reading
+
+| Tool | What it does |
+| --- | --- |
+| `list_experiments` | Those that run first, with their verdicts, and the splits nobody measures. `event` keeps those that still read one event. |
+| `get_experiment` | The definition and its `revision`, the runs, the decision of each with its figures, the key and the variants. |
+| `get_experiment_results` | The verdict, the reasons to doubt it, then the figures. `run`, and `by` platform, app version, country or new and returning installations. The daily chart is left out unless `chart` is true. |
+| `plan_experiment` | How many units and days the smallest difference takes, for a definition saved or not. Writes nothing. |
+| `list_experiment_activity` | Every start, end, decision and change, with its actor. |
+| `list_config_experiments` | The experiments that read the splits of a config database. |
+| `export_experiment` | One experiment, or without `experimentId` everything that was learnt, as JSON or CSV. |
+
+### Writing
+
+| Tool | What it does |
+| --- | --- |
+| `create_experiment`, `update_experiment` | A draft; then its definition, whole, over the `revision` read, or `archived`. While a run goes on, only the name, the hypothesis and the secondary metrics change. |
+| `start_experiment`, `end_experiment` | A run, planned and frozen at its start, without a planned size where there is no past data; then no more enrolment. An end names the `run` that was read. |
+| `decide_experiment` | Ship a variant, keep control, or no conclusion, with a reason, on the `run` that was read. Final for its run. Changes nothing that anybody receives. |
+| `ship_experiment_variant`, `redraw_experiment` | Write the decided variant at 100%, or a new salt and key, in the config **draft**. Both publish nothing. |
+| `refresh_experiment_results` | A pass within the minute, at most every five. |
+
+### Destructive
+
+| Tool | What it demands |
+| --- | --- |
+| `delete_experiment` | The experiment's exact name as `confirm`. Its runs and results go; the events and the split stay. Refused while it runs. |
+
+The config tools say what a change does to a measured split: `validate_config_draft`,
+`diff_config`, `publish_config`, `rollback_config` and `unpublish_config` answer
+`experimentWarnings`. `update_slack_notifications` takes `analyticsKinds` for an analytics
+database: its data health and the four messages of experiments.
 
 ## Email tools
 

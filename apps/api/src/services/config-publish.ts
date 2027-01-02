@@ -10,6 +10,7 @@ import {
   type ConfigPublishWarning,
   type ConfigTemplate,
   type ConfigTemplateDiff,
+  type ExperimentWarning,
 } from '@inlet/shared';
 import { checkConfigPublish } from '@inlet/shared/config-check';
 import type { AppContext } from '../context.js';
@@ -20,6 +21,7 @@ import type { Principal } from './access.js';
 import { actorOf } from './config-databases.js';
 import { readDraft, templateOf, type DraftActor, type TemplateSource } from './config-draft.js';
 import { forgetConfigDatabase } from './config-delivery.js';
+import { experimentWarnings, sourceChanged, transactionTime } from './experiments/source.js';
 
 /**
  * Publishing and history (Remote Config RC-052 to RC-059, RC-064, RC-080 to RC-082): publish,
@@ -49,7 +51,7 @@ export type ConfigVersionSummary = {
   active: boolean;
 };
 
-export type LifecycleResult = { version: ConfigVersionSummary; created: boolean; warnings: ConfigPublishWarning[] };
+export type LifecycleResult = { version: ConfigVersionSummary; created: boolean; warnings: ConfigPublishWarning[]; experimentWarnings: ExperimentWarning[] };
 
 /**
  * Piece 5's seam (RC-033): called after every commit that changes the active version —
@@ -143,6 +145,8 @@ async function createVersion(
   });
   await tx.update(configDatabases).set({ activeVersionNumber: number }).where(eq(configDatabases.id, databaseId));
   await recordActivity(tx, databaseId, principal, input.rolledBackFrom === null ? 'publish' : 'rollback', number, input.note);
+  // Experiments EX-041: a run ends at the instant of the version that draws its split otherwise.
+  await sourceChanged(tx, { configDatabaseId: databaseId, version: number, previous, next: input.template, at: await transactionTime(tx), actor: principal });
   return number;
 }
 
@@ -161,7 +165,7 @@ export async function publishDraft(ctx: AppContext, database: ConfigDatabaseRow,
   const outcome = await underLock(ctx, database.id, async (locked) => {
     const { draft } = locked;
     const current = locked.active === null ? null : await versionRow(locked.tx, database.id, locked.active);
-    const unchanged = { number: locked.active!, created: false, warnings: [] };
+    const unchanged = { number: locked.active!, created: false, warnings: [], experimentWarnings: [] };
     // A rollback records the draft's revision of the moment, which it did not publish.
     if (current && current.rolledBackFrom === null && current.draftRevision === input.revision) return unchanged;
     if (draft.revision !== input.revision) {
@@ -173,11 +177,12 @@ export async function publishDraft(ctx: AppContext, database: ConfigDatabaseRow,
     const checked = await checkConfigPublish(draft.template);
     if (!checked.ok) throw invalid(checked.problems);
     const warnings = publishWarnings(draft.template, active);
+    const touched = await experimentWarnings({ db: locked.tx }, principal, database.id, active, draft.template);
     const number = await createVersion(locked, database.id, principal, { template: draft.template, note: input.note?.trim() || null, rolledBackFrom: null });
-    return { number, created: true, warnings };
+    return { number, created: true, warnings, experimentWarnings: touched };
   });
   if (outcome.created) configChanged(ctx, database.id);
-  return { version: (await readVersion(ctx, database.id, outcome.number))!, created: outcome.created, warnings: outcome.warnings };
+  return { version: (await readVersion(ctx, database.id, outcome.number))!, created: outcome.created, warnings: outcome.warnings, experimentWarnings: outcome.experimentWarnings };
 }
 
 /** RC-054: a new version equal to an old one; the draft is left as it is. */
@@ -186,28 +191,32 @@ export async function rollbackTo(ctx: AppContext, database: ConfigDatabaseRow, p
     const target = await versionTemplate(locked.tx, database.id, input.version);
     if (!target) throw apiError('config_version_not_found', `This config database has no version ${input.version}.`);
     const active = locked.active === null ? null : await versionTemplate(locked.tx, database.id, locked.active);
-    if (active && templatesEqual(active, target)) return { number: locked.active!, created: false, warnings: [] };
+    if (active && templatesEqual(active, target)) return { number: locked.active!, created: false, warnings: [], experimentWarnings: [] };
     const warnings = publishWarnings(target, active);
+    const touched = await experimentWarnings({ db: locked.tx }, principal, database.id, active, target);
     const number = await createVersion(locked, database.id, principal, { template: target, note: rollbackNote(input.version, input.note), rolledBackFrom: input.version });
-    return { number, created: true, warnings };
+    return { number, created: true, warnings, experimentWarnings: touched };
   });
   if (outcome.created) configChanged(ctx, database.id);
-  return { version: (await readVersion(ctx, database.id, outcome.number))!, created: outcome.created, warnings: outcome.warnings };
+  return { version: (await readVersion(ctx, database.id, outcome.number))!, created: outcome.created, warnings: outcome.warnings, experimentWarnings: outcome.experimentWarnings };
 }
 
 /** RC-056, FD-022: no active version from now on; every version is kept. */
-export async function unpublish(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal, confirm: string): Promise<{ activeVersion: null; unpublishedVersion: number }> {
+export async function unpublish(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal, confirm: string): Promise<{ activeVersion: null; unpublishedVersion: number; experimentWarnings: ExperimentWarning[] }> {
   if (confirm !== database.name) {
     throw apiError('confirmation_mismatch', `Type the config database's exact name, "${database.name}", to unpublish it. Every application falls back to its in-app defaults at its next fetch.`);
   }
   const unpublished = await underLock(ctx, database.id, async (locked) => {
     if (locked.active === null) throw apiError('config_not_published', 'Nothing is published: this config database has no active version.');
+    const previous = await versionTemplate(locked.tx, database.id, locked.active);
+    const touched = await experimentWarnings({ db: locked.tx }, principal, database.id, previous, CONFIG_EMPTY_TEMPLATE);
     await locked.tx.update(configDatabases).set({ activeVersionNumber: null }).where(eq(configDatabases.id, database.id));
     await recordActivity(locked.tx, database.id, principal, 'unpublish', null, null);
-    return locked.active;
+    await sourceChanged(locked.tx, { configDatabaseId: database.id, version: null, previous, next: null, at: await transactionTime(locked.tx), actor: principal });
+    return { version: locked.active, touched };
   });
   configChanged(ctx, database.id);
-  return { activeVersion: null, unpublishedVersion: unpublished };
+  return { activeVersion: null, unpublishedVersion: unpublished.version, experimentWarnings: unpublished.touched };
 }
 
 // --- Reads ---------------------------------------------------------------------------
@@ -306,9 +315,10 @@ export async function listActivity(ctx: AppContext, database: ConfigDatabaseRow,
 /**
  * RC-057, RC-053, RC-017: the difference from one source to another and the warnings of
  * going from the first to the second. `active` with nothing published compares against an
- * empty template, so the first publish's review lists everything as added.
+ * empty template, so the first publish's review lists everything as added. What it would do to
+ * an experiment (RC-130) is said only of going from what is published, which is what a run reads.
  */
-export async function diffSources(ctx: AppContext, database: ConfigDatabaseRow, from: TemplateSource, to: TemplateSource): Promise<ConfigTemplateDiff & { fromVersion: number | null; toVersion: number | null; warnings: ConfigPublishWarning[] }> {
+export async function diffSources(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal, from: TemplateSource, to: TemplateSource): Promise<ConfigTemplateDiff & { fromVersion: number | null; toVersion: number | null; warnings: ConfigPublishWarning[]; experimentWarnings: ExperimentWarning[] }> {
   const resolve = async (source: TemplateSource) => {
     if (source === 'active' && database.activeVersionNumber === null) return { template: CONFIG_EMPTY_TEMPLATE, version: null };
     return { template: await templateOf(ctx, database, source), version: source === 'draft' ? null : source === 'active' ? database.activeVersionNumber : source };
@@ -319,6 +329,7 @@ export async function diffSources(ctx: AppContext, database: ConfigDatabaseRow, 
     toVersion: after.version,
     ...diffTemplates(before.template, after.template),
     warnings: publishWarnings(after.template, before.template),
+    experimentWarnings: before.version !== null && before.version === database.activeVersionNumber ? await experimentWarnings(ctx, principal, database.id, before.template, after.template) : [],
   };
 }
 

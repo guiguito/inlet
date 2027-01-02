@@ -36,7 +36,7 @@ test('a secret key and an agent edit a config draft; a publishable key cannot', 
     expect(refused.status()).toBe(400);
     expect((await refused.json()).error).toMatchObject({ code: 'config_template_invalid', details: [{ parameter: '2fast', code: 'invalid_key' }] });
 
-    expect(await (await asKey.post(`${draft}/validate`)).json()).toEqual({ revision: 2, problems: [], warnings: [] });
+    expect(await (await asKey.post(`${draft}/validate`)).json()).toEqual({ revision: 2, problems: [], warnings: [], experimentWarnings: [] });
     const template = await asKey.get(`/v1/config-databases/${id}/export?format=json`);
     expect(template.headers()['content-disposition']).toContain(`inlet-${id}-draft.json`);
     expect(await template.json()).toMatchObject({ format: 1, parameters: [{ key: 'new_checkout' }], conditions: [{ id: 'cnd_beta' }] });

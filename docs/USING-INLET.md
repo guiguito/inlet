@@ -13,7 +13,7 @@ integrating it into an application, [API.md](API.md) is the reference, and
 - [Reading responses](#reading-responses)
 - [Slack notifications](#slack-notifications)
 - [Crash reports](#crash-reports)
-- [Analytics databases](#analytics-databases)
+- [Analytics databases](#analytics-databases), with [Experiments](#experiments)
 - [Config databases](#config-databases), starting with
   [Your first config in ten minutes](#your-first-config-in-ten-minutes)
 - [Email databases](#email-databases): the people your product writes to
@@ -565,7 +565,8 @@ counts once, and *None* for events without a value. Split by app version to comp
 releases. To read an A/B test, split by **Experiment** and type its key, the one your app
 passes to `setExperiment('checkout', 'B')`: each variant gets its line, and choosing the
 metric *Unique user IDs* or adding a filter on the outcome event answers "how many in B
-did it".
+did it". That split only describes: an [experiment](#experiments) says whether the difference means
+anything.
 
 When a chart, a funnel or a cohort says every query slot is busy, the server is answering other
 queries; try again in a few seconds. When it says the query took too long or needed too much
@@ -635,7 +636,8 @@ time, choose a shorter range or a coarser interval.
 
 **Experiments.** Split by an experiment key to read conversion per variant, taken from each
 person's entering event. The page labels it descriptive: it reports what happened in each
-variant and runs no significance test, so treat small differences with care.
+variant, everyone in the range included, and gives no verdict. An [experiment](#experiments)
+counts only whoever was followed for its whole window, so its figures differ.
 
 **Export** downloads the result as CSV or JSON. Every answer says which dates it covers; a range
 that starts before the oldest event kept covers what is kept, and says so. If an event a saved
@@ -791,8 +793,10 @@ either way.
   settings: see [Honouring an erasure request](#honouring-an-erasure-request). See [Keeping storage bounded](#keeping-storage-bounded)
   and [Data health and incidents](#data-health-and-incidents) below.
 - **Notifications**: the shared Slack panel. An analytics database announces data-health
-  incidents only, their opening and their resolution, so there is no content level to choose;
-  its test message is an example incident.
+  incidents, their opening and their resolution, and four messages of its
+  [experiments](#experiments): a verdict, a failed check, a harmed guardrail, and a run ended by
+  a publication or by its longest duration. Each kind is switched by itself. None carries a figure of an
+  experiment, and there is no content level to choose; the test message is an example incident.
 - **Access**: members and invitations for this database alone, as for any other.
 
 When the event store is unreachable, the database's page says so in one sentence; its
@@ -860,6 +864,88 @@ incident with its figures ("Checkout app is rate limited: 12,480 events are refu
 hour."), links to Settings → Storage, and says when it resolves how long it lasted and how many
 events it affected. It never carries an installation ID, a user ID, a session ID, an event
 name, a param, an attribution or an experiment variant.
+
+### Experiments
+
+You have published a split, say "Paywall copy": half see `control`, half `annual_first`. A funnel
+split by the experiment shows two percentages, and whoever looks at them every morning until one
+looks better will far too often see a difference where there is none. An **experiment** answers properly: it
+follows each installation (or person) for the same length of time, checks that the variants got the
+shares they should have, and says whether one is better, or that nobody can tell yet. It needs
+Remote Config and analytics in your app, and no new release of it.
+
+Experiments is a panel of **Insights** in the analytics database. A Viewer reads; a Creator or
+Admin creates, starts and decides.
+
+**1. Create it.** On the split, press **Measure this split**. Then say:
+
+- **What should get better**, the one primary metric: did an event (subscribed), finished a funnel,
+  came back, how many, how much (with a cap), or crash-free. And **how much would matter**: "a fifth
+  more" means you would not care about less.
+- **Who counts, from when.** Without more, whoever received the variant. If the change is on a
+  screen not everybody opens, name an **activation event** (`paywall_viewed`), which must happen as
+  often with every variant. The **window** is how long each one is followed, 7 days by default.
+- **What must not get worse**: guardrails. Crash-free is there from the start where your app
+  reports it. Secondary metrics are to understand, not to decide.
+
+The plan answers beside it: how many each variant needs, and about how many days. Past 90 days the
+experiment cannot answer your question; ask for a larger difference, a metric more people reach,
+fewer variants or a wider population. Without past data you give the figures yourself, and the plan
+is marked as a guess.
+
+A test your application assigns itself works too: report it with
+[`setExperiment`](../packages/sdk/README.md#attribution-experiments-and-the-user-id), and give the
+key, the variants and their weights.
+
+**2. Start it.** What decides is now fixed, so that nobody picks the rule after seeing the data. A
+change of the split's variants, weights or key, removing it, or unpublishing the config **ends the
+run**; the publish review says so first. A change of what a variant gives marks the chart, and asks
+for a new run.
+
+**End** stops a run by hand: nobody new is enrolled, those enrolled already are followed until their
+window closes, and the results go on until then. The split goes on too, and everybody keeps their
+variant. You may then decide, or start a new run; each run keeps its own figures and its decision.
+
+**Reshuffle** draws everybody anew, under a **new experiment key**. Do it before a new run when many
+people have already lived with their variant, or when you change the primary metric after seeing
+another, since the same people would show the same chance again. The start dialog recommends it in
+both cases. The new key matters: every device then waits alike for its new answer, where under the
+old one those whose variant did not change would be counted sooner. It is written in the config
+draft: review it, publish it, then start. It needs Creator or Admin of the config database too. A
+test your application assigns itself is drawn anew there, under another key.
+
+**3. Look whenever you like.** Results are computed each hour. The range they show holds however
+often you look, so there is no harm in looking every day. Only those followed for the whole window
+count. Read the sentence at the top:
+
+| It says | It means | What to do |
+| --- | --- | --- |
+| **Better** | The variant is better than control, by somewhere within the range given. "Less than a week of people" warns that weekdays and weekends differ | Decide: ship it, once a week has passed and no guardrail is harmed |
+| **Worse** | It does harm, by somewhere within the range | Decide: keep control |
+| **No difference that matters** | If there is a difference, it is smaller than what you said would matter | Decide: keep the cheaper or simpler one |
+| **Too early to tell** | Nobody can say yet. This is an answer | Wait, and come back when it says. Past the planned number with nothing showing, half as many people again usually settle it |
+| **Could not tell** | Nobody is followed any more, and it is still open | Keep what you have, or run again asking for a larger difference |
+| **No verdict** | Fewer than 100 followed in a variant, or too few who did and did not | Wait; there are only counts |
+| **Do not read this result** | The variants did not receive the shares their weights say, so people are missing from one | Read the causes listed, fix, and start a new run |
+
+A verdict may add that it **harms** a guardrail: "Better, and it harms crash-free use". Read that
+before shipping. "No harm seen" is not "safe".
+
+**4. Decide.** Ship a variant, keep control, or no conclusion, with a line of reason. The verdict and
+the figures of that moment are kept with it; a decision against the verdict, or before one, is allowed
+and marked. **Shipping publishes nothing**: it puts the variant at 100% in the config draft, for you
+to review and publish. Later, give the parameter the winning value as its default and delete the
+split; the list reminds you after 30 days.
+
+**Archive** hides an experiment that is not running from the list and deletes nothing: switch the
+list to **Archived** to find it, and take it out again. **Delete** is for good: its runs, results
+and decisions go, and the events and the split stay.
+
+The list keeps every experiment, its hypothesis, verdict, decision and reason, to search and export:
+it is what the team has learnt. Slack can announce a verdict, a failed check, a harmed guardrail and
+a run ended by a publication or by its
+longest duration, without a figure. People who refused analytics received a variant and
+are not counted. An agent does all of this through the [MCP tools](MCP.md#experiment-tools).
 
 ## Config databases
 
@@ -1725,7 +1811,7 @@ claude mcp add inlet \
   -- node "$PWD/apps/mcp/dist/server.js"
 ```
 
-It authenticates with a secret server key and exposes 277 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
+It authenticates with a secret server key and exposes 293 tools: feedback, crash reports, analytics, remote config and, once the project has a database of the type, email and support. Read-only tools are
 marked as such, so an agent can explore without changing anything, and the destructive
 ones require confirmation. Full list in [MCP.md](MCP.md).
 

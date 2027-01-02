@@ -10,6 +10,7 @@ import { SqlParams, invalidateReadSkip, readSkip, resolveEventNames, type ReadSk
 import { mutationRunning } from './analytics-retention.js';
 import { eraseCrashReports, eraseSubmissions } from './erasure-deletes.js';
 import { errorName } from './email/provider-clients.js';
+import { lockEnrolments } from './experiments/enrol.js';
 import { emailsOfErasure, eraseFromSupport, forgetPerson, holdForErasure, recordErasure } from './support/erasure.js';
 import { forgetEmails } from './support/forgotten-mail.js';
 import type { Owner } from './support/live.js';
@@ -43,6 +44,8 @@ import type { Owner } from './support/live.js';
  *    PARTITION` rewrites the partitions still carrying them, leaving the other half for an
  *    outage or a retry. Then it deletes the pending erasure.
  *
+ * A database whose experiments are being counted waits for the next tick: both take one lock (Experiments EX-076).
+ *
  * Nothing waits on a mutation (`store.command` keeps a 30-second client timeout); each tick
  * recounts, so a restart or an outage loses nothing and the next tick carries on.
  */
@@ -53,7 +56,7 @@ import type { Owner } from './support/live.js';
  * with every table of the event store holding one of the two columns. The two internal rollups
  * (AN-035) are erased with the installation records they summarise.
  */
-export const ERASED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'installation_index', 'session_rollup'] as const;
+export const ERASED_TABLES = ['events', 'installations', 'installation_users', 'installation_first', 'user_first', 'installation_index', 'session_rollup', 'experiment_enrolments'] as const;
 
 const DAY_MS = 86_400_000;
 /** Submitted, never awaited (DECISIONS 33.1). */
@@ -206,6 +209,8 @@ async function eraseInDatabase(ctx: AppContext, store: EventStore, databaseKey: 
     const claimed = await tx.execute(sql`select id from analytics_pending_erasures where database_key = ${databaseKey} for update skip locked`);
     const ids = (claimed as unknown as { rows: { id: number }[] }).rows.map((row) => Number(row.id));
     if (ids.length === 0) return 0;
+    // Experiments EX-076: what the pass that enrols writes while this deletes would stay. The next tick tries again.
+    if (!(await lockEnrolments(tx, databaseKey))) return 0;
     let rows = await tx.select().from(analyticsPendingErasures).where(inArray(analyticsPendingErasures.id, ids)).orderBy(analyticsPendingErasures.createdAt);
     if (rows.some((row) => !row.resolved)) {
       const holdsSupport = rows.some((row) => !row.resolved && row.supportDatabaseIds.length > 0);
@@ -429,6 +434,8 @@ function stateConditions(ids: readonly number[], hasUser: boolean): [string, (p:
     ['session_rollup', (p) => target.rederived(p, ids)],
     ['installation_users', (p) => `(${target.erased(p, ids)} OR ${target.user(p, ids)})`],
     ['installation_first', (p) => target.rederived(p, ids)],
+    // Experiments EX-076. An installation the erased user shared keeps its own enrolments: no event is replayed into them.
+    ['experiment_enrolments', (p) => `(${target.erased(p, ids)} OR ${target.user(p, ids)})`],
     ...(hasUser ? [['user_first', (p: SqlParams) => target.user(p, ids)] as [string, (p: SqlParams) => string]] : []),
   ];
 }

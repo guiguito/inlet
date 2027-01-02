@@ -218,6 +218,8 @@ describe('Release 9 acceptance', () => {
         `GET ${db}/members`, `PUT ${db}/members/{userId}`, `DELETE ${db}/members/{userId}`,
         `GET ${db}/invitations`, `POST ${db}/invitations`, `POST ${db}/invitations/{invitationId}/revoke`,
         `GET ${db}/slack-notifications`, `PATCH ${db}/slack-notifications`, `POST ${db}/slack-notifications/test`,
+        // What measures its splits (RC-130, Experiments section 7).
+        `GET ${db}/experiments`,
         // The project's erasure covers config databases (RC-100, FD-033).
         'POST /v1/projects/{projectId}/erasures/preview', 'POST /v1/projects/{projectId}/erasures',
       ];
@@ -493,7 +495,8 @@ describe('Release 9 acceptance', () => {
 
     it('lists exactly the config tools of 8.3, states the paragraph 8.3 asks for, and an agent calls every one of them', { timeout: 120_000 }, async () => {
       const listed = ((await rpc('tools/list', {})) as { tools: { name: string }[] }).tools.map((t) => t.name);
-      expect(listed.filter((name) => name.includes('config')).sort()).toEqual([...SECTION_8_3].sort());
+      // list_config_experiments is a tool of Experiments 8.2, and `mcp.test.ts` holds it.
+      expect(listed.filter((name) => name.includes('config') && !name.includes('experiment')).sort()).toEqual([...SECTION_8_3].sort());
       // 8.3: the instructions' paragraph on config.
       const instructions = ((await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'acceptance', version: '0' } })) as { instructions: string }).instructions.replace(/\s+/g, ' ');
       for (const fragment of [
@@ -561,7 +564,7 @@ describe('Release 9 acceptance', () => {
       // Settings, then the destructive tools with a wrong then the right name.
       expect(await tool('update_config_database', { ...C, name: 'Mobile app', refreshIntervalMinutes: 5, deriveCountry: false })).toMatchObject({ refreshIntervalMinutes: 5, deriveCountry: false });
       expect(await text('unpublish_config', { ...C, confirm: 'mobile app' }, true)).toContain('confirmation_mismatch');
-      expect(await tool('unpublish_config', { ...C, confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 3 });
+      expect(await tool('unpublish_config', { ...C, confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 3, experimentWarnings: [] });
       const made = await tool('create_config_database', { projectId: fx.projectId, name: 'Throwaway' });
       expect(made.id).toMatch(/^cfg_/);
       await tool('save_config_draft', { configDatabaseId: made.id, template: { parameters: [{ key: 'limit', type: 'number', default: 5 }], conditions: [] } });

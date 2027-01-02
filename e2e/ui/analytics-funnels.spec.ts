@@ -98,7 +98,7 @@ test('journey 5.4: build a funnel, read its steps and weekly trend, split by exp
   await page.getByLabel('Split by', { exact: true }).selectOption('experiment');
   await page.getByLabel('Split key').fill('onboarding');
   await page.getByRole('button', { name: 'Split', exact: true }).click();
-  await expect(page.getByTestId('split-descriptive')).toContainText('no significance test');
+  await expect(page.getByTestId('split-descriptive')).toContainText('so its figures differ');
   const lines = page.getByTestId('trend-table');
   await expect(lines.getByRole('columnheader', { name: 'A', exact: true })).toBeVisible();
   await expect(lines.getByRole('columnheader', { name: 'B', exact: true })).toBeVisible();

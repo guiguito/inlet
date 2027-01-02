@@ -71,7 +71,10 @@ describe('email imports and exports', () => {
       const done = await e.ok('GET', `/imports/${uploaded.id}`);
       expect(done).toMatchObject({ state: 'finished', processed: 2, counts: { created: 1, updated: 0, unchanged: 0, refused: 1, leftAlone: 0 }, preview: null, error: null });
       expect((await e.ok('GET', `/imports/${uploaded.id}/problems`))).toEqual({ problems: [{ line: 2, refused: true, column: '', code: 'invalid_email_address', message: expect.any(String) }], nextCursor: null });
-      expect(await e.find({ address: 'ada@example.com' })).toMatchObject({ firstName: 'Élodie', company: 'Müller, Söhne; "& Co"', tags: ['import-2026', 'vip', 'à voir'], attributes: { seats: 3 }, source: 'import' });
+      const ada = await e.find({ address: 'ada@example.com' });
+      expect(ada).toMatchObject({ firstName: 'Élodie', company: 'Müller, Söhne; "& Co"', attributes: { seats: 3 }, source: 'import' });
+      // The API orders tags by the database's locale, which differs between machines.
+      expect([...ada!.tags].sort()).toEqual(['import-2026', 'vip', 'à voir']);
       const [entry] = await e.activity();
       expect(entry).toMatchObject({ kind: 'import_finished', subjectId: uploaded.id, actor: { kind: 'user' }, details: { created: 1, refused: 1 } });
       expect(JSON.stringify(entry)).not.toContain('@');

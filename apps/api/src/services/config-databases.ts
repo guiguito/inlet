@@ -1,11 +1,13 @@
-import { count, eq, sql } from 'drizzle-orm';
-import { CONFIG_EMPTY_TEMPLATE, newId } from '@inlet/shared';
+import { and, count, eq, sql } from 'drizzle-orm';
+import { CONFIG_EMPTY_TEMPLATE, newId, type ConfigTemplate } from '@inlet/shared';
 import type { AppContext } from '../context.js';
+import type { Db } from '../db/index.js';
 import { configDatabases, configDrafts, configVersions, type ConfigDatabaseRow } from '../db/schema.js';
 import type { OperatorLimits } from '../env.js';
 import { apiError, errors } from '../lib/errors.js';
 import type { Principal } from './access.js';
 import { forgetConfigDatabase } from './config-delivery.js';
+import { experimentWarnings, sourceChanged, transactionTime } from './experiments/source.js';
 import { deleteNotificationRows } from './projects.js';
 
 /**
@@ -106,12 +108,26 @@ export const CONFIG_DELETION_NOTICE =
 /** RC-003's export, built by piece 4. */
 export const historyExportPath = (databaseId: string) => `/v1/config-databases/${databaseId}/export/history`;
 
+/** What is published now, as the caller's transaction sees it. */
+export async function publishedVersion(db: Db, databaseId: string): Promise<{ version: number; template: ConfigTemplate } | null> {
+  const [row] = await db
+    .select({ version: configVersions.number, template: configVersions.template })
+    .from(configDatabases)
+    .innerJoin(configVersions, and(eq(configVersions.configDatabaseId, configDatabases.id), eq(configVersions.number, configDatabases.activeVersionNumber)))
+    .where(eq(configDatabases.id, databaseId));
+  return row ?? null;
+}
+
+/** RC-130: the experiments that end when nothing is published any more, by an unpublish or a deletion. */
+export const warningsIfUnpublished = async (ctx: AppContext, database: ConfigDatabaseRow, principal: Principal) =>
+  experimentWarnings(ctx, principal, database.id, (await publishedVersion(ctx.db, database.id))?.template ?? null, CONFIG_EMPTY_TEMPLATE);
+
 /**
  * RC-003, FD-008: in the type's own units, versions and parameters. The parameters are the
  * draft's and the active version's, which differ once the draft has unpublished changes; the
  * active version's is null when nothing is published.
  */
-export async function configDeletionImpact(ctx: AppContext, database: ConfigDatabaseRow) {
+export async function configDeletionImpact(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal) {
   const [versions] = await ctx.db.select({ n: count() }).from(configVersions).where(eq(configVersions.configDatabaseId, database.id));
   const parameters = await ctx.db.execute<{ draft: number | null; active: number | null }>(sql`
     select
@@ -124,16 +140,21 @@ export async function configDeletionImpact(ctx: AppContext, database: ConfigData
     draftParameters: Number(row?.draft ?? 0),
     activeParameters: row?.active === null || row?.active === undefined ? null : Number(row.active),
     exportPath: historyExportPath(database.id),
+    experimentWarnings: await warningsIfUnpublished(ctx, database, principal),
     notice: CONFIG_DELETION_NOTICE,
   };
 }
 
 /**
  * RC-003: the row goes with its draft, versions, activity, reach, memberships and invitations
- * by cascade, and its notification settings and queued deliveries here, in one transaction.
+ * by cascade, and its notification settings and queued deliveries here, in one transaction. The
+ * draft is held first, as by a publication, and the experiments that read its splits end
+ * (Experiments EX-041).
  */
-export async function deleteConfigDatabase(ctx: AppContext, database: ConfigDatabaseRow): Promise<void> {
+export async function deleteConfigDatabase(ctx: AppContext, database: ConfigDatabaseRow, principal: Principal): Promise<void> {
   await ctx.db.transaction(async (tx) => {
+    await tx.select({ id: configDrafts.configDatabaseId }).from(configDrafts).where(eq(configDrafts.configDatabaseId, database.id)).for('update');
+    await sourceChanged(tx, { configDatabaseId: database.id, version: null, previous: (await publishedVersion(tx, database.id))?.template ?? null, next: null, at: await transactionTime(tx), actor: principal, deleted: true });
     await deleteNotificationRows(tx, sql`select ${database.id}`);
     await tx.delete(configDatabases).where(eq(configDatabases.id, database.id));
   });

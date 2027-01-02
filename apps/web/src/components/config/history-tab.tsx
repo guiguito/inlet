@@ -14,9 +14,10 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { experimentsApi } from '@/lib/experiments';
 import { formatDateTime, pluralize } from '@/lib/format';
 import { draftKey, failureMessage } from './parameters-tab';
-import { ConfigDiffView } from './publish-dialog';
+import { ConfigDiffView, ExperimentWarnings } from './publish-dialog';
 
 export const historyKey = (databaseId: string) => ['config-history', databaseId] as const;
 export const reachKey = (databaseId: string) => ['config-reach', databaseId] as const;
@@ -84,7 +85,10 @@ export function HistoryTab({ database, role }: { database: ConfigDatabase; role:
       queryClient.invalidateQueries({ queryKey: ['config-database', database.id] }),
       queryClient.invalidateQueries({ queryKey: ['config-databases', database.projectId] }),
       queryClient.invalidateQueries({ queryKey: reachKey(database.id) }),
+      queryClient.invalidateQueries({ queryKey: ['config-experiments', database.id] }),
     ]);
+
+  const experiments = useQuery({ queryKey: ['config-experiments', database.id], queryFn: () => experimentsApi.ofConfig(database.id), enabled: dialog?.kind === 'unpublish' });
 
   const copy = useMutation({
     mutationFn: (version: number) => api.copyConfigVersionToDraft(database.id, version),
@@ -243,15 +247,25 @@ export function HistoryTab({ database, role }: { database: ConfigDatabase; role:
         title={`Unpublish ${database.name}?`}
         confirmLabel="Unpublish"
         confirmText={database.name}
+        blocked={experiments.isLoading}
         pending={unpublish.isPending}
         pendingLabel="Unpublishing…"
         onConfirm={() => unpublish.mutate(database.name)}
         description={
           <p>
             Every app falls back to its in-app defaults at its next fetch. Every version is kept: publishing or rolling back undoes it.
+            {experiments.data?.ifUnpublished.length ? ' An experiment that it ends does not begin again.' : ''}
           </p>
         }
-      />
+      >
+        {experiments.data ? (
+          <ExperimentWarnings warnings={experiments.data.ifUnpublished} />
+        ) : (
+          <p role="status" className="text-sm">
+            {experiments.error ? 'Which experiments it would end could not be read.' : 'Working out which experiments it would end.'}
+          </p>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }
@@ -306,7 +320,7 @@ function DiffBody({ databaseId, from, to }: { databaseId: string; from: ConfigSo
   if (diff.isLoading) return <Skeleton className="h-40" />;
   if (diff.error || !diff.data) return <p className="text-sm text-destructive">{failureMessage(diff.error)}</p>;
   const { answer, names } = diff.data;
-  const same = answer.parameters.length === 0 && answer.conditions.length === 0 && !answer.conditionsReordered;
+  const same = answer.parameters.length === 0 && answer.conditions.length === 0 && !answer.conditionsReordered && answer.experimentWarnings.length === 0;
   return (
     <div className="space-y-5" data-testid="config-diff">
       {same ? <p className="text-sm text-muted-foreground">No difference.</p> : <ConfigDiffView diff={answer} names={names} />}

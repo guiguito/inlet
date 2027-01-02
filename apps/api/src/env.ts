@@ -266,6 +266,10 @@ export const OPERATOR_LIMITS = {
   /** AN-184: the bound within which erased events leave the event store's files. The operator may only shorten it. */
   analyticsErasureFileRemovalDays: { env: 'INLET_ANALYTICS_ERASURE_BOUND_DAYS', default: A.erasureFileRemovalDays, min: 1, max: A.erasureFileRemovalDays },
 
+  /** Experiments EX-004, per analytics database: each one running costs the hourly pass its statements. */
+  analyticsExperimentsMax: { env: 'INLET_ANALYTICS_EXPERIMENTS_MAX', default: 500, min: 1, max: 10_000 },
+  analyticsExperimentsRunningMax: { env: 'INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX', default: 20, min: 1, max: 200 },
+
   // --- Remote Config (section 14's defaults; DECISIONS 34.2 justifies each hard limit) ---
   /**
    * RC-002: the refresh interval's bounds and the default a new database starts at, in

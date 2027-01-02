@@ -116,6 +116,7 @@ describe('config publishing and history', () => {
       expect(first).toEqual({
         created: true,
         warnings: [],
+        experimentWarnings: [],
         version: {
           number: 1, publishedAt: expect.any(String), publishedBy: { kind: 'user', id: expect.stringMatching(/^usr_/), name: expect.any(String) },
           note: '10% rollout of the new checkout.', draftRevision: r1, rolledBackFrom: null, active: true,
@@ -260,7 +261,7 @@ describe('config publishing and history', () => {
       await slackOn();
       const revision = await publishSeries(2);
       expect(await refused('POST', `${base}/unpublish`, { confirm: 'mobile app' })).toMatchObject({ code: 'confirmation_mismatch', status: 400 });
-      expect(await call('POST', `${base}/unpublish`, { confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 2 });
+      expect(await call('POST', `${base}/unpublish`, { confirm: 'Mobile app' })).toEqual({ activeVersion: null, unpublishedVersion: 2, experimentWarnings: [] });
       expect((await call('GET', base)).activeVersion).toBeNull();
       expect(await refused('POST', `${base}/unpublish`, { confirm: 'Mobile app' })).toMatchObject({ code: 'config_not_published', status: 409 });
       expect((await call('GET', `${base}/versions`)).versions.map((v: Json) => [v.number, v.active])).toEqual([[2, false], [1, false]]);
@@ -674,7 +675,7 @@ describe('config publishing and history', () => {
     expect(JSON.parse(await tool('copy_config_version_to_draft', { configDatabaseId: id, version: 1 })).revision).toBe(r2 + 1);
     expect(JSON.parse(await tool('export_config_defaults', { configDatabaseId: id, source: 2, format: 'json' }))).toEqual({ new_checkout: true });
     expect(await tool('unpublish_config', { configDatabaseId: id, confirm: 'mobile app' })).toContain('confirmation_mismatch');
-    expect(JSON.parse(await tool('unpublish_config', { configDatabaseId: id, confirm: 'Mobile app' }))).toEqual({ activeVersion: null, unpublishedVersion: 3 });
+    expect(JSON.parse(await tool('unpublish_config', { configDatabaseId: id, confirm: 'Mobile app' }))).toEqual({ activeVersion: null, unpublishedVersion: 3, experimentWarnings: [] });
     expect(JSON.parse(await tool('list_config_activity', { configDatabaseId: id })).activity.map((a: Json) => a.kind)).toEqual(['unpublish', 'rollback', 'publish', 'publish']);
     expect(JSON.parse(await tool('export_config_history', { configDatabaseId: id })).versions).toHaveLength(3);
   });

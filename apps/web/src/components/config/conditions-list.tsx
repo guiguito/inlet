@@ -11,6 +11,7 @@ import { pluralize } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { describeCondition } from './format';
 import { failureMessage, type RunChange } from './parameters-tab';
+import { SplitExperiment } from './split-experiment';
 
 function moved(template: ConfigTemplate, order: string[]): ConfigTemplate {
   const byId = new Map(template.conditions.map((condition) => [condition.id, condition]));
@@ -134,7 +135,7 @@ export function ConditionsList({ draft, databaseId, canEdit, run, onOpen }: { dr
                 void reorder(order, dragging);
                 setDragging(null);
               }}
-              className={cn('flex items-start gap-3 px-4 py-3', dragging === condition.id && 'opacity-50')}
+              className={cn('flex flex-wrap items-start gap-3 px-4 py-3 sm:flex-nowrap', dragging === condition.id && 'opacity-50')}
             >
               {canEdit ? <GripVerticalIcon className="mt-1 size-4 shrink-0 cursor-grab text-muted-foreground/60" aria-hidden="true" /> : null}
               <span className="numeric mt-0.5 w-5 shrink-0 text-xs text-muted-foreground" aria-label={`Priority ${index + 1}`}>
@@ -149,6 +150,7 @@ export function ConditionsList({ draft, databaseId, canEdit, run, onOpen }: { dr
                   {problems.length > 0 ? <Badge variant="destructive">{problems.length === 1 ? '1 problem' : `${problems.length} problems`}</Badge> : null}
                 </div>
                 <p className="text-[13px]">{describeCondition(condition)}</p>
+                {condition.kind === 'split' ? <SplitExperiment databaseId={databaseId} condition={condition.id} canEdit={canEdit} /> : null}
                 <p className="text-xs text-muted-foreground">
                   {users.length === 0 ? 'Used by no parameter' : `Used by ${pluralize(users.length, 'parameter')}`}
                   {lastDay ? <ReachShare entry={reachOf.get(condition.id)} /> : null}
@@ -161,7 +163,7 @@ export function ConditionsList({ draft, databaseId, canEdit, run, onOpen }: { dr
                   </ul>
                 ) : null}
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="flex shrink-0 items-center gap-0.5 max-sm:w-full max-sm:justify-end">
                 {canEdit ? (
                   <>
                     <Button variant="ghost" size="icon-sm" data-move={`up:${condition.id}`} disabled={index === 0} aria-label={`Move ${condition.name} up`} onClick={() => move(condition.id, -1)}>

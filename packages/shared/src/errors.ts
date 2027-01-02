@@ -132,6 +132,23 @@ export const ERROR_STATUS = {
   /** FD-022: a destructive action whose echoed name or ID does not match. */
   confirmation_mismatch: 400,
 
+  // --- Experiments (Release 15, Experiments PRD section 7.2) -----------------
+  experiment_not_found: 404,
+  /** A definition outside sections 6.1 to 6.3, with the path. */
+  experiment_invalid: 400,
+  /** EX-010: the split is not in the active version. */
+  experiment_source_missing: 409,
+  /** EX-005: the message names the experiment that runs on this key. */
+  experiment_key_in_use: 409,
+  /** EX-012: this key was drawn otherwise before, and a new draw needs a new one. */
+  experiment_key_reused: 409,
+  /** EX-002, EX-003: an action the state does not allow, or a change of what a run fixes. */
+  experiment_state_conflict: 409,
+  /** EX-004: names the limit reached. */
+  experiment_limit_reached: 409,
+  /** EX-022: longer than what the storage settings surely keep. */
+  experiment_window_too_long: 409,
+
   // --- Remote Config (Release 9, Remote Config PRD section 7.4) --------------
   config_database_not_found: 404,
   /** The fetch route answers this for an unknown database and a foreign one alike. */

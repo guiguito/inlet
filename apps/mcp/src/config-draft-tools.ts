@@ -161,7 +161,7 @@ export function registerConfigDraftTools(server: McpServer, client: InletClient)
     'validate_config_draft',
     {
       title: 'Check the config draft as publishing would',
-      description: `The \`problems\` publishing the current revision would refuse (values failing their schema, conditional values naming no condition or variant, weights not summing to 10000, answers past 512 KiB…), each with its path, and the \`warnings\` against the active version (a parameter removed or changing type, whose readers will use their in-app default). Publishes nothing. ${PUBLISH}`,
+      description: `The \`problems\` publishing the current revision would refuse (values failing their schema, conditional values naming no condition or variant, weights not summing to 10000, answers past 512 KiB…), each with its path, and the \`warnings\` against the active version (a parameter removed or changing type, whose readers will use their in-app default). Publishes nothing. \`experimentWarnings\` names each experiment that publishing would end or mark (RC-130): tell the user before publishing. ${PUBLISH}`,
       inputSchema: { configDatabaseId },
       annotations: read,
     },

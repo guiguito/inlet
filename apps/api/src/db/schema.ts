@@ -24,6 +24,7 @@ import {
   type FormDefinition,
   type StoredAnswers,
 } from '@inlet/shared';
+import { analyticsExperimentActivity } from './schema-experiments.js';
 import { emailActivity, emailDatabases, emailIncidents } from './schema-email.js';
 import { supportActivity, supportConversations, supportDatabases } from './schema-support.js';
 import { cornerRadiusEnum, deliveryStatusEnum, embeddingEnum, roleEnum, scanStatusEnum, typefaceEnum } from './schema-enums.js';
@@ -33,6 +34,8 @@ export * from './schema-enums.js';
 export * from './schema-email.js';
 /** Customer Support (Release 13): every table of it. */
 export * from './schema-support.js';
+/** Experiments (Release 15): every table of them. */
+export * from './schema-experiments.js';
 
 /**
  * The Inlet schema (PRD section 10).
@@ -90,6 +93,11 @@ export const deliveryKindEnum = pgEnum('inlet_delivery_kind', [
   // Customer Support SU-132: somebody waits for longer than the reply target, and an endpoint of its webhooks was disabled.
   'support_late',
   'support_webhook_disabled',
+  // Experiments EX-070: an activity of an experiment.
+  'experiment_verdict',
+  'experiment_untrusted',
+  'experiment_guardrail',
+  'experiment_ended',
 ]);
 
 /** CR-026. */
@@ -644,6 +652,8 @@ export const notificationDeliveries = pgTable(
     supportActivityId: integer('support_activity_id').references(() => supportActivity.id, { onDelete: 'cascade' }),
     /** Of a `support_assigned` of one conversation: whom it was given to, who may not have it any more when the message leaves. */
     supportAssigneeId: text('support_assignee_id'),
+    /** Experiments EX-070: the source of an `experiment_*` delivery; it goes with its activity. */
+    experimentActivityId: integer('experiment_activity_id').references(() => analyticsExperimentActivity.id, { onDelete: 'cascade' }),
     /** The database whose Slack settings render and receive the message; `fdb_`, `cdb_`, `adb_`, `cfg_`, `eml_` or `sup_`. */
     feedbackDatabaseId: text('feedback_database_id').notNull(),
     status: deliveryStatusEnum('status').notNull().default('pending'),
@@ -661,6 +671,7 @@ export const notificationDeliveries = pgTable(
     index('notification_deliveries_support_activity_idx').on(table.supportActivityId).where(sql`${table.supportActivityId} is not null`),
     // For the cascade: a database's activity goes row by row.
     index('notification_deliveries_email_activity_idx').on(table.emailActivityId).where(sql`${table.emailActivityId} is not null`),
+    index('notification_deliveries_experiment_activity_idx').on(table.experimentActivityId).where(sql`${table.experimentActivityId} is not null`),
   ],
 );
 

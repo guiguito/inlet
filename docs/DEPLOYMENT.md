@@ -297,6 +297,8 @@ in memory on the API process (see Health and observability).
 | `INLET_ANALYTICS_QUERY_MEMORY_BYTES` | `805306368` (768 MiB) | 64 MiB to 1 TiB | Memory limit of an analytics query. Sized for the Small host, whose ClickHouse is capped at about 3 GB: three slots use 2.25 GiB and leave the rest to inserts and merges. The Overview runs seven statements at once in its slot and gives each a seventh of this limit, past half of which it spills to the temporary disk (below). Raise it to about 8 GB on the reference host |
 | `INLET_ANALYTICS_QUERY_THREADS` | `0` | 0 to 256 | Threads per analytics query; the Overview divides them among the seven statements it runs at once, at least one each, so below 7 its slot uses 7. `0` means half of what the event store reports as its own `max_threads`, its cores by default |
 | `INLET_ANALYTICS_ERASURE_BOUND_DAYS` | `30` | 1 to 30 | Days within which erased analytics events leave the event store's files ([Erasure on disk](#erasure-on-disk)). The worker forces the rewrite of the partitions still carrying them once half of it has passed. You may only shorten it |
+| `INLET_ANALYTICS_EXPERIMENTS_MAX` | `500` | 1 to 10,000 | Experiments in one analytics database |
+| `INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX` | `20` | 1 to 200 | Experiments running at once in one analytics database. Each costs the hourly pass its queries |
 | `INLET_CONFIG_REFRESH_MINUTES_MIN` | `5` | 1 to 10,080 | Shortest refresh interval a team may set on a config database, in minutes |
 | `INLET_CONFIG_REFRESH_MINUTES_MAX` | `1440` | 1 to 10,080 | Longest refresh interval a team may set, in minutes (10,080 is a week) |
 | `INLET_CONFIG_REFRESH_MINUTES_DEFAULT` | `60` | 1 to 10,080 | Refresh interval of a new config database |
@@ -802,7 +804,9 @@ empty, unless you restore a backup of the first one into it.
 ### Backups
 
 ClickHouse holds the analytics events and what derives from them; PostgreSQL holds the
-analytics databases themselves, their event names, funnels and cohorts. Back up both.
+analytics databases themselves, their event names, funnels, cohorts and the figures of experiments.
+Back up both, **PostgreSQL first, then ClickHouse**: run `pg_dump` ([Taking a backup](#taking-a-backup)),
+and once it has ended, the command below.
 
 ClickHouse backs itself up with `BACKUP DATABASE`. Into the bundled RustFS, under a prefix
 of the bucket Inlet already uses (its lifecycle rules only touch pending and unfinished uploads):
@@ -845,6 +849,32 @@ missing from the ClickHouse backup are simply gone from the charts. The daily or
 (below) then removes what ClickHouse holds for databases and event names PostgreSQL no longer
 knows, and moves PostgreSQL's key sequences past them, so a database created afterwards never
 inherits an old key's events.
+
+**With experiments, never restore a ClickHouse backup older than the PostgreSQL one.** What Inlet
+has counted of an experiment is in PostgreSQL, and which units are already counted is in ClickHouse.
+An older ClickHouse has forgotten some of them, and the next hourly pass counts them a second time:
+the results are then wrong, and nothing says so. The other way round is safe, and it is what backing
+up PostgreSQL first gives: the pass counts again, once, what PostgreSQL has forgotten.
+
+### Experiments
+
+[Experiments](USING-INLET.md#experiments) need nothing to be turned on beyond analytics. An hourly
+pass, inside the Inlet process, finds who is in each run, and adds each installation or person to
+the figures once, when their window has closed. It runs one statement at a time, each of 25 seconds
+at most, and takes a [query slot](API.md#query-slots-and-limits) only while more than one is free,
+so that no person's chart waits for it; an API key, which has fewer slots, may wait for one
+statement. A database with no run left to count costs the pass nothing.
+
+What it was measured at, on one Mac, with 8 million events and 20 runs of 100,000
+units each with seven metrics: a pass that counted everybody took under 4 minutes (the budget is
+5), its longest statement 5 seconds; a plan under 6 seconds; a results page 23 ms at the 95th
+percentile, from PostgreSQL. An ordinary pass counts only those whose window closed since the last one, and has
+less to do. This was not measured at 10 million events a day.
+
+In the event store, one table (`experiment_enrolments`) holds one small row per unit of a run, and
+Inlet drops a run's rows 30 days after it finished. `INLET_ANALYTICS_EXPERIMENTS_MAX` and
+`INLET_ANALYTICS_EXPERIMENTS_RUNNING_MAX` ([operator limits](#operator-limits)) bound how many a
+database holds and runs.
 
 ### Email events in the event store
 
@@ -1031,9 +1061,8 @@ update email_audience a set contact_id = 'gone_' || gen_random_uuid()
   where not starts_with(a.contact_id, 'gone_') and not exists (select 1 from email_contacts c where c.id = a.contact_id);
 ```
 
-ClickHouse still has one baseline migration, edited in place until Inlet's first external installation, and a release older
-than the version before Email has no upgrade path: there a deployment is reinstalled from scratch,
-which deletes its data. Read the release notes; when they say to reinstall, export what you
+From the release with Experiments on, ClickHouse changes in the same way. A release older than the version before Email has no
+upgrade path: there a deployment is reinstalled from scratch, which deletes its data. Read the release notes; when they say to reinstall, export what you
 want to keep first (responses, crash reports, config templates), then:
 
 ```bash
@@ -1043,6 +1072,57 @@ docker compose --profile analytics up -d --build
 ```
 
 Drop `--profile analytics` from both commands on a deployment without analytics.
+
+### To the release with Experiments
+
+It upgrades itself when the new version starts, by one added PostgreSQL migration (`0006`) and one
+added ClickHouse migration (`0002_experiments.sql`, one table, applied when Inlet reaches the event
+store). Neither changes a row that is there, and there is nothing to set.
+
+#### Going back from it
+
+The previous version runs on the migrated databases and ignores what is new: it counts nobody, and
+does not know that an experiment reads a split or an event.
+
+This was tried with the version before on databases that held a draft, running and ended
+experiments and an announcement not yet sent: it takes events, shows its charts, publishes, erases and
+deletes, and back on the new version every figure was the same. An analytics database that is deleted
+there takes its experiments with it, and the new version removes their enrolments at its next pass.
+
+**Before you go back, end every running experiment, and wait until each run has finished.** An ended
+run still follows its people for the length of its window and two days more. This lists the runs that
+have not finished, and answers no row once you can go back (`finishedAt` in the API):
+
+```bash
+docker compose exec postgres psql -U inlet inlet -c \
+  "select experiment_id, number, ended_at from analytics_experiment_runs where finished_at is null"
+```
+
+**If you cannot wait**, then as long as the previous version runs do not publish a change to the
+splits of those runs, roll back or unpublish their config, or delete or block an event they read.
+The previous version notes none of it in the run, so people who received something else, or whose
+events are gone, would be counted as if nothing had happened. More than a day on the previous version
+shows on those experiments as "The event store was away", and whoever was still followed is counted
+later: two days after the new version is back.
+
+**Announcements of experiments that wait to be sent to Slack are lost**: the previous version drops
+what it does not know. The verdicts stay on their pages.
+
+**Whoever is erased on the previous version has to be erased again on the new one.** It deletes their
+events and leaves their enrolments, which name an installation or a user ID until 30 days after the
+run has finished:
+
+1. *On the previous version, before you erase a user ID*, open that user's profile in the analytics
+   database and write down the installation IDs under it. Leave out a device that another user was
+   seen on too: an erasure keeps it. The preview of the erasure gives only their number, and once the
+   user is erased nothing leads to them any more.
+2. *On the new version*, erase the user ID again: this reaches the experiments that count people.
+3. Then erase each of those installation IDs: this reaches the experiments that count installations.
+   For somebody you erased by installation ID in the first place, this step is the only one.
+
+Select the analytics database although the preview counts nothing in it. What the same person has
+sent since the first erasure goes too. Without the installation IDs, the enrolments of step 3 stay
+until those 30 days have passed; no page and no export shows them. Then remove the IDs you wrote down.
 
 ### To the release with newsletters and campaigns
 
@@ -1287,6 +1367,7 @@ docker compose exec -T postgres pg_dump -U inlet inlet | gzip > inlet-$(date +%F
 ```
 
 It is one consistent moment of the database, taken while Inlet runs. Keep `-T`: without it a terminal may alter the file.
+With analytics, back up ClickHouse [after it](#backups), not before.
 
 Then the files. Back up the bucket with whatever your provider offers. For the bundled store, copy it with any S3 client (`rclone sync`,
 `aws s3 sync --endpoint-url`), or archive its volume while it is stopped, some seconds during which uploads fail:

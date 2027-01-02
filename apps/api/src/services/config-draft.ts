@@ -15,6 +15,7 @@ import {
 } from '@inlet/shared';
 import { checkConfigPublish, checkConfigSave } from '@inlet/shared/config-check';
 import type { AppContext } from '../context.js';
+import type { Db } from '../db/index.js';
 import { configDrafts, configVersions, projectCredentials, users, type ConfigDatabaseRow, type ConfigDraftRow } from '../db/schema.js';
 import { apiError } from '../lib/errors.js';
 import { Lru } from '../lib/lru.js';
@@ -132,14 +133,16 @@ const invalid = (problems: ConfigProblem[]) =>
 /**
  * RC-050, RC-051: the one write path. `change` receives the locked template and returns the
  * whole candidate (unchecked) and anything the route answers besides; the save checks run on
- * the candidate, and the checked, normalised template is stored with `revision + 1`.
+ * the candidate, and the checked, normalised template is stored with `revision + 1`. `also` runs
+ * in the same transaction, for who records the change elsewhere (an experiment).
  */
-async function changeDraft<T>(
+export async function changeDraft<T>(
   ctx: AppContext,
   database: ConfigDatabaseRow,
   principal: Principal,
   change: (template: ConfigTemplate) => { candidate: unknown; extra: T },
   expectedRevision?: number,
+  also?: (tx: Db, draft: ConfigDraftRow) => Promise<unknown>,
 ): Promise<{ draft: ConfigDraftRow; extra: T }> {
   const actor = actorOf(principal);
   return ctx.db.transaction(async (tx) => {
@@ -162,6 +165,7 @@ async function changeDraft<T>(
       })
       .where(eq(configDrafts.configDatabaseId, database.id))
       .returning();
+    await also?.(tx, draft!);
     return { draft: draft!, extra };
   });
 }
