@@ -3,8 +3,8 @@ import { refreshAnalyticsCatalog, runEventNameDeletions } from './analytics-cata
 import { runAnalyticsErasures } from './analytics-erasure.js';
 import { runAnalyticsIncidents } from './analytics-incidents.js';
 import { flushAnalyticsCounters } from './analytics-ingest.js';
-import { runExperiments } from './experiments/pass.js';
 import { newMaintenanceState, runAnalyticsMaintenance, runAnalyticsRetention, runDatabaseRemovals } from './analytics-retention.js';
+import { runExperiments } from './experiments/pass.js';
 
 /**
  * The analytics worker (UX Analytics 11 "Reliability", Foundations §12.3): passes that run in

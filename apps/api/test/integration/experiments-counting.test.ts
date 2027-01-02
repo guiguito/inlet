@@ -205,12 +205,13 @@ describe('the counting of a run', () => {
       started(3, 3, s), seen(3, 'cat', 3, s + HOUR, experiments('b')),
       // dan: his application reports none. eve: nobody began her session.
       started(4, 4, s, false), seen(4, 'dan', 4, s + HOUR, experiments('a')), crash(4, 4, s + 2 * HOUR, s + 2 * HOUR), seen(5, 'eve', 5, s + HOUR, experiments('a')),
-      // fay signs in on the installation where gus crashed: the crash that is sent then is his.
+      // fay, whom another installation enrolled, signs in on the one where gus crashed: the crash that is sent then is not theirs.
+      started(7, 7, s), seen(7, 'fay', 7, s + HOUR / 2, experiments('a')),
       started(6, 6, s), seen(6, 'gus', 6, s + HOUR, experiments('a')), started(6, 61, s + DAY), seen(6, 'fay', 61, s + DAY + 1, experiments('a')), crash(6, 6, s + DAY + 2, s + 2 * HOUR, { user: 'fay' }),
     ].toSorted((a, b) => a.at - b.at));
     await w.daily(s + DAY + HOUR, s + 11 * DAY);
     const plain = (units: number, free: number) => ({ units, sum: free, squares: free, rawSum: free, capped: 0 });
-    expect(await w.totals(installations, crashFree)).toEqual({ a: plain(2, 0), b: plain(2, 2) });
+    expect(await w.totals(installations, crashFree)).toEqual({ a: plain(3, 1), b: plain(2, 2) });
     expect(await w.totals(people, crashFree)).toEqual({ a: plain(3, 1), b: plain(2, 2) });
     expect(await w.standing(people)).toMatchObject({ a: { enrolled: 5, waiting: 0 }, b: { enrolled: 2, waiting: 0 } });
   });
@@ -255,7 +256,7 @@ describe('the counting of a run', () => {
     };
   };
 
-  it('adds each unit once when PostgreSQL goes back to an earlier batch', async () => {
+  it.each([[false], [true]])('adds each unit once when PostgreSQL goes back to an earlier batch (and nobody is left of the next one: %s)', async (erased) => {
     const run = await w.begin();
     for (let day = 0; day < 6; day += 1) await w.send([{ at: s + day * DAY, unit: day + 1, variant: day % 2 ? 'a' : 'b' }, { at: s + day * DAY + 1, unit: day + 1, name: 'bought' }]);
     await w.daily(s + 6 * DAY, s + 10 * DAY);
@@ -265,8 +266,13 @@ describe('the counting of a run', () => {
     expect(await w.runOf(run)).toMatchObject({ countedBatch: 5 });
     await restore();
     expect(await w.units(run)).toEqual({ a: 1, b: 1 });
-    await w.daily(s + 14 * DAY, s + 17 * DAY);
-    expect(await w.totals(run)).toMatchObject({ a: { units: 3, sum: 3 }, b: { units: 3, sum: 3 } });
+    if (erased) await h.ctx.eventStore!.command('DELETE FROM experiment_enrolments WHERE run = {run:UInt32} AND installation_id = {unit:UUID}', { run: run.id, unit: installation(3) });
+    for (let day = 14; day <= 17; day += 1) {
+      await w.pass(s + day * DAY);
+      // The days PostgreSQL has forgotten look like days without the event store, which who was marked before did not wait for.
+      for (const one of await w.figuresOf(run)) expect(Date.parse(one.day)).toBeLessThanOrEqual(s + day * DAY);
+    }
+    expect(await w.totals(run)).toMatchObject({ a: { units: 3, sum: 3 }, b: { units: erased ? 2 : 3, sum: erased ? 2 : 3 } });
   });
 
   it('starts clean under a number used before', async () => {
@@ -325,6 +331,28 @@ describe('the counting of a run', () => {
     await committed;
     await w.pass(s + 2 * DAY + 5 * HOUR);
     expect(await w.units(run)).toEqual({ a: 1 });
+  });
+
+  it('adds nothing to a run that is finished during a pass, nor to a metric that ends during it', async () => {
+    const run = await w.begin({ window: { value: 1, unit: 'hour' }, metrics: [did(), count()] });
+    const other = await w.begin({ window: { value: 1, unit: 'hour' }, key: 'other' });
+    await w.send([{ at: s + HOUR, unit: 1, experiments: { exp: 'a', other: 'a' } }]);
+    await w.daily(s + 3 * HOUR, s + DAY + 3 * HOUR);
+    const [primary, secondary] = run.frozen.metrics;
+    const at = new Date(s + 2 * DAY + 4 * HOUR);
+    let done = false;
+    const meanwhile = before(async (sql) => {
+      if (!sql.includes(MEASURES) || done) return;
+      done = true;
+      await w.change(run, { frozen: { ...run.frozen, metrics: [primary!, { ...secondary!, endedAt: at.toISOString() }] } });
+      await w.change(other, { endedAt: at, cutoffAt: at, finishedAt: at, endReason: 'event_deleted' });
+    });
+    expect(await w.pass(at.getTime(), meanwhile)).toEqual({ counted: 0 });
+    await w.daily(at.getTime() + HOUR, at.getTime() + DAY + HOUR);
+    expect([await w.totals(run, did()), await w.totals(run, count())]).toMatchObject([{ a: { units: 1 } }, {}]);
+    expect(Object.keys(await w.totals(run, count()))).toEqual([]);
+    expect(await w.figuresOf(other)).toEqual([]);
+    expect(await w.runOf(other)).toMatchObject({ countedBatch: 0, finishedAt: at });
   });
 
   it('counts only who was counted when the events a run reads were deleted', async () => {

@@ -19,10 +19,11 @@ import { unitValuesSql, withEventIds } from './measure.js';
  * How once is kept, between two stores that share no transaction: the units that are due are marked with the number of the next batch in
  * the event store; every unit that has this number is measured; and one transaction adds what was measured and makes the number the last
  * one counted. A stop before it repeats the same batch, and after it there is nothing to repeat. PostgreSQL restored from an older backup
- * asks again for the batches it has forgotten, as one.
+ * asks again for the batches it has forgotten.
  *
- * Between the events a pass reads and that transaction, a publication may end the run, retention may drop a week, or an event may be
- * deleted. The transaction reads all of it again, and adds nothing when any has changed: the next pass measures the batch anew.
+ * Between the events a pass reads and that transaction, a publication may end the run, retention may drop a week, an event may be deleted
+ * and its metric end with it. The transaction reads all of it again, under the run's lock and no other, and adds nothing when any has
+ * changed: the next pass measures the batch anew, unless the run is finished.
  */
 
 /** EX-074. Somebody who asks for results does not wait for it. */
@@ -91,7 +92,7 @@ async function countDatabase(ctx: AppContext, store: Background, databaseId: str
   const scope: FilterScope = { databaseKey: database.key, skip: await readSkip(ctx, database.key) };
   // Whole weeks go, and the store tells it where PostgreSQL is older than the last it dropped.
   const oldest = await oldestKeptDay(store, database, {});
-  const rows = await ctx.db.select().from(runs).where(inArray(runs.id, ids)).orderBy(asc(runs.id));
+  const rows = await ctx.db.select().from(runs).where(and(inArray(runs.id, ids), isNull(runs.finishedAt))).orderBy(asc(runs.id));
   const since = rows.reduce<number | null>((first, { readThrough }) => (readThrough && (first === null || readThrough.getTime() < first) ? readThrough.getTime() : first), null);
   const from = since === null ? null : await earliestDay(store, database.key, since - LANDING_MS, nowMs);
   const pass = { store, database, scope, oldest, from, nowMs };
@@ -178,7 +179,8 @@ async function countRun(ctx: AppContext, pass: Pass, run: RunRow): Promise<numbe
 }
 
 /** All that decides who counts and what is measured, in one text to compare. */
-const readOf = ({ endedAt, endReason, cutoffAt, countedBatch, readThrough, frozen }: RunRow, keptFrom: string | null) => JSON.stringify([endedAt, endReason, cutoffAt, countedBatch, readThrough, frozen, keptFrom]);
+const readOf = ({ endedAt, endReason, cutoffAt, finishedAt, countedBatch, readThrough, frozen }: RunRow, keptFrom: string | null) =>
+  JSON.stringify([endedAt, endReason, cutoffAt, finishedAt, countedBatch, readThrough, frozen, keptFrom]);
 
 async function currentId(db: Db, databaseKey: number, name: string): Promise<number | null> {
   const status = (await resolveEventNames(db, databaseKey, [name])).get(name);
