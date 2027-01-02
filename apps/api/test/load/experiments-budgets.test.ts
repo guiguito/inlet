@@ -87,12 +87,12 @@ describe.runIf(process.env.INLET_LOAD === '1')('the budgets of experiments', () 
       query: (...of: Parameters<typeof store.query>) => watched(() => store.query(...of)),
       command: (...of: Parameters<typeof store.command>) => watched(() => store.command(...of)),
     });
-    const first = await timed(() => runExperiments({ ...h.ctx, eventStore }, w.start + 5 * DAY));
+    const first = await timed(() => runExperiments({ ...h.ctx, eventStore }, () => w.start + 5 * DAY));
     let counted = 0;
     // As if it had passed each hour since, without what it would have read then: fifteen days without a pass are an interruption (EX-042).
     await h.ctx.db.update(analyticsExperimentRuns).set({ readAt: new Date(w.start + 20 * DAY - HOUR) });
-    const whole = await timed(async () => (counted = (await runExperiments({ ...h.ctx, eventStore }, w.start + 20 * DAY)).counted));
-    const idle = await timed(() => runExperiments({ ...h.ctx, eventStore }, w.start + 20 * DAY + HOUR));
+    const whole = await timed(async () => (counted = (await runExperiments({ ...h.ctx, eventStore }, () => w.start + 20 * DAY)).counted));
+    const idle = await timed(() => runExperiments({ ...h.ctx, eventStore }, () => w.start + 20 * DAY + HOUR));
     console.log({ first, whole, idle, longest: Math.round(longest), counted });
     expect(counted).toBe(RUNS * UNITS);
     expect(Math.max(first, whole, idle)).toBeLessThan(300_000);

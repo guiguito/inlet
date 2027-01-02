@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { analyticsPendingErasures } from '../../src/db/schema.js';
 import { runAnalyticsErasures } from '../../src/services/analytics-erasure.js';
 import { lockEnrolments } from '../../src/services/experiments/enrol.js';
+import { runExperiments } from '../../src/services/experiments/pass.js';
 import { asAdmin } from '../setup/api.js';
 import { DAY, HOUR, installation, observed, world, type World } from '../setup/experiment-runs.js';
 import { createHarness, type Harness } from '../setup/harness.js';
@@ -96,6 +97,32 @@ describe('the erasure of a unit', () => {
     await complete();
     await w.pass(s + 5 * HOUR);
     expect((await w.enrolled(run)).map((one) => one.unit)).toEqual([2]);
+  });
+
+  it('has its turn between two runs, and after a pass, when every run fails', async () => {
+    await w.begin();
+    await w.begin({ key: 'other' });
+    await w.send([{ at: s + HOUR, unit: 1, experiments: { exp: 'a', other: 'a' } }]);
+    let tried = 0;
+    const failing = {
+      ...h.ctx,
+      eventStore: observed(h.ctx.eventStore!, {
+        before: async (sql) => {
+          if (!sql.includes('arrayMax')) return;
+          if ((tried += 1) === 1) await erase('installation', installation(1));
+          throw new Error('broken');
+        },
+      }),
+    };
+    const at = s + 2 * HOUR;
+    await runExperiments(failing, () => at);
+    expect(tried).toBe(1);
+    // The next tick of the worker, should it come before that of the erasures.
+    await runExperiments(failing, () => at + 30_000);
+    expect(tried).toBe(1);
+    await runExperiments(failing, () => at + 60_000);
+    expect(tried).toBe(2);
+    await complete();
   });
 
   it('enrols who came back while the erasure was pending, from then', async () => {

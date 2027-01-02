@@ -331,7 +331,7 @@ describe('the results of an experiment', () => {
       await held.query('begin');
       await held.query('select 1 from analytics_experiments where id = $1 for update', [run.experimentId]);
       // Nothing is waited for, nor lost: the pass writes nothing.
-      await runExperiments(h.ctx, w.start + 2.9 * DAY + 3 * HOUR);
+      await runExperiments(h.ctx, () => w.start + 2.9 * DAY + 3 * HOUR);
       expect((await w.runOf(run)).finishedAt).toBeNull();
     } finally {
       await held.query('rollback');

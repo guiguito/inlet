@@ -818,7 +818,7 @@ export const backgroundTimings = { waitMs: 20_000, everyMs: 200 };
 /** Under the 30 s after which the client of `store.command` stops listening, so that what is refused is known to be. */
 const BACKGROUND_STATEMENT_S = 25;
 
-/** One statement of Inlet's own work, in a slot no reader waits for (`QuerySlots.tryBackground`). */
+/** One statement of Inlet's own work, in a slot that the next person to come does not need (`QuerySlots.tryBackground`). */
 export async function inBackground<T>(ctx: AppContext, work: (store: EventStore, settings: QuerySettings) => Promise<T>): Promise<T> {
   const store = requireEventStore(ctx.eventStore);
   slotCapacity = ctx.env.limits.analyticsQuerySlots;
